@@ -31,7 +31,9 @@ const progress = { ...todo, name: "In Progress", type: "started" as const };
 
 describe("activity sentences", () => {
   test("creation, discussion and agent progress use distinct verbs", () => {
-    expect(activitySentence({ ...base, kind: "created" })).toEqual(["created"]);
+    expect(
+      activitySentence({ ...base, kind: "created", handoff: null }),
+    ).toEqual(["created"]);
     const comment = {
       ...base,
       kind: "comment" as const,

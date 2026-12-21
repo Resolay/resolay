@@ -823,8 +823,9 @@ function ChangeLine({
 }
 
 function Activity({ identifier, names }: { identifier: string; names: Names }) {
-  const { data: items } = useSuspenseQuery(timelineQuery(identifier));
+  const { data: items, refetch } = useSuspenseQuery(timelineQuery(identifier));
   const hash = useLocation({ select: (location) => location.hash });
+  const attemptedAnchor = useRef<string | null>(null);
   const commentAnchor =
     hash.startsWith("comment-") &&
     items.some(
@@ -836,14 +837,24 @@ function Activity({ identifier, names }: { identifier: string; names: Names }) {
       ? hash
       : null;
   useEffect(() => {
-    if (commentAnchor === null) return;
+    if (commentAnchor === null) {
+      const requested = hash.startsWith("comment-")
+        ? `${identifier}#${hash}`
+        : null;
+      if (requested !== null && requested !== attemptedAnchor.current) {
+        void refetch({ cancelRefetch: false });
+      }
+      attemptedAnchor.current = requested;
+      return;
+    }
+    attemptedAnchor.current = null;
     const target = document.getElementById(commentAnchor);
     if (target === null) return;
     const progress = target.closest("details");
     if (progress) progress.open = true;
     target.scrollIntoView({ block: "center" });
     target.focus({ preventScroll: true });
-  }, [commentAnchor]);
+  }, [commentAnchor, hash, identifier, refetch]);
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />

@@ -30,6 +30,9 @@ const ActivityKinds = z
   .pipe(z.array(ActivityKind));
 
 export const ActivityQuery = PageQuery.extend({
+  cursor: PageQuery.shape.cursor.openapi({
+    description: "Continue a page for the same reader and activity filters.",
+  }),
   actorId: ActorId.optional().openapi({
     description: "Only entries by this actor.",
   }),
@@ -97,8 +100,16 @@ const ActivityBase = z.object({
     }),
 });
 
+const Handoff = z
+  .object({ id: CommentId, excerpt: Excerpt })
+  .nullable()
+  .openapi({
+    description: "A live hand-off note on this entry, or null.",
+  });
+
 const CreatedActivity = ActivityBase.extend({
   kind: z.literal("created"),
+  handoff: Handoff,
 }).openapi("CreatedActivity", {
   description: "The task's creation, identified by its first history entry.",
 });
@@ -108,10 +119,7 @@ const ResolvedStatus = z.union([ActivityStatus, z.null()]);
 const ChangedActivity = ActivityBase.extend({
   kind: z.literal("change"),
   changes: TaskChanges,
-  handoff: z.object({ id: CommentId, excerpt: Excerpt }).nullable().openapi({
-    description:
-      "A hand-off note on this change, when present and still visible.",
-  }),
+  handoff: Handoff,
   status: z
     .object({
       from: ResolvedStatus,

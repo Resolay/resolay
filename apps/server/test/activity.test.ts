@@ -128,9 +128,18 @@ test("existing task writes and comments appear without backfill, duplicate creat
   expect(await unrelatedRowCounts()).toEqual(before);
 });
 
-test("SQL visibility fills pages before ordering and limiting across hundreds of hidden entries, with admin parity to GET /tasks", async () => {
-  const { workspace, reader, writer, shared, hidden, create, feed } =
-    await environment();
+test("SQL visibility fills pages before ordering and limiting across hidden creations, changes and hundreds of comments, with admin parity to GET /tasks", async () => {
+  const {
+    workspace,
+    reader,
+    writer,
+    shared,
+    hidden,
+    create,
+    change,
+    feed,
+    raw,
+  } = await environment();
   const visible = await create("Visible");
   await workspace.pool.query(
     `insert into comment (task_id, author_id, author_kind, type, body, created_at)
@@ -139,20 +148,51 @@ test("SQL visibility fills pages before ordering and limiting across hundreds of
     [visible.task.id, writer.id, visible.task.createdAt],
   );
   const secret = await create("Hidden", hidden);
+  const status = await change(secret.task, {
+    statusId: hidden.statuses.started,
+  });
+  const assignment = await change(secret.task, { assigneeId: writer.id });
+  const handoff = await change(secret.task, {
+    assigneeId: null,
+    handoffNote: "Hidden handoff note",
+  });
+  const hiddenChangeIds = [status, assignment, handoff].map(({ change }) => {
+    if (!change) throw new Error("Expected a hidden task change");
+    return change.change.id;
+  });
   await workspace.pool.query(
     `insert into comment (task_id, author_id, author_kind, type, body, created_at)
      select $1, $2, 'human', 'comment', 'Hidden note', $3::timestamptz + i * interval '1 millisecond'
      from generate_series(100, 400) i`,
     [secret.task.id, writer.id, secret.task.createdAt],
   );
-  const all = await feed();
-  expect(all.data).toHaveLength(8);
-  const first = await feed("limit=4");
-  expect(first.data).toEqual(all.data.slice(0, 4));
-  expect(first.nextCursor).toBeTruthy();
-  const second = await feed(`limit=4&cursor=${first.nextCursor}`);
-  expect(second.data).toEqual(all.data.slice(4));
-  expect(second.nextCursor).toBeNull();
+  const visiblePages = [];
+  let cursor: string | null = null;
+  do {
+    const response = await raw(`limit=4${cursor ? `&cursor=${cursor}` : ""}`);
+    expect(response.status, response.text).toBe(200);
+    for (const secretValue of [
+      ...hiddenChangeIds,
+      hidden.id,
+      "HID project",
+      secret.task.id,
+      secret.task.identifier,
+      secret.task.title,
+      "Hidden note",
+      "Hidden handoff note",
+    ]) {
+      expect(response.text).not.toContain(secretValue);
+    }
+    const page = ActivityPage.parse(response.body);
+    expect(page.data).toHaveLength(4);
+    expect(page.data.every(({ task }) => task.id === visible.task.id)).toBe(
+      true,
+    );
+    visiblePages.push(...page.data);
+    expect(visiblePages.length).toBeLessThanOrEqual(8);
+    cursor = page.nextCursor;
+  } while (cursor);
+  expect(visiblePages).toHaveLength(8);
   for (const as of [reader.credentials, workspace.admin]) {
     const taskIds = (await listTasks(workspace, as)).data
       .map(({ id }) => id)
@@ -170,7 +210,7 @@ test("SQL visibility fills pages before ordering and limiting across hundreds of
 });
 
 test("removing project membership immediately removes entries from fresh pages and old cursors", async () => {
-  const { reader, workspace, create, comment, hidden, feed, remove } =
+  const { reader, workspace, create, comment, hidden, feed, raw, remove } =
     await environment();
   await setMember(workspace, hidden.key, reader.id);
   const privateTask = (await create("Revoked", hidden)).task;
@@ -181,17 +221,31 @@ test("removing project membership immediately removes entries from fresh pages a
   expect(first.data.map(({ id }) => id)).toEqual([recent.id, middle.id]);
   expect(first.nextCursor).toBeTruthy();
   await remove(hidden);
-  expect((await feed()).data.map(({ task }) => task.id)).toEqual([
-    publicTask.id,
-    publicTask.id,
-  ]);
-  expect(
-    (await feed(`cursor=${first.nextCursor}`)).data.map(({ task }) => task.id),
-  ).toEqual([publicTask.id]);
+  for (const [query, ids] of [
+    ["", [publicTask.id, publicTask.id]],
+    [`cursor=${first.nextCursor}`, [publicTask.id]],
+  ] as const) {
+    const response = await raw(query);
+    expect(response.status, response.text).toBe(200);
+    expect(
+      ActivityPage.parse(response.body).data.map(({ task }) => task.id),
+    ).toEqual(ids);
+    for (const value of [
+      hidden.id,
+      "HID project",
+      privateTask.id,
+      privateTask.identifier,
+      privateTask.title,
+      middle.id,
+      "Hidden middle",
+    ]) {
+      expect(response.text).not.toContain(value);
+    }
+  }
 });
 
 test("a moved task keeps timeline changes while the unreadable old status side is null and old team metadata stays private", async () => {
-  const { workspace, reader, shared, hidden, create, change, feed } =
+  const { workspace, reader, shared, hidden, create, change, feed, raw } =
     await environment();
   const oldStatus = await addStatus(
     workspace,
@@ -237,8 +291,14 @@ test("a moved task keeps timeline changes while the unreadable old status side i
   expect(Timeline.parse(timeline.body).data).toContainEqual(
     expect.objectContaining({ change: moved.change?.change }),
   );
-  expect(JSON.stringify(await feed())).not.toContain(oldStatus.name);
-  expect(JSON.stringify(await feed())).not.toContain("HID project");
+  const rawFeed = await raw();
+  expect(rawFeed.status, rawFeed.text).toBe(200);
+  for (const value of [oldStatus.name, "HID project"]) {
+    expect(rawFeed.text).not.toContain(value);
+  }
+  for (const value of [hidden.id, task.identifier]) {
+    expect(rawFeed.text.split(JSON.stringify(value))).toHaveLength(2);
+  }
 });
 
 test("deleted discussion is excluded, deleted handoff is null, and serialized JSON never contains deleted bodies", async () => {
@@ -299,6 +359,42 @@ test("a handoff note folds into its single change with an excerpt and resolved a
   expect((await feed("kind=comment")).data).toEqual([]);
 });
 
+test("a creation handoff appears once as a created excerpt and deletion removes the note from the raw response", async () => {
+  const { workspace, reader, writer, create, feed, raw } = await environment();
+  const body = "**Take** the initial handoff.";
+  const creation = await create("Assigned at creation", undefined, {
+    assigneeId: reader.id,
+    handoffNote: body,
+  });
+  const note = creation.change?.handoff;
+  if (!note) throw new Error("Expected a creation handoff");
+  const expected = {
+    id: creation.change?.change.id,
+    kind: "created",
+    handoff: { id: note.id, excerpt: "Take the initial handoff." },
+  };
+  expect((await feed()).data).toEqual([expect.objectContaining(expected)]);
+  const discussions = await raw("kind=comment");
+  expect(discussions.status, discussions.text).toBe(200);
+  expect(ActivityPage.parse(discussions.body).data).toEqual([]);
+  expect(discussions.text).not.toContain(note.id);
+  expect(discussions.text).not.toContain("initial handoff");
+
+  await act(
+    workspace,
+    writer.credentials,
+    "DELETE",
+    `/api/v1/comments/${note.id}`,
+  );
+  const response = await raw();
+  expect(response.status, response.text).toBe(200);
+  expect(ActivityPage.parse(response.body).data).toEqual([
+    expect.objectContaining({ ...expected, handoff: null }),
+  ]);
+  expect(response.text).not.toContain(note.id);
+  expect(response.text).not.toContain("initial handoff");
+});
+
 test.each([1, 2, 3])(
   "identical timestamps mix creation, change and comment rows in descending ID order exactly once with limit %i",
   async (limit) => {
@@ -334,6 +430,107 @@ test.each([1, 2, 3])(
     expect(actual).toEqual(
       expected.sort(([a], [b]) => String(b).localeCompare(String(a))),
     );
+  },
+);
+
+test("limit one pages microsecond-separated comments and task changes and tied database defaults exactly once in order", async () => {
+  const { workspace, writer, create, feed } = await environment();
+  const { task, change: creation } = await create("Precise activity");
+  const db = await workspace.pool.connect();
+  const params = [task.id, writer.id];
+  let expected: { id: string; kind: string }[];
+  try {
+    await db.query("begin");
+    await db.query(
+      "update task_change set created_at = '2000-01-01T00:00:00Z'",
+    );
+    await db.query(
+      `insert into task_change (task_id, actor_id, changes, created_at)
+       values ($1, $2, '{"priority":{"from":0,"to":1}}', '2000-01-01T00:00:00.123456Z')`,
+      params,
+    );
+    await db.query(
+      `insert into comment (task_id, author_id, author_kind, type, body, created_at)
+       values ($1, $2, 'human', 'comment', 'Precise note', '2000-01-01T00:00:00.123455Z')`,
+      params,
+    );
+    const change = await db.query(
+      `insert into task_change (task_id, actor_id, changes)
+       values ($1, $2, '{"priority":{"from":1,"to":2}}')
+       returning created_at::text as at`,
+      params,
+    );
+    const discussion = await db.query(
+      `insert into comment (task_id, author_id, author_kind, type, body)
+       values ($1, $2, 'human', 'comment', 'Default timestamp note')
+       returning created_at::text as at`,
+      params,
+    );
+    expect(change.rows[0]?.at).toBeTruthy();
+    expect(change.rows[0]?.at).toBe(discussion.rows[0]?.at);
+    const order = await db.query<{ id: string; kind: string }>(
+      `select id, case when id = $1 then 'created' else 'change' end as kind, created_at
+       from task_change
+       union all
+       select id, 'comment', created_at from comment
+       order by created_at desc, id desc`,
+      [creation?.change.id],
+    );
+    expected = order.rows.map(({ id, kind }) => ({ id, kind }));
+    await db.query("commit");
+  } catch (error) {
+    await db.query("rollback");
+    throw error;
+  } finally {
+    db.release();
+  }
+
+  expect(expected).toHaveLength(5);
+  const seen = [];
+  let cursor: string | null = null;
+  do {
+    const page: ActivityPage = await feed(
+      `limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+    );
+    expect(page.data).toHaveLength(1);
+    for (const { id, kind, at } of page.data) {
+      expect(at).toBe(new Date(at).toISOString());
+      seen.push({ id, kind });
+    }
+    expect(seen.length).toBeLessThanOrEqual(expected.length);
+    cursor = page.nextCursor;
+  } while (cursor);
+  expect(seen).toEqual(expected);
+});
+
+test.each(["reader", "actor filter", "kind filter"])(
+  "an activity cursor returns unknown cursor validation after a change of %s",
+  async (changed) => {
+    const { reader, writer, create, comment, feed, raw } = await environment();
+    const { task } = await create("Cursor scope");
+    await comment(task, "First note");
+    await comment(task, "Second note");
+    const kinds = "kind=created,comment";
+    const actor = `actorId=${writer.id}`;
+    const { nextCursor } = await feed(`limit=1&${kinds}&${actor}`);
+    expect(nextCursor).toBeTruthy();
+    const cursor = `cursor=${nextCursor}`;
+    expect(
+      (await feed(`${cursor}&${actor}&kind=comment&kind=created`)).data,
+    ).toHaveLength(2);
+
+    const query = [
+      cursor,
+      changed === "kind filter" ? "kind=comment" : kinds,
+      changed === "actor filter" ? `actorId=${reader.id}` : actor,
+    ].join("&");
+    const response = await raw(
+      query,
+      changed === "reader" ? writer.credentials : reader.credentials,
+    );
+    expect(refused(response, "validation")).toMatchObject({
+      errors: [{ in: "query", pointer: "/cursor", detail: "Unknown cursor." }],
+    });
   },
 );
 
@@ -490,9 +687,20 @@ test("read-scoped agents see the same visible tasks as people and an agent token
   const agent = await addAgent(workspace, "helper");
   await setMember(workspace, shared.key, agent.id);
   await create("Shared");
-  await create("Private", hidden);
+  const privateTask = (await create("Private", hidden)).task;
   const read = await agentToken(workspace, agent, ["read"]);
   expect(await feed("", read)).toEqual(await feed());
+  const response = await raw("", read);
+  expect(response.status, response.text).toBe(200);
+  for (const value of [
+    hidden.id,
+    "HID project",
+    privateTask.id,
+    privateTask.identifier,
+    privateTask.title,
+  ]) {
+    expect(response.text).not.toContain(value);
+  }
   const writeOnly = await agentToken(workspace, agent, ["comments:write"]);
   refused(await raw("", writeOnly), "forbidden");
 });

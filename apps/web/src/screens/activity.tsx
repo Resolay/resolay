@@ -3,6 +3,7 @@ import {
   ActivityKind,
   type ActorId,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   useInfiniteQuery,
   useQuery,
@@ -51,6 +52,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
   const entries = feed.data?.pages.flatMap((page) => page.data) ?? [];
   const now = new Date();
   const key = JSON.stringify(options.queryKey);
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const focusAfterLoad = useRef<{ key: string; index: number } | null>(null);
   useLayoutEffect(() => {
     const request = focusAfterLoad.current;
@@ -75,8 +77,15 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
   const refresh = () => {
     if (feed.isFetching) return;
     focusAfterLoad.current = null;
-    void queryClient.resetQueries({ queryKey: options.queryKey, exact: true });
+    refreshButton.current?.focus();
+    void queryClient
+      .fetchInfiniteQuery({ ...options, pages: 1, staleTime: 0 })
+      .catch(() => undefined);
   };
+  const rejectedCursor =
+    feed.isFetchNextPageError &&
+    isProblem(feed.error) &&
+    feed.error.status === 400;
 
   return (
     <div className="mx-auto min-w-0 max-w-4xl px-4 py-5 sm:px-8 sm:py-8">
@@ -105,6 +114,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
           </Button>
         )}
         <Button
+          ref={refreshButton}
           className="sm:ml-auto"
           aria-disabled={feed.isFetching}
           onClick={refresh}
@@ -114,7 +124,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
       </div>
       {feed.isPending ? (
         <LoadingRows />
-      ) : feed.isError && entries.length === 0 ? (
+      ) : feed.isLoadingError ? (
         <div role="alert" className="mt-12 space-y-3 text-center">
           <p>Activity could not load.</p>
           <Button onClick={() => void feed.refetch()}>Retry</Button>
@@ -143,7 +153,10 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
           {feed.hasNextPage && (
             <div className="mt-4 flex flex-wrap items-center gap-3">
               {feed.isFetchNextPageError && (
-                <p role="alert">Older activity could not load.</p>
+                <p role="alert">
+                  Older activity could not load.
+                  {rejectedCursor && " Refresh the page to continue."}
+                </p>
               )}
               <Button aria-disabled={feed.isFetching} onClick={loadMore}>
                 {feed.isFetchingNextPage
@@ -154,16 +167,15 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
               </Button>
             </div>
           )}
-          {feed.isRefetchError && !feed.isFetchNextPageError && (
-            <div
-              role="alert"
-              className="mt-4 flex flex-wrap items-center gap-3"
-            >
-              <p>Activity could not refresh.</p>
-              <Button onClick={refresh}>Retry</Button>
-            </div>
-          )}
         </>
+      )}
+      {feed.isRefetchError && (
+        <div role="alert" className="mt-4 flex flex-wrap items-center gap-3">
+          <p>Activity could not refresh.</p>
+          <Button aria-disabled={feed.isFetching} onClick={refresh}>
+            Retry
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -274,7 +286,7 @@ function KindFilter({
 
 function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
   const { actor, task } = entry;
-  const note = entry.kind === "change" ? entry.handoff?.excerpt : undefined;
+  const note = entry.kind === "comment" ? undefined : entry.handoff?.excerpt;
   const params = { identifier: task.identifier };
   return (
     <li className="flex min-w-0 gap-2.5 px-3 py-3 text-[13px] sm:gap-3 sm:px-4">

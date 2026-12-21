@@ -6,6 +6,8 @@ import {
   createTaskRoute,
   deleteCommentRoute,
   listStatusesRoute,
+  problemMediaType,
+  problemType,
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -238,13 +240,34 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await retry.click();
   expect((await nextRetried).status()).toBe(200);
   await expect(rows).toHaveCount(55);
-  const refreshed = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return activityPath.test(url.pathname) && !url.searchParams.has("cursor");
+  const loaded = await rows.allTextContents();
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  const isFirstPage = (url: URL) =>
+    activityPath.test(url.pathname) && !url.searchParams.has("cursor");
+  await page.route(
+    isFirstPage,
+    (route) => route.fulfill({ status: 500, body: "Unavailable" }),
+    { times: 1 },
+  );
+  await refresh.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Activity could not refresh.",
+  );
+  await expect(rows).toHaveText(loaded);
+  await expect(refresh).toBeFocused();
+  await writer.api.request(createCommentRoute, {
+    params,
+    body: { body: "Arrived after the refresh failed" },
   });
-  await page.getByRole("button", { name: "Refresh" }).click();
+  const refreshed = page.waitForResponse((response) => {
+    return isFirstPage(new URL(response.url()));
+  });
+  await retry.click();
   expect((await refreshed).status()).toBe(200);
   await expect(rows).toHaveCount(50);
+  await expect(rows.first()).toContainText("Arrived after the refresh failed");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(refresh).toBeFocused();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
@@ -273,4 +296,106 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   }
   await page.keyboard.press("Tab");
   await expect(loadMore).toBeFocused();
+});
+
+test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { name: "Activity navigation", key: `A${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  const { task } = await reader.api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Continue activity" },
+  });
+  await reader.api.request(createCommentRoute, {
+    params: { ref: task.id },
+    body: { body: "Already loaded discussion" },
+  });
+
+  await signIn(page, reader.credentials);
+  await page.route(
+    (url) => activityPath.test(url.pathname) && !url.searchParams.has("cursor"),
+    (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("limit", "1");
+      return route.fallback({ url: url.toString() });
+    },
+  );
+  await goToActivity(page).click();
+  const rows = entries(page);
+  await expect(rows).toHaveCount(1);
+  const loaded = await rows.allTextContents();
+  const rejected = answered(page, "GET", activityPath);
+  await page.route(
+    (url) => activityPath.test(url.pathname) && url.searchParams.has("cursor"),
+    (route) =>
+      route.fulfill({
+        status: 400,
+        contentType: problemMediaType,
+        json: {
+          type: problemType("validation"),
+          title: "Validation failed",
+          status: 400,
+        },
+      }),
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Load more" }).click();
+  expect((await rejected).status()).toBe(400);
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Older activity could not load.");
+  await expect(alert).toContainText("Refresh");
+  await expect(rows).toHaveText(loaded);
+});
+
+test("opening a newly posted comment from Activity refreshes the cached task timeline and focuses it", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { name: "Activity deep links", key: `A${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  const writer = await newReader(api, team);
+  const title = "Open the latest comment";
+  const { task } = await writer.api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title,
+      assigneeId: reader.user.id,
+      handoffNote: "**Take** the first look.",
+    },
+  });
+  await signIn(page, reader.credentials);
+  const timelinePath = new RegExp(
+    `^/api/v1/tasks/${task.identifier}/timeline$`,
+  );
+  const initialTimeline = answered(page, "GET", timelinePath);
+  await page.goto(`/tasks/${task.identifier}`);
+  expect((await initialTimeline).status()).toBe(200);
+  await expect(
+    page.getByRole("heading", { name: title, level: 1 }),
+  ).toBeVisible();
+
+  const body = "Posted after the timeline was loaded";
+  const note = await writer.api.request(createCommentRoute, {
+    params: { ref: task.id },
+    body: { body },
+  });
+  await goToActivity(page).click();
+  const rows = entries(page);
+  await rows
+    .filter({ hasText: body })
+    .getByRole("link", { name: "Open comment" })
+    .click();
+  await expect(page.locator(`#comment-${note.id}`)).toBeFocused();
+  await expect(page.locator(`#comment-${note.id}`)).toBeInViewport();
+  await page.goBack();
+  await expect(rows.filter({ hasText: "created" })).toContainText(
+    "Take the first look.",
+  );
 });

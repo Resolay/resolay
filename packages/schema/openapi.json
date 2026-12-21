@@ -11683,6 +11683,27 @@
             "enum": [
               "created"
             ]
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "id",
+              "excerpt"
+            ],
+            "description": "A live hand-off note on this entry, or null."
           }
         },
         "required": [
@@ -11690,7 +11711,8 @@
           "at",
           "actor",
           "task",
-          "kind"
+          "kind",
+          "handoff"
         ],
         "description": "The task's creation, identified by its first history entry."
       },
@@ -11786,7 +11808,7 @@
               "id",
               "excerpt"
             ],
-            "description": "A hand-off note on this change, when present and still visible."
+            "description": "A live hand-off note on this entry, or null."
           },
           "status": {
             "type": "object",
@@ -27149,9 +27171,11 @@
           {
             "schema": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "Continue a page for the same reader and activity filters."
             },
             "required": false,
+            "description": "Continue a page for the same reader and activity filters.",
             "name": "cursor",
             "in": "query"
           },

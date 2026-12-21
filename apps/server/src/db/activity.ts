@@ -27,7 +27,7 @@ import { visibleTo } from "./tasks.ts";
 type Cursor = { at: string; id: string };
 type Row = {
   id: string;
-  at: Date | string;
+  at: string;
   kind: ActivityEntry["kind"];
   task_id: TaskId;
   actor_id: ActorId;
@@ -42,8 +42,11 @@ type Row = {
 };
 
 const storedInstant = z.iso
-  .datetime({ precision: 3 })
-  .refine((at) => !at.startsWith("0000-"));
+  .datetime()
+  .refine(
+    (at) =>
+      !at.startsWith("0000-") && /T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(at),
+  );
 const markdown = new MarkdownIt({ html: true });
 type Token = ReturnType<typeof markdown.parse>[number];
 const statusChanged = sql`${taskChange.changes} ? 'statusId'`;
@@ -122,10 +125,12 @@ async function activityRows(
     with entries as (
       select ${taskChange.id} as id, ${taskChange.createdAt} as at, 'created' as kind,
         ${task.id} as task_id, ${taskChange.actorId} as actor_id, null::jsonb as changes,
-        null::uuid as comment_id, null::uuid as parent_id, null::text as comment_type,
-        null::text as body
+        ${comment.id} as comment_id, null::uuid as parent_id, null::text as comment_type,
+        ${comment.body} as body
       from ${taskChange}
       join ${task} on ${task.id} = ${taskChange.taskId}
+      left join ${comment} on ${comment.changeId} = ${taskChange.id}
+        and ${comment.deletedAt} is null
       where ${and(allowed, changeActor, sql`${creationChange} = 'null'::jsonb`, sql`${selectCreation}`)}
       union all
       select ${taskChange.id}, ${taskChange.createdAt}, 'change',
@@ -148,7 +153,10 @@ async function activityRows(
       select * from entries where ${cursor}
       order by at desc, id desc limit ${limit + 1}
     )
-    select page.*, ${task.projectId} as project_id, ${project.key} || '-' || ${task.number} as identifier, ${task.title}
+    select page.id, to_char(page.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
+      page.kind, page.task_id, page.actor_id, page.changes, page.comment_id, page.parent_id,
+      page.comment_type, page.body, ${task.projectId} as project_id,
+      ${project.key} || '-' || ${task.number} as identifier, ${task.title}
     from page
     join ${task} on ${task.id} = page.task_id
     join ${project} on ${project.id} = ${task.projectId}
@@ -235,7 +243,6 @@ function toEntry(
       projectId: row.project_id,
     },
   };
-  if (row.kind === "created") return { ...common, kind: "created" };
   if (row.kind === "comment") {
     if (
       row.comment_id === null ||
@@ -253,6 +260,11 @@ function toEntry(
       excerpt: excerpt(row.body),
     };
   }
+  const handoff =
+    row.comment_id !== null && row.body !== null
+      ? { id: row.comment_id, excerpt: excerpt(row.body) }
+      : null;
+  if (row.kind === "created") return { ...common, kind: "created", handoff };
   const changes = TaskChanges.parse(row.changes);
   const assignment = ({
     from,
@@ -271,10 +283,7 @@ function toEntry(
     ...common,
     kind: "change",
     changes,
-    handoff:
-      row.comment_id !== null && row.body !== null
-        ? { id: row.comment_id, excerpt: excerpt(row.body) }
-        : null,
+    handoff,
     ...(changes.statusId && {
       status: {
         from:
@@ -294,16 +303,18 @@ export async function listActivity(
   reader: Actor,
   query: ActivityQuery,
 ): Promise<ActivityPage | { errors: ValidationIssue[] }> {
-  const start = decodeCursor(query.cursor, /^\S+ \S+$/);
+  const scope = `${reader.id} ${query.actorId?.toLowerCase() ?? "-"} ${query.kind?.toSorted().join(",") ?? "-"}`;
+  const start = decodeCursor(query.cursor, /^\S+ \S+ \S+ \S+ \S+$/);
   if (!start.valid) return { errors: start.errors };
   let after: Cursor | null = null;
   if (start.after !== null) {
-    const [at, id] = start.after.split(" ");
+    const [at, id, ...cursorScope] = start.after.split(" ");
     if (
       !at ||
       !id ||
       !storedInstant.safeParse(at).success ||
-      !z.uuid().safeParse(id).success
+      !z.uuid().safeParse(id).success ||
+      cursorScope.join(" ") !== scope
     ) {
       return { errors: [unknownCursor] };
     }
@@ -317,12 +328,14 @@ export async function listActivity(
       const actors = await actorsOf(tx, shown);
       const statuses = await statusesOf(tx, reader, shown);
       const data = shown.map((row) => toEntry(row, actors, statuses));
-      const last = data.at(-1);
+      const last = shown.at(-1);
       return {
         data,
         nextCursor:
           last && rows.length > query.limit
-            ? Buffer.from(`${last.at} ${last.id}`).toString("base64url")
+            ? Buffer.from(`${last.at} ${last.id} ${scope}`).toString(
+                "base64url",
+              )
             : null,
       };
     },
