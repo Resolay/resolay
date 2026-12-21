@@ -245,7 +245,10 @@ function NavigationDrawer({
   const open = drawer.state === "open";
 
   function closeOnLinkChosen(event: MouseEvent<HTMLDivElement>) {
-    if (event.target instanceof Element && event.target.closest("a")) {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("a, [data-close-navigation]")
+    ) {
       setDrawer({ state: "closed", focus: "page" });
     }
   }
@@ -346,18 +349,31 @@ function ProjectNav() {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const [expanded, setExpanded] = useState(true);
   const groupId = useId();
+  const host = useCommandHost();
   return (
     <>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={groupId}
-        onClick={() => setExpanded(!expanded)}
-        className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
-      >
-        Teams
-        <Chevron className={expanded ? "" : "-rotate-90"} />
-      </button>
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={groupId}
+          onClick={() => setExpanded(!expanded)}
+          className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
+        >
+          Teams
+          <Chevron className={expanded ? "" : "-rotate-90"} />
+        </button>
+        <button
+          type="button"
+          aria-label="Create team"
+          title="Create team"
+          data-close-navigation
+          onClick={host.openTeamCreate}
+          className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+        >
+          +
+        </button>
+      </div>
       <div id={groupId} hidden={!expanded}>
         {projects.length === 0 ? (
           <p className="px-2 py-1 text-xs text-ink-muted">No teams yet</p>
