@@ -11,6 +11,7 @@ import {
   TaskId,
   type UpdateNotification,
   type UpdateNotificationSettings,
+  withTeamId,
 } from "@resolay/schema";
 import {
   and,
@@ -211,8 +212,8 @@ async function shownNotifications(
       each.deletedAt ? "" : each.body.slice(0, commentExcerptLength),
     ]),
   );
-  return rows.map((row) =>
-    Notification.parse({
+  return rows.map((row) => {
+    const notice = Notification.parse({
       id: row.id,
       type: row.type,
       category: notificationCategoryOf[row.type],
@@ -226,8 +227,9 @@ async function shownNotifications(
       comment: row.comment_id
         ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
         : null,
-    }),
-  );
+    });
+    return { ...notice, task: withTeamId(notice.task) };
+  });
 }
 
 export type NamedNotification = { taskId: TaskId; eventSeq: number };

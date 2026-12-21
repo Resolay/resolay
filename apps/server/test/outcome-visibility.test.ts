@@ -169,7 +169,10 @@ test("the project task filter reads access and linked tasks from one snapshot", 
         WHERE project_id = ${other.id} AND actor_id = ${member.id}`),
   });
   expect(read.status).toBe(200);
-  expect(read.body).toEqual({ data: [linked], nextCursor: null });
+  expect(read.body).toEqual({
+    data: [{ ...linked, teamId: linked.projectId }],
+    nextCursor: null,
+  });
   refused(await request(), "not-found");
 }, 30000);
 

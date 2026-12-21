@@ -453,12 +453,15 @@ describe("managing chat integrations", () => {
   });
 
   test("an empty PATCH answers the integration unchanged", async () => {
-    const { workspace } = await teamWithProject();
+    const { workspace, project } = await teamWithProject();
     const receiver = await startReceiver();
     const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
     const sent = await patchChannel(workspace, channel.id, {});
     expect(sent.status).toBe(200);
-    expect(sent.body).toEqual(channel);
+    expect(sent.body).toEqual({
+      ...channel,
+      scope: { ...channel.scope, teamId: project.id },
+    });
   });
 
   test("types belong to a project channel and mentions to a personal one", async () => {

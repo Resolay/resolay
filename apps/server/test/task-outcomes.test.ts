@@ -499,6 +499,75 @@ test("Project-filtered lists keep legacy child counts for a parent with a child 
   ]);
 });
 
+test.each(["move first", "removal first"] as const)(
+  "moving a linked task and revoking destination membership finish with %s",
+  async (order) => {
+    const workspace = await setUpWorkspace();
+    const { admin } = workspace;
+    const source = await createProject(workspace, admin, "SOURCE");
+    const target = await createProject(workspace, admin, "TARGET");
+    const member = await person(workspace, "mover");
+    await setMember(workspace, source.key, member.id);
+    await setMember(workspace, target.key, member.id);
+    const item = result(
+      await outcomes(workspace, admin).create({
+        name: "Delivery",
+        leadTeamId: source.id,
+        teamIds: [target.id],
+      }),
+      201,
+    );
+    const task = await newTask(workspace, admin, {
+      projectId: source.id,
+      title: "Move this task first",
+      outcomeId: item.id,
+    });
+    const move = () =>
+      patchTask(workspace, member.credentials, task.id, {
+        projectId: target.id,
+      });
+    const remove = () =>
+      send(
+        workspace.app,
+        "DELETE",
+        `/api/v1/teams/${target.key}/members/${member.id}`,
+        {
+          as: admin,
+        },
+      );
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT pg_advisory_xact_lock(1, 0)");
+    const moveFirst = order === "move first";
+    const [first, second] = await runInLockOrder(
+      workspace,
+      gate,
+      moveFirst ? move : remove,
+      moveFirst ? remove : move,
+    );
+    const [moved, removed] = moveFirst ? [first, second] : [second, first];
+    expect(removed.status).toBe(204);
+    const after = await readTask(workspace, admin, task.id);
+    if (moveFirst) {
+      const { task: answer } = written(moved);
+      expect(answer.identifier).toBe(`${target.key}-1`);
+      expect(after).toMatchObject({
+        identifier: answer.identifier,
+        projectId: target.id,
+        outcomeId: item.id,
+      });
+    } else {
+      refused(moved, "not-found");
+      expect(after).toEqual(task);
+      const next = await newTask(workspace, admin, {
+        projectId: target.id,
+        title: "First destination task",
+      });
+      expect(next.number).toBe(1);
+    }
+  },
+  30000,
+);
+
 test.each(["link first", "removal first"])(
   "linking a delegated task and removing its delegate from the team finish with %s",
   async (order) => {

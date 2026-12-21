@@ -41,7 +41,7 @@ import { toolCall } from "./mcp-client.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import { newTask, person, readTask } from "./task-fixtures.ts";
 
-const readTools = [
+const legacyReadTools = [
   "get_task",
   "list_tasks",
   "list_comments",
@@ -56,6 +56,8 @@ const readTools = [
   "get_workspace",
   "get_notifications",
 ];
+
+const readTools = [...legacyReadTools, "list_teams", "get_team"];
 
 const mcpEndpoints = ["/mcp", "/mcp/readonly"] as const;
 
@@ -450,11 +452,11 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(20);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
-  test("/mcp/readonly lists exactly the thirteen read tools, with the schemas /mcp lists for them", async () => {
+  test("/mcp/readonly keeps every legacy read tool and lists the two Team tools", async () => {
     const { workspace, asMia } = await team();
     const url = await listen(workspace.app);
     const all = (await (await overHttp(url, asMia.secret)).listTools()).tools;

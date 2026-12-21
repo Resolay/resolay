@@ -7,6 +7,7 @@ import {
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { Color, ProjectId, ProjectKey } from "./projects.ts";
+import { teamAlias } from "./team-input.ts";
 
 export const LabelGroupId = z
   .uuid()
@@ -76,6 +77,8 @@ export const CreateLabel = z
   .openapi("CreateLabel");
 export type CreateLabel = z.infer<typeof CreateLabel>;
 
+export const CreateLabelRequest = teamAlias(CreateLabel, "projectId", "teamId");
+
 export const UpdateLabel = z
   .strictObject({
     name: LabelName,
@@ -100,6 +103,10 @@ export const LabelScopeQuery = PageQuery.extend({
     description:
       "A project key. The list then holds that project's entries as well as the workspace-wide ones.",
   }),
+});
+
+export const LabelScopeInput = LabelScopeQuery.extend({
+  team: ProjectKey.optional(),
 });
 
 const json = <Schema extends z.ZodType>(schema: Schema) => ({

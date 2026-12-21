@@ -384,20 +384,26 @@ describe("webhook delivery", () => {
         actor: { id: created.creatorId, kind: "human" },
         subject: { type: "task", id: created.id },
         projectId: source.id,
+        teamId: source.id,
         taskId: created.id,
         schemaVersion: 1,
-        data: { object: created, mentions: [] },
+        data: { object: { ...created, teamId: source.id }, mentions: [] },
       },
       expect.objectContaining({
         type: "task.updated",
         projectId: source.id,
-        data: { object: renamed, previous: { title: created.title } },
+        teamId: source.id,
+        data: {
+          object: { ...renamed, teamId: source.id },
+          previous: { title: created.title },
+        },
       }),
       expect.objectContaining({
         type: "task.updated",
         projectId: target.id,
+        teamId: target.id,
         data: {
-          object: moved,
+          object: { ...moved, teamId: target.id },
           previous: expect.objectContaining({
             projectId: source.id,
             identifier: created.identifier,
@@ -409,10 +415,15 @@ describe("webhook delivery", () => {
     const [only] = await destination.waitFor(1);
     if (!only) throw new Error("Missing destination delivery");
     expect(only.body).not.toContain(item.id);
-    expect(verified(destinationHook.secret, only)).toMatchObject({
+    verified(destinationHook.secret, only);
+    expect(JSON.parse(only.body)).toMatchObject({
       type: "task.updated",
       projectId: target.id,
-      data: { object: moved, previous: { outcomeId: null } },
+      teamId: target.id,
+      data: {
+        object: { ...moved, teamId: target.id },
+        previous: { outcomeId: null },
+      },
     });
     expect(created.outcomeId).toBe(item.id);
     expect(moved.outcomeId).toBeNull();

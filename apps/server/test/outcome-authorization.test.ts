@@ -12,7 +12,7 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import { listed, outcomes, result } from "./outcome-fixtures.ts";
-import { refused } from "./task-fixtures.ts";
+import { listTasks, newTask, refused } from "./task-fixtures.ts";
 
 function pauseAfterAuthentication(tx: Transaction) {
   return tx.execute(sql`LOCK TABLE rate_limit_bucket IN ACCESS EXCLUSIVE MODE`);
@@ -30,6 +30,7 @@ async function setup(role: WorkspaceRole = "admin") {
     workspace,
     team,
     user,
+    token,
     api: outcomes(workspace, token),
     admin: outcomes(workspace, workspace.admin),
     input: { name: "Private", leadTeamId: team.id },
@@ -39,6 +40,32 @@ async function setup(role: WorkspaceRole = "admin") {
       ),
   };
 }
+
+test("the no-project filter hides private tasks after the authenticated admin is demoted", async () => {
+  const { workspace, team, user, token, admin, input, demote } = await setup();
+  const joined = await createProject(workspace, workspace.admin, "JOINED");
+  await setMember(workspace, joined.key, user.id);
+  const item = result(await admin.create(input), 201);
+  await newTask(workspace, workspace.admin, {
+    projectId: team.id,
+    title: "Private with a project",
+    outcomeId: item.id,
+  });
+  await newTask(workspace, workspace.admin, {
+    projectId: team.id,
+    title: "Private without a project",
+  });
+  const visible = await newTask(workspace, workspace.admin, {
+    projectId: joined.id,
+    title: "Visible without a project",
+  });
+  const read = await requestDuringChange(workspace, {
+    lock: pauseAfterAuthentication,
+    request: () => listTasks(workspace, token, "outcome=none"),
+    beforeCommit: demote,
+  });
+  expect(read.data.map(({ id }) => id)).toEqual([visible.id]);
+}, 30000);
 
 test.each(["list", "get"])(
   "%s hides a project created after the authenticated admin is demoted",

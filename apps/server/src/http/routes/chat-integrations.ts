@@ -4,11 +4,14 @@ import {
   ChatIntegrationId,
   createMyChatIntegrationRoute,
   createProjectChatIntegrationRoute,
+  createTeamChatIntegrationRoute,
   deleteChatIntegrationRoute,
   listMyChatIntegrationsRoute,
   listProjectChatIntegrationsRoute,
+  listTeamChatIntegrationsRoute,
   pingChatIntegrationRoute,
   updateChatIntegrationRoute,
+  withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, gt, type SQL } from "drizzle-orm";
 import { one, type Queryable } from "../../db/client.ts";
@@ -30,22 +33,31 @@ import {
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
+import { registerTeamRoute } from "../team-routes.ts";
 import { urlAllowed } from "./webhooks.ts";
 
 type IntegrationRow = typeof chatIntegration.$inferSelect;
 
 function toChatIntegration(row: IntegrationRow): ChatIntegration {
-  return ChatIntegration.parse({
+  const integration = ChatIntegration.parse({
     id: row.id,
     target: row.target,
     url: row.urlHint,
     scope:
       row.projectId === null
         ? { kind: "user", userId: row.userId, mentions: row.mentions }
-        : { kind: "project", projectId: row.projectId, types: row.types },
+        : {
+            kind: "project",
+            projectId: row.projectId,
+            types: row.types,
+          },
     createdById: row.createdById,
     disabledReason: row.disabledReason,
   });
+  const { scope } = integration;
+  return scope.kind === "project"
+    ? { ...integration, scope: withTeamId(scope) }
+    : integration;
 }
 
 function sealedUrl(secretKey: SecretKey, url: string) {
@@ -121,52 +133,61 @@ export function registerChatIntegrationRoutes(
     return toChatIntegration(row);
   }
 
-  app.openapi(listProjectChatIntegrationsRoute, async (c) => {
-    const auth = authorize(c, "read");
-    if ("denied" in auth) return auth.denied;
-    const { limit, cursor } = c.req.valid("query");
-    const start = decodeCursor(cursor);
-    if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const lookup = await projectFor(
-      db,
-      auth.caller.actor,
-      projectKeyIs(c.req.valid("param").key),
-      { manage: auth.caller.authority },
-    );
-    if ("problem" in lookup) return problem(c, lookup.problem);
-    const rows = await pageAfter(
-      db,
-      eq(chatIntegration.projectId, lookup.found.row.id),
-      start.after,
-      limit,
-    );
-    return c.json(pageOf(rows, limit, toChatIntegration), 200);
-  });
+  registerTeamRoute(
+    app,
+    [listProjectChatIntegrationsRoute, listTeamChatIntegrationsRoute],
+    async (c) => {
+      const auth = authorize(c, "read");
+      if ("denied" in auth) return auth.denied;
+      const { limit, cursor } = c.req.valid("query");
+      const start = decodeCursor(cursor);
+      if (!start.valid)
+        return problem(c, "validation", { errors: start.errors });
+      const lookup = await projectFor(
+        db,
+        auth.caller.actor,
+        projectKeyIs(c.req.valid("param").key),
+        { manage: auth.caller.authority },
+      );
+      if ("problem" in lookup) return problem(c, lookup.problem);
+      const rows = await pageAfter(
+        db,
+        eq(chatIntegration.projectId, lookup.found.row.id),
+        start.after,
+        limit,
+      );
+      return c.json(pageOf(rows, limit, toChatIntegration), 200);
+    },
+  );
 
-  app.openapi(createProjectChatIntegrationRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
-    if ("denied" in auth) return auth.denied;
-    const { actor } = auth.caller;
-    const request = c.req.valid("json");
-    const lookup = await projectFor(
-      db,
-      actor,
-      projectKeyIs(c.req.valid("param").key),
-      { manage: auth.caller.authority },
-    );
-    if ("problem" in lookup) return problem(c, lookup.problem);
-    if (!(await urlAllowed(egressAllow, request.url))) {
-      return problem(c, "egress-blocked");
-    }
-    const created = await insert({
-      target: request.target,
-      url: request.url,
-      types: request.types,
-      projectId: lookup.found.row.id,
-      createdById: actor.id,
-    });
-    return c.json(created, 201);
-  });
+  registerTeamRoute(
+    app,
+    [createProjectChatIntegrationRoute, createTeamChatIntegrationRoute],
+    async (c) => {
+      const auth = authorize(c, "tasks:write");
+      if ("denied" in auth) return auth.denied;
+      const { actor } = auth.caller;
+      const request = c.req.valid("json");
+      const lookup = await projectFor(
+        db,
+        actor,
+        projectKeyIs(c.req.valid("param").key),
+        { manage: auth.caller.authority },
+      );
+      if ("problem" in lookup) return problem(c, lookup.problem);
+      if (!(await urlAllowed(egressAllow, request.url))) {
+        return problem(c, "egress-blocked");
+      }
+      const created = await insert({
+        target: request.target,
+        url: request.url,
+        types: request.types,
+        projectId: lookup.found.row.id,
+        createdById: actor.id,
+      });
+      return c.json(created, 201);
+    },
+  );
 
   app.openapi(listMyChatIntegrationsRoute, async (c) => {
     const auth = authorizeHuman(c, "read");

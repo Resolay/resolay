@@ -1,17 +1,24 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   createProjectRoute,
+  createTeamRoute,
   getActorRoute,
   getProjectRoute,
+  getTeamRoute,
   listActorsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
+  listTeamMembersRoute,
+  listTeamsRoute,
   type Project,
   ProjectId,
   type ProjectMember,
   removeProjectMemberRoute,
+  removeTeamMemberRoute,
   setProjectMemberRoute,
+  setTeamMemberRoute,
   updateProjectRoute,
+  updateTeamRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
 import { isWorkspaceAdmin } from "../../auth/scopes.ts";
@@ -43,6 +50,7 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
+import { registerTeamRoute } from "../team-routes.ts";
 
 export function registerProjectRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -78,7 +86,7 @@ export function registerProjectRoutes(
     return c.json(toActorSummary(row), 200);
   });
 
-  app.openapi(listProjectsRoute, async (c) => {
+  registerTeamRoute(app, [listProjectsRoute, listTeamsRoute], async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const { actor: me } = auth.caller;
@@ -108,7 +116,7 @@ export function registerProjectRoutes(
     return c.json(pageOf(rows, limit, toProject), 200);
   });
 
-  app.openapi(createProjectRoute, async (c) => {
+  registerTeamRoute(app, [createProjectRoute, createTeamRoute], async (c) => {
     const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { user } = auth;
@@ -129,7 +137,7 @@ export function registerProjectRoutes(
     return c.json(result, 201);
   });
 
-  app.openapi(getProjectRoute, async (c) => {
+  registerTeamRoute(app, [getProjectRoute, getTeamRoute], async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const { key } = c.req.valid("param");
@@ -143,7 +151,7 @@ export function registerProjectRoutes(
     return c.json(toProject(lookup.found), 200);
   });
 
-  app.openapi(updateProjectRoute, async (c) => {
+  registerTeamRoute(app, [updateProjectRoute, updateTeamRoute], async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor: me } = auth.caller;
@@ -199,156 +207,169 @@ export function registerProjectRoutes(
     return c.json(result, 200);
   });
 
-  app.openapi(listProjectMembersRoute, async (c) => {
-    const auth = authorize(c, "read");
-    if ("denied" in auth) return auth.denied;
-    const { key } = c.req.valid("param");
-    const { limit, cursor } = c.req.valid("query");
-    const start = decodeCursor(cursor);
-    if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const lookup = await projectFor(
-      db,
-      auth.caller.actor,
-      projectKeyIs(key),
-      "read",
-    );
-    if ("problem" in lookup) return problem(c, lookup.problem);
-    const rows = await membersQuery(db)
-      .where(
-        and(
-          eq(projectMember.projectId, lookup.found.row.id),
-          start.after ? gt(projectMember.actorId, start.after) : undefined,
-        ),
-      )
-      .orderBy(asc(projectMember.actorId))
-      .limit(limit + 1);
-    return c.json(pageOf(rows, limit, toProjectMember), 200);
-  });
-
-  app.openapi(setProjectMemberRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
-    if ("denied" in auth) return auth.denied;
-    const { actor: me } = auth.caller;
-    const { key, actorId } = c.req.valid("param");
-    const { role } = c.req.valid("json");
-    const { result } = await transactWithEvents<
-      | ProjectRefusal
-      | { problem: "actor-not-eligible" }
-      | { member: ProjectMember; added: boolean }
-    >(db, async (tx) => {
-      const lookup = await projectFor(tx, me, projectKeyIs(key), {
-        manage: auth.caller.authority,
-      });
-      if ("problem" in lookup) return { result: lookup, events: [] };
-      const projectId = lookup.found.row.id;
-      const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
-      if (!target || target.kind === "system" || target.deactivatedAt) {
-        return { result: { problem: "actor-not-eligible" }, events: [] };
-      }
-      const subject = { type: "project" as const, id: projectId };
-      const [added] = await tx
-        .insert(projectMember)
-        .values({ projectId, actorId, role })
-        .onConflictDoNothing()
-        .returning();
-      if (added) {
-        const member = toProjectMember({ ...target, role });
-        return {
-          result: { member, added: true },
-          events: [
-            newEvent(
-              "project.member_added",
-              me,
-              subject,
-              { object: member },
-              projectId,
-            ),
-            ...projectAccessChanged(me, target, { added: projectId }),
-          ],
-        };
-      }
-      const current = one(
-        await tx
-          .select({ role: projectMember.role })
-          .from(projectMember)
-          .where(memberKey(projectId, actorId))
-          .for("update"),
+  registerTeamRoute(
+    app,
+    [listProjectMembersRoute, listTeamMembersRoute],
+    async (c) => {
+      const auth = authorize(c, "read");
+      if ("denied" in auth) return auth.denied;
+      const { key } = c.req.valid("param");
+      const { limit, cursor } = c.req.valid("query");
+      const start = decodeCursor(cursor);
+      if (!start.valid)
+        return problem(c, "validation", { errors: start.errors });
+      const lookup = await projectFor(
+        db,
+        auth.caller.actor,
+        projectKeyIs(key),
+        "read",
       );
-      const member = toProjectMember({ ...target, role });
-      if (current.role === role) {
-        return { result: { member, added: false }, events: [] };
-      }
-      await tx
-        .update(projectMember)
-        .set({ role })
-        .where(memberKey(projectId, actorId));
-      return {
-        result: { member, added: false },
-        events: [
-          newEvent(
-            "project.member_updated",
-            me,
-            subject,
-            { object: member, previous: { role: current.role } },
-            projectId,
+      if ("problem" in lookup) return problem(c, lookup.problem);
+      const rows = await membersQuery(db)
+        .where(
+          and(
+            eq(projectMember.projectId, lookup.found.row.id),
+            start.after ? gt(projectMember.actorId, start.after) : undefined,
           ),
-        ],
-      };
-    });
-    if ("problem" in result) return problem(c, result.problem);
-    return result.added
-      ? c.json(result.member, 201)
-      : c.json(result.member, 200);
-  });
+        )
+        .orderBy(asc(projectMember.actorId))
+        .limit(limit + 1);
+      return c.json(pageOf(rows, limit, toProjectMember), 200);
+    },
+  );
 
-  app.openapi(removeProjectMemberRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
-    if ("denied" in auth) return auth.denied;
-    const { actor: me } = auth.caller;
-    const { key, actorId } = c.req.valid("param");
-    const { result } = await transactWithEvents<ProjectRefusal | null>(
-      db,
-      async (tx) => {
-        const lookup = await projectFor(
-          tx,
-          me,
-          projectKeyIs(key),
-          actorId === me.id ? "read" : { manage: auth.caller.authority },
-        );
+  registerTeamRoute(
+    app,
+    [setProjectMemberRoute, setTeamMemberRoute],
+    async (c) => {
+      const auth = authorize(c, "tasks:write");
+      if ("denied" in auth) return auth.denied;
+      const { actor: me } = auth.caller;
+      const { key, actorId } = c.req.valid("param");
+      const { role } = c.req.valid("json");
+      const { result } = await transactWithEvents<
+        | ProjectRefusal
+        | { problem: "actor-not-eligible" }
+        | { member: ProjectMember; added: boolean }
+      >(db, async (tx) => {
+        const lookup = await projectFor(tx, me, projectKeyIs(key), {
+          manage: auth.caller.authority,
+        });
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
-        await lockTaskGraph(tx);
-        const [removed] = await tx
-          .delete(projectMember)
-          .where(memberKey(projectId, actorId))
-          .returning({ role: projectMember.role });
-        if (!removed) return { result: { problem: "not-found" }, events: [] };
-        const target = one(
-          await actorSummaries(tx).where(eq(actor.id, actorId)),
+        const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
+        if (!target || target.kind === "system" || target.deactivatedAt) {
+          return { result: { problem: "actor-not-eligible" }, events: [] };
+        }
+        const subject = { type: "project" as const, id: projectId };
+        const [added] = await tx
+          .insert(projectMember)
+          .values({ projectId, actorId, role })
+          .onConflictDoNothing()
+          .returning();
+        if (added) {
+          const member = toProjectMember({ ...target, role });
+          return {
+            result: { member, added: true },
+            events: [
+              newEvent(
+                "project.member_added",
+                me,
+                subject,
+                { object: member },
+                projectId,
+              ),
+              ...projectAccessChanged(me, target, { added: projectId }),
+            ],
+          };
+        }
+        const current = one(
+          await tx
+            .select({ role: projectMember.role })
+            .from(projectMember)
+            .where(memberKey(projectId, actorId))
+            .for("update"),
         );
-        const returned = await returnDelegatedTasks(
-          tx,
-          target,
-          "left",
-          projectId,
-        );
+        const member = toProjectMember({ ...target, role });
+        if (current.role === role) {
+          return { result: { member, added: false }, events: [] };
+        }
+        await tx
+          .update(projectMember)
+          .set({ role })
+          .where(memberKey(projectId, actorId));
         return {
-          result: null,
+          result: { member, added: false },
           events: [
             newEvent(
-              "project.member_removed",
+              "project.member_updated",
               me,
-              { type: "project", id: projectId },
-              { object: toProjectMember({ ...target, role: removed.role }) },
+              subject,
+              { object: member, previous: { role: current.role } },
               projectId,
             ),
-            ...projectAccessChanged(me, target, { removed: projectId }),
-            ...returned,
           ],
         };
-      },
-    );
-    if (result) return problem(c, result.problem);
-    return c.body(null, 204);
-  });
+      });
+      if ("problem" in result) return problem(c, result.problem);
+      return result.added
+        ? c.json(result.member, 201)
+        : c.json(result.member, 200);
+    },
+  );
+
+  registerTeamRoute(
+    app,
+    [removeProjectMemberRoute, removeTeamMemberRoute],
+    async (c) => {
+      const auth = authorize(c, "tasks:write");
+      if ("denied" in auth) return auth.denied;
+      const { actor: me } = auth.caller;
+      const { key, actorId } = c.req.valid("param");
+      const { result } = await transactWithEvents<ProjectRefusal | null>(
+        db,
+        async (tx) => {
+          const lookup = await projectFor(
+            tx,
+            me,
+            projectKeyIs(key),
+            actorId === me.id ? "read" : { manage: auth.caller.authority },
+          );
+          if ("problem" in lookup) return { result: lookup, events: [] };
+          const projectId = lookup.found.row.id;
+          await lockTaskGraph(tx);
+          const [removed] = await tx
+            .delete(projectMember)
+            .where(memberKey(projectId, actorId))
+            .returning({ role: projectMember.role });
+          if (!removed) return { result: { problem: "not-found" }, events: [] };
+          const target = one(
+            await actorSummaries(tx).where(eq(actor.id, actorId)),
+          );
+          const returned = await returnDelegatedTasks(
+            tx,
+            target,
+            "left",
+            projectId,
+          );
+          return {
+            result: null,
+            events: [
+              newEvent(
+                "project.member_removed",
+                me,
+                { type: "project", id: projectId },
+                { object: toProjectMember({ ...target, role: removed.role }) },
+                projectId,
+              ),
+              ...projectAccessChanged(me, target, { removed: projectId }),
+              ...returned,
+            ],
+          };
+        },
+      );
+      if (result) return problem(c, result.problem);
+      return c.body(null, 204);
+    },
+  );
 }
