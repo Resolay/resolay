@@ -163,6 +163,13 @@ function ProjectTaskHeader({
             Settings
           </Link>
         ) : null}
+        <Link
+          to="/projects"
+          search={{ team: project.key }}
+          className={buttonStyles("ghost")}
+        >
+          Projects
+        </Link>
         <DisplayMenu options={options} />
         <NewTask project={project} />
       </div>

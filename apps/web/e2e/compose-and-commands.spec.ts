@@ -86,6 +86,45 @@ async function pressInTheMenu(page: Page, query: string, option: string) {
   await page.keyboard.press("Enter");
 }
 
+test("enter on project opens the matching team before the Projects commands", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `P${suffix().toUpperCase()}`, name: "Project Operations" },
+  });
+  const reader = await newReader(api, team);
+  await signIn(page, reader.credentials);
+  await page.keyboard.press("Control+k");
+  await commandMenu(page).getByRole("combobox").pressSequentially("project");
+  await expect(activeOption(page)).toHaveText("Go to Project Operations");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/teams/${team.key}`);
+});
+
+test("enter on project opens a matching task before the Projects commands", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const task = await newTask(api, garden, `Project kickoff ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.keyboard.press("Control+k");
+  const searched = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/api/v1/tasks" &&
+      url.searchParams.get("q") === "project"
+    );
+  });
+  await commandMenu(page).getByRole("combobox").pressSequentially("project");
+  expect((await searched).status()).toBe(200);
+  await expect(activeOption(page)).toContainText(task.title);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+});
+
 test("the command menu opens from its button by pointer and by keyboard and with Ctrl+K or Meta+K; arrows move the active command, Enter runs it, Tab stays inside, and Escape closes it and returns focus to its button", async ({
   page,
 }) => {

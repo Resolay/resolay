@@ -3,7 +3,6 @@ import {
   type ChangeTimelineItem,
   createCommentRoute,
   type DiscussionComment,
-  getOutcomeRoute,
   type Label,
   type OutcomeId,
   type Project,
@@ -25,13 +24,16 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { lazy, type ReactNode, Suspense, useId, useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
+  captureSession,
+  invalidateOutcomeProgress,
   labelsQuery,
   membersQuery,
   meQuery,
+  outcomeQuery,
   projectById,
   projectsQuery,
   showSavedTask,
@@ -48,6 +50,11 @@ import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
+import {
+  DetailDisclosure,
+  Property,
+  pickerTrigger,
+} from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -114,6 +121,7 @@ function projectsOfHistory(
 
 function useNames(task: TaskDetail): Names {
   const actor = useActorNames();
+  const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
   const homes = projectsOfHistory(task, timeline, projects);
@@ -125,12 +133,7 @@ function useNames(task: TaskDetail): Names {
     if (change?.to) outcomeIds.add(change.to);
   }
   const outcomes = useQueries({
-    queries: [...outcomeIds].map((id) => ({
-      queryKey: ["outcomes", id],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.request(getOutcomeRoute, { params: { id }, signal }),
-      retry: false,
-    })),
+    queries: [...outcomeIds].map((id) => outcomeQuery(me.id, id)),
   });
   const outcomeNames = new Map(
     outcomes.flatMap(({ isSuccess, data }) =>
@@ -173,8 +176,9 @@ function useTaskWrite(task: TaskDetail) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
-    mutationFn: (change: TaskChange) =>
-      inTurn(task.id, async () => {
+    mutationFn: (change: TaskChange) => {
+      const session = captureSession(queryClient);
+      return inTurn(task.id, async () => {
         const seen =
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
         const written = await api.request(updateTaskRoute, {
@@ -182,12 +186,20 @@ function useTaskWrite(task: TaskDetail) {
           headers: { "if-match": `"${seen.version}"` },
           body: change(seen),
         });
-        showSavedTask(queryClient, written.task);
+        showSavedTask(queryClient, written.task, session);
         return written;
-      }),
-    onMutate: () => setError(null),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
-    onError: (caught) => {
+      });
+    },
+    onMutate: () => {
+      setError(null);
+      return captureSession(queryClient);
+    },
+    onSuccess: async (_, __, session) => {
+      if (session?.isCurrent())
+        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (caught, _, session) => {
+      if (!session?.isCurrent()) return;
       if (!isProblem(caught, "precondition-failed")) {
         setError(caught);
         return;
@@ -270,61 +282,6 @@ function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
     </header>
   );
 }
-
-function DetailDisclosure({
-  label,
-  expanded,
-  onToggle,
-  error = null,
-  children,
-}: {
-  label: string;
-  expanded: boolean;
-  onToggle: () => void;
-  error?: Error | null;
-  children: ReactNode;
-}) {
-  const regionId = useId();
-  return (
-    <div className="grid gap-2">
-      <h2 className="text-[13px] font-medium">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={regionId}
-          onClick={onToggle}
-          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 hover:bg-hover lg:hidden"
-        >
-          {label}
-          <span aria-hidden className="text-ink-muted">
-            {expanded ? "▴" : "▾"}
-          </span>
-        </button>
-        <span className="text-ink-muted max-lg:hidden">{label}</span>
-      </h2>
-      <ErrorAlert error={error} />
-      <section
-        id={regionId}
-        aria-label={label}
-        className={`grid gap-1 ${expanded ? "" : "max-lg:hidden"}`}
-      >
-        {children}
-      </section>
-    </div>
-  );
-}
-
-function Property({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2">
-      <span className="text-[13px] text-ink-muted">{label}</span>
-      <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
-
-const pickerTrigger =
-  "flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover";
 
 function Properties({
   task,
@@ -568,6 +525,7 @@ function MoveTaskForm({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const move = useMutation({
+    onMutate: () => captureSession(queryClient),
     mutationFn: (form: FormData) => {
       const target = targets.find(
         (each) => each.id === textOf(form, "projectId"),
@@ -578,12 +536,15 @@ function MoveTaskForm({
         body: { projectId: target.id },
       });
     },
-    onSuccess: async ({ task: moved }) => {
+    onSuccess: async ({ task: moved }, _, session) => {
+      if (!session?.isCurrent()) return;
+      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await navigate({
         to: "/tasks/$identifier",
         params: { identifier: moved.identifier },
         replace: true,
       });
+      if (!session.isCurrent()) return;
       queryClient.removeQueries({ queryKey: ["tasks", task.identifier] });
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },

@@ -1,6 +1,10 @@
 export type Command = { id: string; label: string; run: () => void };
 
-export type CommandGroup = { label: string; commands: Command[] };
+export type CommandGroup = {
+  label: string;
+  commands: Command[];
+  afterTasks?: boolean;
+};
 
 export function matchingCommands(
   groups: readonly CommandGroup[],

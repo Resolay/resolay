@@ -22,11 +22,13 @@ import {
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { TaskComposeDialog } from "../ui/task-compose-dialog.tsx";
+import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
 import { TeamCreateDialog } from "./team-create-dialog.tsx";
 
 type Overlay =
   | { kind: "closed" }
   | { kind: "commandMenu" }
+  | { kind: "outcomeCreate"; teamId: ProjectId | undefined }
   | { kind: "teamCreate" }
   | { kind: "composer"; context: ComposeContext | null };
 
@@ -42,6 +44,7 @@ const dismissed: Closing = { kind: "dismissed" };
 type Host = {
   canCreate: boolean;
   openCommandMenu: () => void;
+  openOutcomeCreate: (teamId?: ProjectId) => void;
   openTeamCreate: () => void;
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
@@ -149,6 +152,11 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const [host] = useState<Omit<Host, "canCreate">>(() => ({
     openCommandMenu: () => show({ kind: "commandMenu" }),
+    openOutcomeCreate: (teamId) =>
+      show({
+        kind: "outcomeCreate",
+        teamId: teamId ?? composeProjects.current.at(-1),
+      }),
     openTeamCreate: () => show({ kind: "teamCreate" }),
     openComposer: (context) =>
       show({ kind: "composer", context: context ?? pageContext() }),
@@ -261,6 +269,22 @@ export function CommandHost({ children }: { children: ReactNode }) {
           },
         ],
       },
+      {
+        label: "Projects",
+        afterTasks: true,
+        commands: [
+          ...(canCreate
+            ? [
+                {
+                  id: "create-project",
+                  label: "Create project",
+                  run: () => host.openOutcomeCreate(),
+                },
+              ]
+            : []),
+          { id: "projects", label: "Go to Projects", run: go("/projects") },
+        ],
+      },
     ];
   }
 
@@ -281,6 +305,12 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),
               )
             }
+            onCloseAutoFocus={settleFocus}
+          />
+        ) : overlay.kind === "outcomeCreate" ? (
+          <OutcomeCreateDialog
+            initialTeamId={overlay.teamId}
+            onClose={() => close()}
             onCloseAutoFocus={settleFocus}
           />
         ) : overlay.kind === "teamCreate" ? (

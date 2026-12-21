@@ -63,6 +63,8 @@ import {
   OAuthClientsScreen,
 } from "./screens/oauth-clients.tsx";
 import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
+import { OutcomeScreen } from "./screens/outcome.tsx";
+import { OutcomesScreen, outcomeSearch } from "./screens/outcomes.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
 import {
   type LinkResultSearch,
@@ -269,6 +271,23 @@ const inboxRoute = createRoute({
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(inboxQuery),
   component: InboxScreen,
+});
+
+const outcomesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects",
+  validateSearch: outcomeSearch,
+  component: function OutcomesRoute() {
+    return <OutcomesScreen search={outcomesRoute.useSearch()} />;
+  },
+});
+
+const outcomeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/project/$id",
+  component: function OutcomeRoute() {
+    return <OutcomeScreen id={outcomeRoute.useParams().id} />;
+  },
 });
 
 const projectRoute = createRoute({
@@ -534,6 +553,8 @@ const routeTree = rootRoute.addChildren([
       myTasksListRoute("/my-tasks/activity", "activity"),
     ]),
     inboxRoute,
+    outcomesRoute,
+    outcomeRoute,
     projectRoute,
     legacyProjectRoute,
     taskRoute,
