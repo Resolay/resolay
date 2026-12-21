@@ -3,6 +3,7 @@ import {
   type ChangeTimelineItem,
   createCommentRoute,
   type DiscussionComment,
+  getOutcomeRoute,
   type Label,
   type OutcomeId,
   type Project,
