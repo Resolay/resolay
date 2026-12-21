@@ -1,11 +1,7 @@
 import type { Outcome } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
-import {
-  outcomeListsKey,
-  outcomeQuery,
-  outcomesQuery,
-  type Session,
-} from "./api.ts";
+import { outcomeQuery, outcomesQuery, type Session } from "./api.ts";
+import { outcomeListsKey } from "./outcome-cache.ts";
 
 const queues = new WeakMap<QueryClient, Promise<void>>();
 
@@ -32,6 +28,7 @@ export function showCreatedOutcome(
         : [outcome, ...(items ?? [])],
     );
     client.setQueryData(detail.queryKey, (shown) => shown ?? outcome);
+    void client.fetchQuery(detail).catch(() => {});
     open();
     void client.invalidateQueries(lists);
     void client.fetchQuery(query).catch(() => {});

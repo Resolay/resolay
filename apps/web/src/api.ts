@@ -76,6 +76,12 @@ import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { savedAnswerReasonOf } from "./offline.ts";
+import {
+  outcomeDetailKey,
+  outcomeListsKey,
+  outcomeTasksKey,
+  readOutcome,
+} from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
@@ -756,12 +762,6 @@ export function captureSession(client: QueryClient) {
 
 export type Session = ReturnType<typeof captureSession>;
 
-export const outcomeListsKey = (userId: ActorId) =>
-  ["outcomes", userId, "list"] as const;
-
-export const outcomeTasksKey = (userId: ActorId, id: OutcomeId) =>
-  ["tasks", "outcome", userId, id] as const;
-
 export function outcomesQuery(
   userId: ActorId,
   team?: ProjectKey,
@@ -786,11 +786,12 @@ export function outcomesQuery(
 
 export function outcomeQuery(userId: ActorId, id: OutcomeId) {
   return queryOptions({
-    queryKey: ["outcomes", userId, "detail", id] as const,
+    queryKey: outcomeDetailKey(userId, id),
     staleTime: 0,
-    queryFn: keepingANewerShownTask(({ signal }) =>
-      api.request(getOutcomeRoute, { params: { id }, signal }),
-    ),
+    queryFn: ({ client, signal }) =>
+      readOutcome(client, captureSession(client), userId, id, signal, () =>
+        api.request(getOutcomeRoute, { params: { id }, signal }),
+      ),
     retry: false,
   });
 }

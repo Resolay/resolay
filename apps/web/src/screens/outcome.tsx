@@ -28,7 +28,6 @@ import {
   outcomeQuery,
   outcomeTasksQuery,
   projectsQuery,
-  type Session,
   statusesQuery,
 } from "../api.ts";
 import {
@@ -39,7 +38,12 @@ import {
   storedDisplay,
   untouched,
 } from "../display-options.ts";
-import { showSavedOutcome } from "../outcome-cache.ts";
+import {
+  outcomeNotFound,
+  refreshOutcomeAfterWrite,
+  showSavedOutcome,
+  startOutcomeRequest,
+} from "../outcome-cache.ts";
 import {
   groupRows,
   localActivityDate,
@@ -74,7 +78,7 @@ export function OutcomeScreen({ id }: { id: string }) {
 function LoadedOutcome({ id }: { id: OutcomeId }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const query = useQuery(outcomeQuery(me.id, id));
-  if (isProblem(query.error, "not-found")) return <NotFound />;
+  if (outcomeNotFound(query.error)) return <NotFound />;
   const failure = query.isError ? (
     <LoadError error={query.error} onRetry={() => void query.refetch()} />
   ) : null;
@@ -211,14 +215,16 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   const statuses = useQueries({
     queries: outcome.teams.map((team) => statusesQuery(team.key)),
   }).flatMap((result) => result.data ?? []);
-  const saved = (next: Outcome | undefined, session: Session) =>
-    showSavedOutcome(queryClient, session, outcome.id, next, () => {
-      void navigate({ to: "/projects", search: {} });
-    });
+  const leave = () => {
+    void navigate({ to: "/projects", search: {} });
+  };
   const edit = useMutation({
     onMutate: () => {
       setRemovalError(null);
-      return captureSession(queryClient);
+      return {
+        session: captureSession(queryClient),
+        order: startOutcomeRequest(),
+      };
     },
     mutationFn: ({ body, version }: Edit) =>
       api.request(updateOutcomeRoute, {
@@ -226,17 +232,23 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
         headers: { "if-match": `"${version}"` },
         body,
       }),
-    onSuccess: async (next, { finish }, session) => {
-      await saved(next, session);
+    onSuccess: async (next, { finish }, { session, order }) => {
+      await showSavedOutcome(
+        queryClient,
+        session,
+        outcome.id,
+        order,
+        next,
+        leave,
+      );
       if (session?.isCurrent()) finish?.(null);
     },
-    onError: async (error, { finish }, session) => {
+    onError: async (error, { finish }, context) => {
+      const session = context?.session;
       if (!session?.isCurrent()) return;
-      if (isProblem(error, "not-found")) {
-        await saved(undefined, session);
-        return;
-      }
       finish?.(error);
+      if (outcomeNotFound(error))
+        await refreshOutcomeAfterWrite(queryClient, session, outcome.id, leave);
       if (isProblem(error, "outcome-team-has-tasks")) {
         const problem = error.problem as typeof error.problem & {
           count?: number;
@@ -258,15 +270,25 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   const update = (body: UpdateOutcome) =>
     edit.mutate({ body, version: outcome.version });
   const archive = useMutation({
-    onMutate: () => captureSession(queryClient),
+    onMutate: () => ({
+      session: captureSession(queryClient),
+      order: startOutcomeRequest(),
+    }),
     mutationFn: () =>
       api.request(
         outcome.archivedAt ? restoreOutcomeRoute : archiveOutcomeRoute,
         { params: { id: outcome.id } },
       ),
-    onSuccess: (next, _, session) => saved(next, session),
-    onError: async (error, _, session) => {
-      if (isProblem(error, "not-found")) await saved(undefined, session);
+    onSuccess: (next, _, { session, order }) =>
+      showSavedOutcome(queryClient, session, outcome.id, order, next, leave),
+    onError: async (error, _, context) => {
+      if (outcomeNotFound(error))
+        await refreshOutcomeAfterWrite(
+          queryClient,
+          context?.session,
+          outcome.id,
+          leave,
+        );
     },
   });
   const disabled =

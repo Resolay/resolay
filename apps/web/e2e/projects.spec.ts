@@ -54,9 +54,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   await expect(page).toHaveURL(`/project/${outcome.id}`);
   await expect(page.getByText("0% ", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Project name")).toHaveValue(`Shared ${suffix}`);
-  const refreshed = answered(page, "GET", /\/api\/v1\/outcomes$/);
   await page.goBack();
-  expect((await refreshed).status()).toBe(200);
   await expect(page).toHaveURL(`/projects?team=${first.key}`);
   const row = page.getByRole("row").filter({ hasText: `Shared ${suffix}` });
   await expect(
@@ -389,8 +387,6 @@ test("status changes refresh progress on the project, its board, its list and af
   await expect(
     page.getByRole("button", { name: "Status: Backlog" }),
   ).toBeVisible();
-  const refreshed = answered(page, "GET", path);
   await page.goBack();
-  expect((await refreshed).status()).toBe(200);
   await expect(progress).toHaveAttribute("value", "0");
 });

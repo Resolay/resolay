@@ -1,5 +1,5 @@
 import type { ProjectKey, User } from "@resolay/schema";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
 import { captureSession, meQuery, outcomeQuery, outcomesQuery } from "./api.ts";
 import { showCreatedOutcome } from "./outcome-create-cache.ts";
@@ -12,43 +12,70 @@ const listKey = outcomesQuery(person.id).queryKey;
 
 afterEach(() => vi.unstubAllGlobals());
 
-test("each creation refreshes the list and the later answer wins in reverse order", async () => {
+test("creation refreshes observed filtered lists and detail, and the later unfiltered answer wins", async () => {
   vi.stubGlobal("location", new URL("https://example.test/"));
   const old = Promise.withResolvers<Response>();
   const fresh = Promise.withResolvers<Response>();
-  const fetch = vi
+  const fetchList = vi
     .fn<(request: Request) => Promise<Response>>()
     .mockReturnValueOnce(old.promise)
     .mockReturnValueOnce(fresh.promise);
+  const filteredReply = vi
+    .fn<() => Promise<Response>>()
+    .mockImplementationOnce(async () =>
+      Response.json({ data: [first], nextCursor: null }),
+    )
+    .mockImplementationOnce(async () =>
+      Response.json({ data: [second, first], nextCursor: null }),
+    );
+  const fetch = vi.fn((request: Request) => {
+    const url = new URL(request.url);
+    if (url.searchParams.has("team")) return filteredReply();
+    if (url.pathname.endsWith(first.id))
+      return Promise.resolve(Response.json(first));
+    if (url.pathname.endsWith(second.id))
+      return Promise.resolve(Response.json(second));
+    return fetchList(request);
+  });
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient();
   client.setQueryData(meQuery.queryKey, person);
   const session = captureSession(client);
-  const filtered = outcomesQuery(
-    person.id,
-    "ABC" as ProjectKey,
-    "planned",
-  ).queryKey;
-  client.setQueryData(filtered, []);
+  const filtered = outcomesQuery(person.id, "ABC" as ProjectKey, "planned");
+  client.setQueryData(filtered.queryKey, []);
+  const observed = new QueryObserver(client, {
+    ...filtered,
+    refetchOnMount: false,
+  });
+  const unsubscribe = observed.subscribe(() => {});
   client.setQueryData(meQuery.queryKey, { ...person, displayName: "New name" });
   const open = vi.fn();
   await showCreatedOutcome(client, first, session, open);
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(client.getQueryState(filtered)?.isInvalidated).toBe(true);
+  expect(fetchList).toHaveBeenCalledTimes(1);
+  expect(
+    fetch.mock.calls.some(([request]) => request.url.endsWith(first.id)),
+  ).toBe(true);
+  await vi.waitFor(() =>
+    expect(observed.getCurrentResult().data).toEqual([first]),
+  );
   await showCreatedOutcome(client, second, session, open);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetchList).toHaveBeenCalledTimes(2);
   expect(open).toHaveBeenCalledTimes(2);
   expect(client.getQueryData(listKey)).toEqual([second, first]);
   expect(
     client.getQueryData(outcomeQuery(person.id, second.id).queryKey),
   ).toEqual(second);
-  expect(fetch.mock.calls[0]?.[0].signal.aborted).toBe(true);
+  expect(fetchList.mock.calls[0]?.[0].signal.aborted).toBe(true);
+  await vi.waitFor(() =>
+    expect(observed.getCurrentResult().data).toEqual([second, first]),
+  );
   const updated = [{ ...second, name: "Updated on the server" }, first];
   fresh.resolve(Response.json({ data: updated, nextCursor: null }));
   await vi.waitFor(() => expect(client.getQueryData(listKey)).toEqual(updated));
   old.resolve(Response.json({ data: [first], nextCursor: null }));
   await old.promise;
   expect(client.getQueryData(listKey)).toEqual(updated);
+  unsubscribe();
 });
 
 test("a creation from an earlier session cannot seed or open a project", async () => {

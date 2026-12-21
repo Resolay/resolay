@@ -225,15 +225,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
             label: "Create team",
             run: () => host.openTeamCreate(),
           },
-          ...(canCreate
-            ? [
-                {
-                  id: "create-project",
-                  label: "Create project",
-                  run: () => host.openOutcomeCreate(),
-                },
-              ]
-            : []),
         ],
       },
       {
@@ -261,7 +252,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
             label: "Go to Settings",
             run: go("/settings/account/notifications"),
           },
-          { id: "projects", label: "Go to Projects", run: go("/projects") },
         ],
       },
       {
@@ -277,6 +267,22 @@ export function CommandHost({ children }: { children: ReactNode }) {
               close();
             },
           },
+        ],
+      },
+      {
+        label: "Projects",
+        afterTasks: true,
+        commands: [
+          ...(canCreate
+            ? [
+                {
+                  id: "create-project",
+                  label: "Create project",
+                  run: () => host.openOutcomeCreate(),
+                },
+              ]
+            : []),
+          { id: "projects", label: "Go to Projects", run: go("/projects") },
         ],
       },
     ];
