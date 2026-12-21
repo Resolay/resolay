@@ -42,7 +42,6 @@ import {
   outcomeNotFound,
   refreshOutcomeAfterWrite,
   showSavedOutcome,
-  startOutcomeRequest,
 } from "../outcome-cache.ts";
 import {
   groupRows,
@@ -180,6 +179,7 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   }));
   const [expanded, setExpanded] = useState(false);
   const visibleIds = outcome.teams.map((team) => team.id);
+  const teamChoices = teams.filter((team) => !visibleIds.includes(team.id));
   const refusedTeam = outcome.teams.find(
     (team) => team.id === removalError?.teamId,
   );
@@ -218,13 +218,20 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   const leave = () => {
     void navigate({ to: "/projects", search: {} });
   };
+  const withholdRefusedTeams = (requested: readonly ProjectId[]) => {
+    const refused = requested.filter((id) => !visibleIds.includes(id));
+    queryClient.setQueryData(projectsQuery.queryKey, (shown) =>
+      shown?.filter((team) => !refused.includes(team.id)),
+    );
+    void queryClient.invalidateQueries({
+      queryKey: projectsQuery.queryKey,
+      exact: true,
+    });
+  };
   const edit = useMutation({
     onMutate: () => {
       setRemovalError(null);
-      return {
-        session: captureSession(queryClient),
-        order: startOutcomeRequest(),
-      };
+      return { session: captureSession(queryClient) };
     },
     mutationFn: ({ body, version }: Edit) =>
       api.request(updateOutcomeRoute, {
@@ -232,23 +239,18 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
         headers: { "if-match": `"${version}"` },
         body,
       }),
-    onSuccess: async (next, { finish }, { session, order }) => {
-      await showSavedOutcome(
-        queryClient,
-        session,
-        outcome.id,
-        order,
-        next,
-        leave,
-      );
+    onSuccess: async (next, { finish }, { session }) => {
+      await showSavedOutcome(queryClient, session, outcome.id, next, leave);
       if (session?.isCurrent()) finish?.(null);
     },
-    onError: async (error, { finish }, context) => {
+    onError: async (error, { body, finish }, context) => {
       const session = context?.session;
       if (!session?.isCurrent()) return;
       finish?.(error);
-      if (outcomeNotFound(error))
+      if (outcomeNotFound(error)) {
+        withholdRefusedTeams(body.teamIds ?? []);
         await refreshOutcomeAfterWrite(queryClient, session, outcome.id, leave);
+      }
       if (isProblem(error, "outcome-team-has-tasks")) {
         const problem = error.problem as typeof error.problem & {
           count?: number;
@@ -270,17 +272,14 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   const update = (body: UpdateOutcome) =>
     edit.mutate({ body, version: outcome.version });
   const archive = useMutation({
-    onMutate: () => ({
-      session: captureSession(queryClient),
-      order: startOutcomeRequest(),
-    }),
+    onMutate: () => ({ session: captureSession(queryClient) }),
     mutationFn: () =>
       api.request(
         outcome.archivedAt ? restoreOutcomeRoute : archiveOutcomeRoute,
         { params: { id: outcome.id } },
       ),
-    onSuccess: (next, _, { session, order }) =>
-      showSavedOutcome(queryClient, session, outcome.id, order, next, leave),
+    onSuccess: (next, _, { session }) =>
+      showSavedOutcome(queryClient, session, outcome.id, next, leave),
     onError: async (error, _, context) => {
       if (outcomeNotFound(error))
         await refreshOutcomeAfterWrite(
@@ -614,29 +613,24 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
             <Menu>
               <MenuTrigger
                 className={pickerTrigger}
-                disabled={
-                  disabled ||
-                  teams.every((team) => visibleIds.includes(team.id))
-                }
+                disabled={disabled || teamChoices.length === 0}
                 aria-label="Add team"
               >
                 + Add team
               </MenuTrigger>
               <MenuContent align="start">
-                {teams
-                  .filter((team) => !visibleIds.includes(team.id))
-                  .map((team) => (
-                    <MenuItem
-                      key={team.id}
-                      onSelect={() =>
-                        update({
-                          teamIds: [...visibleIds, team.id as ProjectId],
-                        })
-                      }
-                    >
-                      {team.name} ({team.key})
-                    </MenuItem>
-                  ))}
+                {teamChoices.map((team) => (
+                  <MenuItem
+                    key={team.id}
+                    onSelect={() =>
+                      update({
+                        teamIds: [...visibleIds, team.id as ProjectId],
+                      })
+                    }
+                  >
+                    {team.name} ({team.key})
+                  </MenuItem>
+                ))}
               </MenuContent>
             </Menu>
           </Property>
