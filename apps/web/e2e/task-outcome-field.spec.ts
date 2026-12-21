@@ -437,6 +437,167 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
   await checkRefusedOption(page, team.key, longName, first.name);
 });
 
+test.describe("Compose lookup failures", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("compose retains an assignee when the members refresh fails", async ({
+    page,
+  }) => {
+    const { api, team } = await setup();
+    const reader = await newReader(api, team);
+    await signIn(page, admin);
+    const open = page.getByRole("button", { name: "Create new task" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const membersPath = `/api/v1/projects/${team.key}/members`;
+    const membersLoaded = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === membersPath,
+    );
+    await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
+    expect((await membersLoaded).status()).toBe(200);
+    await dialog
+      .getByRole("textbox", { name: "Title" })
+      .fill("Keep the assignee");
+    const assignee = dialog.getByRole("combobox", { name: "Assignee" });
+    await assignee.selectOption(reader.user.id);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.route(
+      (url) => url.pathname === membersPath,
+      (route) =>
+        route.fulfill({
+          status: 429,
+          contentType: problemMediaType,
+          json: {
+            type: problemType("rate-limited"),
+            ...problemCatalog["rate-limited"],
+          },
+        }),
+      { times: 1 },
+    );
+    const failed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === membersPath,
+    );
+    await open.click();
+    expect((await failed).status()).toBe(429);
+    await expect(assignee).toHaveValue(reader.user.id);
+    await expect(assignee).toHaveAccessibleDescription(
+      "Couldn't load options.",
+    );
+    const create = dialog.getByRole("button", { name: "Create task" });
+    await expect(create).toBeDisabled();
+    const retried = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === membersPath,
+    );
+    await dialog
+      .locator('[data-field="assigneeId"]')
+      .getByRole("button", { name: "Retry" })
+      .click();
+    expect((await retried).status()).toBe(200);
+    await expect(assignee).toHaveValue(reader.user.id);
+    await expect(create).toBeEnabled();
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await create.click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON()).toMatchObject({
+      assigneeId: reader.user.id,
+    });
+  });
+
+  test("compose retains the draft and retries a failed status lookup", async ({
+    page,
+  }) => {
+    const { team } = await setup();
+    await signIn(page, admin);
+    await page.getByRole("button", { name: "Create new task" }).click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const path = `/api/v1/projects/${team.key}/statuses`;
+    await page.route(
+      (url) => url.pathname === path,
+      (route) =>
+        route.fulfill({
+          status: 429,
+          contentType: problemMediaType,
+          json: {
+            type: problemType("rate-limited"),
+            ...problemCatalog["rate-limited"],
+          },
+        }),
+      { times: 1 },
+    );
+    const failed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === path,
+    );
+    await dialog.getByRole("textbox", { name: "Title" }).fill("Keep the title");
+    await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
+    expect((await failed).status()).toBe(429);
+    const status = dialog.getByRole("combobox", { name: "Status" });
+    await expect(status).toHaveAccessibleDescription("Couldn't load options.");
+    const create = dialog.getByRole("button", { name: "Create task" });
+    await expect(create).toBeDisabled();
+    const retried = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === path,
+    );
+    await dialog
+      .locator('[data-field="statusId"]')
+      .getByRole("button", { name: "Retry" })
+      .click();
+    expect((await retried).status()).toBe(200);
+    await expect(status).toBeEnabled();
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Keep the title",
+    );
+    await expect(create).toBeEnabled();
+  });
+});
+
+test("compose clears a refused project even when it remains eligible", async ({
+  page,
+}) => {
+  const { team, first } = await setup();
+  await signIn(page, admin);
+  await page.getByRole("button", { name: "Create new task" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const options = projectsAnswered(page, team.key);
+  await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
+  expect((await options).status()).toBe(200);
+  await dialog
+    .getByRole("textbox", { name: "Title" })
+    .fill("Retry without a project");
+  const project = dialog.getByRole("combobox", { name: "Project" });
+  await project.selectOption(first.id);
+  const slug = "team-not-in-outcome";
+  await page.route(
+    "**/api/v1/tasks",
+    (route) =>
+      route.fulfill({
+        status: 422,
+        contentType: problemMediaType,
+        json: { type: problemType(slug), ...problemCatalog[slug] },
+      }),
+    { times: 1 },
+  );
+  const refused = answered(page, "POST", /\/api\/v1\/tasks$/);
+  const refreshed = projectsAnswered(page, team.key);
+  const create = dialog.getByRole("button", { name: "Create task" });
+  await create.click();
+  const refusal = await refused;
+  expect(refusal.status()).toBe(422);
+  expect(refusal.request().postDataJSON()).toMatchObject({
+    outcomeId: first.id,
+  });
+  expect((await refreshed).status()).toBe(200);
+  await expect(project.getByRole("option", { name: first.name })).toHaveCount(
+    1,
+  );
+  await expect(project).toHaveValue("");
+  const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+  await create.click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  expect(response.request().postDataJSON()).not.toHaveProperty("outcomeId");
+});
+
 for (const slug of ["team-not-in-outcome", "outcome-archived"] as const) {
   test(`compose clears a refused project and keeps the draft after ${slug}`, async ({
     page,

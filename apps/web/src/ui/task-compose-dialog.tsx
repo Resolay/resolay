@@ -133,6 +133,7 @@ export function TaskComposeDialog({
     draft.assigneeId !== null && (members?.isPending || members?.isFetching);
   const assigneeId =
     members?.isSuccess &&
+    !members.isFetching &&
     members.data.some(
       ({ actor }) =>
         actor.id === draft.assigneeId && actor.deactivatedAt === null,
@@ -159,14 +160,25 @@ export function TaskComposeDialog({
   }, [draft, session]);
 
   useEffect(() => {
-    if (checkingAssignee || draft.assigneeId === assigneeId) return;
+    if (
+      !members?.isSuccess ||
+      checkingAssignee ||
+      draft.assigneeId === assigneeId
+    )
+      return;
     setDraft((current) =>
       current.projectId === draft.projectId &&
       current.assigneeId === draft.assigneeId
         ? { ...current, assigneeId }
         : current,
     );
-  }, [checkingAssignee, draft.projectId, draft.assigneeId, assigneeId]);
+  }, [
+    members?.isSuccess,
+    checkingAssignee,
+    draft.projectId,
+    draft.assigneeId,
+    assigneeId,
+  ]);
 
   useEffect(() => {
     if (eligibleOutcomes === undefined) return;
@@ -255,7 +267,10 @@ export function TaskComposeDialog({
       ? create.error
       : null;
   const submissionPending =
-    create.isPending || checkingOutcomes || checkingAssignee;
+    create.isPending ||
+    checkingOutcomes ||
+    checkingAssignee ||
+    (project !== null && (!statuses?.isSuccess || members?.isError));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -379,6 +394,10 @@ export function TaskComposeDialog({
               draft={draft}
               problems={problems}
               edit={edit}
+              statusError={statuses?.isError ?? false}
+              membersError={members?.isError ?? false}
+              retryStatuses={() => void statuses?.refetch()}
+              retryMembers={() => void members?.refetch()}
             />
             <div data-field="outcomeId" className="min-w-0">
               <SelectField
@@ -506,12 +525,20 @@ function PropertyRow({
   draft,
   problems,
   edit,
+  statusError,
+  membersError,
+  retryStatuses,
+  retryMembers,
 }: {
   statuses: readonly Status[];
   members: readonly ProjectMember[];
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
+  statusError: boolean;
+  membersError: boolean;
+  retryStatuses: () => void;
+  retryMembers: () => void;
 }) {
   const fallback = defaultStatusOf(statuses);
   const active = members.filter(({ actor }) => actor.deactivatedAt === null);
@@ -521,8 +548,11 @@ function PropertyRow({
         <SelectField
           label="Status"
           value={draft.statusId ?? ""}
-          disabled={statuses.length === 0}
-          error={problems.statusId}
+          disabled={statusError || statuses.length === 0}
+          error={
+            problems.statusId ??
+            (statusError ? "Couldn't load options." : undefined)
+          }
           onChange={(event) =>
             edit({
               statusId:
@@ -543,6 +573,11 @@ function PropertyRow({
               </option>
             ))}
         </SelectField>
+        {statusError ? (
+          <Button variant="ghost" className="mt-1" onClick={retryStatuses}>
+            Retry
+          </Button>
+        ) : null}
       </div>
       <div data-field="priority">
         <SelectField
@@ -564,8 +599,11 @@ function PropertyRow({
         <SelectField
           label="Assignee"
           value={draft.assigneeId ?? ""}
-          disabled={members.length === 0}
-          error={problems.assigneeId}
+          disabled={membersError || members.length === 0}
+          error={
+            problems.assigneeId ??
+            (membersError ? "Couldn't load options." : undefined)
+          }
           onChange={(event) =>
             edit({
               assigneeId:
@@ -582,6 +620,11 @@ function PropertyRow({
             </option>
           ))}
         </SelectField>
+        {membersError ? (
+          <Button variant="ghost" className="mt-1" onClick={retryMembers}>
+            Retry
+          </Button>
+        ) : null}
       </div>
     </>
   );
