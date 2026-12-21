@@ -2,14 +2,17 @@ import {
   type Outcome,
   type ProjectId,
   type ProjectKey,
+  problemCatalog,
   problemType,
   type Task,
   type User,
 } from "@resolay/schema";
+import { ProblemError } from "@resolay/sdk";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   captureSession,
+  discardRefusedOutcome,
   meQuery,
   outcomeQuery,
   outcomesQuery,
@@ -408,3 +411,26 @@ test("saving a linked task invalidates cached project detail and every list befo
   for (const key of [detail.queryKey, ...lists])
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });
+
+test.each(["team-not-in-outcome", "outcome-archived"] as const)(
+  "%s removes only the refused project from the submitting team's cached choices before a refresh",
+  async (slug) => {
+    const client = signedIn();
+    const choices = outcomesQuery(person.id, firstTeam.key).queryKey;
+    const elsewhere = outcomesQuery(person.id, secondTeam.key).queryKey;
+    const kept = sampleOutcome("Still eligible");
+    client.setQueryData(choices, [project, kept]);
+    client.setQueryData(elsewhere, [project]);
+    await discardRefusedOutcome(
+      client,
+      captureSession(client),
+      firstTeam.key,
+      project.id,
+      new ProblemError({ type: problemType(slug), ...problemCatalog[slug] }),
+    );
+    expect(client.getQueryData(choices)).toEqual([kept]);
+    expect(client.getQueryState(choices)?.isInvalidated).toBe(true);
+    expect(client.getQueryData(elsewhere)).toEqual([project]);
+    expect(client.getQueryState(elsewhere)?.isInvalidated).toBe(false);
+  },
+);

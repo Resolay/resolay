@@ -30,6 +30,7 @@ import {
   actorsQuery,
   api,
   captureSession,
+  discardRefusedOutcome,
   invalidateOutcomeProgress,
   labelsQuery,
   membersQuery,
@@ -104,7 +105,7 @@ export function TaskScreen({ identifier }: { identifier: string }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project = projectById(projects, task.projectId);
   if (!project) return <NotFound />;
-  return <TaskDetailView task={task} project={project} />;
+  return <TaskDetailView key={task.id} task={task} project={project} />;
 }
 
 function projectsOfHistory(
@@ -138,8 +139,8 @@ function useNames(task: TaskDetail): Names {
     queries: [...outcomeIds].map((id) => outcomeQuery(me.id, id)),
   });
   const outcomeNames = new Map(
-    outcomes.flatMap(({ isSuccess, data }) =>
-      isSuccess ? [[data.id, data.name] as const] : [],
+    outcomes.flatMap(({ isSuccess, isFetchedAfterMount, data }) =>
+      isSuccess && isFetchedAfterMount ? [[data.id, data.name] as const] : [],
     ),
   );
   const statuses = useSuspenseQueries({
@@ -195,24 +196,13 @@ function useTaskWrite(task: TaskDetail, project?: Project) {
           showSavedTask(queryClient, written.task, session);
           return written;
         } catch (caught) {
-          if (
-            project &&
-            body.outcomeId &&
-            session?.isCurrent() &&
-            isProblem(caught) &&
-            caught.status === 422 &&
-            (isProblem(caught, "team-not-in-outcome") ||
-              isProblem(caught, "outcome-archived"))
-          ) {
-            const { queryKey } = outcomesQuery(session.userId, project.key);
-            await queryClient.cancelQueries({ queryKey });
-            if (session.isCurrent()) {
-              queryClient.setQueryData(queryKey, (items) =>
-                items?.filter(({ id }) => id !== body.outcomeId),
-              );
-              void queryClient.invalidateQueries({ queryKey });
-            }
-          }
+          await discardRefusedOutcome(
+            queryClient,
+            session,
+            project?.key,
+            body.outcomeId,
+            caught,
+          );
           throw caught;
         }
       });
@@ -499,7 +489,10 @@ function OutcomePicker({
     ...outcomeQuery(me.id, task.outcomeId as OutcomeId),
     enabled: task.outcomeId !== null,
   });
-  const linked = selected.isSuccess ? selected.data : undefined;
+  const linked =
+    selected.isSuccess && selected.isFetchedAfterMount
+      ? selected.data
+      : undefined;
   const name =
     task.outcomeId === null ? "No project" : (linked?.name ?? "Project");
   return (

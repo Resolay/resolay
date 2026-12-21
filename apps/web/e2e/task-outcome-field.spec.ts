@@ -4,8 +4,13 @@ import {
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  listTasksRoute,
+  type Outcome,
+  problemCatalog,
+  problemMediaType,
   problemType,
   updateOutcomeRoute,
+  updateTaskRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { admin } from "./instance.ts";
@@ -62,6 +67,83 @@ function projectsAnswered(page: Page, team: string) {
       response.request().method() === "GET" &&
       projectsFor(team)(new URL(response.url())),
   );
+}
+
+async function holdRequest(
+  page: Page,
+  matches: (url: URL) => boolean,
+  method = "GET",
+) {
+  const release = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  await page.route(matches, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    requested.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  return { requested: requested.promise, release: release.resolve };
+}
+
+async function projectRead(page: Page, project: Outcome): Promise<Outcome> {
+  const response = await page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/v1/outcomes/${project.id}`,
+  );
+  expect(response.status()).toBe(200);
+  return response.json();
+}
+
+async function projectRows(
+  read: ReturnType<typeof projectsAnswered>,
+): Promise<Outcome[]> {
+  const response = await read;
+  expect(response.status()).toBe(200);
+  return (await response.json()).data;
+}
+
+function totals(project: Outcome, backlog: number) {
+  return {
+    id: project.id,
+    taskCounts: { backlog },
+    progress: backlog ? 0 : null,
+  };
+}
+
+async function checkRefusedOption(
+  page: Page,
+  team: string,
+  refused: string,
+  kept: string,
+) {
+  const lookup = await holdRequest(page, projectsFor(team));
+  const refreshed = projectsAnswered(page, team);
+  const menu = page.getByRole("menu");
+  const option = menu.getByRole("menuitem", { name: refused });
+  try {
+    await page.getByRole("button", { name: /^Project:/ }).press("Enter");
+    await lookup.requested;
+    await expect(
+      menu.getByRole("menuitem", { name: "No project" }),
+    ).toBeVisible();
+    await expect(option).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link")
+      .click();
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Projects", exact: true })
+      .click();
+    await expect(page.getByRole("link", { name: kept })).toBeVisible();
+    await expect(page.getByRole("link", { name: refused })).toHaveCount(0);
+  } finally {
+    lookup.release();
+  }
+  expect((await refreshed).status()).toBe(200);
+  await expect(page.getByRole("link", { name: refused })).toHaveCount(0);
 }
 
 function teamComposerButton(page: Page) {
@@ -134,85 +216,13 @@ test("set, change and clear the project with the keyboard, and remove an archive
     problem.detail ?? problem.title,
   );
   await expect(picker()).toHaveText("No project");
-  const refreshed = projectsAnswered(page, team.key);
-  await picker().press("Enter");
-  expect((await refreshed).status()).toBe(200);
-  await expect(menu.getByRole("menuitem", { name: second.name })).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: first.name })).toHaveCount(0);
-});
-
-test("compose offers projects for the selected team and a move clears the link", async ({
-  page,
-}) => {
-  const { team, other, first, elsewhere, shared } = await setup();
-  await signIn(page, admin);
-  await page.goto(`/teams/${team.key}`);
-  const initial = projectsAnswered(page, team.key);
-  await teamComposerButton(page).click();
-  expect((await initial).status()).toBe(200);
-  const dialog = page.getByRole("dialog", { name: "New task" });
-  const teamSelect = dialog.getByRole("combobox", { name: "Team" });
-  const projectSelect = dialog.getByRole("combobox", { name: "Project" });
-  await expect(
-    projectSelect.getByRole("option", { name: first.name }),
-  ).toHaveCount(1);
-  await expect(
-    projectSelect.getByRole("option", { name: elsewhere.name }),
-  ).toHaveCount(0);
-  await projectSelect.selectOption(shared.id);
-  const destination = projectsAnswered(page, other.key);
-  await teamSelect.selectOption(other.id);
-  expect((await destination).status()).toBe(200);
-  await expect(projectSelect).toHaveValue(shared.id);
-  await projectSelect.selectOption(elsewhere.id);
-  const home = projectsAnswered(page, team.key);
-  await teamSelect.selectOption(team.id);
-  expect((await home).status()).toBe(200);
-  await expect(projectSelect).toBeEnabled();
-  await expect(projectSelect).toHaveValue("");
-  await projectSelect.selectOption(first.id);
-  await dialog
-    .getByRole("textbox", { name: "Title" })
-    .fill("Composed project task");
-  const created = answered(page, "POST", /\/api\/v1\/tasks$/);
-  await dialog.getByRole("button", { name: "Create task" }).click();
-  const creation = await created;
-  expect(creation.status()).toBe(201);
-  expect(creation.request().postDataJSON()).toMatchObject({
-    projectId: team.id,
-    outcomeId: first.id,
-  });
-  await expect(
-    page.getByRole("button", { name: `Project: ${first.name}` }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Task actions" }).click();
-  await page.getByRole("menuitem", { name: "Move to team…" }).click();
-  const move = page.getByRole("dialog", { name: /Move/ });
-  await move.getByLabel("Team").selectOption(other.id);
-  const moved = answered(page, "PATCH", /\/api\/v1\/tasks\//);
-  await move.getByRole("button", { name: "Move" }).click();
-  expect((await moved).status()).toBe(200);
-  await expect(
-    page.getByRole("button", { name: "Project: No project" }),
-  ).toBeVisible();
-  await expect(
-    page.getByText(`Removed from project ${first.name}`),
-  ).toBeVisible();
-  const afterMove = projectsAnswered(page, other.key);
-  await page.getByRole("button", { name: "Project: No project" }).click();
-  expect((await afterMove).status()).toBe(200);
-  const menu = page.getByRole("menu");
-  await expect(
-    menu.getByRole("menuitem", { name: elsewhere.name }),
-  ).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: shared.name })).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: first.name })).toHaveCount(0);
+  await checkRefusedOption(page, team.key, first.name, second.name);
 });
 
 test("compose blocks submission during a team switch and omits the incompatible project when ready", async ({
   page,
 }) => {
-  const { team, other, first } = await setup();
+  const { api, team, other, first } = await setup();
   await signIn(page, admin);
   await page.goto(`/teams/${team.key}`);
   const initial = projectsAnswered(page, team.key);
@@ -225,44 +235,54 @@ test("compose blocks submission during a team switch and omits the incompatible 
   const create = dialog.getByRole("button", { name: "Create task" });
   await title.fill("Task for the destination team");
   await project.selectOption(first.id);
-  const release = Promise.withResolvers<void>();
-  const requested = Promise.withResolvers<void>();
-  await page.route(projectsFor(other.key), async (route) => {
-    requested.resolve();
-    await release.promise;
-    await route.fallback();
-  });
-  const posts: unknown[] = [];
+  const lookup = await holdRequest(page, projectsFor(other.key));
+  const writes: Promise<unknown>[] = [];
   page.on("request", (request) => {
     if (
       request.method() === "POST" &&
       new URL(request.url()).pathname === "/api/v1/tasks"
     )
-      posts.push(request.postDataJSON());
+      writes.push(
+        request.response().then(async (response) => {
+          await response?.finished();
+          return { status: response?.status(), body: request.postDataJSON() };
+        }),
+      );
   });
   const settled = projectsAnswered(page, other.key);
   try {
     await teamSelect.selectOption(other.id);
     await title.press("Enter");
-    await requested.promise;
+    await lookup.requested;
     await expect(teamSelect).toHaveValue(other.id);
     await expect(project).toHaveValue("");
     await expect(create).toBeDisabled();
     await dialog
       .locator("form")
       .evaluate((form: HTMLFormElement) => form.requestSubmit());
-    expect(posts).toHaveLength(0);
   } finally {
-    release.resolve();
+    lookup.release();
   }
   expect((await settled).status()).toBe(200);
   await expect(create).toBeEnabled();
   const created = answered(page, "POST", /\/api\/v1\/tasks$/);
   await create.click();
   expect((await created).status()).toBe(201);
-  expect(posts).toHaveLength(1);
-  expect(posts[0]).toMatchObject({ projectId: other.id });
-  expect(posts[0]).not.toHaveProperty("outcomeId");
+  await expect(
+    page.getByRole("heading", { name: "Task for the destination team" }),
+  ).toBeVisible();
+  const posts = await Promise.all(writes);
+  expect(posts).toMatchObject([{ status: 201, body: { projectId: other.id } }]);
+  expect(posts[0]).not.toHaveProperty("body.outcomeId");
+  const tasks = await Promise.all(
+    [team, other].map(({ key }) =>
+      api.requestAll(listTasksRoute, { query: { project: key } }),
+    ),
+  );
+  expect(tasks).toMatchObject([
+    [],
+    [{ title: "Task for the destination team", outcomeId: null }],
+  ]);
 });
 
 test("a reopened draft keeps a shared project in the destination team and clears it after archive", async ({
@@ -413,11 +433,391 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
   expect(refusal.status()).toBe(422);
   expect((await refusal.json()).type).toBe(problemType("team-not-in-outcome"));
   await expect(page.getByRole("alert")).toBeVisible();
-  const refreshed = projectsAnswered(page, team.key);
-  await picker.press("Enter");
-  expect((await refreshed).status()).toBe(200);
-  await expect(menu.getByRole("menuitem", { name: first.name })).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: longName })).toHaveCount(0);
-  await page.keyboard.press("Escape");
   await expect(page.getByRole("link", { name: first.name })).toBeVisible();
+  await checkRefusedOption(page, team.key, longName, first.name);
+});
+
+for (const slug of ["team-not-in-outcome", "outcome-archived"] as const) {
+  test(`compose clears a refused project and keeps the draft after ${slug}`, async ({
+    page,
+  }) => {
+    const { api, team, other, shared, elsewhere } = await setup();
+    await signIn(page, admin);
+    await page.goto(`/teams/${other.key}`);
+    const initial = projectsAnswered(page, other.key);
+    await teamComposerButton(page).click();
+    expect((await initial).status()).toBe(200);
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const title = dialog.getByRole("textbox", { name: "Title" });
+    const project = dialog.getByRole("combobox", { name: "Project" });
+    const create = dialog.getByRole("button", { name: "Create task" });
+    await title.fill("Keep the rest of the task");
+    await dialog.getByLabel("Priority").selectOption("2");
+    await project.selectOption(shared.id);
+    if (slug === "outcome-archived") {
+      await api.request(archiveOutcomeRoute, { params: { id: shared.id } });
+    } else {
+      await api.request(updateOutcomeRoute, {
+        params: { id: shared.id },
+        body: { teamIds: [team.id] },
+      });
+    }
+    const problem = { type: problemType(slug), ...problemCatalog[slug] };
+    await page.route(
+      "**/api/v1/tasks",
+      (route) =>
+        route.fulfill({
+          status: 422,
+          contentType: problemMediaType,
+          json: problem,
+        }),
+      { times: 1 },
+    );
+    const lookup = await holdRequest(page, projectsFor(other.key));
+    const refreshed = projectsAnswered(page, other.key);
+    const refused = answered(page, "POST", /\/api\/v1\/tasks$/);
+    try {
+      await create.click();
+      const response = await refused;
+      expect(response.status()).toBe(422);
+      expect(response.request().postDataJSON()).toMatchObject({
+        outcomeId: shared.id,
+      });
+      await lookup.requested;
+      await expect(project).toHaveAccessibleDescription(problem.title);
+      await expect(project).toHaveValue("");
+      await expect(
+        project.getByRole("option", { name: shared.name }),
+      ).toHaveCount(0);
+      await expect(create).toBeDisabled();
+    } finally {
+      lookup.release();
+    }
+    expect((await refreshed).status()).toBe(200);
+    await expect(project).toBeEnabled();
+    await expect(project).toHaveValue("");
+    await expect(
+      project.getByRole("option", { name: shared.name }),
+    ).toHaveCount(0);
+    await expect(
+      project.getByRole("option", { name: elsewhere.name }),
+    ).toHaveCount(1);
+    await expect(project).toHaveAccessibleDescription(problem.title);
+    await expect(title).toHaveValue("Keep the rest of the task");
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await create.click();
+    const creation = await created;
+    expect(creation.status()).toBe(201);
+    const body = creation.request().postDataJSON();
+    expect(body).toMatchObject({
+      projectId: other.id,
+      priority: 2,
+      title: "Keep the rest of the task",
+    });
+    expect(body).not.toHaveProperty("outcomeId");
+  });
+}
+
+test("returning to a task hides the cached project until access is confirmed", async ({
+  page,
+}) => {
+  const { api, team, other, shared } = await setup();
+  const reader = await newReader(api, other);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: other.id,
+      title: "Check project access",
+      outcomeId: shared.id,
+    },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const link = page.locator(`a[href="/project/${shared.id}"]`);
+  await expect(link).toHaveText(shared.name);
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: other.name })
+    .click();
+  await expect(page.getByRole("heading", { name: other.name })).toBeVisible();
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { outcomeId: null },
+  });
+  await api.request(updateOutcomeRoute, {
+    params: { id: shared.id },
+    body: { teamIds: [team.id] },
+  });
+  const path = `/api/v1/outcomes/${shared.id}`;
+  const lookup = await holdRequest(page, (url) => url.pathname === path);
+  const denied = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === path,
+  );
+  try {
+    await page.goBack();
+    await lookup.requested;
+    await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Project: Project", exact: true }),
+    ).toBeVisible();
+    await expect(link).toHaveCount(0);
+    await expect(page.getByText(shared.name, { exact: false })).toHaveCount(0);
+  } finally {
+    lookup.release();
+  }
+  expect((await denied).status()).toBe(404);
+  await expect(link).toHaveCount(0);
+  await expect(page.getByText(shared.name, { exact: false })).toHaveCount(0);
+});
+
+test.describe("Requests held during task edits", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("compose offers projects for the selected team and a move clears the link", async ({
+    page,
+  }) => {
+    const { team, other, first, elsewhere, shared } = await setup();
+    await signIn(page, admin);
+    const detail = projectRead(page, first);
+    await page.goto(`/project/${first.id}`);
+    expect(await detail).toMatchObject(totals(first, 0));
+    await expect(page.getByText("0 of 0 tasks done").first()).toBeVisible();
+    await page.getByRole("button", { name: "Create new task" }).click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const teamSelect = dialog.getByRole("combobox", { name: "Team" });
+    const projectSelect = dialog.getByRole("combobox", { name: "Project" });
+    const initial = projectsAnswered(page, team.key);
+    await teamSelect.selectOption(team.id);
+    const choices = await projectRows(initial);
+    expect(choices.find(({ id }) => id === first.id)).toMatchObject(
+      totals(first, 0),
+    );
+    await expect(
+      projectSelect.getByRole("option", { name: first.name }),
+    ).toHaveCount(1);
+    await expect(
+      projectSelect.getByRole("option", { name: elsewhere.name }),
+    ).toHaveCount(0);
+    await projectSelect.selectOption(shared.id);
+    const destination = projectsAnswered(page, other.key);
+    await teamSelect.selectOption(other.id);
+    expect((await destination).status()).toBe(200);
+    await expect(projectSelect).toHaveValue(shared.id);
+    await projectSelect.selectOption(elsewhere.id);
+    const home = projectsAnswered(page, team.key);
+    await teamSelect.selectOption(team.id);
+    expect((await home).status()).toBe(200);
+    await expect(projectSelect).toBeEnabled();
+    await expect(projectSelect).toHaveValue("");
+    await projectSelect.selectOption(first.id);
+    await dialog
+      .getByRole("textbox", { name: "Title" })
+      .fill("Composed project task");
+    const afterCreate = projectRead(page, first);
+    const refreshed = projectsAnswered(page, team.key);
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    const creation = await created;
+    expect(creation.status()).toBe(201);
+    expect(creation.request().postDataJSON()).toMatchObject({
+      projectId: team.id,
+      outcomeId: first.id,
+    });
+    expect(await afterCreate).toMatchObject(totals(first, 1));
+    const updated = await projectRows(refreshed);
+    expect(updated.find(({ id }) => id === first.id)).toMatchObject(
+      totals(first, 1),
+    );
+    await expect(
+      page.getByRole("button", { name: `Project: ${first.name}` }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Task actions" }).click();
+    await page.getByRole("menuitem", { name: "Move to team…" }).click();
+    const move = page.getByRole("dialog", { name: /Move/ });
+    await move.getByLabel("Team").selectOption(other.id);
+    const nextTask = await holdRequest(page, (url) =>
+      url.pathname.startsWith(`/api/v1/tasks/${other.key}-`),
+    );
+    const cleared = projectRead(page, first);
+    const moved = answered(page, "PATCH", /\/api\/v1\/tasks\//);
+    try {
+      await move.getByRole("button", { name: "Move" }).click();
+      expect((await moved).status()).toBe(200);
+      await nextTask.requested;
+      expect(await cleared).toMatchObject(totals(first, 0));
+    } finally {
+      nextTask.release();
+    }
+    await expect(
+      page.getByRole("button", { name: "Project: No project" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(`Removed from project ${first.name}`),
+    ).toBeVisible();
+    const afterMove = projectsAnswered(page, other.key);
+    await page.getByRole("button", { name: "Project: No project" }).click();
+    expect((await afterMove).status()).toBe(200);
+    const menu = page.getByRole("menu");
+    await expect(
+      menu.getByRole("menuitem", { name: elsewhere.name }),
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: shared.name }),
+    ).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: first.name })).toHaveCount(
+      0,
+    );
+    await page.keyboard.press("Escape");
+    const list = answered(page, "GET", /\/api\/v1\/outcomes$/);
+    await page.getByRole("link", { name: "Projects", exact: true }).click();
+    const rows = await projectRows(list);
+    expect(rows.find(({ id }) => id === first.id)).toMatchObject(
+      totals(first, 0),
+    );
+  });
+
+  test("reopening compose during a team switch waits for members and drops an incompatible assignee", async ({
+    page,
+  }) => {
+    const { api, team, other } = await setup();
+    const reader = await newReader(api, team);
+    await signIn(page, admin);
+    const open = page.getByRole("button", { name: "Create new task" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const teamSelect = dialog.getByRole("combobox", { name: "Team" });
+    const assignee = dialog.getByRole("combobox", { name: "Assignee" });
+    const create = dialog.getByRole("button", { name: "Create task" });
+    await teamSelect.selectOption(team.id);
+    await dialog
+      .getByRole("textbox", { name: "Title" })
+      .fill("Recheck the assignee");
+    await assignee.selectOption(reader.user.id);
+    const path = `/api/v1/projects/${other.key}/members`;
+    const lookup = await holdRequest(page, (url) => url.pathname === path);
+    const members = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === path,
+    );
+    try {
+      await teamSelect.selectOption(other.id);
+      await lookup.requested;
+      await expect(dialog.getByLabel("Status", { exact: true })).toHaveCount(1);
+      await expect(dialog.getByLabel("Assignee", { exact: true })).toHaveCount(
+        1,
+      );
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      const options = projectsAnswered(page, other.key);
+      await open.click();
+      expect((await options).status()).toBe(200);
+      await expect(
+        dialog.getByRole("combobox", { name: "Project" }),
+      ).toBeEnabled();
+      await expect(teamSelect).toHaveValue(other.id);
+      await expect(create).toBeDisabled();
+      await dialog
+        .locator("form")
+        .evaluate((form: HTMLFormElement) => form.requestSubmit());
+    } finally {
+      lookup.release();
+    }
+    expect((await members).status()).toBe(200);
+    await expect(assignee).toBeEnabled();
+    await expect(assignee).toHaveValue("");
+    await expect(
+      assignee.getByRole("option", { name: reader.user.displayName }),
+    ).toHaveCount(0);
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await create.click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON()).not.toHaveProperty("assigneeId");
+    expect((await response.json()).task).toMatchObject({
+      projectId: other.id,
+      assigneeId: null,
+      title: "Recheck the assignee",
+    });
+  });
+
+  test("linking, changing and clearing a project refresh the affected detail and list totals", async ({
+    page,
+  }) => {
+    const { api, team, first, second } = await setup();
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        title: "Check project totals",
+        outcomeId: first.id,
+      },
+    });
+    for (const outcomeId of [second.id, null]) {
+      await api.request(updateTaskRoute, {
+        params: { ref: task.id },
+        body: { outcomeId },
+      });
+    }
+    await signIn(page, admin);
+    const primed = [projectRead(page, first), projectRead(page, second)];
+    await page.goto(`/tasks/${task.identifier}`);
+    expect(await Promise.all(primed)).toMatchObject([
+      totals(first, 0),
+      totals(second, 0),
+    ]);
+    const picker = page.getByRole("button", { name: /^Project:/ });
+    const open = async () => {
+      const options = projectsAnswered(page, team.key);
+      await picker.click();
+      await expect(
+        page.getByRole("menuitem", { name: first.name }),
+      ).toBeVisible();
+      return projectRows(options);
+    };
+    for (const [from, to] of [
+      [null, first],
+      [first, second],
+      [second, null],
+    ] as const) {
+      const before = await open();
+      for (const project of [first, second]) {
+        expect(before.find(({ id }) => id === project.id)).toMatchObject(
+          totals(project, project === from ? 1 : 0),
+        );
+      }
+      const patch = await holdRequest(
+        page,
+        (url) => url.pathname === `/api/v1/tasks/${task.identifier}`,
+        "PATCH",
+      );
+      const written = answered(page, "PATCH", /\/api\/v1\/tasks\//);
+      try {
+        await page
+          .getByRole("menuitem", { name: to?.name ?? "No project" })
+          .click();
+        await patch.requested;
+        await open();
+      } finally {
+        patch.release();
+      }
+      const list = projectsAnswered(page, team.key);
+      const affected = [first, second].filter(
+        (project) => project === from || project === to,
+      );
+      const details = affected.map((project) => ({
+        project,
+        response: projectRead(page, project),
+      }));
+      expect((await written).status()).toBe(200);
+      const rows = await projectRows(list);
+      for (const { project, response } of details) {
+        const expected = totals(project, project === to ? 1 : 0);
+        expect(rows.find(({ id }) => id === project.id)).toMatchObject(
+          expected,
+        );
+        expect(await response).toMatchObject(expected);
+      }
+      await page.keyboard.press("Escape");
+      await expect(picker).toHaveAccessibleName(
+        `Project: ${to?.name ?? "No project"}`,
+      );
+    }
+  });
 });
