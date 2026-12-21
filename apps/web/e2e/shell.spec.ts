@@ -26,7 +26,7 @@ test("the sidebar lists Inbox, My tasks and the projects the person has joined, 
     - navigation "Main":
       - link "Inbox"
       - link "My tasks"
-      - button "Projects" [expanded]
+      - button "Teams" [expanded]
       - list:
         - listitem:
           - link "${project.name}"
@@ -50,13 +50,13 @@ test("the sidebar lists Inbox, My tasks and the projects the person has joined, 
     exact: true,
   });
   await projectLink.click();
-  await expect(page).toHaveURL(`/projects/${project.key}`);
+  await expect(page).toHaveURL(`/teams/${project.key}`);
   await expect(
     page.getByRole("heading", { name: project.name, level: 1 }),
   ).toBeVisible();
   await expect(projectLink).toHaveAttribute("aria-current", "page");
-  await nav.getByRole("button", { name: "Projects" }).click();
-  await expect(nav.getByRole("button", { name: "Projects" })).toHaveAttribute(
+  await nav.getByRole("button", { name: "Teams" }).click();
+  await expect(nav.getByRole("button", { name: "Teams" })).toHaveAttribute(
     "aria-expanded",
     "false",
   );

@@ -28,7 +28,7 @@ const sidebar = [
     text: "Use Resolay",
     items: [
       { text: "Web app", link: "/guide/web-app" },
-      { text: "Projects", link: "/guide/projects" },
+      { text: "Teams", link: "/guide/teams" },
       { text: "Tasks", link: "/guide/tasks" },
     ],
   },

@@ -91,7 +91,7 @@ function Agents() {
       <section aria-label="Agents" className="grid gap-3">
         <p className="text-[13px] text-ink-muted">
           Each agent signs in with its own client ID and secret and works only
-          in the projects it joins.
+          in the teams it joins.
         </p>
         {agents.length === 0 ? (
           <p className="text-[13px] text-ink-muted">No agents.</p>

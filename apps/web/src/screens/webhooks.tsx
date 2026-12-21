@@ -327,8 +327,8 @@ function WebhookFields({
         error={errorAt(errors, "/filter/types")}
       />
       <CheckboxGroup
-        legend="Projects"
-        hint="None checked sends the events of every project, and events outside projects."
+        legend="Teams"
+        hint="None checked sends the events of every team, and events outside teams."
         name="projectIds"
         options={projectOptionsWith(projects, defaults.projectIds).map(
           ({ id, label, detail }) => ({ value: id, label, detail }),

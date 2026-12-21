@@ -289,7 +289,7 @@ const emptyMyTasks: Screen[] = myTasksTabs.map((tab) => ({
 }));
 
 async function openProjectList(page: Page, world: World) {
-  await visit(page, `/projects/${world.project.key}`, world.project.name);
+  await visit(page, `/teams/${world.project.key}`, world.project.name);
   await expect(rows(page).first()).toBeVisible();
 }
 
@@ -417,20 +417,20 @@ export const screens: readonly Screen[] = [
   ...emptyMyTasks,
   {
     id: "project-list",
-    title: "Project list grouped by status",
+    title: "Team list grouped by status",
     areas: ["listAndBoard"],
     viewer: "viewer",
     open: openProjectList,
   },
   {
     id: "project-board",
-    title: "Project board",
+    title: "Team board",
     areas: ["listAndBoard"],
     viewer: "viewer",
     async open(page, world) {
       await visit(
         page,
-        `/projects/${world.project.key}?view=board`,
+        `/teams/${world.project.key}?view=board`,
         world.project.name,
       );
       await expect(
@@ -440,13 +440,13 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "project-empty",
-    title: "Empty project",
+    title: "Empty team",
     areas: ["listAndBoard"],
     viewer: "viewer",
     async open(page, world) {
       await visit(
         page,
-        `/projects/${world.emptyProject.key}`,
+        `/teams/${world.emptyProject.key}`,
         world.emptyProject.name,
       );
       await expect(page.getByText("No tasks yet")).toBeVisible();
@@ -454,7 +454,7 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "project-display-menu",
-    title: "Project list with the Display menu open",
+    title: "Team list with the Display menu open",
     areas: ["listAndBoard"],
     viewer: "viewer",
     async open(page, world) {
@@ -619,11 +619,11 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-project",
-    title: "Project settings",
+    title: "Team settings",
     areas: ["settings"],
     viewer: "viewer",
     async open(page, world) {
-      await visit(page, `/projects/${world.project.key}/settings`, "Settings");
+      await visit(page, `/teams/${world.project.key}/settings`, "Settings");
       await expect(
         page.getByRole("region", { name: "Name and key" }),
       ).toBeVisible();
