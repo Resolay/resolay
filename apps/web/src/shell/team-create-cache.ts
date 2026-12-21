@@ -1,7 +1,7 @@
 import { listProjectsRoute, type Project } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { apiFetch, meQuery, projectsQuery } from "../api.ts";
+import { apiFetch, captureSession, projectsQuery } from "../api.ts";
 import { savedAnswerReasonOf } from "../offline.ts";
 import {
   pendingTeams,
@@ -26,16 +26,7 @@ export function loadCurrentTeams(signal?: AbortSignal) {
 }
 
 export function teamCreateSession(queryClient: QueryClient) {
-  const user = queryClient.getQueryData(meQuery.queryKey);
-  const query = queryClient
-    .getQueryCache()
-    .find({ queryKey: meQuery.queryKey, exact: true });
-  return () =>
-    user !== undefined &&
-    queryClient.getQueryData(meQuery.queryKey)?.id === user.id &&
-    queryClient
-      .getQueryCache()
-      .find({ queryKey: meQuery.queryKey, exact: true }) === query;
+  return captureSession(queryClient)?.isCurrent ?? (() => false);
 }
 
 export function showCreatedTeam(

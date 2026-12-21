@@ -721,11 +721,14 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await page.keyboard.press("Shift+Tab");
       await expect(title).toBeFocused();
       await expectShownAboveTheFooter(title);
+      const projectField = dialog.getByLabel("Project", { exact: true });
+      await expect(projectField).toBeEnabled();
       for (const field of [
         description,
         dialog.getByLabel("Status", { exact: true }),
         dialog.getByLabel("Priority", { exact: true }),
         dialog.getByLabel("Assignee", { exact: true }),
+        projectField,
         ...footer,
       ]) {
         await page.keyboard.press("Tab");

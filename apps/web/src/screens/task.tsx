@@ -3,7 +3,6 @@ import {
   type ChangeTimelineItem,
   createCommentRoute,
   type DiscussionComment,
-  getOutcomeRoute,
   type Label,
   type OutcomeId,
   type Project,
@@ -30,6 +29,8 @@ import { lazy, Suspense, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
+  captureSession,
+  invalidateOutcomeProgress,
   labelsQuery,
   membersQuery,
   meQuery,
@@ -122,6 +123,7 @@ function projectsOfHistory(
 
 function useNames(task: TaskDetail): Names {
   const actor = useActorNames();
+  const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
   const homes = projectsOfHistory(task, timeline, projects);
@@ -133,12 +135,7 @@ function useNames(task: TaskDetail): Names {
     if (change?.to) outcomeIds.add(change.to);
   }
   const outcomes = useQueries({
-    queries: [...outcomeIds].map((id) => ({
-      queryKey: ["outcomes", id],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.request(getOutcomeRoute, { params: { id }, signal }),
-      retry: false,
-    })),
+    queries: [...outcomeIds].map((id) => outcomeQuery(me.id, id)),
   });
   const outcomeNames = new Map(
     outcomes.flatMap(({ isSuccess, data }) =>
@@ -177,25 +174,59 @@ function useNames(task: TaskDetail): Names {
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
-function useTaskWrite(task: TaskDetail) {
+function useTaskWrite(task: TaskDetail, project?: Project) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
-    mutationFn: (change: TaskChange) =>
-      inTurn(task.id, async () => {
+    mutationFn: (change: TaskChange) => {
+      const session = captureSession(queryClient);
+      return inTurn(task.id, async () => {
         const seen =
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
-        const written = await api.request(updateTaskRoute, {
-          params: { ref: task.identifier },
-          headers: { "if-match": `"${seen.version}"` },
-          body: change(seen),
-        });
-        showSavedTask(queryClient, written.task);
-        return written;
-      }),
-    onMutate: () => setError(null),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
-    onError: (caught) => {
+        const body = change(seen);
+        try {
+          const written = await api.request(updateTaskRoute, {
+            params: { ref: task.identifier },
+            headers: { "if-match": `"${seen.version}"` },
+            body,
+          });
+          if (seen.outcomeId !== written.task.outcomeId)
+            invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
+          showSavedTask(queryClient, written.task, session);
+          return written;
+        } catch (caught) {
+          if (
+            project &&
+            body.outcomeId &&
+            session?.isCurrent() &&
+            isProblem(caught) &&
+            caught.status === 422 &&
+            (isProblem(caught, "team-not-in-outcome") ||
+              isProblem(caught, "outcome-archived"))
+          ) {
+            const { queryKey } = outcomesQuery(session.userId, project.key);
+            await queryClient.cancelQueries({ queryKey });
+            if (session.isCurrent()) {
+              queryClient.setQueryData(queryKey, (items) =>
+                items?.filter(({ id }) => id !== body.outcomeId),
+              );
+              void queryClient.invalidateQueries({ queryKey });
+            }
+          }
+          throw caught;
+        }
+      });
+    },
+    onMutate: () => {
+      setError(null);
+      return captureSession(queryClient);
+    },
+    onSuccess: async (_, __, session) => {
+      if (session?.isCurrent())
+        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (caught, _, session) => {
+      if (!session?.isCurrent()) return;
       if (!isProblem(caught, "precondition-failed")) {
         setError(caught);
         return;
@@ -290,7 +321,7 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<"status" | "priority" | null>(null);
-  const write = useTaskWrite(task);
+  const write = useTaskWrite(task, project);
   usePageCommands(task.identifier, () =>
     (
       [
@@ -458,51 +489,63 @@ function OutcomePicker({
   project: Project;
   write: TaskWrite;
 }) {
-  const options = useQuery(outcomesQuery(project.key));
+  const { data: me } = useSuspenseQuery(meQuery);
+  const [open, setOpen] = useState(false);
+  const options = useQuery({
+    ...outcomesQuery(me.id, project.key),
+    enabled: open,
+  });
   const selected = useQuery({
-    ...outcomeQuery(task.outcomeId as OutcomeId),
+    ...outcomeQuery(me.id, task.outcomeId as OutcomeId),
     enabled: task.outcomeId !== null,
   });
+  const linked = selected.isSuccess ? selected.data : undefined;
   const name =
-    task.outcomeId === null ? "No project" : (selected.data?.name ?? "Project");
+    task.outcomeId === null ? "No project" : (linked?.name ?? "Project");
   return (
     <div className="flex items-center gap-1">
-      {selected.data ? (
+      {linked ? (
         <Link
           to="/project/$id"
-          params={{ id: selected.data.id }}
+          params={{ id: linked.id }}
           className="min-w-0 flex-1 truncate px-2 text-[13px] hover:underline"
         >
-          {selected.data.name}
+          {linked.name}
         </Link>
       ) : null}
-      <Menu>
+      <Menu open={open} onOpenChange={setOpen}>
         <MenuTrigger
           className={
-            selected.data
-              ? "rounded-md px-2 py-1 hover:bg-hover"
-              : pickerTrigger
+            linked ? "rounded-md px-2 py-1 hover:bg-hover" : pickerTrigger
           }
           aria-label={`Project: ${name}`}
         >
-          {selected.data ? (
+          {linked ? (
             <span aria-hidden>▾</span>
           ) : (
             <span className="truncate">{name}</span>
           )}
         </MenuTrigger>
-        <MenuContent align="start">
+        <MenuContent
+          align="start"
+          collisionPadding={8}
+          className="min-w-0! max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
+        >
           <MenuItem onSelect={() => write.mutate(() => ({ outcomeId: null }))}>
             No project
           </MenuItem>
-          {(options.data ?? []).map((outcome) => (
-            <MenuItem
-              key={outcome.id}
-              onSelect={() => write.mutate(() => ({ outcomeId: outcome.id }))}
-            >
-              {outcome.name}
-            </MenuItem>
-          ))}
+          {options.isSuccess && !options.isFetching
+            ? options.data.map((outcome) => (
+                <MenuItem
+                  key={outcome.id}
+                  onSelect={() =>
+                    write.mutate(() => ({ outcomeId: outcome.id }))
+                  }
+                >
+                  <span className="min-w-0 truncate">{outcome.name}</span>
+                </MenuItem>
+              ))
+            : null}
         </MenuContent>
       </Menu>
     </div>
@@ -584,6 +627,7 @@ function MoveTaskForm({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const move = useMutation({
+    onMutate: () => captureSession(queryClient),
     mutationFn: (form: FormData) => {
       const target = targets.find(
         (each) => each.id === textOf(form, "projectId"),
@@ -594,12 +638,17 @@ function MoveTaskForm({
         body: { projectId: target.id },
       });
     },
-    onSuccess: async ({ task: moved }) => {
+    onSuccess: async ({ task: moved }, _, session) => {
+      if (!session?.isCurrent()) return;
+      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+      if (moved.outcomeId !== task.outcomeId)
+        invalidateOutcomeProgress(queryClient, session, moved.outcomeId);
       await navigate({
         to: "/tasks/$identifier",
         params: { identifier: moved.identifier },
         replace: true,
       });
+      if (!session.isCurrent()) return;
       queryClient.removeQueries({ queryKey: ["tasks", task.identifier] });
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },

@@ -20,7 +20,12 @@ const allowedLabels: Record<string, readonly string[]> = {
   "/screens/task.tsx": ["Project", "Project:", "No project"],
   "/ui/task-compose-dialog.tsx": ["Project", "No project"],
   "/shell/app-shell.tsx": ["Projects"],
-  "/shell/command-host.tsx": ["Create project", "projects", "Go to Projects"],
+  "/shell/command-host.tsx": [
+    "Create project",
+    "projects",
+    "Go to Projects",
+    "Projects",
+  ],
 };
 const visibleProperties = new Set([
   "label",

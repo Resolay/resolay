@@ -1,6 +1,7 @@
 import type {
   ActorId,
   CreateTask,
+  Outcome,
   OutcomeId,
   Priority,
   ProblemSlug,
@@ -34,18 +35,19 @@ export const emptyDraft: ComposeDraft = {
   assigneeId: null,
 };
 
-let keptDraft = emptyDraft;
+let keptDraft: { userId: ActorId; draft: ComposeDraft } | undefined;
 
-export function keptComposeDraft(): ComposeDraft {
-  return keptDraft;
+export function keptComposeDraft(userId: ActorId): ComposeDraft {
+  if (keptDraft?.userId !== userId) forgetComposeDraft();
+  return keptDraft?.draft ?? emptyDraft;
 }
 
-export function keepComposeDraft(draft: ComposeDraft): void {
-  keptDraft = draft;
+export function keepComposeDraft(userId: ActorId, draft: ComposeDraft): void {
+  keptDraft = { userId, draft };
 }
 
 export function forgetComposeDraft(): void {
-  keptDraft = emptyDraft;
+  keptDraft = undefined;
 }
 
 export function hasContent(draft: ComposeDraft): boolean {
@@ -55,22 +57,19 @@ export function hasContent(draft: ComposeDraft): boolean {
 export function inProject(
   draft: ComposeDraft,
   projectId: ProjectId | null,
-  activeMemberIds: ReadonlySet<ActorId>,
-  outcomeIds: ReadonlySet<OutcomeId> = new Set(),
+  activeMemberIds?: ReadonlySet<ActorId>,
 ): ComposeDraft {
   if (projectId === draft.projectId) return draft;
   return {
     ...draft,
     projectId,
-    outcomeId:
-      draft.outcomeId && outcomeIds.has(draft.outcomeId)
-        ? draft.outcomeId
-        : null,
+    outcomeId: projectId === null ? null : draft.outcomeId,
     statusId: null,
     assigneeId:
-      draft.assigneeId !== null && activeMemberIds.has(draft.assigneeId)
-        ? draft.assigneeId
-        : null,
+      draft.assigneeId !== null &&
+      (projectId === null || activeMemberIds?.has(draft.assigneeId) === false)
+        ? null
+        : draft.assigneeId,
   };
 }
 
@@ -139,15 +138,26 @@ export function firstProblem(problems: ComposeProblems): ComposeField | null {
   return fieldOrder.find((field) => problems[field] !== undefined) ?? null;
 }
 
+export function eligibleOutcomeId(
+  draft: ComposeDraft,
+  outcomes: readonly Pick<Outcome, "id">[],
+): OutcomeId | null {
+  return outcomes.some(({ id }) => id === draft.outcomeId)
+    ? draft.outcomeId
+    : null;
+}
+
 export function createBody(
   draft: ComposeDraft & { projectId: ProjectId },
+  outcomes: readonly Pick<Outcome, "id">[],
 ): CreateTask {
+  const outcomeId = eligibleOutcomeId(draft, outcomes);
   return {
     projectId: draft.projectId,
     title: draft.title,
     description: draft.description,
     priority: draft.priority,
-    ...(draft.outcomeId == null ? {} : { outcomeId: draft.outcomeId }),
+    ...(outcomeId === null ? {} : { outcomeId }),
     ...(draft.statusId === null ? {} : { statusId: draft.statusId }),
     ...(draft.assigneeId === null ? {} : { assigneeId: draft.assigneeId }),
   };

@@ -579,7 +579,7 @@ test("Tab from the comment link popover to Comment closes it, and Escape keeps f
   await keys.expectFocusOn(submit);
 });
 
-test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
+test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Project, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
   openByKeyboard,
 }) => {
   const { project, driller } = await drillProject();
@@ -599,16 +599,20 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeVisible();
   const title = `Label the seed trays ${suffix()}`;
+  const projectField = composer.getByLabel("Project", { exact: true });
+  await expect(projectField).toBeEnabled();
   await keys.type(title);
   await keys.tabThrough([
     composer.getByRole("textbox", { name: "Description" }),
     composer.getByLabel("Status", { exact: true }),
     composer.getByLabel("Priority", { exact: true }),
     composer.getByLabel("Assignee", { exact: true }),
+    projectField,
     composer.getByRole("button", { name: "Discard" }),
     composer.getByRole("button", { name: "Cancel" }),
     composer.getByRole("button", { name: "Create task" }),
   ]);
+  await expect(projectField).toBeInViewport();
   await keys.press("Enter");
   await keys.expectAt(`/tasks/${project.key}-2`);
   await keys.expectFocusOn(

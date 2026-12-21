@@ -13,7 +13,7 @@ import {
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { api, membersQuery, meQuery, projectsQuery } from "../api.ts";
+import { api, captureSession, membersQuery, projectsQuery } from "../api.ts";
 import { errorAt, fieldErrors } from "../forms.ts";
 import { showCreatedOutcome } from "../outcome-create-cache.ts";
 import { stateLabels } from "../screens/outcomes.tsx";
@@ -63,7 +63,7 @@ export function OutcomeCreateDialog({
   const create = useMutation({
     mutationFn: async () => {
       if (leadTeamId === undefined) throw new Error("Choose a lead team.");
-      const session = queryClient.getQueryData(meQuery.queryKey);
+      const session = captureSession(queryClient);
       const outcome = await api.request(createOutcomeRoute, {
         body: {
           name,

@@ -2,7 +2,7 @@ import { type TaskDetail, updateTaskRoute } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { api, showSavedTask, taskQuery } from "../api.ts";
+import { api, captureSession, showSavedTask, taskQuery } from "../api.ts";
 import {
   type DescriptionDraft,
   isNewerThanTheRefusedSave,
@@ -93,13 +93,14 @@ function descriptionSync({
   };
   const send = async (save: Save): Promise<DescriptionDraft> => {
     try {
+      const session = captureSession(queryClient);
       const { task } = await inTurn(taskId, async () => {
         const written = await api.request(updateTaskRoute, {
           params: { ref: identifier },
           headers: { "if-match": save.ifMatch },
           body: { description: save.description },
         });
-        showSavedTask(queryClient, written.task);
+        showSavedTask(queryClient, written.task, session);
         return written;
       });
       void queryClient.invalidateQueries({

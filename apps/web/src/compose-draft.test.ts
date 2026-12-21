@@ -12,6 +12,7 @@ import {
   type ComposeDraft,
   createBody,
   defaultStatusOf,
+  eligibleOutcomeId,
   emptyDraft,
   firstProblem,
   forgetComposeDraft,
@@ -69,14 +70,12 @@ describe("inProject", () => {
     expect(inProject(draft, garden, new Set())).toBe(draft);
   });
 
-  test("a team change keeps only a project offered for the new team", () => {
+  test("a team change carries the project choice until eligibility can be checked", () => {
     const linked = { ...draft, outcomeId: outcome };
-    expect(
-      inProject(linked, orchard, new Set(), new Set([outcome])).outcomeId,
-    ).toBe(outcome);
-    expect(
-      inProject(linked, orchard, new Set(), new Set()).outcomeId,
-    ).toBeNull();
+    const moved = inProject(linked, orchard, new Set());
+    expect(eligibleOutcomeId(moved, [{ id: outcome }])).toBe(outcome);
+    expect(eligibleOutcomeId(moved, [])).toBeNull();
+    expect(inProject(linked, null).outcomeId).toBeNull();
   });
 });
 
@@ -98,6 +97,12 @@ describe("inContext", () => {
 
   test("a page in the same project keeps the status chosen before", () => {
     expect(inContext(draft, { projectId: garden }, new Set())).toBe(draft);
+  });
+
+  test("a contextual team change carries the project choice into eligibility checking", () => {
+    const linked = { ...draft, outcomeId: outcome };
+    const moved = inContext(linked, { projectId: orchard }, new Set());
+    expect(eligibleOutcomeId(moved, [{ id: outcome }])).toBe(outcome);
   });
 });
 
@@ -171,27 +176,38 @@ describe("problems", () => {
 
 describe("createBody", () => {
   test("sends a status and an assignee only when chosen, so the server's default status applies otherwise", () => {
-    expect(createBody({ ...draft, statusId: null, assigneeId: null })).toEqual({
+    expect(
+      createBody({ ...draft, statusId: null, assigneeId: null }, []),
+    ).toEqual({
       projectId: garden,
       title: "Water the ferns",
       description: "Twice a week.",
       priority: 2,
     });
-    expect(createBody(draft)).toMatchObject({
+    expect(createBody(draft, [])).toMatchObject({
       statusId: todo,
       assigneeId: ada,
     });
-    expect(createBody({ ...draft, outcomeId: outcome }).outcomeId).toBe(
-      outcome,
-    );
+  });
+
+  test("sends a project only when it is eligible for the chosen team", () => {
+    const linked = { ...draft, outcomeId: outcome };
+    expect(createBody(linked, [{ id: outcome }]).outcomeId).toBe(outcome);
+    expect(createBody(linked, [])).not.toHaveProperty("outcomeId");
   });
 });
 
 describe("the kept draft", () => {
   test("lasts until it is forgotten", () => {
-    keepComposeDraft(draft);
-    expect(keptComposeDraft()).toBe(draft);
+    keepComposeDraft(ada, draft);
+    expect(keptComposeDraft(ada)).toBe(draft);
     forgetComposeDraft();
-    expect(keptComposeDraft()).toEqual(emptyDraft);
+    expect(keptComposeDraft(ada)).toEqual(emptyDraft);
+  });
+
+  test("discards the draft and its project when the user changes", () => {
+    keepComposeDraft(ada, { ...draft, outcomeId: outcome });
+    expect(keptComposeDraft(grace)).toEqual(emptyDraft);
+    expect(keptComposeDraft(ada)).toEqual(emptyDraft);
   });
 });
