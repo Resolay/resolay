@@ -72,6 +72,7 @@ import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { savedAnswerReasonOf } from "./offline.ts";
+import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -156,6 +157,7 @@ export const meQuery = queryOptions({
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
   queryFn: async ({ signal, client }) => {
+    const pending = pendingTeams(client);
     let saved = false;
     const listClient = createClient({
       fetch: async (input, init) => {
@@ -168,11 +170,19 @@ export const projectsQuery = queryOptions({
       query: { limit: 200 },
       signal,
     });
-    if (!saved) return teams;
+    if (!saved) {
+      retirePendingTeams(client, pending);
+      return teams;
+    }
     const cached = client.getQueryData<Project[]>(["projects"]) ?? [];
+    const currentPending = pendingTeams(client);
     return [
       ...teams,
-      ...cached.filter((team) => !teams.some((item) => item.id === team.id)),
+      ...cached.filter(
+        (team) =>
+          currentPending.has(team.id) &&
+          !teams.some((item) => item.id === team.id),
+      ),
     ];
   },
 });

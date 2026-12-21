@@ -3,6 +3,11 @@ import { createClient } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import { apiFetch, meQuery, projectsQuery } from "../api.ts";
 import { savedAnswerReasonOf } from "../offline.ts";
+import {
+  pendingTeams,
+  recordCreatedTeam,
+  retirePendingTeams,
+} from "../pending-teams.ts";
 
 const currentTeams = createClient({
   fetch: async (input, init) => {
@@ -41,6 +46,7 @@ export function showCreatedTeam(
   refresh = loadCurrentTeams,
 ) {
   if (!sessionIsCurrent()) return;
+  recordCreatedTeam(queryClient, team.id);
   void queryClient.cancelQueries({
     queryKey: projectsQuery.queryKey,
     exact: true,
@@ -55,8 +61,10 @@ export function showCreatedTeam(
     .fetchQuery({
       queryKey: projectsQuery.queryKey,
       queryFn: async ({ signal }) => {
+        const pending = pendingTeams(queryClient);
         const teams = await refresh(signal);
         if (!sessionIsCurrent()) throw new Error("Session changed");
+        retirePendingTeams(queryClient, pending);
         return teams;
       },
       staleTime: 0,
