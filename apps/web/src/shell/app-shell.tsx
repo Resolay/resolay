@@ -304,6 +304,9 @@ function WorkspaceSidebar({
         >
           Activity
         </Link>
+        <Link to="/projects" search={{}} className={sidebarItem}>
+          Projects
+        </Link>
         <ProjectNav />
       </nav>
     </div>

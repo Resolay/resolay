@@ -11,6 +11,7 @@ import {
   getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
+  getOutcomeRoute,
   getProjectRoute,
   getSignInLinkRoute,
   getTaskRoute,
@@ -37,6 +38,7 @@ import {
   listNotificationsRoute,
   listOAuthClientApprovalsRoute,
   listOAuthGrantsRoute,
+  listOutcomesRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
@@ -49,6 +51,8 @@ import {
   listViewPreferencesRoute,
   listWebhooksRoute,
   meRoute,
+  type OutcomeId,
+  type OutcomeState,
   type Project,
   type ProjectId,
   ProjectKey,
@@ -74,6 +78,12 @@ import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { savedAnswerReasonOf } from "./offline.ts";
+import {
+  outcomeDetailKey,
+  outcomeListsKey,
+  outcomeTasksKey,
+  readOutcome,
+} from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
@@ -260,7 +270,25 @@ export function taskQuery(identifier: string) {
   });
 }
 
-export function showSavedTask(queryClient: QueryClient, saved: Task) {
+export function invalidateOutcomeProgress(
+  client: QueryClient,
+  session: Session,
+  id: OutcomeId | null,
+) {
+  if (!id || !session?.isCurrent()) return;
+  void client.invalidateQueries({ queryKey: outcomeListsKey(session.userId) });
+  void client.invalidateQueries({
+    queryKey: outcomeQuery(session.userId, id).queryKey,
+  });
+}
+
+export function showSavedTask(
+  queryClient: QueryClient,
+  saved: Task,
+  session: Session,
+) {
+  if (!session?.isCurrent()) return;
+  invalidateOutcomeProgress(queryClient, session, saved.outcomeId);
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
     shown === undefined ? shown : { ...shown, ...saved },
   );
@@ -736,4 +764,81 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   const clientError = error instanceof ProblemError && error.status < 500;
   const offline = connectivity.current() === "offline";
   return !clientError && !offline && failureCount < 2;
+}
+
+export function captureSession(client: QueryClient) {
+  const userId = client.getQueryData(meQuery.queryKey)?.id;
+  if (!userId) return;
+  const me = { queryKey: meQuery.queryKey, exact: true };
+  const query = client.getQueryCache().find(me);
+  return {
+    userId,
+    isCurrent: () =>
+      client.getQueryData(meQuery.queryKey)?.id === userId &&
+      client.getQueryCache().find(me) === query,
+  };
+}
+
+export type Session = ReturnType<typeof captureSession>;
+
+export function outcomesQuery(
+  userId: ActorId,
+  team?: ProjectKey,
+  state?: OutcomeState,
+  archived = false,
+) {
+  return queryOptions({
+    queryKey: [...outcomeListsKey(userId), { team, state, archived }] as const,
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      api.requestAll(listOutcomesRoute, {
+        query: {
+          limit: 200,
+          ...(team ? { team } : {}),
+          ...(state ? { state: [state] } : {}),
+          archived: archived ? "true" : "false",
+        },
+        signal,
+      }),
+  });
+}
+
+export function outcomeQuery(userId: ActorId, id: OutcomeId) {
+  return queryOptions({
+    queryKey: outcomeDetailKey(userId, id),
+    staleTime: 0,
+    queryFn: ({ client, signal }) =>
+      readOutcome(client, captureSession(client), userId, id, signal, () =>
+        api.request(getOutcomeRoute, { params: { id }, signal }),
+      ),
+    retry: false,
+  });
+}
+
+export function outcomeTasksQuery(
+  userId: ActorId,
+  id: OutcomeId,
+  teams: readonly ProjectId[],
+  sort: TaskSort = "priority",
+  archived = false,
+) {
+  return queryOptions({
+    queryKey: [
+      ...outcomeTasksKey(userId, id),
+      teams.toSorted(),
+      sort,
+      archived,
+    ] as const,
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      api.requestAll(listTasksRoute, {
+        query: {
+          outcome: id,
+          limit: 200,
+          sort,
+          archived: archived ? "true" : "false",
+        },
+        signal,
+      }),
+  });
 }

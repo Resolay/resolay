@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api } from "../api.ts";
+import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -89,21 +89,30 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const [problem, setProblem] = useState<string | null>(null);
   const followingFocus = useRef<MutationObserver | null>(null);
   const write = useMutation({
+    onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
       api.request(updateTaskRoute, {
         params: { ref: task.identifier },
         headers: { "if-match": `"${task.version}"` },
         body,
       }),
-    onSuccess: () => setProblem(null),
-    onError: (error, { task }) =>
+    onSuccess: ({ task }, _, session) => {
+      if (!session?.isCurrent()) return;
+      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+      setProblem(null);
+    },
+    onError: (error, { task }, session) => {
+      if (!session?.isCurrent()) return;
       setProblem(
         isProblem(error, "precondition-failed")
           ? `${task.identifier} changed since the list loaded, so your change was not saved. The list now shows the latest.`
           : problemMessage(error),
-      ),
-    onSettled: async (_, __, { task }) => {
+      );
+    },
+    onSettled: async (_, __, { task }, session) => {
+      if (!session?.isCurrent()) return;
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      if (!session.isCurrent()) return;
       followingFocus.current?.disconnect();
       followingFocus.current = focusAfterTheListMoves(region, task);
     },
@@ -488,7 +497,7 @@ export function TaskBoard({
   groups,
   presentation,
   onNewTaskIn,
-}: ViewProps & { onNewTaskIn: (status: Status) => void }) {
+}: ViewProps & { onNewTaskIn?: ((status: Status) => void) | undefined }) {
   const boardRef = useRowNavigation<HTMLElement>("column");
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
@@ -548,7 +557,7 @@ export function TaskBoard({
                         heading={group.heading}
                         count={group.rows.length}
                       />
-                      {group.heading.kind === "status" ? (
+                      {group.heading.kind === "status" && onNewTaskIn ? (
                         <NewTaskIn
                           status={group.heading.status}
                           onNewTaskIn={onNewTaskIn}

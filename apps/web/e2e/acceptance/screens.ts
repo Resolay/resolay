@@ -413,6 +413,46 @@ export const screens: readonly Screen[] = [
       ).toBeVisible();
     },
   },
+  {
+    id: "outcomes-list",
+    title: "Projects list",
+    areas: ["shell"],
+    viewer: "viewer",
+    async open(page, world) {
+      await visit(page, "/projects", "Projects");
+      await expect(
+        page.getByRole("link", { name: world.outcome.name }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "outcome-detail",
+    title: "Project detail",
+    areas: ["listAndBoard"],
+    viewer: "viewer",
+    async open(page, world) {
+      await page.goto(`/project/${world.outcome.id}`);
+      await expect(page.getByLabel("Project name")).toHaveValue(
+        world.outcome.name,
+      );
+    },
+  },
+  {
+    id: "outcome-create",
+    title: "Create project",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/projects", "Projects");
+      await page
+        .getByRole("button", { name: "Create project" })
+        .first()
+        .click();
+      await expect(
+        page.getByRole("dialog", { name: "Create project" }),
+      ).toBeVisible();
+    },
+  },
   ...populatedMyTasks,
   ...emptyMyTasks,
   {
