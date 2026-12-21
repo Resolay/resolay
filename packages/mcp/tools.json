@@ -54,7 +54,8 @@
         "required": [
           "id"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
       }
     },
     {
@@ -242,6 +243,7 @@
                 ]
               },
               {
+                "minItems": 1,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -261,7 +263,8 @@
             "type": "boolean"
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
       }
     },
     {

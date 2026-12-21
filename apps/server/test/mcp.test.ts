@@ -269,6 +269,106 @@ describe("the MCP server", () => {
     ).toBe(true);
   });
 
+  test("outcome tools make one settled request for valid input and none for invalid input", async () => {
+    const { workspace, project, asCoder, url } = await team();
+    const requests: { method: string; path: string; query: string }[] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const target = new URL(String(input));
+      const response = await fetch(input, init);
+      requests.push({
+        method: init?.method ?? "GET",
+        path: target.pathname,
+        query: target.search,
+      });
+      return response;
+    };
+    const [mine, theirs] = InMemoryTransport.createLinkedPair();
+    await createMcpServer(
+      createClient({ baseUrl: url, token: asCoder.secret, fetch: fetcher }),
+    ).connect(theirs);
+    const mcp = new Client({ name: "request-test", version: "0" });
+    await mcp.connect(mine);
+    const { tools } = await mcp.listTools();
+    expect(
+      tools.find(({ name }) => name === "list_outcomes")?.inputSchema,
+    ).toMatchObject({
+      additionalProperties: false,
+      properties: { state: { anyOf: [{}, { minItems: 1 }] } },
+    });
+    expect(
+      tools.find(({ name }) => name === "get_outcome")?.inputSchema,
+    ).toMatchObject({ additionalProperties: false });
+    const check = async (
+      name: string,
+      args: Record<string, unknown>,
+      expected: (typeof requests)[number] | null,
+    ) => {
+      requests.length = 0;
+      const response = await call(mcp, name, args);
+      expect(response.isError).toBe(expected === null ? true : undefined);
+      expect(requests).toEqual(expected === null ? [] : [expected]);
+      return response;
+    };
+    const created = await check(
+      "save_outcome",
+      { name: "Delivery", leadTeamId: project.id },
+      { method: "POST", path: "/api/v1/outcomes", query: "" },
+    );
+    const item = created.structuredContent as { id: string; version: number };
+    await check(
+      "list_outcomes",
+      {
+        team: project.key,
+        state: ["planned", "started"],
+        archived: false,
+        limit: 5,
+      },
+      {
+        method: "GET",
+        path: "/api/v1/outcomes",
+        query: "?limit=5&team=ENG&state=planned&state=started&archived=false",
+      },
+    );
+    await check(
+      "get_outcome",
+      { id: item.id },
+      { method: "GET", path: `/api/v1/outcomes/${item.id}`, query: "" },
+    );
+    await check(
+      "save_outcome",
+      { id: item.id, version: item.version, name: "Updated" },
+      { method: "PATCH", path: `/api/v1/outcomes/${item.id}`, query: "" },
+    );
+    const other = await createProject(workspace, workspace.admin, "OPS");
+    const shared = await send(workspace.app, "POST", "/api/v1/outcomes", {
+      as: workspace.admin,
+      body: { name: "Shared", leadTeamId: other.id, teamIds: [project.id] },
+    });
+    const sharedItem = shared.body as { id: string; version: number };
+    const removed = await check(
+      "save_outcome",
+      { id: sharedItem.id, version: sharedItem.version, teamIds: [] },
+      { method: "PATCH", path: `/api/v1/outcomes/${sharedItem.id}`, query: "" },
+    );
+    expect(removed.content).toEqual([]);
+    expect(removed.structuredContent).toBeUndefined();
+    for (const [name, args] of [
+      ["list_outcomes", { state: [] }],
+      ["list_outcomes", { project: "ENG" }],
+      ["get_outcome", { id: item.id, project: "ENG" }],
+      ["save_outcome", {}],
+      ["save_outcome", { name: "Missing team" }],
+      [
+        "save_outcome",
+        { name: "Unexpected version", leadTeamId: project.id, version: 1 },
+      ],
+      ["save_outcome", { id: item.id, name: "Missing version" }],
+      ["save_outcome", { id: item.id, version: 1, project: "ENG" }],
+    ] as const)
+      await check(name, args, null);
+    await mcp.close();
+  });
+
   test("Team tools and Team arguments return the same data as the legacy names", async () => {
     const { mcp, project, workspace, coder } = await team();
     const other = await createProject(workspace, workspace.admin, "OPS");

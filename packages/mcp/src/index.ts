@@ -34,6 +34,7 @@ import {
   listTeamsRoute,
   meRoute,
   OutcomeListQuery,
+  OutcomeState,
   type Scope,
   StatusId,
   TaskListInput,
@@ -343,8 +344,9 @@ export function createMcpServer(
       description:
         "Projects (named outcomes in API version 1): an outcome that several teams share. List the projects you can see.",
       inputSchema: OutcomeListQuery.extend({
+        state: z.union([OutcomeState, z.array(OutcomeState).min(1)]).optional(),
         archived: z.boolean().optional(),
-      }),
+      }).strict(),
     },
     ({ archived, ...query }) =>
       answer(() =>
@@ -359,7 +361,7 @@ export function createMcpServer(
     {
       description:
         "Projects (named outcomes in API version 1): an outcome that several teams share. Get a project by its ID.",
-      inputSchema: getOutcomeRoute.request.params,
+      inputSchema: getOutcomeRoute.request.params.strict(),
     },
     (params) => answer(() => client.request(getOutcomeRoute, { params })),
   );
@@ -368,7 +370,7 @@ export function createMcpServer(
     "save_outcome",
     {
       description:
-        "Projects (named outcomes in API version 1): an outcome that several teams share. Create a project, or update the project named by `id` using its previously read `version`.",
+        "Projects (named outcomes in API version 1): an outcome that several teams share. To create, omit `id` and `version` and supply `name` and `leadTeamId`. To edit, supply `id` and its previously read `version` along with the fields to update.",
       inputSchema: z
         .strictObject({
           id: getOutcomeRoute.request.params.shape.id,
