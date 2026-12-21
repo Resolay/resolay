@@ -357,7 +357,7 @@ test("a preference cell and a channel switch hold after a reload, and a channel 
   const { reader } = await setUp();
 
   await signIn(page, reader.credentials);
-  await page.goto("/settings/notifications");
+  await page.goto("/settings/account/notifications");
   const grid = page.getByRole("region", { name: "Desktop and mobile" });
   await expect(grid).toContainText(
     "Your Inbox always gets every notification.",

@@ -47,3 +47,19 @@ if (
   });
 }
 ```
+
+## Teams
+
+Use the Team route exports from `@resolay/schema` with the same `request` and `requestAll` methods. `Team`, `TeamId`, and `TeamKey` are aliases of `Project`, `ProjectId`, and `ProjectKey`. The existing route exports continue to work.
+
+```ts
+import { createTaskRoute, getTeamRoute, listTeamsRoute } from "@resolay/schema";
+
+const teams = await resolay.requestAll(listTeamsRoute);
+const team = await resolay.request(getTeamRoute, { params: { key: "ENG" } });
+await resolay.request(createTaskRoute, {
+  body: { projectId: team.id, title: "Prepare the release notes" },
+});
+```
+
+The existing SDK route definitions use `projectId`, `project`, and `projectIds` for Team inputs. See the [Teams API](api.md#teams) for the aliases available over REST.

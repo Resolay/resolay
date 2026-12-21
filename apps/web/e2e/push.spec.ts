@@ -113,7 +113,7 @@ async function openPushSettings(page: Page): Promise<Reader> {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
-  await page.goto("/settings/notifications");
+  await page.goto("/settings/account/notifications");
   return reader;
 }
 

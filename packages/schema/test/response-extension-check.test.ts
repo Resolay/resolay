@@ -5,7 +5,7 @@ import {
   OpenAPIRegistry,
   OpenApiGeneratorV31,
 } from "@asteasolutions/zod-to-openapi";
-import type { z } from "@hono/zod-openapi";
+import { z } from "@hono/zod-openapi";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
   oasdiffIn,
@@ -94,5 +94,33 @@ test(
         text: expect.stringContaining("`data/items/role`"),
       }),
     ]);
+  },
+);
+
+test(
+  "fails when a nested closed response object gains an optional field",
+  comparingGeneratedResponses,
+  () => {
+    const released = z.strictObject({
+      projectIds: z.array(z.string()),
+      involvesOwner: z.boolean(),
+    });
+    const updated = released.extend({
+      teamIds: z.array(z.string()).optional(),
+    });
+    const withFilter = (filter: typeof released | typeof updated) =>
+      document(z.object({ filter }));
+    expect(
+      openApiBreakingChanges(
+        withFilter(released) as never,
+        withFilter(updated) as never,
+        oasdiff,
+      ),
+    ).toContainEqual(
+      expect.objectContaining({
+        id: "response-closed-object-property-added",
+        text: expect.stringContaining("/data/items/filter/teamIds"),
+      }),
+    );
   },
 );
