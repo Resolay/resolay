@@ -263,6 +263,9 @@ importers:
       hono:
         specifier: 4.13.23
         version: 4.13.23
+      markdown-it:
+        specifier: ^15.0.3
+        version: 15.0.3
       nodemailer:
         specifier: 10.6.4
         version: 10.6.4

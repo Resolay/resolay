@@ -23,6 +23,7 @@ import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
 import type { Clock } from "./rate-limit.ts";
 import { requestBodyLimit } from "./request-body-limit.ts";
+import { registerActivityRoute } from "./routes/activity.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
 import { registerAuditRoutes } from "./routes/audit.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
@@ -130,6 +131,7 @@ export function createApp(dependencies: AppDependencies) {
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
   registerTaskRoutes(app, dependencies);
+  registerActivityRoute(app, dependencies);
   registerCommentRoutes(app, dependencies);
   registerEventRoutes(app, dependencies);
   registerWebhookRoutes(app, dependencies);
