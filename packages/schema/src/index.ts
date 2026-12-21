@@ -1,3 +1,4 @@
+export * from "./activity.ts";
 export * from "./actors.ts";
 export * from "./agents.ts";
 export * from "./audit.ts";

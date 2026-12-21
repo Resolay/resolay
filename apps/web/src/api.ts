@@ -1,4 +1,5 @@
 import {
+  type ActivityQuery,
   type ActorId,
   type EventSeq,
   getAdminOAuthClientRoute,
@@ -19,6 +20,7 @@ import {
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
+  listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
   listAgentsRoute,
@@ -298,6 +300,23 @@ export function taskTitleQuery(identifier: string) {
     queryFn: async ({ signal }) =>
       (await api.request(getTaskRoute, { params: { ref: identifier }, signal }))
         .title,
+    retry: false,
+  });
+}
+
+export function activityQuery(
+  userId: ActorId,
+  filters: Pick<ActivityQuery, "actorId" | "kind">,
+) {
+  return infiniteQueryOptions({
+    queryKey: ["activity", userId, filters],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      api.request(listActivityRoute, {
+        query: { ...filters, cursor: pageParam ?? undefined },
+        signal,
+      }),
+    getNextPageParam: (page) => page.nextCursor,
     retry: false,
   });
 }

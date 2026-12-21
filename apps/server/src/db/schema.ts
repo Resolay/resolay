@@ -1230,6 +1230,7 @@ export const taskChange = pgTable(
     index("task_change_relay")
       .on(table.taskId, table.id)
       .where(sql`${table.relay}`),
+    index("task_change_activity_order").on(table.createdAt, table.id),
     index("task_change_actor").on(table.actorId, table.createdAt),
   ],
 );
@@ -1281,6 +1282,7 @@ export const comment = pgTable(
     ),
     check("comment_body_not_empty", sql`length(${table.body}) > 0`),
     index("comment_task").on(table.taskId, table.id),
+    index("comment_activity_order").on(table.createdAt, table.id),
     index("comment_author").on(table.authorId, table.createdAt),
   ],
 );

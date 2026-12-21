@@ -11741,6 +11741,421 @@
           "description"
         ]
       },
+      "ActivityPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntry"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor"
+        ]
+      },
+      "ActivityEntry": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CreatedActivity"
+          },
+          {
+            "$ref": "#/components/schemas/ChangedActivity"
+          },
+          {
+            "$ref": "#/components/schemas/CommentActivity"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "created": "#/components/schemas/CreatedActivity",
+            "change": "#/components/schemas/ChangedActivity",
+            "comment": "#/components/schemas/CommentActivity"
+          }
+        }
+      },
+      "CreatedActivity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActor"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ActivityTask"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "created"
+            ]
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "id",
+              "excerpt"
+            ],
+            "description": "A live hand-off note on this entry, or null."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "task",
+          "kind",
+          "handoff"
+        ],
+        "description": "The task's creation, identified by its first history entry."
+      },
+      "ActivityActor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ],
+        "description": "The actor's current display name. The system actor has no handle in the feed."
+      },
+      "ActivityTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "title": {
+            "type": "string"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "title",
+          "projectId"
+        ],
+        "description": "The task's current title, identifier, and project."
+      },
+      "ChangedActivity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActor"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ActivityTask"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "change"
+            ]
+          },
+          "changes": {
+            "$ref": "#/components/schemas/TaskChanges"
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "id",
+              "excerpt"
+            ],
+            "description": "A live hand-off note on this entry, or null."
+          },
+          "status": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityStatus"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityStatus"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Present for status changes. An unavailable status or one in a team the caller cannot read is null."
+          },
+          "assignee": {
+            "$ref": "#/components/schemas/ActivityActorChange"
+          },
+          "delegate": {
+            "$ref": "#/components/schemas/ActivityActorChange"
+          },
+          "outcome": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Present for shared project changes. An absent or unreadable side is null."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "task",
+          "kind",
+          "changes",
+          "handoff"
+        ],
+        "description": "A task history entry with its hand-off note and resolved fields."
+      },
+      "ActivityStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "color": {
+            "$ref": "#/components/schemas/Color"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "color"
+        ],
+        "description": "A status in a team the caller can read."
+      },
+      "ActivityActorChange": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityActor"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "to": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityActor"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "description": "Resolved names for the changed assignment. A missing or inactive actor resolves to null."
+      },
+      "ActivityOutcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OutcomeId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "description": "A shared project the caller can read."
+      },
+      "CommentActivity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActor"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ActivityTask"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "comment"
+            ]
+          },
+          "commentId": {
+            "$ref": "#/components/schemas/CommentId"
+          },
+          "commentType": {
+            "type": "string",
+            "enum": [
+              "comment",
+              "agent_progress"
+            ]
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+          },
+          "parentId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "task",
+          "kind",
+          "commentId",
+          "commentType",
+          "excerpt",
+          "parentId"
+        ],
+        "description": "A discussion comment or agent progress update."
+      },
       "OAuthTokenResponse": {
         "type": "object",
         "properties": {
@@ -26908,6 +27323,116 @@
           },
           "422": {
             "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/activity": {
+      "get": {
+        "operationId": "listActivity",
+        "summary": "List workspace activity",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Continue a page for the same reader and activity filters."
+            },
+            "required": false,
+            "description": "Continue a page for the same reader and activity filters.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                },
+                {
+                  "description": "Only entries by this actor."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Only entries by this actor.",
+            "name": "actorId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated or repeated filters: created, status, assignment, comment, other. An entry matching any selected filter is returned once.",
+              "example": "status,comment"
+            },
+            "required": false,
+            "description": "Comma-separated or repeated filters: created, status, assignment, comment, other. An entry matching any selected filter is returned once.",
+            "name": "kind",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity on tasks the caller can read now, newest first, with deleted comments omitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
             "content": {
               "application/problem+json": {
                 "schema": {

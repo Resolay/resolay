@@ -3,6 +3,7 @@ import {
   OpenApiGeneratorV31,
 } from "@asteasolutions/zod-to-openapi";
 import { createRoute, z } from "@hono/zod-openapi";
+import { listActivityRoute } from "./activity.ts";
 import {
   createAgentRoute,
   deleteAgentWebhookRoute,
@@ -434,6 +435,7 @@ export const contractRoutes = [
   createTeamStatusRoute,
   listTeamChatIntegrationsRoute,
   createTeamChatIntegrationRoute,
+  listActivityRoute,
 ] as const;
 
 const componentsSeenNullableFirst = { ActorRef, DueOn, HandoffComment };
