@@ -118,13 +118,11 @@ export function documentTeamAliases(document: Document): Document {
       throw new Error(`Expected an optional project query on ${path}.`);
     }
     if (path === "/api/v1/view-preferences") {
-      if ("schema" in project)
-        project.schema = { $ref: "#/components/schemas/ProjectKey" };
       project.description =
         "For allTasks, provide either project or team. Other views take neither.";
     }
     parameters.push({
-      ...project,
+      ...structuredClone(project),
       name: "team",
       description: `Alias for project. ${project.description ?? "Use one name per request."}`,
     });

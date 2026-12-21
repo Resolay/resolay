@@ -21895,7 +21895,14 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                }
+              ]
             },
             "required": false,
             "description": "For allTasks, provide either project or team. Other views take neither.",
@@ -21904,7 +21911,14 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                }
+              ]
             },
             "required": false,
             "description": "Alias for project. For allTasks, provide either project or team. Other views take neither.",
