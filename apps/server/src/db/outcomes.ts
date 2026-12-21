@@ -29,6 +29,7 @@ import { canManageWorkspace } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
+import { agentsQuery, toAgent } from "./agents.ts";
 import { type Database, one, type Transaction } from "./client.ts";
 import { projectFor, projectKeyIs } from "./projects.ts";
 import {
@@ -40,6 +41,7 @@ import {
   status,
   task,
 } from "./schema.ts";
+import { toUser, usersQuery } from "./users.ts";
 
 type Row = typeof outcome.$inferSelect;
 type AccessRefusal = { problem: "forbidden" | "not-found" };
@@ -56,6 +58,21 @@ const readSnapshot = {
   isolationLevel: "repeatable read",
   accessMode: "read only",
 } as const;
+
+async function callerInSnapshot(
+  tx: Transaction,
+  caller: Caller,
+  mode: "read" | "lock",
+): Promise<Caller | null> {
+  const account =
+    caller.actor.kind === "human" ? usersQuery(tx) : agentsQuery(tx);
+  const query = account.where(
+    and(eq(actor.id, caller.actor.id), isNull(actor.deactivatedAt)),
+  );
+  const [row] = mode === "lock" ? await query.for("share") : await query;
+  if (!row) return null;
+  return { ...caller, actor: "role" in row ? toUser(row) : toAgent(row) };
+}
 
 const zero: TaskCounts = {
   triage: 0,
@@ -165,8 +182,14 @@ async function withTotals(
   });
 }
 
-export function findOutcome(db: Database, caller: Caller, id: OutcomeId) {
+export function findOutcome(
+  db: Database,
+  authenticated: Caller,
+  id: OutcomeId,
+) {
   return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated, "read");
+    if (!caller) return null;
     const rows = await tx.select().from(outcome).where(eq(outcome.id, id));
     const [result] = await withTotals(tx, caller, rows);
     return result?.teams.length ? result : null;
@@ -175,10 +198,14 @@ export function findOutcome(db: Database, caller: Caller, id: OutcomeId) {
 
 export function listOutcomes(
   db: Database,
-  caller: Caller,
+  authenticated: Caller,
   query: OutcomeListQuery,
 ) {
-  return db.transaction((tx) => outcomePage(tx, caller, query), readSnapshot);
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated, "read");
+    if (!caller) return { problem: "not-found" } as const;
+    return outcomePage(tx, caller, query);
+  }, readSnapshot);
 }
 
 async function outcomePage(
@@ -305,10 +332,12 @@ async function addTeams(
 
 export async function createOutcome(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   request: CreateOutcome,
   now: Date,
 ): Promise<Refusable<Outcome, CreateRefusal>> {
+  const caller = await callerInSnapshot(tx, authenticated, "lock");
+  if (!caller) return { refusal: { problem: "not-found" } };
   const { teamIds, leadId, ...fields } = request;
   const teams = new Set([request.leadTeamId, ...(teamIds ?? [])]);
   if (!(await canNameTeams(tx, caller, teams, "lock")))
@@ -351,11 +380,13 @@ async function participatingTeams(
 
 export async function canReplayOutcome(
   db: Database,
-  caller: Caller,
+  authenticated: Caller,
   created: Outcome,
 ) {
-  if (canManageWorkspace(caller)) return true;
   return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated, "read");
+    if (!caller) return false;
+    if (canManageWorkspace(caller)) return true;
     const visible = await participatingTeams(tx, caller, created.id, "read");
     if (!visible.size) return false;
     return canNameTeams(
@@ -407,11 +438,13 @@ async function lockOutcome(
 
 export async function setOutcomeArchived(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   id: OutcomeId,
   archived: boolean,
   now: Date,
 ): Promise<Refusable<Outcome, AccessRefusal>> {
+  const caller = await callerInSnapshot(tx, authenticated, "lock");
+  if (!caller) return { refusal: { problem: "not-found" } };
   const access = await lockOutcome(tx, caller, id);
   if ("refusal" in access) return access;
   const { row, current } = access;
@@ -434,12 +467,14 @@ export async function setOutcomeArchived(
 
 export async function updateOutcome(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   id: OutcomeId,
   patch: UpdateOutcome,
   expectedVersion: number | null,
   now: Date,
 ): Promise<Refusable<Outcome | null, EditRefusal>> {
+  const caller = await callerInSnapshot(tx, authenticated, "lock");
+  if (!caller) return { refusal: { problem: "not-found" } };
   const { teamIds, ...fields } = patch;
   const requested = teamIds && new Set(teamIds);
   const original =
