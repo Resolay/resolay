@@ -9,6 +9,7 @@ import {
 } from "./team-create-cache.ts";
 
 const team = { id: "team", key: "TEAM", name: "Team" } as Project;
+const secondTeam = { id: "second", key: "SECOND", name: "Second" } as Project;
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -37,15 +38,71 @@ test("a saved team list is not accepted as a current server list", async () => {
   await expect(loadCurrentTeams()).rejects.toThrow("Saved team list");
 });
 
+test("an older creation refresh cannot replace the newer team list", async () => {
+  const client = new QueryClient();
+  client.setQueryData(meQuery.queryKey, { id: "first" } as never);
+  client.setQueryData(projectsQuery.queryKey, [
+    { ...team, id: "old", key: "OLD" },
+  ]);
+  let resolveFirst!: (teams: Project[]) => void;
+  let resolveSecond!: (teams: Project[]) => void;
+  const first = new Promise<Project[]>((resolve) => {
+    resolveFirst = resolve;
+  });
+  const second = new Promise<Project[]>((resolve) => {
+    resolveSecond = resolve;
+  });
+  showCreatedTeam(
+    client,
+    team,
+    teamCreateSession(client),
+    () => {},
+    () => first,
+  );
+  showCreatedTeam(
+    client,
+    secondTeam,
+    teamCreateSession(client),
+    () => {},
+    () => second,
+  );
+  resolveSecond([team, secondTeam]);
+  await vi.waitFor(() =>
+    expect(client.getQueryData(projectsQuery.queryKey)).toEqual([
+      team,
+      secondTeam,
+    ]),
+  );
+  resolveFirst([team]);
+  await first;
+  await vi.waitFor(() =>
+    expect(client.getQueryData(projectsQuery.queryKey)).toEqual([
+      team,
+      secondTeam,
+    ]),
+  );
+});
+
 test("a stalled team members request does not delay navigation or trigger another request", async () => {
   const client = new QueryClient();
   client.setQueryData(meQuery.queryKey, { id: "first" } as never);
-  const request = vi.fn(() => new Promise<never>(() => {}));
+  let release!: () => void;
+  const request = vi.fn(
+    ({ signal }: { signal: AbortSignal }) =>
+      new Promise<string>((resolve, reject) => {
+        release = () => resolve("members loaded");
+        signal.addEventListener("abort", () => reject(new Error("Cancelled")));
+      }),
+  );
   const observer = new QueryObserver(client, {
     queryKey: ["projects", "OLD", "members"],
     queryFn: request,
   });
   const unsubscribe = observer.subscribe(() => {});
+  const response = client.fetchQuery({
+    queryKey: ["projects", "OLD", "members"],
+    queryFn: request,
+  });
   const navigate = vi.fn();
   showCreatedTeam(client, team, teamCreateSession(client), navigate, () =>
     Promise.reject(new Error("Unavailable")),
@@ -53,6 +110,8 @@ test("a stalled team members request does not delay navigation or trigger anothe
   expect(navigate).toHaveBeenCalledOnce();
   expect(request).toHaveBeenCalledOnce();
   expect(client.getQueryData(projectsQuery.queryKey)).toEqual([team]);
+  release();
+  await expect(response).resolves.toBe("members loaded");
   unsubscribe();
 });
 
@@ -90,8 +149,9 @@ test("a current list replaces the seed and an existing entry is never overwritte
   expect(navigate).toHaveBeenCalledOnce();
   expect(client.getQueryData(projectsQuery.queryKey)).toEqual([existing]);
   resolve([]);
-  await refresh;
-  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([]);
+  await vi.waitFor(() =>
+    expect(client.getQueryData(projectsQuery.queryKey)).toEqual([]),
+  );
 });
 
 test("a refresh that arrives after a session change cannot replace the new list", async () => {

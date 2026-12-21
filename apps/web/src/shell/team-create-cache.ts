@@ -13,8 +13,11 @@ const currentTeams = createClient({
   },
 });
 
-export function loadCurrentTeams() {
-  return currentTeams.requestAll(listProjectsRoute, { query: { limit: 200 } });
+export function loadCurrentTeams(signal?: AbortSignal) {
+  return currentTeams.requestAll(listProjectsRoute, {
+    query: { limit: 200 },
+    ...(signal ? { signal } : {}),
+  });
 }
 
 export function teamCreateSession(queryClient: QueryClient) {
@@ -48,10 +51,15 @@ export function showCreatedTeam(
       : [...(teams ?? []), team],
   );
   onCreated();
-  void refresh()
-    .then((teams) => {
-      if (sessionIsCurrent())
-        queryClient.setQueryData(projectsQuery.queryKey, teams);
+  void queryClient
+    .fetchQuery({
+      queryKey: projectsQuery.queryKey,
+      queryFn: async ({ signal }) => {
+        const teams = await refresh(signal);
+        if (!sessionIsCurrent()) throw new Error("Session changed");
+        return teams;
+      },
+      staleTime: 0,
     })
     .catch(() => {});
 }
