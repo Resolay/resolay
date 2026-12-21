@@ -16,6 +16,9 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 | `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                                  |
 | `list_teams`         | `GET /api/v1/teams`.                                                                                                                                                             |
 | `get_team`           | `GET /api/v1/teams/{key}`, with the Team key in `query`.                                                                                                                         |
+| `list_outcomes`      | `GET /api/v1/outcomes`, with `team`, `state`, `archived`, `cursor`, and `limit` filters.                                                                                         |
+| `get_outcome`        | `GET /api/v1/outcomes/{id}`, with the Project ID in `id`.                                                                                                                        |
+| `save_outcome`       | `POST /api/v1/outcomes` without `id`. `PATCH /api/v1/outcomes/{id}` with `id` and the `version` read from the Project.                                                           |
 | `list_projects`      | `GET /api/v1/projects`.                                                                                                                                                          |
 | `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                                           |
 | `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`.                                                                                                 |
@@ -30,6 +33,8 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 | `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                                   |
 
 `list_projects` and `get_project` return the same Teams as `list_teams` and `get_team`. Use one name per input pair. Sending both names returns a tool error.
+
+Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 
 `get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token that lacks the required scope, the tool answers with the API's `forbidden` problem, except that `/mcp` refuses `mark_notification` with `403` before it runs, as it does every tool that writes (see [Answers](#answers)). If the token has the scope, the tool answers with `humans-only`.
 
@@ -181,7 +186,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 `POST /mcp/readonly` serves only the tools that read:
 
-`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
+`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 
@@ -209,7 +214,7 @@ WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-
 
 On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer realm="resolay"`, with the same `error`.
 
-The tools that write are `save_task`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs gets `403` before the tool runs, with this header:
+The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs gets `403` before the tool runs, with this header:
 
 ```
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
