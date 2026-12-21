@@ -95,6 +95,7 @@ export type Sent = {
   status: number;
   headers: Headers;
   body: unknown;
+  text: string;
   sessionId: string | null;
 };
 
@@ -141,6 +142,7 @@ export async function send(
     status: response.status,
     headers: response.headers,
     body: text ? JSON.parse(text) : null,
+    text,
     sessionId: cookie?.[1] || null,
   };
 }
@@ -169,6 +171,7 @@ export async function sendForm(
     status: response.status,
     headers: response.headers,
     body: text ? JSON.parse(text) : null,
+    text,
     sessionId: null,
   };
 }

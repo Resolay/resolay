@@ -172,6 +172,13 @@ const admin = { ...read, scope: "admin" } as const;
 const sessionAdmin = { ...sessionRead, scope: "admin" } as const;
 const manageWebhooks = { ...read, scope: "webhooks:manage" } as const;
 
+const listChatIntegrationsAccess = {
+  ...writeTasks,
+  knownDeviation:
+    "The access contract lists tasks:write for team settings. Listing chat integrations accepts read credentials from team or workspace admins.",
+  observedAccess: { scope: "read" },
+} as const satisfies Access;
+
 export const accessContract = defineAccessContract({
   getLiveness: operation("get /healthz", publicAccess(200)),
   getReadiness: operation("get /readyz", publicAccess(200)),
@@ -327,6 +334,21 @@ export const accessContract = defineAccessContract({
   deleteAgentWebhook: operation("delete /api/v1/agents/{id}/webhook", admin),
   listActors: operation("get /api/v1/actors", read),
   getActor: operation("get /api/v1/actors/{id}", read),
+  listTeams: operation("get /api/v1/teams", read),
+  createTeam: operation("post /api/v1/teams", peopleWriteTasks),
+  getTeam: operation("get /api/v1/teams/{key}", read),
+  updateTeam: operation("patch /api/v1/teams/{key}", writeTasks),
+  listTeamMembers: operation("get /api/v1/teams/{key}/members", read),
+  setTeamMember: operation(
+    "put /api/v1/teams/{key}/members/{actorId}",
+    writeTasks,
+  ),
+  removeTeamMember: operation(
+    "delete /api/v1/teams/{key}/members/{actorId}",
+    writeTasks,
+  ),
+  listTeamStatuses: operation("get /api/v1/teams/{key}/statuses", read),
+  createTeamStatus: operation("post /api/v1/teams/{key}/statuses", writeTasks),
   listProjects: operation("get /api/v1/projects", read),
   createProject: operation("post /api/v1/projects", peopleWriteTasks),
   getProject: operation("get /api/v1/projects/{key}", read),
@@ -456,12 +478,15 @@ export const accessContract = defineAccessContract({
   pingWebhook: operation("post /api/v1/webhooks/{id}/ping", manageWebhooks),
   listProjectChatIntegrations: operation(
     "get /api/v1/projects/{key}/chat-integrations",
-    {
-      ...writeTasks,
-      knownDeviation:
-        "The OpenAPI 403 description names tasks:write, but listing project chat integrations requires read.",
-      observedAccess: { scope: "read" },
-    },
+    listChatIntegrationsAccess,
+  ),
+  listTeamChatIntegrations: operation(
+    "get /api/v1/teams/{key}/chat-integrations",
+    listChatIntegrationsAccess,
+  ),
+  createTeamChatIntegration: operation(
+    "post /api/v1/teams/{key}/chat-integrations",
+    writeTasks,
   ),
   createProjectChatIntegration: operation(
     "post /api/v1/projects/{key}/chat-integrations",
@@ -1402,6 +1427,21 @@ function requestFixtures(
     deleteAgentWebhook: { params: { id: r.rotatingAgent.id } },
     listActors: { query: {} },
     getActor: { params: member },
+    listTeams: { query: {} },
+    createTeam: { body: { name: "New team", key: "NEWT" } },
+    getTeam: { params: { key } },
+    updateTeam: { params: { key }, body: { name: "Renamed access team" } },
+    listTeamMembers: { params: { key }, query: {} },
+    setTeamMember: {
+      params: { key, actorId: r.member.id },
+      body: { role: "member" },
+    },
+    removeTeamMember: { params: { key, actorId: r.member.id } },
+    listTeamStatuses: { params: { key } },
+    createTeamStatus: {
+      params: { key },
+      body: { name: "Probe team status", color, type: "started" },
+    },
     listProjects: { query: {} },
     createProject: { body: projectBody },
     getProject: { params: { key } },
@@ -1521,6 +1561,8 @@ function requestFixtures(
     listWebhookDeliveries: { params: webhook, query: {} },
     replayWebhook: { params: webhook, body: validBodies.replayWebhook },
     pingWebhook: { params: webhook },
+    listTeamChatIntegrations: { params: { key }, query: {} },
+    createTeamChatIntegration: { params: { key }, body: r.chatBody },
     listProjectChatIntegrations: { params: { key }, query: {} },
     createProjectChatIntegration: { params: { key }, body: r.chatBody },
     listMyChatIntegrations: { query: {} },

@@ -10,6 +10,7 @@ import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusId, StatusType } from "./statuses.ts";
+import { teamAlias } from "./team-input.ts";
 
 export const TaskId = z.uuid().brand<"TaskId">().openapi("TaskId");
 export type TaskId = z.infer<typeof TaskId>;
@@ -414,6 +415,9 @@ export const CreateTask = z
   });
 export type CreateTask = z.infer<typeof CreateTask>;
 
+export const CreateTaskRequest = teamAlias(CreateTask, "projectId", "teamId");
+export const UpdateTaskRequest = teamAlias(UpdateTask, "projectId", "teamId");
+
 export const TaskWriteResult = z
   .object({
     task: Task,
@@ -514,6 +518,10 @@ export const TaskListQuery = PageQuery.extend({
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
+
+export const TaskListInput = TaskListQuery.extend({
+  team: ProjectKey.optional(),
+});
 
 export const ListedTask = Task.extend({
   myActivityAt: z.iso.datetime().optional().openapi({
