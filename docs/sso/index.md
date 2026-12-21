@@ -7,7 +7,7 @@ People can sign in through an OpenID Connect provider. Admins add providers with
 - [Generic OIDC](generic-oidc.md)
 - [SAML](saml.md)
 
-Workspace admins can add, edit, and delete OpenID Connect providers in the web app under **Administration > Security**. The web app displays and deletes SAML providers; add and edit them through the API. [Password sign-in](../sign-in/password.md) describes the switch that makes single sign-on the only way in.
+Workspace admins can add, edit, and delete OpenID Connect providers in the web app under **Settings > Administration > Security**. The web app displays and deletes SAML providers; add and edit them through the API. [Password sign-in](../sign-in/password.md) describes the switch that makes single sign-on the only way in.
 
 ## Redirect URI
 

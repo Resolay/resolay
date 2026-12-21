@@ -25,12 +25,9 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   actorsQuery,
-  adminOAuthClientsQuery,
   agentWebhookQuery,
   api,
   meQuery,
-  oauthClientApprovalsQuery,
-  oauthClientPolicyQuery,
   projectsQuery,
   webhookDeliveriesQuery,
   webhookQuery,
@@ -63,21 +60,17 @@ import {
   webhookStatusOf,
 } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
-import { OAuthClientsSection } from "./oauth-clients.tsx";
 
-export async function loadApiSettings(queryClient: QueryClient): Promise<void> {
+export async function loadWebhooks(queryClient: QueryClient): Promise<void> {
   const me = await queryClient.ensureQueryData(meQuery);
   if (me.role !== "admin") return;
   await Promise.all([
     queryClient.ensureQueryData(webhooksQuery),
-    queryClient.ensureQueryData(adminOAuthClientsQuery),
-    queryClient.ensureQueryData(oauthClientPolicyQuery),
-    queryClient.ensureQueryData(oauthClientApprovalsQuery),
     queryClient.ensureQueryData(actorsQuery),
   ]);
 }
 
-export function ApiSettingsScreen() {
+export function WebhooksScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
   return me.role === "admin" ? <Webhooks /> : <NotFound />;
 }
@@ -132,59 +125,59 @@ function Webhooks() {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<WebhookWithSecret | null>(null);
   return (
-    <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
+    <section
+      aria-label="Webhooks"
+      className="mx-auto grid max-w-3xl gap-3 px-6 py-8"
+    >
       <header>
-        <h1 className="text-xl font-semibold tracking-tight">API</h1>
-      </header>
-      <OAuthClientsSection />
-      <Section title="Webhooks">
-        <p className="-mt-1 text-[13px] text-ink-muted">
+        <h1 className="text-xl font-semibold tracking-tight">Webhooks</h1>
+        <p className="mt-1 text-[13px] text-ink-muted">
           Webhooks send this workspace's events to a URL as they happen, each
           delivery signed with the webhook's signing secret.
         </p>
-        {created === null ? null : (
-          <ShownOnce label="Signing secret" value={created.secret}>
-            <Link
-              to="/settings/api/webhooks/$id"
-              params={{ id: created.id }}
-              className="font-medium underline"
-            >
-              Open {nameOf(created)}
-            </Link>
-          </ShownOnce>
-        )}
-        {webhooks.length === 0 ? (
-          <p className="text-[13px] text-ink-muted">No webhooks.</p>
-        ) : (
-          <ul aria-label="Webhooks" className={rows}>
-            {webhooks.map((webhook) => (
-              <WebhookRow key={webhook.id} webhook={webhook} />
-            ))}
-          </ul>
-        )}
-        {creating ? (
-          <NewWebhookForm
-            onClose={() => setCreating(false)}
-            onCreated={(webhook) => {
-              setCreated(webhook);
-              setCreating(false);
+      </header>
+      {created === null ? null : (
+        <ShownOnce label="Signing secret" value={created.secret}>
+          <Link
+            to="/settings/admin/webhooks/$id"
+            params={{ id: created.id }}
+            className="font-medium underline"
+          >
+            Open {nameOf(created)}
+          </Link>
+        </ShownOnce>
+      )}
+      {webhooks.length === 0 ? (
+        <p className="text-[13px] text-ink-muted">No webhooks.</p>
+      ) : (
+        <ul aria-label="Webhooks" className={rows}>
+          {webhooks.map((webhook) => (
+            <WebhookRow key={webhook.id} webhook={webhook} />
+          ))}
+        </ul>
+      )}
+      {creating ? (
+        <NewWebhookForm
+          onClose={() => setCreating(false)}
+          onCreated={(webhook) => {
+            setCreated(webhook);
+            setCreating(false);
+          }}
+        />
+      ) : (
+        <div>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setCreated(null);
+              setCreating(true);
             }}
-          />
-        ) : (
-          <div>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setCreated(null);
-                setCreating(true);
-              }}
-            >
-              New webhook
-            </Button>
-          </div>
-        )}
-      </Section>
-    </div>
+          >
+            New webhook
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -193,7 +186,7 @@ function WebhookRow({ webhook }: { webhook: WebhookSubscription }) {
     <li className={`${row} flex-wrap`}>
       <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
         <Link
-          to="/settings/api/webhooks/$id"
+          to="/settings/admin/webhooks/$id"
           params={{ id: webhook.id }}
           className="break-words font-medium hover:underline"
         >
@@ -224,7 +217,7 @@ function Owner({
 }) {
   return webhook.filter.involvesOwner ? (
     <Link
-      to="/settings/applications/$id"
+      to="/settings/admin/agents/$id"
       params={{ id: webhook.ownerId }}
       className={className}
     >
@@ -334,8 +327,8 @@ function WebhookFields({
         error={errorAt(errors, "/filter/types")}
       />
       <CheckboxGroup
-        legend="Projects"
-        hint="None checked sends the events of every project, and events outside projects."
+        legend="Teams"
+        hint="None checked sends the events of every team, and events outside teams."
         name="projectIds"
         options={projectOptionsWith(projects, defaults.projectIds).map(
           ({ id, label, detail }) => ({ value: id, label, detail }),
@@ -403,8 +396,8 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
         <nav aria-label="Breadcrumb">
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
             <li className="flex items-center gap-2">
-              <Link to="/settings/api" className="hover:text-ink">
-                API
+              <Link to="/settings/admin/webhooks" className="hover:text-ink">
+                Webhooks
               </Link>
               <span aria-hidden>›</span>
             </li>
@@ -441,7 +434,7 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
               className="font-medium text-ink underline"
             />
             . It sends the events that involve the agent, and its URL is set on
-            the Applications page.
+            the Agents page.
           </p>
         ) : (
           <EditWebhookForm webhook={webhook} />
@@ -492,7 +485,7 @@ function DeleteWebhook({ webhook }: { webhook: WebhookSubscription }) {
       queryClient.setQueryData(webhooksQuery.queryKey, (listed) =>
         listed?.filter(({ id }) => id !== webhook.id),
       );
-      await navigate({ to: "/settings/api" });
+      await navigate({ to: "/settings/admin/webhooks" });
       queryClient.removeQueries({
         queryKey: webhookQuery(webhook.id).queryKey,
       });

@@ -372,7 +372,7 @@ function dialogOf(
     case "change-role":
       return {
         title: "Change role",
-        description: `Choose the workspace role of ${action.user.displayName}. Admins manage the workspace settings and every project.`,
+        description: `Choose the workspace role of ${action.user.displayName}. Admins manage the workspace settings and every team.`,
         body: <ChangeRole user={action.user} onDone={onDone} />,
       };
     case "suspend":

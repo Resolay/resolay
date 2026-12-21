@@ -45,7 +45,7 @@ test("each default status shows the shape of its type in its stored color, Done 
   }
 
   await signIn(page, admin);
-  await page.goto(`/projects/${project.key}`);
+  await page.goto(`/teams/${project.key}`);
 
   const shapes: Record<string, StatusType> = {
     Backlog: "backlog",
@@ -85,7 +85,7 @@ test("the Add status color starts at the default color of the chosen type and fo
   const api = await signedInApi(admin);
   const project = await newProject(api);
   await signIn(page, admin);
-  await page.goto(`/projects/${project.key}/settings`);
+  await page.goto(`/teams/${project.key}/settings`);
 
   const type = page.getByLabel("Type", { exact: true });
   const color = page.getByLabel("Color", { exact: true });
