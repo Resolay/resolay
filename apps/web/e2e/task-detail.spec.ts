@@ -138,14 +138,14 @@ test("a direct link and a previous identifier open the task under its project, i
 
   await page.goto(`/tasks/${identifier}`);
   await header(page).getByRole("link", { name: after.name }).click();
-  await expect(page).toHaveURL(`/projects/${after.key}`);
+  await expect(page).toHaveURL(`/teams/${after.key}`);
   await page.getByRole("link", { name: identifier }).focus();
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("heading", { name: title, level: 1 }),
   ).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL(`/projects/${after.key}`);
+  await expect(page).toHaveURL(`/teams/${after.key}`);
   await expect(page.getByRole("link", { name: identifier })).toBeFocused();
 });
 
@@ -339,7 +339,18 @@ test("Activity names visible projects and keeps a project from the former team a
   await api.request(updateTaskRoute, { params, body: { outcomeId: null } });
 
   await signIn(page, reader.credentials);
+  const timeline = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/timeline"),
+  );
+  const lookup = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/outcomes/${visible.id}`,
+  );
   await page.goto(`/tasks/${moved.identifier}`);
+  const [history, project] = await Promise.all([timeline, lookup]);
+  expect(history.ok()).toBe(true);
+  expect(await history.text()).not.toContain(hidden.id);
+  expect(project.ok()).toBe(true);
   await expect(
     activity(page).getByText("Added to project Launch"),
   ).toBeVisible();
@@ -429,14 +440,17 @@ test("while the server is slow, a description save, a status change and two labe
   }
 
   await expect
-    .poll(async () => {
-      const saved = await serverTask(api, task);
-      return {
-        description: saved.description,
-        labels: saved.labelIds.length,
-        status: saved.statusId === task.statusId,
-      };
-    })
+    .poll(
+      async () => {
+        const saved = await serverTask(api, task);
+        return {
+          description: saved.description,
+          labels: saved.labelIds.length,
+          status: saved.statusId === task.statusId,
+        };
+      },
+      { timeout: 15_000 },
+    )
     .toEqual({
       description: "Check every string.",
       labels: 2,

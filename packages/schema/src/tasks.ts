@@ -219,7 +219,13 @@ export const TaskChanges = z
     parentId: fieldChange(taskFields.parentId),
     labelIds: fieldChange(taskFields.labelIds),
     dueOn: fieldChange(taskFields.dueOn),
-    outcomeId: fieldChange(nullableOutcomeId),
+    outcomeId: fieldChange(nullableOutcomeId)
+      .unwrap()
+      .extend({
+        fromHidden: HiddenTask.pick({ hidden: true }).optional(),
+        toHidden: HiddenTask.pick({ hidden: true }).optional(),
+      })
+      .optional(),
     projectId: fieldChange(ProjectId).openapi({
       description: "Set when the task moved to another project.",
     }),

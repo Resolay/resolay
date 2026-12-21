@@ -247,7 +247,7 @@ function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
             <li className="flex min-w-0 items-center gap-2">
               <Link
-                to="/projects/$key"
+                to="/teams/$key"
                 params={{ key: project.key }}
                 className="truncate hover:text-ink"
               >
@@ -530,7 +530,7 @@ function TaskActions({
               moveSelected.current = true;
             }}
           >
-            Move to project…
+            Move to team…
           </MenuItem>
         </MenuContent>
       </Menu>
@@ -572,7 +572,7 @@ function MoveTaskForm({
       const target = targets.find(
         (each) => each.id === textOf(form, "projectId"),
       );
-      if (target === undefined) throw new Error("Choose a project.");
+      if (target === undefined) throw new Error("Choose a team.");
       return api.request(updateTaskRoute, {
         params: { ref: task.identifier },
         body: { projectId: target.id },
@@ -592,7 +592,7 @@ function MoveTaskForm({
     <DialogContent
       title={`Move ${task.identifier}`}
       onCloseAutoFocus={onCloseAutoFocus}
-      description={`The task takes the next number of the project you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
+      description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
     >
       <form
         className="grid gap-4"
@@ -601,9 +601,9 @@ function MoveTaskForm({
           move.mutate(new FormData(event.currentTarget), { onSuccess: onDone });
         }}
       >
-        <SelectField label="Project" name="projectId" required defaultValue="">
+        <SelectField label="Team" name="projectId" required defaultValue="">
           <option value="" disabled>
-            Choose a project
+            Choose a team
           </option>
           {targets.map((each) => (
             <option key={each.id} value={each.id}>
@@ -666,7 +666,7 @@ function LabelPicker({
       </MenuTrigger>
       <MenuContent align="start">
         {labels.length === 0 ? (
-          <MenuItem disabled>No labels in this project</MenuItem>
+          <MenuItem disabled>No labels in this team</MenuItem>
         ) : (
           labels.map((label) => (
             <MenuItem key={label.id} onSelect={() => toggle(label)}>

@@ -18,12 +18,12 @@ const eventResourceLabels: Record<EventResource, string> = {
   task: "Tasks",
   comment: "Comments",
   dependency: "Dependencies",
-  project: "Projects",
+  project: "Teams",
   status: "Statuses",
   label: "Labels",
   label_group: "Label groups",
   actor: "Users and agents",
-  agent: "Agent project access",
+  agent: "Agent team access",
   webhook: "Webhooks",
 };
 
@@ -56,7 +56,7 @@ export function projectOptionsWith(
     ...projects.map(({ id, name, key }) => ({ id, label: name, detail: key })),
     ...chosen
       .filter((id) => !listed.has(id))
-      .map((id) => ({ id, label: "A deleted project", detail: id })),
+      .map((id) => ({ id, label: "A deleted team", detail: id })),
   ];
 }
 

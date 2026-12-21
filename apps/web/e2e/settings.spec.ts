@@ -118,7 +118,7 @@ test("a member sees only account pages and administered projects, hides Administ
     await adminContext.close();
   }
   await signIn(page, reader.credentials);
-  await page.goto(`/projects/${administered.key}`);
+  await page.goto(`/teams/${administered.key}`);
   await expect(
     page.getByRole("heading", { name: administered.name, level: 1 }),
   ).toBeVisible();
@@ -140,7 +140,7 @@ test("a member sees only account pages and administered projects, hides Administ
           - link "Security & access"
         - listitem:
           - link "API keys"
-      - heading "Your projects"
+      - heading "Your teams"
       - list:
         - listitem:
           - link "${administered.name}"
@@ -168,7 +168,7 @@ test("a member sees only account pages and administered projects, hides Administ
   ).toHaveAttribute("aria-current", "page");
 
   await nav.getByRole("link", { name: administered.name }).click();
-  await expect(page).toHaveURL(`/projects/${administered.key}/settings`);
+  await expect(page).toHaveURL(`/teams/${administered.key}/settings`);
   await expect(
     page.getByRole("region", { name: "Name and key" }),
   ).toBeVisible();
@@ -224,21 +224,21 @@ test("a member sees only account pages and administered projects, hides Administ
   }
   expect(adminOnlyApiRequests).toEqual([]);
 
-  await page.goto(`/projects/${project.key}/settings`);
+  await page.goto(`/teams/${project.key}/settings`);
   await expect(page.getByRole("alert")).toHaveText(
-    "Only project admins and workspace admins manage this project's settings.",
+    "Only team admins and workspace admins manage this team's settings.",
   );
   await expect(page.getByRole("region", { name: "Name and key" })).toHaveCount(
     0,
   );
 });
 
-test("a workspace admin sees Account, Administration and Your projects in order, each page opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
+test("a workspace admin sees Account, Administration and Your teams in order, each page opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
   const { project } = await workspace();
   await signIn(page, admin);
-  await page.goto(`/projects/${project.key}?view=board`);
+  await page.goto(`/teams/${project.key}?view=board`);
   await expect(
     page.getByRole("heading", { name: project.name, level: 1 }),
   ).toBeVisible();
@@ -250,7 +250,7 @@ test("a workspace admin sees Account, Administration and Your projects in order,
   await expect(nav.getByRole("heading")).toHaveText([
     "Account",
     "Administration",
-    "Your projects",
+    "Your teams",
   ]);
   await expect(nav.getByRole("list").first().getByRole("link")).toHaveText(
     accountLabels,
@@ -263,7 +263,7 @@ test("a workspace admin sees Account, Administration and Your projects in order,
   for (const [name, url, heading = name] of [
     ...accountPages,
     ...administrationPages,
-    [project.name, `/projects/${project.key}/settings`, "Settings"],
+    [project.name, `/teams/${project.key}/settings`, "Settings"],
   ] as const) {
     const link = nav.getByRole("link", { name, exact: true });
     await link.click();
@@ -280,7 +280,7 @@ test("a workspace admin sees Account, Administration and Your projects in order,
   ).toBeVisible();
 
   await nav.getByRole("link", { name: "Back to app" }).click();
-  await expect(page).toHaveURL(`/projects/${project.key}?view=board`);
+  await expect(page).toHaveURL(`/teams/${project.key}?view=board`);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(nav).toHaveCount(0);
 });
@@ -343,7 +343,7 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
 
   await control.click();
   await nav.getByRole("link", { name: project.name, exact: true }).click();
-  await expect(page).toHaveURL(`/projects/${project.key}/settings`);
+  await expect(page).toHaveURL(`/teams/${project.key}/settings`);
   await expect(page.getByRole("region", { name: "Statuses" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   const name = await page.getByLabel("Name", { exact: true }).boundingBox();

@@ -12,7 +12,7 @@ Every change appends events to one ordered log. Each event has a `seq` that is g
 
 ## Task project links
 
-`task.created` and `task.updated` include `data.object.outcomeId`, the shared project's ID or `null`. When that field changes, `task.updated` includes its old value in `data.previous.outcomeId`. The event envelope's `projectId` still identifies the task's team and determines event visibility. When a move clears a link, the event goes to the destination team, and `previous.outcomeId` can name a project that a recipient cannot open.
+`task.created` and `task.updated` include `data.object.outcomeId`, the shared project's ID or `null`. When that field changes, `task.updated` includes its old value in `data.previous.outcomeId`. The event envelope's `projectId` still identifies the task's team and determines event visibility. When a move clears a link, the event goes to the destination team. Event reads and webhook deliveries replace a project ID with `null` when the reader or subscription owner cannot currently see that project.
 
 ## Outbound address rule
 

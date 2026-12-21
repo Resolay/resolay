@@ -40,15 +40,15 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
     );
   }
   if (changes.outcomeId) {
-    const { from, to } = changes.outcomeId;
-    if (from) {
-      const name = names.outcome(from);
+    const { from, to, fromHidden, toHidden } = changes.outcomeId;
+    if (from || fromHidden) {
+      const name = from && names.outcome(from);
       sentences.push(
         name ? `Removed from project ${name}` : "Removed from a project",
       );
     }
-    if (to) {
-      const name = names.outcome(to);
+    if (to || toHidden) {
+      const name = to && names.outcome(to);
       sentences.push(name ? `Added to project ${name}` : "Added to a project");
     }
   }

@@ -16,6 +16,7 @@ import {
   type Queryable,
   type Transaction,
 } from "./client.ts";
+import { lockAccountForChange } from "./locks.ts";
 import { actor, agent, uniqueConstraint } from "./schema.ts";
 
 const agentColumns = {
@@ -62,13 +63,14 @@ export function agentsQuery(db: Queryable) {
 export async function findAgent(
   db: Queryable,
   id: string,
-  { lock = false } = {},
 ): Promise<Agent | null> {
-  const query = agentsQuery(db).where(eq(agent.actorId, id));
-  const [row] = lock
-    ? await query.for("no key update", { of: actor })
-    : await query;
+  const [row] = await agentsQuery(db).where(eq(agent.actorId, id));
   return row ? toAgent(row) : null;
+}
+
+export async function lockAgentForChange(tx: Transaction, id: string) {
+  await lockAccountForChange(tx, id, "agent");
+  return findAgent(tx, id);
 }
 
 export async function createAgent(

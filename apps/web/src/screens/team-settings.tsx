@@ -81,7 +81,7 @@ export function ProjectSettingsScreen({
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header>
         <Link
-          to="/projects/$key"
+          to="/teams/$key"
           params={{ key: project.key }}
           className="font-mono text-xs text-ink-muted hover:text-ink"
         >
@@ -96,7 +96,7 @@ export function ProjectSettingsScreen({
           <Statuses project={project} />
           <Labels project={project} />
           <ChatChannels
-            description="Resolay posts this project's new tasks, hand-offs, unblocked tasks, tasks whose sub-tasks are all resolved, and completed or canceled tasks to each channel."
+            description="Resolay posts this team's new tasks, hand-offs, unblocked tasks, tasks whose sub-tasks are all resolved, and completed or canceled tasks to each channel."
             query={projectChatIntegrationsQuery(project.key)}
             create={(channel) =>
               api.request(createProjectChatIntegrationRoute, {
@@ -108,8 +108,7 @@ export function ProjectSettingsScreen({
         </>
       ) : (
         <p role="alert" className="text-ink-muted">
-          Only project admins and workspace admins manage this project's
-          settings.
+          Only team admins and workspace admins manage this team's settings.
         </p>
       )}
     </div>
@@ -143,7 +142,7 @@ function NameAndKey({ project }: { project: Project }) {
     onSuccess: async (updated) => {
       if (updated.key !== project.key) {
         await navigate({
-          to: "/projects/$key/settings",
+          to: "/teams/$key/settings",
           params: { key: updated.key },
           replace: true,
         });
@@ -157,9 +156,8 @@ function NameAndKey({ project }: { project: Project }) {
   return (
     <Section title="Name and key">
       <p className="-mt-2 text-[13px] text-ink-muted">
-        Changing the key changes the identifier of every task in this project,
-        such as {project.key}-12 to NEW-12. Old identifiers and links keep
-        working.
+        Changing the key changes the identifier of every task in this team, such
+        as {project.key}-12 to NEW-12. Old identifiers and links keep working.
       </p>
       <form
         className="grid grid-cols-1 items-start md:grid-cols-[minmax(0,1fr)_12rem] gap-x-2 gap-y-3"
@@ -189,7 +187,7 @@ function NameAndKey({ project }: { project: Project }) {
           defaultValue={project.key}
           error={
             keyTaken
-              ? "Another project uses this key or used it before."
+              ? "Another team uses this key or used it before."
               : errors.get("/key")
           }
         />
@@ -207,7 +205,7 @@ function NameAndKey({ project }: { project: Project }) {
 }
 
 const roleLabels: Record<ProjectRole, string> = {
-  admin: "Project admin",
+  admin: "Team admin",
   member: "Member",
 };
 

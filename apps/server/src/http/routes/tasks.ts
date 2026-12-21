@@ -13,18 +13,25 @@ import {
   restoreTaskRoute,
   Task,
   type TaskDetail,
+  type TaskRef,
   TaskWriteResult,
   updateTaskRoute,
   withGraphTeamIds,
   withTeamId,
 } from "@resolay/schema";
+import { type Database, readSnapshot } from "../../db/client.ts";
 import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
 import {
-  canReplayTaskLink,
+  outcomeVisibility,
+  showChangeOutcome,
+  showTaskOutcome,
+} from "../../db/outcome-visibility.ts";
+import {
   createTask,
   findTask,
   listTasks,
+  locateCurrentTask,
   locateTask,
   setTaskArchived,
   updateTask,
@@ -36,7 +43,7 @@ import {
 } from "../../db/timeline.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, type Caller } from "../caller.ts";
 import {
   idempotencyRequest,
   replayHeaders,
@@ -61,6 +68,45 @@ function answerHeaders(version: number, replayed: boolean) {
   return { ETag: etag(version), ...replayHeaders(replayed) };
 }
 
+async function showWriteResult(
+  db: Database,
+  caller: Caller,
+  stored: TaskWriteResult,
+  replayed: boolean,
+): Promise<TaskWriteResult | null> {
+  const body = { ...stored, task: withTeamId(stored.task) };
+  const projectReferences =
+    body.task.outcomeId || body.change?.change.changes.outcomeId;
+  if (!replayed && !projectReferences) return body;
+  return db.transaction(async (tx) => {
+    if (replayed && !(await locateCurrentTask(tx, caller.actor, body.task.id)))
+      return null;
+    if (!projectReferences) return body;
+    const visible = await outcomeVisibility(tx, caller);
+    return {
+      task: showTaskOutcome(body.task, visible),
+      change: body.change && {
+        ...body.change,
+        change: showChangeOutcome(body.change.change, visible),
+      },
+    };
+  }, readSnapshot);
+}
+
+function canReadDependency(
+  db: Database,
+  caller: Caller,
+  task: TaskRef,
+  blocker: TaskRef,
+) {
+  return db.transaction(
+    async (tx) =>
+      (await locateCurrentTask(tx, caller.actor, task)) !== null &&
+      (await locateCurrentTask(tx, caller.actor, blocker)) !== null,
+    readSnapshot,
+  );
+}
+
 export function registerTaskRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
@@ -80,19 +126,18 @@ export function registerTaskRoutes(
   app.openapi(getTaskRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { actor } = auth.caller;
-    const found = await findTask(db, actor, c.req.valid("param").ref);
+    const found = await findTask(db, auth.caller, c.req.valid("param").ref);
     if (!found) return problem(c, "not-found");
     const include = new Set(c.req.valid("query").include);
     const detail: TaskDetail = {
       ...withTeamId(found),
       ...(include.has("relay")
-        ? { relay: await changeItemsOf(db, found.id, true) }
+        ? { relay: await changeItemsOf(db, found.id, true, auth.caller) }
         : {}),
       ...(include.has("graph")
         ? {
             graph: withGraphTeamIds(
-              await graphAround(db, actor, found.id, {
+              await graphAround(db, auth.caller, found.id, {
                 direction: "both",
                 depth: 1,
                 edges: GraphEdgeKind.options,
@@ -117,8 +162,8 @@ export function registerTaskRoutes(
     );
     if (!located) return problem(c, "not-found");
     const data = c.req.valid("query").relay
-      ? await changeItemsOf(db, located.id, true)
-      : await timelineOf(db, located.id);
+      ? await changeItemsOf(db, located.id, true, auth.caller)
+      : await timelineOf(db, located.id, auth.caller);
     return c.json({ data }, 200);
   });
 
@@ -140,22 +185,13 @@ export function registerTaskRoutes(
       (write) => ({ status: 201, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    const stored = TaskWriteResult.parse(run.response.body);
-    if (
-      run.replayed &&
-      request.outcomeId &&
-      !(await canReplayTaskLink(
-        db,
-        auth.caller,
-        request.outcomeId,
-        stored.task.projectId,
-      ))
-    )
-      return problem(c, "team-not-in-outcome");
-    const body = {
-      ...stored,
-      task: withTeamId(stored.task),
-    };
+    const body = await showWriteResult(
+      db,
+      auth.caller,
+      TaskWriteResult.parse(run.response.body),
+      run.replayed,
+    );
+    if (!body) return problem(c, "not-found");
     return c.json(body, 201, answerHeaders(body.task.version, run.replayed));
   });
 
@@ -181,22 +217,13 @@ export function registerTaskRoutes(
       (write) => ({ status: 200, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    const stored = TaskWriteResult.parse(run.response.body);
-    if (
-      run.replayed &&
-      patch.outcomeId &&
-      !(await canReplayTaskLink(
-        db,
-        auth.caller,
-        patch.outcomeId,
-        stored.task.projectId,
-      ))
-    )
-      return problem(c, "team-not-in-outcome");
-    const body = {
-      ...stored,
-      task: withTeamId(stored.task),
-    };
+    const body = await showWriteResult(
+      db,
+      auth.caller,
+      TaskWriteResult.parse(run.response.body),
+      run.replayed,
+    );
+    if (!body) return problem(c, "not-found");
     return c.json(body, 200, answerHeaders(body.task.version, run.replayed));
   });
 
@@ -221,8 +248,14 @@ export function registerTaskRoutes(
         (task) => ({ status: 200, body: task }),
       );
       if (run.outcome !== "answered") return unanswered(c, run);
-      const stored = Task.parse(run.response.body);
-      const body = withTeamId(stored);
+      const shown = await showWriteResult(
+        db,
+        auth.caller,
+        { task: Task.parse(run.response.body), change: null },
+        run.replayed,
+      );
+      if (!shown) return problem(c, "not-found");
+      const { task: body } = shown;
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
@@ -235,7 +268,7 @@ export function registerTaskRoutes(
     if (!root) return problem(c, "not-found");
     return c.json(
       withGraphTeamIds(
-        await graphAround(db, actor, root.id, c.req.valid("query")),
+        await graphAround(db, auth.caller, root.id, c.req.valid("query")),
       ),
       200,
     );
@@ -263,6 +296,16 @@ export function registerTaskRoutes(
     );
     if (run.outcome !== "answered") return unanswered(c, run);
     const body = Dependency.parse(run.response.body);
+    if (
+      run.replayed &&
+      !(await canReadDependency(
+        db,
+        auth.caller,
+        body.blockedId,
+        body.blockerId,
+      ))
+    )
+      return problem(c, "not-found");
     return c.json(
       body,
       run.response.status === 201 ? 201 : 200,
@@ -287,6 +330,11 @@ export function registerTaskRoutes(
       () => ({ status: 204, body: null }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
+    if (
+      run.replayed &&
+      !(await canReadDependency(db, auth.caller, ref, blockerRef))
+    )
+      return problem(c, "not-found");
     return c.body(null, 204, replayHeaders(run.replayed));
   });
 }

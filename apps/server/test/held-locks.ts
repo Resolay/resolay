@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import type { Workspace } from "./fixtures.ts";
 
 type HeldTransaction = {
@@ -106,4 +106,56 @@ export async function untilWaitingOnALock(
     await sleep(5);
   }
   throw new Error("The work did not wait on the held lock within 5 seconds");
+}
+
+export async function runInLockOrder<T>(
+  workspace: Workspace,
+  gate: HeldTransaction,
+  first: () => Promise<T>,
+  second: () => Promise<T>,
+): Promise<[T, T]> {
+  const earlier = first();
+  settledBeforeTeardown(earlier);
+  await untilWaitingOnALock(workspace, {
+    waiters: [earlier],
+    blockedBy: gate.pid,
+  });
+  const later = second();
+  settledBeforeTeardown(later);
+  await untilWaitingOnALock(workspace, {
+    waiters: [earlier, later],
+    atLeast: 2,
+  });
+  await gate.end("COMMIT");
+  return Promise.all([earlier, later]);
+}
+
+export function holdTaskSummary(workspace: Workspace) {
+  const queried = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const original = workspace.pool.query;
+  const query = vi.spyOn(workspace.pool, "query").mockImplementation(
+    new Proxy(original, {
+      apply(target, receiver, args) {
+        const [config] = args;
+        const sql = typeof config === "string" ? config : config?.text;
+        if (
+          sql?.includes('"task"."title", "status"."type"') &&
+          sql.includes('where "task"."id" in')
+        ) {
+          query.mockRestore();
+          queried.resolve();
+          return resume.promise.then(() =>
+            Reflect.apply(target, receiver, args),
+          );
+        }
+        return Reflect.apply(target, receiver, args);
+      },
+    }),
+  );
+  raceOfThisTest().barriers.push(() => {
+    query.mockRestore();
+    resume.resolve();
+  });
+  return { queried: queried.promise, resume: resume.resolve };
 }
