@@ -78,6 +78,7 @@ export async function domainCases() {
       people.flatMap((ref) => (ref ? [[ref.handle as string, ref.id]] : [])),
     );
     const context: TaskContext = {
+      outcome: null,
       statuses: [{ id: statusId, projectId, name: "Backlog", type: "backlog" }],
       labels: new Map(),
       actors: new Map(people.flatMap((ref) => (ref ? [[ref.id, ref]] : []))),
@@ -283,6 +284,7 @@ export async function domainCases() {
               id,
               identifier: task.identifier,
               projectId: task.projectId,
+              outcomeId: task.outcomeId,
               statusType,
             };
           };

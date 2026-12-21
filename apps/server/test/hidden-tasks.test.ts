@@ -102,6 +102,7 @@ describe("tasks the reader cannot read", () => {
         id: blocker.id,
         identifier: "SEC-1",
         projectId: blocker.projectId,
+        outcomeId: null,
         statusType: "completed",
       },
     ]);

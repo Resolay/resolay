@@ -1,6 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { listEventsRoute } from "@resolay/schema";
 import { and, asc, gt, min } from "drizzle-orm";
+import { outcomeVisibility } from "../../db/outcome-visibility.ts";
 import { event, eventLogHead } from "../../db/schema.ts";
 import { toEvent } from "../../events/log.ts";
 import {
@@ -50,9 +51,12 @@ export function registerEventRoutes(
           )
           .orderBy(asc(event.seq))
           .limit(limit);
+        const visibleOutcome = await outcomeVisibility(tx, auth.caller);
         return {
-          viewer,
-          rows,
+          data: rows.map((row) =>
+            shownTo(viewer, toEvent(row), visibleOutcome),
+          ),
+          lastRow: rows.at(-1),
           headSeq: head?.lastSeq ?? 0,
           oldestSeq: oldest?.seq ?? null,
         };
@@ -62,14 +66,14 @@ export function registerEventRoutes(
     if (prunedPast(after, page.oldestSeq, page.headSeq)) {
       return problem(c, "events-pruned", { oldestSeq: page.oldestSeq });
     }
-    const lastRow = page.rows.at(-1);
+    const lastRow = page.lastRow;
     const lastSeq =
-      lastRow && page.rows.length === limit
+      lastRow && page.data.length === limit
         ? lastRow.seq
         : Math.max(after, page.headSeq);
     return c.json(
       {
-        data: page.rows.map((row) => shownTo(page.viewer, toEvent(row))),
+        data: page.data,
         lastSeq,
       },
       200,

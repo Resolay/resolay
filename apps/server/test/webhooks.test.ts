@@ -23,7 +23,7 @@ import {
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
-import { appFor, dispatcherFor, send } from "./client.ts";
+import { appFor, type Credentials, dispatcherFor, send } from "./client.ts";
 import { closePool } from "./database.ts";
 import {
   expectExpiredClaimIgnored,
@@ -34,22 +34,32 @@ import {
   expectRefusedSendsExhaustRetries,
   expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
-import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import {
+  addUser,
+  createProject,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
 import {
   heldTransaction,
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
 import { type Received, startReceiver } from "./receiver.ts";
+import { newTask, patchTask, written } from "./task-fixtures.ts";
 
 async function subscribe(
   workspace: Workspace,
   url: string,
   types: string[] = [],
+  as: Credentials = workspace.admin,
+  projectIds: string[] = [],
 ): Promise<WebhookWithSecret> {
   const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-    as: workspace.admin,
-    body: { url, filter: { types } },
+    as,
+    body: { url, filter: { types, projectIds } },
   });
   expect(sent.status).toBe(201);
   return WebhookWithSecret.parse(sent.body);
@@ -303,6 +313,120 @@ describe("webhook delivery", () => {
     );
     expect(prevBySeq[String(events[0]?.seq)]).toBe("0");
     expect(prevBySeq[String(events[1]?.seq)]).toBe(String(events[0]?.seq));
+  });
+
+  test("task webhooks carry the project link and report its previous value only when it changes", async () => {
+    const workspace = await setUpWorkspace();
+    const { admin } = workspace;
+    const source = await createProject(workspace, admin, "SOURCE");
+    const target = await createProject(workspace, admin, "TARGET");
+    const item = result(
+      await outcomes(workspace, admin).create({
+        name: "Release",
+        leadTeamId: source.id,
+      }),
+      201,
+    );
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url, [
+      "task.created",
+      "task.updated",
+    ]);
+    const member = await addUser(
+      workspace,
+      "reader",
+      "admin",
+      "reader@example.test",
+    );
+    await setMember(workspace, target.key, member.id);
+    const destination = await startReceiver();
+    const destinationHook = await subscribe(
+      workspace,
+      destination.url,
+      ["task.created", "task.updated"],
+      member.credentials,
+      [target.id],
+    );
+    const created = await newTask(workspace, admin, {
+      projectId: source.id,
+      title: "Release task",
+      outcomeId: item.id,
+    });
+    const { task: renamed } = written(
+      await patchTask(workspace, admin, created.id, { title: "New title" }),
+    );
+    const { task: moved } = written(
+      await patchTask(workspace, admin, created.id, { projectId: target.id }),
+    );
+    await fanOut(database(workspace.pool));
+    const demoted = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${member.id}`,
+      { as: admin, body: { role: "member" } },
+    );
+    expect(demoted.status).toBe(200);
+    await dispatchOnce(dispatcherFor(workspace));
+    const received = await receiver.waitFor(3);
+    const delivered = received
+      .map((delivery) => ({
+        seq: verified(hook.secret, delivery).seq,
+        payload: JSON.parse(delivery.body),
+      }))
+      .sort((a, b) => a.seq - b.seq)
+      .map(({ payload }) => payload);
+    expect(delivered).toEqual([
+      {
+        id: expect.any(String),
+        seq: expect.any(Number),
+        type: "task.created",
+        occurredAt: expect.any(String),
+        actor: { id: created.creatorId, kind: "human" },
+        subject: { type: "task", id: created.id },
+        projectId: source.id,
+        teamId: source.id,
+        taskId: created.id,
+        schemaVersion: 1,
+        data: { object: { ...created, teamId: source.id }, mentions: [] },
+      },
+      expect.objectContaining({
+        type: "task.updated",
+        projectId: source.id,
+        teamId: source.id,
+        data: {
+          object: { ...renamed, teamId: source.id },
+          previous: { title: created.title },
+        },
+      }),
+      expect.objectContaining({
+        type: "task.updated",
+        projectId: target.id,
+        teamId: target.id,
+        data: {
+          object: { ...moved, teamId: target.id },
+          previous: expect.objectContaining({
+            projectId: source.id,
+            identifier: created.identifier,
+            outcomeId: item.id,
+          }),
+        },
+      }),
+    ]);
+    const [only] = await destination.waitFor(1);
+    if (!only) throw new Error("Missing destination delivery");
+    expect(only.body).not.toContain(item.id);
+    verified(destinationHook.secret, only);
+    expect(JSON.parse(only.body)).toMatchObject({
+      type: "task.updated",
+      projectId: target.id,
+      teamId: target.id,
+      data: {
+        object: { ...moved, teamId: target.id },
+        previous: { outcomeId: null },
+      },
+    });
+    expect(created.outcomeId).toBe(item.id);
+    expect(moved.outcomeId).toBeNull();
   });
 
   test("a failed attempt is retried with the same webhook-id until it succeeds", async () => {

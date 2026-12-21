@@ -265,7 +265,9 @@ export const TaskUpdatedEvent = z
     type: z.literal("task.updated"),
     data: z.object({
       object: Task,
-      previous: Task.partial(),
+      previous: Task.omit({ outcomeId: true }).partial().extend({
+        outcomeId: Task.shape.outcomeId.removeDefault().optional(),
+      }),
       mentions: descriptionMentions,
     }),
   })
