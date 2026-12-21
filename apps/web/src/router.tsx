@@ -1,5 +1,4 @@
 import {
-  ActorId,
   accountSecurityPath,
   IdentityLinkResult,
   oauthConsentPagePath,
@@ -34,10 +33,11 @@ import {
 } from "./my-tasks.ts";
 import {
   AgentScreen,
-  ApplicationsScreen,
+  AgentsScreen,
   loadAgent,
-  loadApplications,
-} from "./screens/applications.tsx";
+  loadAgents,
+} from "./screens/agents.tsx";
+import { ApiKeysScreen, loadApiKeys } from "./screens/api-keys.tsx";
 import { AuditLogScreen, loadAuditLog } from "./screens/audit-log.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
@@ -57,15 +57,12 @@ import {
 } from "./screens/oauth-client-approval.tsx";
 import {
   loadOAuthClient,
+  loadOAuthClients,
   OAuthClientScreen,
   OAuthClientSettings,
+  OAuthClientsScreen,
 } from "./screens/oauth-clients.tsx";
 import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
-import { loadProject, ProjectScreen } from "./screens/project.tsx";
-import {
-  loadProjectSettings,
-  ProjectSettingsScreen,
-} from "./screens/project-settings.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
 import {
   type LinkResultSearch,
@@ -76,11 +73,16 @@ import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
+import { loadProject, ProjectScreen } from "./screens/team.tsx";
 import {
-  ApiSettingsScreen,
-  loadApiSettings,
+  loadProjectSettings,
+  ProjectSettingsScreen,
+} from "./screens/team-settings.tsx";
+import {
   loadWebhook,
+  loadWebhooks,
   WebhookScreen,
+  WebhooksScreen,
 } from "./screens/webhooks.tsx";
 import {
   loadWorkspaceSecurity,
@@ -271,18 +273,17 @@ const inboxRoute = createRoute({
 
 const projectRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "/projects/$key",
+  path: "/teams/$key",
   validateSearch: (search: Record<string, unknown>): { view?: Layout } =>
     search.view === "board" || search.view === "list"
       ? { view: search.view }
       : {},
-  beforeLoad: async ({ context: { queryClient }, params, search }) => {
+  beforeLoad: async ({ context: { queryClient }, params, location }) => {
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        to: "/projects/$key",
-        params: { key: project.key },
-        search,
+        href: `/teams/${encodeURIComponent(project.key)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+        replace: true,
       });
     }
     return { project };
@@ -302,6 +303,17 @@ const projectRoute = createRoute({
   },
 });
 
+const legacyProjectRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$key",
+  beforeLoad: ({ params, location }) => {
+    throw redirect({
+      href: `/teams/${encodeURIComponent(params.key)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+      replace: true,
+    });
+  },
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   id: "settings",
@@ -309,13 +321,13 @@ const settingsRoute = createRoute({
 
 const projectSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/projects/$key/settings",
-  beforeLoad: async ({ context: { queryClient }, params }) => {
+  path: "/teams/$key/settings",
+  beforeLoad: async ({ context: { queryClient }, params, location }) => {
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        to: "/projects/$key/settings",
-        params: { key: project.key },
+        href: `/teams/${encodeURIComponent(project.key)}/settings${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+        replace: true,
       });
     }
     return { project };
@@ -332,24 +344,20 @@ const projectSettingsRoute = createRoute({
   },
 });
 
-const agentsRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/agents",
-  beforeLoad: ({ location }) => {
-    const agentId = ActorId.safeParse(location.hash);
-    throw agentId.success
-      ? redirect({
-          to: "/settings/applications/$id",
-          params: { id: agentId.data },
-          replace: true,
-        })
-      : redirect({ to: "/settings/applications", replace: true });
+const legacyProjectSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/projects/$key/settings",
+  beforeLoad: ({ params, location }) => {
+    throw redirect({
+      href: `/teams/${encodeURIComponent(params.key)}/settings${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+      replace: true,
+    });
   },
 });
 
 const notificationsRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/notifications",
+  path: "/settings/account/notifications",
   loader: ({ context: { queryClient } }) =>
     Promise.all([
       queryClient.ensureQueryData(myChatIntegrationsQuery),
@@ -378,50 +386,57 @@ const securityAndAccessRoute = createRoute({
   },
 });
 
+const apiKeysRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/account/api-keys",
+  loader: ({ context: { queryClient } }) => loadApiKeys(queryClient),
+  component: ApiKeysScreen,
+});
+
 const workspaceSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/workspace",
+  path: "/settings/admin/workspace",
   loader: ({ context: { queryClient } }) => loadWorkspaceSettings(queryClient),
   component: WorkspaceSettingsScreen,
 });
 
 const membersRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/members",
+  path: "/settings/admin/members",
   loader: ({ context: { queryClient } }) => loadMembers(queryClient),
   component: MembersScreen,
 });
 
 const workspaceSecurityRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/security",
+  path: "/settings/admin/security",
   loader: ({ context: { queryClient } }) => loadWorkspaceSecurity(queryClient),
   component: WorkspaceSecurityScreen,
 });
 
-const apiSettingsLayout = createRoute({
+const oauthClientSettingsLayout = createRoute({
   getParentRoute: () => settingsRoute,
-  id: "api-settings",
+  id: "oauth-client-settings",
   component: OAuthClientSettings,
 });
 
-const apiSettingsRoute = createRoute({
-  getParentRoute: () => apiSettingsLayout,
-  path: "/settings/api",
-  loader: ({ context: { queryClient } }) => loadApiSettings(queryClient),
-  component: ApiSettingsScreen,
+const oauthClientsRoute = createRoute({
+  getParentRoute: () => oauthClientSettingsLayout,
+  path: "/settings/admin/oauth-clients",
+  loader: ({ context: { queryClient } }) => loadOAuthClients(queryClient),
+  component: OAuthClientsScreen,
 });
 
-const applicationsRoute = createRoute({
+const agentsRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/applications",
-  loader: ({ context: { queryClient } }) => loadApplications(queryClient),
-  component: ApplicationsScreen,
+  path: "/settings/admin/agents",
+  loader: ({ context: { queryClient } }) => loadAgents(queryClient),
+  component: AgentsScreen,
 });
 
 const agentRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/applications/$id",
+  path: "/settings/admin/agents/$id",
   loader: ({ context: { queryClient }, params }) =>
     loadAgent(queryClient, params.id),
   component: function AgentRoute() {
@@ -431,7 +446,7 @@ const agentRoute = createRoute({
 
 const auditLogRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/audit-log",
+  path: "/settings/admin/audit-log",
   validateSearch: auditLogSearchOf,
   loaderDeps: ({ search }) => ({ search }),
   loader: ({ context: { queryClient }, deps }) =>
@@ -442,8 +457,8 @@ const auditLogRoute = createRoute({
 });
 
 const oauthClientRoute = createRoute({
-  getParentRoute: () => apiSettingsLayout,
-  path: "/settings/api/oauth-clients/$id",
+  getParentRoute: () => oauthClientSettingsLayout,
+  path: "/settings/admin/oauth-clients/$id",
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClient(queryClient, params.id),
   component: function OAuthClientRoute() {
@@ -452,8 +467,8 @@ const oauthClientRoute = createRoute({
 });
 
 const oauthClientApprovalRoute = createRoute({
-  getParentRoute: () => apiSettingsLayout,
-  path: "/settings/api/oauth-client-approvals/$id",
+  getParentRoute: () => oauthClientSettingsLayout,
+  path: "/settings/admin/oauth-clients/approvals/$id",
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClientApproval(queryClient, params.id),
   component: function OAuthClientApprovalRoute() {
@@ -463,9 +478,16 @@ const oauthClientApprovalRoute = createRoute({
   },
 });
 
+const webhooksRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/admin/webhooks",
+  loader: ({ context: { queryClient } }) => loadWebhooks(queryClient),
+  component: WebhooksScreen,
+});
+
 const webhookRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/api/webhooks/$id",
+  path: "/settings/admin/webhooks/$id",
   loader: ({ context: { queryClient }, params }) =>
     loadWebhook(queryClient, params.id),
   component: function WebhookRoute() {
@@ -513,24 +535,27 @@ const routeTree = rootRoute.addChildren([
     ]),
     inboxRoute,
     projectRoute,
+    legacyProjectRoute,
     taskRoute,
-    agentsRoute,
     settingsRoute.addChildren([
       notificationsRoute,
       securityAndAccessRoute,
+      apiKeysRoute,
       workspaceSettingsRoute,
       membersRoute,
       workspaceSecurityRoute,
-      apiSettingsLayout.addChildren([
-        apiSettingsRoute,
+      oauthClientSettingsLayout.addChildren([
+        oauthClientsRoute,
         oauthClientRoute,
         oauthClientApprovalRoute,
       ]),
+      webhooksRoute,
       webhookRoute,
-      applicationsRoute,
+      agentsRoute,
       agentRoute,
       auditLogRoute,
       projectSettingsRoute,
+      legacyProjectSettingsRoute,
       unknownSettingsRoute,
     ]),
   ]),

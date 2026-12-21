@@ -31,7 +31,7 @@ test("a project admin adds a Slack channel that shows only the URL's host and la
   const name = `Slack channel ${hint}`;
 
   await signIn(page, admin);
-  await page.goto(`/projects/${project.key}/settings`);
+  await page.goto(`/teams/${project.key}/settings`);
   const channels = page.getByRole("region", { name: "Chat channels" });
   await expect(channels.getByText("No channels.")).toBeVisible();
   await channels.getByLabel("Service").selectOption({ label: "Slack" });
@@ -80,7 +80,7 @@ test("a project admin sends a test message, the Discord channel receives only th
     const { project } = await firstProject();
 
     await signIn(page, admin);
-    await page.goto(`/projects/${project.key}/settings`);
+    await page.goto(`/teams/${project.key}/settings`);
     const channels = page.getByRole("region", { name: "Chat channels" });
     await channels.getByLabel("Service").selectOption({ label: "Discord" });
     await channels
@@ -121,7 +121,7 @@ test("a webhook URL on a private address that the egress allow list does not nam
   const { project } = await firstProject();
 
   await signIn(page, admin);
-  await page.goto(`/projects/${project.key}/settings`);
+  await page.goto(`/teams/${project.key}/settings`);
   const channels = page.getByRole("region", { name: "Chat channels" });
   await channels.getByLabel("Webhook URL").fill("http://10.0.0.1/hook");
   await channels.getByRole("button", { name: "Add channel" }).click();

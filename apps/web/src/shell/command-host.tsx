@@ -225,7 +225,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             run: () =>
               closeAndNavigate(() =>
                 navigate({
-                  to: "/projects/$key",
+                  to: "/teams/$key",
                   params: { key: project.key },
                 }),
               ),
@@ -233,7 +233,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           {
             id: "settings",
             label: "Go to Settings",
-            run: go("/settings/notifications"),
+            run: go("/settings/account/notifications"),
           },
         ],
       },

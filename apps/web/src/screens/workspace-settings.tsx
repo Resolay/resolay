@@ -107,8 +107,8 @@ function AgentGuidance({ saved }: { saved: string | null }) {
   return (
     <Section title="Agent guidance">
       <p className="-mt-2 text-[13px] text-ink-muted">
-        Instructions agents receive when they work on tasks in any project.
-        Write them in Markdown.
+        Instructions agents receive when they work on tasks in any team. Write
+        them in Markdown.
       </p>
       <form
         className="grid gap-3"

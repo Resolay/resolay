@@ -114,7 +114,7 @@ describe("problems", () => {
   test("a missing project comes before a blank title", () => {
     const missing = missingFields({ ...emptyDraft, title: "  " });
     expect(missing).toEqual({
-      projectId: "Choose a project.",
+      projectId: "Choose a team.",
       title: "Enter a title.",
     });
     expect(firstProblem(missing)).toBe("projectId");
@@ -138,14 +138,17 @@ describe("problems", () => {
       detail: "Ada is not an active member of this project.",
     } as never);
     expect(refusedFields(left)).toEqual({
-      assigneeId: "Ada is not an active member of this project.",
+      assigneeId:
+        "An assignee, delegate, or subscriber must be an active member of the team",
     });
     const elsewhere = new ProblemError({
       type: problemType("status-not-in-project"),
       title: "Status not in project",
       status: 409,
     } as never);
-    expect(Object.keys(refusedFields(elsewhere))).toEqual(["statusId"]);
+    expect(refusedFields(elsewhere)).toEqual({
+      statusId: "A task's status belongs to the task's team",
+    });
   });
 
   test("a refusal that names no field is left for the form's alert", () => {
