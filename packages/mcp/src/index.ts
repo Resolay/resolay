@@ -8,13 +8,16 @@ import {
   CreateComment,
   CreateLabel,
   CreateLabelRequest,
+  CreateOutcome,
   CreateTask,
   CreateTaskRequest,
   createCommentRoute,
   createLabelRoute,
+  createOutcomeRoute,
   createTaskRoute,
   deleteCommentRoute,
   getActorRoute,
+  getOutcomeRoute,
   getProjectRoute,
   getTaskRoute,
   getTeamRoute,
@@ -24,11 +27,13 @@ import {
   listCommentsRoute,
   listLabelsRoute,
   listNotificationsRoute,
+  listOutcomesRoute,
   listProjectsRoute,
   listStatusesRoute,
   listTasksRoute,
   listTeamsRoute,
   meRoute,
+  OutcomeListQuery,
   type Scope,
   StatusId,
   TaskListInput,
@@ -36,11 +41,13 @@ import {
   UpdateComment,
   UpdateLabel,
   UpdateNotification,
+  UpdateOutcome,
   UpdateTask,
   UpdateTaskRequest,
   updateCommentRoute,
   updateLabelRoute,
   updateNotificationRoute,
+  updateOutcomeRoute,
   updateTaskRoute,
   withGraphTeamIds,
   withTeamId,
@@ -108,6 +115,9 @@ const toolScopes = {
   get_project: "read",
   list_teams: "read",
   get_team: "read",
+  list_outcomes: "read",
+  get_outcome: "read",
+  save_outcome: "tasks:write",
   list_task_statuses: "read",
   get_task_status: "read",
   list_task_labels: "read",
@@ -325,6 +335,74 @@ export function createMcpServer(
     },
     ({ query }) =>
       answer(() => client.request(getTeamRoute, { params: { key: query } })),
+  );
+
+  register(
+    "list_outcomes",
+    {
+      description:
+        "Projects (named outcomes in API version 1): an outcome that several teams share. List the projects you can see.",
+      inputSchema: OutcomeListQuery.extend({
+        archived: z.boolean().optional(),
+      }),
+    },
+    ({ archived, ...query }) =>
+      answer(() =>
+        client.request(listOutcomesRoute, {
+          query: { ...query, archived: flag(archived) },
+        }),
+      ),
+  );
+
+  register(
+    "get_outcome",
+    {
+      description:
+        "Projects (named outcomes in API version 1): an outcome that several teams share. Get a project by its ID.",
+      inputSchema: getOutcomeRoute.request.params,
+    },
+    (params) => answer(() => client.request(getOutcomeRoute, { params })),
+  );
+
+  register(
+    "save_outcome",
+    {
+      description:
+        "Projects (named outcomes in API version 1): an outcome that several teams share. Create a project, or update the project named by `id` using its previously read `version`.",
+      inputSchema: z
+        .strictObject({
+          id: getOutcomeRoute.request.params.shape.id,
+          version: z.int().positive(),
+          ...UpdateOutcome.shape,
+        })
+        .partial(),
+    },
+    ({ id, version, ...fields }) => {
+      if (id === undefined) {
+        const noVersion = z
+          .object({ version: z.never().optional() })
+          .safeParse({ version });
+        if (!noVersion.success) return invalid(noVersion.error);
+        const body = CreateOutcome.safeParse(fields);
+        if (!body.success) return invalid(body.error);
+        return answer(() =>
+          client.request(createOutcomeRoute, { body: body.data }),
+        );
+      }
+      const checked = z
+        .object({ version: z.int().positive() })
+        .safeParse({ version });
+      if (!checked.success) return invalid(checked.error);
+      const body = UpdateOutcome.safeParse(fields);
+      if (!body.success) return invalid(body.error);
+      return answer(() =>
+        client.request(updateOutcomeRoute, {
+          params: { id },
+          headers: { "if-match": `"${checked.data.version}"` },
+          body: body.data,
+        }),
+      );
+    },
   );
 
   const teamKey = listStatusesRoute.request.params.shape.key;

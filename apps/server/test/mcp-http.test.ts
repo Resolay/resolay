@@ -55,7 +55,13 @@ const legacyReadTools = [
   "get_notifications",
 ];
 
-const readTools = [...legacyReadTools, "list_teams", "get_team"];
+const readTools = [
+  ...legacyReadTools,
+  "list_teams",
+  "get_team",
+  "list_outcomes",
+  "get_outcome",
+];
 
 const mcpEndpoints = ["/mcp", "/mcp/readonly"] as const;
 
@@ -450,11 +456,11 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(20);
+    expect(tools).toHaveLength(23);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
-  test("/mcp/readonly keeps every legacy read tool and lists the two Team tools", async () => {
+  test("/mcp/readonly keeps legacy read tools and lists Team and Project reads", async () => {
     const { workspace, asMia } = await team();
     const url = await listen(workspace.app);
     const all = (await (await overHttp(url, asMia.secret)).listTools()).tools;
@@ -465,6 +471,54 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       [...readTools].sort(),
     );
     expect(tools).toEqual(all.filter((tool) => readTools.includes(tool.name)));
+    expect(tools.map((tool) => tool.name)).not.toContain("save_outcome");
+  });
+
+  test("Project tools work over HTTP and read-only exposes the caller's Project", async () => {
+    const { workspace, asMia, project } = await team();
+    const url = await listen(workspace.app);
+    const http = await overHttp(url, asMia.secret);
+    const readOnly = await overHttp(url, asMia.secret, "/mcp/readonly");
+    const created = await call(http, "save_outcome", {
+      name: "Delivery",
+      leadTeamId: project.id,
+    });
+    expect(created.isError).toBeFalsy();
+    const item = created.structuredContent as { id: string; version: number };
+    expect(
+      (await call(readOnly, "get_outcome", { id: item.id })).structuredContent,
+    ).toEqual(created.structuredContent);
+    expect(
+      (await call(readOnly, "list_outcomes", { team: project.key }))
+        .structuredContent,
+    ).toMatchObject({ data: [created.structuredContent] });
+    expect(
+      (
+        await call(readOnly, "save_outcome", {
+          id: item.id,
+          version: item.version,
+          name: "Refused",
+        })
+      ).isError,
+    ).toBe(true);
+    expect(
+      (
+        await call(http, "save_outcome", {
+          id: item.id,
+          version: item.version,
+          name: "Updated",
+        })
+      ).structuredContent,
+    ).toMatchObject({ name: "Updated" });
+    expect(
+      (
+        await call(http, "save_outcome", {
+          id: item.id,
+          version: item.version,
+          name: "Stale",
+        })
+      ).structuredContent,
+    ).toMatchObject({ status: 412 });
   });
 
   test.each([
@@ -1275,6 +1329,15 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       result: {
         structuredContent: { task: { title: "Parse the fixtures again" } },
       },
+    },
+    {
+      tool: "save_outcome",
+      scope: "tasks:write",
+      args: ({ projectId }: WriteTarget) => ({
+        leadTeamId: projectId,
+        name: "Delivery",
+      }),
+      result: { structuredContent: { name: "Delivery" } },
     },
     {
       tool: "save_task_label",

@@ -1,5 +1,7 @@
 # Agents
 
+An agent can find shared Projects with `list_outcomes` and `get_outcome`, then link a task using `save_task` with `outcomeId`. `list_tasks` accepts an `outcome` filter. An agent sees Projects that include one of its Teams, and Project counts cover only its visible Teams. To create or edit a Project, use `save_outcome`; an edit supplies the `version` read from the Project. See [MCP tools](mcp.md#tools).
+
 Each agent has its own account, handle, OAuth client ID and secret, and tokens. People and agents share one set of handles.
 
 - **Create.** Workspace admins install and manage agents, and every `/api/v1/agents` route needs a person with the `admin` scope; anyone else gets `403`. An admin creates an agent with `POST /api/v1/agents` and `{ "handle": "coder", "displayName": "Coder" }`, and is recorded as its `ownerId`, the person who created it. The answer carries the agent's `clientId` and its `clientSecret`, `rss_…`, which appears only there. The server keeps only a hash of the secret. `GET /api/v1/agents` lists every agent. An admin changes `displayName` and `description`, or sets `deactivated`, with `PATCH /api/v1/agents/{id}`. `GET /api/v1/actors` lists agents with their `ownerId`.
