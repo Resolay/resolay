@@ -107,21 +107,22 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
           .body,
       ),
     );
-    const [backlog] = (
+    const [firstStatus] = (
       (
         await send(workspace.app, "GET", "/api/v1/projects/ENG/statuses", {
           as: asCoder,
         })
       ).body as { data: unknown[] }
-    ).data.map((status) => Status.parse(status));
+    ).data;
+    const backlog = Status.parse(firstStatus);
     expect(
       jsonOf(
         (await mcp.callTool({
           name: "get_task_status",
-          arguments: { project: "ENG", name: backlog?.name },
+          arguments: { project: "ENG", name: backlog.name },
         })) as CallToolResult,
       ),
-    ).toEqual(backlog);
+    ).toEqual({ ...backlog, teamId: backlog.projectId });
 
     const posted = Comment.parse(
       jsonOf(

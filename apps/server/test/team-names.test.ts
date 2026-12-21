@@ -361,6 +361,50 @@ test("every input that receives both names points to the second name in request 
   });
 }, 30_000);
 
+test("validation points to the Team field sent by the caller, including nested filter items", async () => {
+  const { app, admin } = await setUpWorkspace();
+  for (const field of ["projectId", "teamId"]) {
+    const response = await send(app, "POST", "/api/v1/tasks", {
+      as: admin,
+      body: { [field]: "invalid", title: "Task" },
+    });
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      type: problemType("validation"),
+      errors: [{ in: "body", pointer: `/${field}` }],
+    });
+  }
+
+  for (const field of ["projectIds", "teamIds"]) {
+    const response = await send(app, "POST", "/api/v1/webhooks", {
+      as: admin,
+      body: {
+        url: "https://receiver.example.test/hook",
+        filter: { [field]: [randomUUID(), "invalid"] },
+      },
+    });
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      type: problemType("validation"),
+      errors: [{ in: "body", pointer: `/filter/${field}/1` }],
+    });
+  }
+
+  for (const field of ["project", "team"]) {
+    const response = await send(
+      app,
+      "GET",
+      `/api/v1/view-preferences?viewType=allTasks&${field}=invalid`,
+      { as: admin },
+    );
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      type: problemType("validation"),
+      errors: [{ in: "query", pointer: `/${field}` }],
+    });
+  }
+}, 30_000);
+
 test("Team fields are returned for legacy and Team inputs, with one idempotency record per write", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;

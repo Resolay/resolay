@@ -6,31 +6,40 @@ export function teamAlias<Schema extends z.ZodType>(
   twin: string,
   nested?: string,
 ) {
-  const normalized = z.preprocess((value, context) => {
-    if (!isRecord(value)) return value;
-    const fields = nested === undefined ? value : value[nested];
-    if (!isRecord(fields) || !Object.hasOwn(fields, twin)) return value;
-    if (Object.hasOwn(fields, legacy)) {
-      const second = Object.keys(fields).findLast(
-        (name) => name === legacy || name === twin,
-      );
-      context.addIssue({
-        code: "custom",
-        path: [...(nested === undefined ? [] : [nested]), second ?? twin],
-        message: `Use either ${twin} or ${legacy}.`,
-      });
-      return z.NEVER;
-    }
-    const { [twin]: alias, ...rest } = fields;
-    const normalized = { ...rest, [legacy]: alias };
-    return nested === undefined
-      ? normalized
-      : { ...value, [nested]: normalized };
-  }, schema);
+  const scope = nested === undefined ? [] : [nested];
+  const legacyPath = [...scope, legacy];
   return z.unknown().transform((value, context): z.output<Schema> => {
-    const parsed = normalized.safeParse(value);
+    const record = isRecord(value) ? value : undefined;
+    const fields = nested === undefined ? record : record?.[nested];
+    const aliasSent = isRecord(fields) && Object.hasOwn(fields, twin);
+    let input = value;
+    if (aliasSent) {
+      if (Object.hasOwn(fields, legacy)) {
+        const second = Object.keys(fields).findLast(
+          (name) => name === legacy || name === twin,
+        );
+        context.addIssue({
+          code: "custom",
+          path: [...scope, second ?? twin],
+          message: `Use either ${twin} or ${legacy}.`,
+        });
+        return z.NEVER;
+      }
+      const { [twin]: alias, ...rest } = fields;
+      const normalized = { ...rest, [legacy]: alias };
+      input =
+        nested === undefined ? normalized : { ...record, [nested]: normalized };
+    }
+    const parsed = schema.safeParse(input);
     if (parsed.success) return parsed.data;
-    for (const issue of parsed.error.issues) context.addIssue({ ...issue });
+    for (const issue of parsed.error.issues) {
+      const path =
+        aliasSent &&
+        legacyPath.every((name, index) => issue.path[index] === name)
+          ? [...scope, twin, ...issue.path.slice(legacyPath.length)]
+          : issue.path;
+      context.addIssue({ ...issue, path });
+    }
     return z.NEVER;
   });
 }

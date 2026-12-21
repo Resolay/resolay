@@ -623,11 +623,12 @@ describe("agents in projects", () => {
     const teams = [
       { id: eng.id, key: "ENG", name: "ENG project", role: "member" },
     ];
-    expect(Me.parse((await me(workspace, token)).body)).toEqual({
+    const response = await me(workspace, token);
+    expect(response.body).toMatchObject({ projects: teams, teams });
+    expect(Me.parse(response.body)).toEqual({
       ...Agent.parse(coder),
       scopes: ["read", "comments:write"],
       projects: teams,
-      teams,
     });
     const owner = Me.parse((await me(workspace, mia.credentials)).body);
     expect([owner.kind, owner.scopes, owner.projects.length]).toEqual([
