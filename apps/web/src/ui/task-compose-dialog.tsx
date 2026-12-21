@@ -112,6 +112,8 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const [problems, setProblems] = useState<ComposeProblems>({});
+  const [waitingToSubmit, setWaitingToSubmit] = useState(false);
+  const waitingRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const projectFieldId = useId();
   const project =
@@ -224,6 +226,8 @@ export function TaskComposeDialog({
   };
 
   function chooseProject(projectId: ProjectId | null) {
+    waitingRef.current = false;
+    setWaitingToSubmit(false);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
   }
@@ -272,9 +276,41 @@ export function TaskComposeDialog({
     checkingAssignee ||
     (project !== null && (!statuses?.isSuccess || members?.isError));
 
+  useEffect(() => {
+    if (!waitingToSubmit || !waitingRef.current) return;
+    if (
+      !sessionIsCurrent ||
+      outcomes.isError ||
+      statuses?.isError ||
+      members?.isError
+    ) {
+      waitingRef.current = false;
+      setWaitingToSubmit(false);
+      return;
+    }
+    if (submissionPending) return;
+    waitingRef.current = false;
+    setWaitingToSubmit(false);
+    formRef.current?.requestSubmit();
+  }, [
+    waitingToSubmit,
+    sessionIsCurrent,
+    outcomes.isError,
+    statuses?.isError,
+    members?.isError,
+    submissionPending,
+  ]);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submissionPending || !session?.isCurrent()) return;
+    if (create.isPending || !session?.isCurrent()) return;
+    if (submissionPending) {
+      if (!outcomes.isError && !statuses?.isError && !members?.isError) {
+        waitingRef.current = true;
+        setWaitingToSubmit(true);
+      }
+      return;
+    }
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -360,6 +396,12 @@ export function TaskComposeDialog({
               label="Title"
               value={draft.title}
               onChange={(event) => edit({ title: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  formRef.current?.requestSubmit();
+                }
+              }}
               maxLength={500}
               autoComplete="off"
               error={problems.title}
