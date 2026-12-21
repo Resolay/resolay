@@ -20,6 +20,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
   useQueries,
+  useQuery,
   useQueryClient,
   useSuspenseQueries,
   useSuspenseQuery,
@@ -32,6 +33,8 @@ import {
   labelsQuery,
   membersQuery,
   meQuery,
+  outcomeQuery,
+  outcomesQuery,
   projectById,
   projectsQuery,
   showSavedTask,
@@ -426,6 +429,9 @@ function Properties({
       <Property label="Labels">
         <LabelPicker task={task} project={project} write={write} />
       </Property>
+      <Property label="Project">
+        <OutcomePicker task={task} project={project} write={write} />
+      </Property>
       <div className="mt-2 flex flex-wrap gap-2">
         <Handoff
           task={task}
@@ -440,6 +446,66 @@ function Properties({
         />
       </div>
     </DetailDisclosure>
+  );
+}
+
+function OutcomePicker({
+  task,
+  project,
+  write,
+}: {
+  task: TaskDetail;
+  project: Project;
+  write: TaskWrite;
+}) {
+  const options = useQuery(outcomesQuery(project.key));
+  const selected = useQuery({
+    ...outcomeQuery(task.outcomeId as OutcomeId),
+    enabled: task.outcomeId !== null,
+  });
+  const name =
+    task.outcomeId === null ? "No project" : (selected.data?.name ?? "Project");
+  return (
+    <div className="flex items-center gap-1">
+      {selected.data ? (
+        <Link
+          to="/project/$id"
+          params={{ id: selected.data.id }}
+          className="min-w-0 flex-1 truncate px-2 text-[13px] hover:underline"
+        >
+          {selected.data.name}
+        </Link>
+      ) : null}
+      <Menu>
+        <MenuTrigger
+          className={
+            selected.data
+              ? "rounded-md px-2 py-1 hover:bg-hover"
+              : pickerTrigger
+          }
+          aria-label={`Project: ${name}`}
+        >
+          {selected.data ? (
+            <span aria-hidden>▾</span>
+          ) : (
+            <span className="truncate">{name}</span>
+          )}
+        </MenuTrigger>
+        <MenuContent align="start">
+          <MenuItem onSelect={() => write.mutate(() => ({ outcomeId: null }))}>
+            No project
+          </MenuItem>
+          {(options.data ?? []).map((outcome) => (
+            <MenuItem
+              key={outcome.id}
+              onSelect={() => write.mutate(() => ({ outcomeId: outcome.id }))}
+            >
+              {outcome.name}
+            </MenuItem>
+          ))}
+        </MenuContent>
+      </Menu>
+    </div>
   );
 }
 

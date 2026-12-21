@@ -17,6 +17,8 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Added to a project",
   ],
   "/screens/team.tsx": ["Projects"],
+  "/screens/task.tsx": ["Project", "Project:", "No project"],
+  "/ui/task-compose-dialog.tsx": ["Project", "No project"],
   "/shell/app-shell.tsx": ["Projects"],
   "/shell/command-host.tsx": ["Create project", "projects", "Go to Projects"],
 };

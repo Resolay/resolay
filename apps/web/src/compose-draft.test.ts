@@ -1,5 +1,6 @@
 import {
   ActorId,
+  OutcomeId,
   ProjectId,
   problemType,
   Status,
@@ -28,9 +29,11 @@ const todo = StatusId.parse("01938f3e-0000-7000-8000-000000000011");
 const doing = StatusId.parse("01938f3e-0000-7000-8000-000000000012");
 const ada = ActorId.parse("01938f3e-0000-7000-8000-000000000021");
 const grace = ActorId.parse("01938f3e-0000-7000-8000-000000000022");
+const outcome = OutcomeId.parse("01938f3e-0000-7000-8000-000000000023");
 
 const draft: ComposeDraft & { projectId: ProjectId } = {
   projectId: garden,
+  outcomeId: null,
   title: "Water the ferns",
   description: "Twice a week.",
   statusId: todo,
@@ -64,6 +67,16 @@ describe("inProject", () => {
 
   test("choosing the same project changes nothing", () => {
     expect(inProject(draft, garden, new Set())).toBe(draft);
+  });
+
+  test("a team change keeps only a project offered for the new team", () => {
+    const linked = { ...draft, outcomeId: outcome };
+    expect(
+      inProject(linked, orchard, new Set(), new Set([outcome])).outcomeId,
+    ).toBe(outcome);
+    expect(
+      inProject(linked, orchard, new Set(), new Set()).outcomeId,
+    ).toBeNull();
   });
 });
 
@@ -168,6 +181,9 @@ describe("createBody", () => {
       statusId: todo,
       assigneeId: ada,
     });
+    expect(createBody({ ...draft, outcomeId: outcome }).outcomeId).toBe(
+      outcome,
+    );
   });
 });
 

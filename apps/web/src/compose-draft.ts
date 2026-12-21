@@ -1,6 +1,7 @@
 import type {
   ActorId,
   CreateTask,
+  OutcomeId,
   Priority,
   ProblemSlug,
   ProjectId,
@@ -13,6 +14,7 @@ import { problemMessage } from "./problem-message.ts";
 
 export type ComposeDraft = {
   projectId: ProjectId | null;
+  outcomeId: OutcomeId | null;
   title: string;
   description: string;
   statusId: StatusId | null;
@@ -24,6 +26,7 @@ export type ComposeContext = { projectId: ProjectId; statusId?: StatusId };
 
 export const emptyDraft: ComposeDraft = {
   projectId: null,
+  outcomeId: null,
   title: "",
   description: "",
   statusId: null,
@@ -53,11 +56,16 @@ export function inProject(
   draft: ComposeDraft,
   projectId: ProjectId | null,
   activeMemberIds: ReadonlySet<ActorId>,
+  outcomeIds: ReadonlySet<OutcomeId> = new Set(),
 ): ComposeDraft {
   if (projectId === draft.projectId) return draft;
   return {
     ...draft,
     projectId,
+    outcomeId:
+      draft.outcomeId && outcomeIds.has(draft.outcomeId)
+        ? draft.outcomeId
+        : null,
     statusId: null,
     assigneeId:
       draft.assigneeId !== null && activeMemberIds.has(draft.assigneeId)
@@ -88,6 +96,7 @@ export function defaultStatusOf(statuses: readonly Status[]): Status | null {
 
 export const fieldOrder = [
   "projectId",
+  "outcomeId",
   "title",
   "description",
   "statusId",
@@ -109,6 +118,8 @@ export function missingFields(draft: ComposeDraft): ComposeProblems {
 const fieldOfRefusal = [
   ["actor-not-member", "assigneeId"],
   ["status-not-in-project", "statusId"],
+  ["team-not-in-outcome", "outcomeId"],
+  ["outcome-archived", "outcomeId"],
 ] as const satisfies readonly (readonly [ProblemSlug, ComposeField])[];
 
 export function refusedFields(error: unknown): ComposeProblems {
@@ -136,6 +147,7 @@ export function createBody(
     title: draft.title,
     description: draft.description,
     priority: draft.priority,
+    ...(draft.outcomeId == null ? {} : { outcomeId: draft.outcomeId }),
     ...(draft.statusId === null ? {} : { statusId: draft.statusId }),
     ...(draft.assigneeId === null ? {} : { assigneeId: draft.assigneeId }),
   };

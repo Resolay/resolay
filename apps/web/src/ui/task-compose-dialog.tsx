@@ -2,6 +2,8 @@ import {
   type ActorId,
   type CreateTask,
   createTaskRoute,
+  type Outcome,
+  type OutcomeId,
   type Priority,
   type Project,
   type ProjectId,
@@ -26,6 +28,7 @@ import {
 import {
   api,
   membersQuery,
+  outcomesQuery,
   projectById,
   projectsQuery,
   statusesQuery,
@@ -68,7 +71,8 @@ function openingDraft(
   projects: readonly Project[],
   context: ComposeContext | null,
 ): ComposeDraft {
-  const kept = keptComposeDraft();
+  const stored = keptComposeDraft();
+  const kept = { ...stored, outcomeId: stored.outcomeId ?? null };
   const stillVisible =
     kept.projectId === null || projectById(projects, kept.projectId)
       ? kept
@@ -159,10 +163,23 @@ export function TaskComposeDialog({
     latestChoice.current = projectId;
     const chosen =
       projectId === null ? undefined : projectById(projects, projectId);
-    const members = chosen === undefined ? [] : await membersOf(chosen);
+    const [members, outcomes] =
+      chosen === undefined
+        ? [[], []]
+        : await Promise.all([
+            membersOf(chosen),
+            queryClient
+              .ensureQueryData(outcomesQuery(chosen.key))
+              .catch(() => []),
+          ]);
     if (latestChoice.current !== projectId) return;
     setDraft((current) =>
-      inProject(current, projectId, activeMemberIds(members)),
+      inProject(
+        current,
+        projectId,
+        activeMemberIds(members),
+        new Set(outcomes.map((outcome) => outcome.id)),
+      ),
     );
     clearProblems(["projectId", "statusId", "assigneeId"]);
   }
@@ -185,6 +202,7 @@ export function TaskComposeDialog({
     <PropertyRow
       statuses={[]}
       members={[]}
+      outcomes={[]}
       draft={draft}
       problems={problems}
       edit={edit}
@@ -401,18 +419,28 @@ function ProjectProperties({
 }) {
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
-  return <PropertyRow statuses={statuses} members={members} {...props} />;
+  const { data: outcomes } = useSuspenseQuery(outcomesQuery(project.key));
+  return (
+    <PropertyRow
+      statuses={statuses}
+      members={members}
+      outcomes={outcomes}
+      {...props}
+    />
+  );
 }
 
 function PropertyRow({
   statuses,
   members,
+  outcomes,
   draft,
   problems,
   edit,
 }: {
   statuses: readonly Status[];
   members: readonly ProjectMember[];
+  outcomes: readonly Outcome[];
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
@@ -483,6 +511,29 @@ function PropertyRow({
           {active.map(({ actor }) => (
             <option key={actor.id} value={actor.id}>
               {actor.displayName}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+      <div data-field="outcomeId">
+        <SelectField
+          label="Project"
+          value={draft.outcomeId ?? ""}
+          disabled={draft.projectId === null}
+          error={problems.outcomeId}
+          onChange={(event) =>
+            edit({
+              outcomeId:
+                event.target.value === ""
+                  ? null
+                  : (event.target.value as OutcomeId),
+            })
+          }
+        >
+          <option value="">No project</option>
+          {outcomes.map((outcome) => (
+            <option key={outcome.id} value={outcome.id}>
+              {outcome.name}
             </option>
           ))}
         </SelectField>
