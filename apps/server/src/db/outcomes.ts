@@ -29,11 +29,11 @@ import { canManageWorkspace } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
-import { agentsQuery, toAgent } from "./agents.ts";
+import { findAgent } from "./agents.ts";
 import { type Database, one, type Transaction } from "./client.ts";
+import { lockActor } from "./locks.ts";
 import { projectFor, projectKeyIs } from "./projects.ts";
 import {
-  actor,
   outcome,
   outcomeTeam,
   project,
@@ -41,7 +41,7 @@ import {
   status,
   task,
 } from "./schema.ts";
-import { toUser, usersQuery } from "./users.ts";
+import { findUser } from "./users.ts";
 
 type Row = typeof outcome.$inferSelect;
 type AccessRefusal = { problem: "forbidden" | "not-found" };
@@ -64,14 +64,12 @@ async function callerInSnapshot(
   caller: Caller,
   mode: "read" | "lock",
 ): Promise<Caller | null> {
-  const account =
-    caller.actor.kind === "human" ? usersQuery(tx) : agentsQuery(tx);
-  const query = account.where(
-    and(eq(actor.id, caller.actor.id), isNull(actor.deactivatedAt)),
-  );
-  const [row] = mode === "lock" ? await query.for("share") : await query;
-  if (!row) return null;
-  return { ...caller, actor: "role" in row ? toUser(row) : toAgent(row) };
+  const { id, kind } = caller.actor;
+  if (mode === "lock") await lockActor(tx, id, "share");
+  const actor =
+    kind === "human" ? await findUser(tx, id) : await findAgent(tx, id);
+  if (!actor || actor.deactivatedAt) return null;
+  return { ...caller, actor };
 }
 
 const zero: TaskCounts = {
@@ -286,14 +284,14 @@ async function eligibleLead(
   id: ActorId,
   teams: Set<ProjectId>,
 ) {
+  const lead = await lockActor(tx, id, "share");
+  if (!lead || lead.deactivatedAt) return false;
   const [member] = await tx
-    .select({ id: actor.id })
-    .from(actor)
-    .innerJoin(projectMember, eq(projectMember.actorId, actor.id))
+    .select({ id: projectMember.actorId })
+    .from(projectMember)
     .where(
       and(
-        eq(actor.id, id),
-        isNull(actor.deactivatedAt),
+        eq(projectMember.actorId, id),
         inArray(projectMember.projectId, [...teams]),
       ),
     )
