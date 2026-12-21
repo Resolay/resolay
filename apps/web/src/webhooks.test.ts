@@ -185,7 +185,7 @@ describe("projectOptionsWith", () => {
     const gone = "0195f3a4-0000-7000-8000-000000000002";
     expect(projectOptionsWith([listed], [listed.id, gone])).toEqual([
       { id: listed.id, label: "Acme", detail: "ACME" },
-      { id: gone, label: "A deleted project", detail: gone },
+      { id: gone, label: "A deleted team", detail: gone },
     ]);
   });
 });

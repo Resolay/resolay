@@ -221,7 +221,7 @@ export function TaskComposeDialog({
       titleStart={
         <span data-field="projectId" className="min-w-0">
           <label htmlFor={projectFieldId} className="sr-only">
-            Project
+            Team
           </label>
           <select
             id={projectFieldId}
@@ -241,7 +241,7 @@ export function TaskComposeDialog({
             }
             className="h-7 max-w-56 truncate rounded-md border border-field-boundary bg-surface px-2 text-[13px] font-medium text-ink aria-invalid:border-danger"
           >
-            <option value="">Choose a project</option>
+            <option value="">Choose a team</option>
             {projects.map((each) => (
               <option key={each.id} value={each.id}>
                 {each.name}

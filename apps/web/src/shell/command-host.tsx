@@ -225,7 +225,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             run: () =>
               closeAndNavigate(() =>
                 navigate({
-                  to: "/projects/$key",
+                  to: "/teams/$key",
                   params: { key: project.key },
                 }),
               ),
