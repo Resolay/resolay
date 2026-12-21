@@ -77,6 +77,20 @@ describe("project name and key", () => {
     ).toEqual([{ key: "ENG", name: "ENG project" }]);
   });
 
+  test("a former key resolves through the Team route and returns the current key", async () => {
+    const workspace = await setUpWorkspace();
+    const team = await createProject(workspace, workspace.admin, "ENG");
+    await renamed(workspace, "ENG", { key: "CORE" });
+    const former = await send(workspace.app, "GET", "/api/v1/teams/ENG", {
+      as: workspace.admin,
+    });
+    const current = await send(workspace.app, "GET", "/api/v1/projects/CORE", {
+      as: workspace.admin,
+    });
+    expect([former.status, former.text]).toEqual([200, current.text]);
+    expect(former.body).toMatchObject({ id: team.id, key: "CORE" });
+  });
+
   test("every identifier a task has ever had resolves to that task and to no other", async () => {
     const workspace = await setUpWorkspace();
     const eng = await engWithTasks(workspace, ["First"]);

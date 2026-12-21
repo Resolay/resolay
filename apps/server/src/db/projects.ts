@@ -12,6 +12,7 @@ import {
   ProjectSnapshot,
   Status,
   suggestTeamKey,
+  withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import {
@@ -55,7 +56,7 @@ export function toProjectSnapshot(row: ProjectRow): ProjectSnapshot {
 }
 
 export function toStatus(row: StatusRow): Status {
-  return Status.parse(row);
+  return withTeamId(Status.parse(row));
 }
 
 const actorSummaryColumns = {

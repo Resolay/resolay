@@ -15,6 +15,8 @@ import {
   type TaskDetail,
   TaskWriteResult,
   updateTaskRoute,
+  withGraphTeamIds,
+  withTeamId,
 } from "@resolay/schema";
 import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
@@ -41,6 +43,7 @@ import {
   unanswered,
 } from "../idempotency.ts";
 import { problem } from "../problem.ts";
+import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const etag = (version: number) => `"${version}"`;
 
@@ -61,7 +64,7 @@ export function registerTaskRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
-  app.openapi(listTasksRoute, async (c) => {
+  app.openapi(withTeamQuery(listTasksRoute), async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const page = await listTasks(db, auth.caller.actor, c.req.valid("query"));
@@ -70,7 +73,7 @@ export function registerTaskRoutes(
         ? problem(c, "validation", { errors: page.errors })
         : problem(c, page.problem);
     }
-    return c.json(page, 200);
+    return c.json({ ...page, data: page.data.map(withTeamId) }, 200);
   });
 
   app.openapi(getTaskRoute, async (c) => {
@@ -81,17 +84,19 @@ export function registerTaskRoutes(
     if (!found) return problem(c, "not-found");
     const include = new Set(c.req.valid("query").include);
     const detail: TaskDetail = {
-      ...found,
+      ...withTeamId(found),
       ...(include.has("relay")
         ? { relay: await changeItemsOf(db, found.id, true) }
         : {}),
       ...(include.has("graph")
         ? {
-            graph: await graphAround(db, actor, found.id, {
-              direction: "both",
-              depth: 1,
-              edges: GraphEdgeKind.options,
-            }),
+            graph: withGraphTeamIds(
+              await graphAround(db, actor, found.id, {
+                direction: "both",
+                depth: 1,
+                edges: GraphEdgeKind.options,
+              }),
+            ),
           }
         : {}),
       ...(include.has("comments")
@@ -116,7 +121,8 @@ export function registerTaskRoutes(
     return c.json({ data }, 200);
   });
 
-  app.openapi(createTaskRoute, async (c) => {
+  const createWithTeam = withTeamBody(createTaskRoute, "projectId", "teamId");
+  app.openapi(createWithTeam, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
@@ -133,11 +139,16 @@ export function registerTaskRoutes(
       (write) => ({ status: 201, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    const body = TaskWriteResult.parse(run.response.body);
+    const stored = TaskWriteResult.parse(run.response.body);
+    const body = {
+      ...stored,
+      task: withTeamId(stored.task),
+    };
     return c.json(body, 201, answerHeaders(body.task.version, run.replayed));
   });
 
-  app.openapi(updateTaskRoute, async (c) => {
+  const updateWithTeam = withTeamBody(updateTaskRoute, "projectId", "teamId");
+  app.openapi(updateWithTeam, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
@@ -152,7 +163,11 @@ export function registerTaskRoutes(
       (write) => ({ status: 200, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    const body = TaskWriteResult.parse(run.response.body);
+    const stored = TaskWriteResult.parse(run.response.body);
+    const body = {
+      ...stored,
+      task: withTeamId(stored.task),
+    };
     return c.json(body, 200, answerHeaders(body.task.version, run.replayed));
   });
 
@@ -177,7 +192,8 @@ export function registerTaskRoutes(
         (task) => ({ status: 200, body: task }),
       );
       if (run.outcome !== "answered") return unanswered(c, run);
-      const body = Task.parse(run.response.body);
+      const stored = Task.parse(run.response.body);
+      const body = withTeamId(stored);
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
@@ -189,7 +205,9 @@ export function registerTaskRoutes(
     const root = await locateTask(db, actor, c.req.valid("param").ref);
     if (!root) return problem(c, "not-found");
     return c.json(
-      await graphAround(db, actor, root.id, c.req.valid("query")),
+      withGraphTeamIds(
+        await graphAround(db, actor, root.id, c.req.valid("query")),
+      ),
       200,
     );
   });

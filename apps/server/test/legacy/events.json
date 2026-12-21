@@ -1,0 +1,1466 @@
+{
+  "actor.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": null,
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "kind": "string",
+        "handle": "string",
+        "displayName": "string",
+        "email": "string",
+        "role": "string",
+        "breakGlass": "boolean",
+        "createdAt": "string",
+        "deactivatedAt": null
+      }
+    }
+  },
+  "project.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "key": "string",
+        "name": "string",
+        "agentGuidance": null,
+        "createdAt": "string"
+      }
+    }
+  },
+  "project.member_added": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "actor": {
+          "id": "string",
+          "kind": "string",
+          "handle": "string",
+          "displayName": "string",
+          "ownerId": null,
+          "deactivatedAt": null
+        },
+        "role": "string"
+      }
+    }
+  },
+  "status.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "projectId": "string",
+        "name": "string",
+        "type": "string",
+        "color": "string",
+        "position": "number"
+      }
+    }
+  },
+  "agent.project_access_changed": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": null,
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "addedProjectIds": ["string"],
+      "removedProjectIds": []
+    }
+  },
+  "project.member_updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "actor": {
+          "id": "string",
+          "kind": "string",
+          "handle": "string",
+          "displayName": "string",
+          "ownerId": null,
+          "deactivatedAt": null
+        },
+        "role": "string"
+      },
+      "previous": {
+        "role": "string"
+      }
+    }
+  },
+  "project.updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "key": "string",
+        "name": "string",
+        "agentGuidance": null,
+        "createdAt": "string"
+      },
+      "previous": {
+        "name": "string"
+      }
+    }
+  },
+  "status.updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "projectId": "string",
+        "name": "string",
+        "type": "string",
+        "color": "string",
+        "position": "number"
+      },
+      "previous": {
+        "name": "string"
+      }
+    }
+  },
+  "status.deleted": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "projectId": "string",
+        "name": "string",
+        "type": "string",
+        "color": "string",
+        "position": "number"
+      }
+    }
+  },
+  "label_group.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "projectId": "string",
+        "name": "string"
+      }
+    }
+  },
+  "label_group.updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "projectId": "string",
+        "name": "string"
+      },
+      "previous": {
+        "name": "string"
+      }
+    }
+  },
+  "label.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "groupId": "string",
+        "projectId": "string",
+        "name": "string",
+        "color": "string"
+      }
+    }
+  },
+  "label.updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "groupId": "string",
+        "projectId": "string",
+        "name": "string",
+        "color": "string"
+      },
+      "previous": {
+        "name": "string"
+      }
+    }
+  },
+  "label.deleted": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "groupId": "string",
+        "projectId": "string",
+        "name": "string",
+        "color": "string"
+      }
+    }
+  },
+  "task.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": "string",
+        "delegateId": "string",
+        "parentId": null,
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": "string",
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": null,
+        "canceledAt": null,
+        "archivedAt": null
+      },
+      "mentions": ["string"]
+    }
+  },
+  "task.assigned": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": "string",
+        "delegateId": "string",
+        "parentId": null,
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": "string",
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": null,
+        "canceledAt": null,
+        "archivedAt": null
+      },
+      "change": {
+        "id": "string",
+        "taskId": "string",
+        "actorId": "string",
+        "createdAt": "string",
+        "changes": {
+          "title": {
+            "from": null,
+            "to": "string"
+          },
+          "description": {
+            "from": null,
+            "to": "string"
+          },
+          "statusId": {
+            "from": null,
+            "to": "string"
+          },
+          "assigneeId": {
+            "from": null,
+            "to": "string"
+          },
+          "delegateId": {
+            "from": null,
+            "to": "string"
+          }
+        },
+        "relay": "boolean"
+      },
+      "handoff": null,
+      "context": {
+        "task": {
+          "id": "string",
+          "identifier": "string",
+          "projectId": "string",
+          "number": "number",
+          "title": "string",
+          "description": "string",
+          "statusId": "string",
+          "priority": "number",
+          "assigneeId": "string",
+          "delegateId": "string",
+          "parentId": null,
+          "labelIds": [],
+          "dueOn": null,
+          "holderId": "string",
+          "creatorId": "string",
+          "isBlocked": "boolean",
+          "childCounts": {
+            "triage": "number",
+            "backlog": "number",
+            "unstarted": "number",
+            "started": "number",
+            "completed": "number",
+            "canceled": "number"
+          },
+          "version": "number",
+          "createdAt": "string",
+          "updatedAt": "string",
+          "completedAt": null,
+          "canceledAt": null,
+          "archivedAt": null
+        },
+        "relayTrail": [
+          {
+            "kind": "string",
+            "change": {
+              "id": "string",
+              "taskId": "string",
+              "actorId": "string",
+              "createdAt": "string",
+              "changes": {
+                "title": {
+                  "from": null,
+                  "to": "string"
+                },
+                "description": {
+                  "from": null,
+                  "to": "string"
+                },
+                "statusId": {
+                  "from": null,
+                  "to": "string"
+                },
+                "assigneeId": {
+                  "from": null,
+                  "to": "string"
+                },
+                "delegateId": {
+                  "from": null,
+                  "to": "string"
+                }
+              },
+              "relay": "boolean"
+            },
+            "handoff": null
+          }
+        ],
+        "graph": {
+          "parent": null,
+          "children": [],
+          "blockers": [],
+          "blocking": []
+        },
+        "comments": [],
+        "guidance": {
+          "workspace": null,
+          "project": null
+        },
+        "truncated": "boolean"
+      },
+      "assignee": {
+        "previous": null,
+        "current": {
+          "id": "string",
+          "kind": "string",
+          "handle": "string",
+          "displayName": "string"
+        }
+      },
+      "delegate": {
+        "id": "string",
+        "kind": "string",
+        "handle": "string",
+        "displayName": "string"
+      }
+    }
+  },
+  "task.delegated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": "string",
+        "delegateId": "string",
+        "parentId": null,
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": "string",
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": null,
+        "canceledAt": null,
+        "archivedAt": null
+      },
+      "change": {
+        "id": "string",
+        "taskId": "string",
+        "actorId": "string",
+        "createdAt": "string",
+        "changes": {
+          "title": {
+            "from": null,
+            "to": "string"
+          },
+          "description": {
+            "from": null,
+            "to": "string"
+          },
+          "statusId": {
+            "from": null,
+            "to": "string"
+          },
+          "assigneeId": {
+            "from": null,
+            "to": "string"
+          },
+          "delegateId": {
+            "from": null,
+            "to": "string"
+          }
+        },
+        "relay": "boolean"
+      },
+      "handoff": null,
+      "context": {
+        "task": {
+          "id": "string",
+          "identifier": "string",
+          "projectId": "string",
+          "number": "number",
+          "title": "string",
+          "description": "string",
+          "statusId": "string",
+          "priority": "number",
+          "assigneeId": "string",
+          "delegateId": "string",
+          "parentId": null,
+          "labelIds": [],
+          "dueOn": null,
+          "holderId": "string",
+          "creatorId": "string",
+          "isBlocked": "boolean",
+          "childCounts": {
+            "triage": "number",
+            "backlog": "number",
+            "unstarted": "number",
+            "started": "number",
+            "completed": "number",
+            "canceled": "number"
+          },
+          "version": "number",
+          "createdAt": "string",
+          "updatedAt": "string",
+          "completedAt": null,
+          "canceledAt": null,
+          "archivedAt": null
+        },
+        "relayTrail": [
+          {
+            "kind": "string",
+            "change": {
+              "id": "string",
+              "taskId": "string",
+              "actorId": "string",
+              "createdAt": "string",
+              "changes": {
+                "title": {
+                  "from": null,
+                  "to": "string"
+                },
+                "description": {
+                  "from": null,
+                  "to": "string"
+                },
+                "statusId": {
+                  "from": null,
+                  "to": "string"
+                },
+                "assigneeId": {
+                  "from": null,
+                  "to": "string"
+                },
+                "delegateId": {
+                  "from": null,
+                  "to": "string"
+                }
+              },
+              "relay": "boolean"
+            },
+            "handoff": null
+          }
+        ],
+        "graph": {
+          "parent": null,
+          "children": [],
+          "blockers": [],
+          "blocking": []
+        },
+        "comments": [],
+        "guidance": {
+          "workspace": null,
+          "project": null
+        },
+        "truncated": "boolean"
+      },
+      "delegate": {
+        "previous": null,
+        "current": {
+          "id": "string",
+          "kind": "string",
+          "handle": "string",
+          "displayName": "string"
+        }
+      },
+      "assignee": {
+        "id": "string",
+        "kind": "string",
+        "handle": "string",
+        "displayName": "string"
+      }
+    }
+  },
+  "dependency.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "blockerId": "string",
+        "blockedId": "string",
+        "createdById": "string",
+        "createdAt": "string"
+      }
+    }
+  },
+  "task.updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": null,
+        "delegateId": null,
+        "parentId": "string",
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": null,
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": "string",
+        "canceledAt": null,
+        "archivedAt": null
+      },
+      "previous": {
+        "statusId": "string",
+        "completedAt": null
+      }
+    }
+  },
+  "task.unblocked": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": null,
+        "delegateId": null,
+        "parentId": null,
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": null,
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": null,
+        "canceledAt": null,
+        "archivedAt": null
+      },
+      "blockers": [
+        {
+          "id": "string",
+          "identifier": "string",
+          "projectId": "string",
+          "statusType": "string"
+        }
+      ]
+    }
+  },
+  "task.children_resolved": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": "string",
+        "delegateId": "string",
+        "parentId": null,
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": "string",
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": null,
+        "canceledAt": null,
+        "archivedAt": null
+      },
+      "children": [
+        {
+          "id": "string",
+          "identifier": "string",
+          "projectId": "string",
+          "statusType": "string"
+        }
+      ]
+    }
+  },
+  "dependency.deleted": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "blockerId": "string",
+        "blockedId": "string",
+        "createdById": "string",
+        "createdAt": "string"
+      }
+    }
+  },
+  "comment.created": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "taskId": "string",
+        "authorId": "string",
+        "parentId": null,
+        "body": "string",
+        "createdAt": "string",
+        "editedAt": null,
+        "deletedAt": null,
+        "type": "string",
+        "changeId": null
+      },
+      "mentions": ["string"],
+      "context": {
+        "task": {
+          "id": "string",
+          "identifier": "string",
+          "projectId": "string",
+          "number": "number",
+          "title": "string",
+          "description": "string",
+          "statusId": "string",
+          "priority": "number",
+          "assigneeId": "string",
+          "delegateId": "string",
+          "parentId": null,
+          "labelIds": [],
+          "dueOn": null,
+          "holderId": "string",
+          "creatorId": "string",
+          "isBlocked": "boolean",
+          "childCounts": {
+            "triage": "number",
+            "backlog": "number",
+            "unstarted": "number",
+            "started": "number",
+            "completed": "number",
+            "canceled": "number"
+          },
+          "version": "number",
+          "createdAt": "string",
+          "updatedAt": "string",
+          "completedAt": null,
+          "canceledAt": null,
+          "archivedAt": null
+        },
+        "relayTrail": [
+          {
+            "kind": "string",
+            "change": {
+              "id": "string",
+              "taskId": "string",
+              "actorId": "string",
+              "createdAt": "string",
+              "changes": {
+                "title": {
+                  "from": null,
+                  "to": "string"
+                },
+                "description": {
+                  "from": null,
+                  "to": "string"
+                },
+                "statusId": {
+                  "from": null,
+                  "to": "string"
+                },
+                "assigneeId": {
+                  "from": null,
+                  "to": "string"
+                },
+                "delegateId": {
+                  "from": null,
+                  "to": "string"
+                }
+              },
+              "relay": "boolean"
+            },
+            "handoff": null
+          }
+        ],
+        "graph": {
+          "parent": null,
+          "children": [
+            {
+              "id": "string",
+              "identifier": "string",
+              "projectId": "string",
+              "title": "string",
+              "statusType": "string",
+              "assigneeId": null,
+              "delegateId": null,
+              "holderId": null,
+              "isBlocked": "boolean",
+              "parentId": "string"
+            }
+          ],
+          "blockers": [],
+          "blocking": []
+        },
+        "comments": [
+          {
+            "id": "string",
+            "taskId": "string",
+            "authorId": "string",
+            "parentId": null,
+            "body": "string",
+            "createdAt": "string",
+            "editedAt": null,
+            "deletedAt": null,
+            "type": "string",
+            "changeId": null
+          }
+        ],
+        "guidance": {
+          "workspace": null,
+          "project": null
+        },
+        "truncated": "boolean"
+      }
+    }
+  },
+  "comment.updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "taskId": "string",
+        "authorId": "string",
+        "parentId": null,
+        "body": "string",
+        "createdAt": "string",
+        "editedAt": "string",
+        "deletedAt": null,
+        "type": "string",
+        "changeId": null
+      },
+      "previous": {
+        "body": "string",
+        "editedAt": null
+      },
+      "mentions": ["string"]
+    }
+  },
+  "comment.deleted": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "taskId": "string",
+        "authorId": "string",
+        "parentId": null,
+        "body": "string",
+        "createdAt": "string",
+        "editedAt": "string",
+        "deletedAt": "string",
+        "type": "string",
+        "changeId": null
+      },
+      "mentions": ["string"]
+    }
+  },
+  "task.archived": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": "string",
+        "delegateId": "string",
+        "parentId": null,
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": "string",
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": null,
+        "canceledAt": null,
+        "archivedAt": "string"
+      }
+    }
+  },
+  "task.restored": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": "string",
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "identifier": "string",
+        "projectId": "string",
+        "number": "number",
+        "title": "string",
+        "description": "string",
+        "statusId": "string",
+        "priority": "number",
+        "assigneeId": "string",
+        "delegateId": "string",
+        "parentId": null,
+        "labelIds": [],
+        "dueOn": null,
+        "holderId": "string",
+        "creatorId": "string",
+        "isBlocked": "boolean",
+        "childCounts": {
+          "triage": "number",
+          "backlog": "number",
+          "unstarted": "number",
+          "started": "number",
+          "completed": "number",
+          "canceled": "number"
+        },
+        "version": "number",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": null,
+        "canceledAt": null,
+        "archivedAt": null
+      }
+    }
+  },
+  "project.member_removed": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": "string",
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "actor": {
+          "id": "string",
+          "kind": "string",
+          "handle": "string",
+          "displayName": "string",
+          "ownerId": null,
+          "deactivatedAt": null
+        },
+        "role": "string"
+      }
+    }
+  },
+  "webhook.ping": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": null,
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string"
+      }
+    }
+  },
+  "actor.updated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": null,
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "kind": "string",
+        "handle": "string",
+        "displayName": "string",
+        "email": "string",
+        "role": "string",
+        "breakGlass": "boolean",
+        "createdAt": "string",
+        "deactivatedAt": "string"
+      },
+      "previous": {
+        "deactivatedAt": null
+      }
+    }
+  },
+  "actor.deactivated": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": null,
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "kind": "string",
+        "handle": "string",
+        "displayName": "string",
+        "email": "string",
+        "role": "string",
+        "breakGlass": "boolean",
+        "createdAt": "string",
+        "deactivatedAt": "string"
+      }
+    }
+  },
+  "webhook.disabled": {
+    "id": "string",
+    "seq": "number",
+    "occurredAt": "string",
+    "actor": {
+      "id": "string",
+      "kind": "string"
+    },
+    "subject": {
+      "type": "string",
+      "id": "string"
+    },
+    "taskId": null,
+    "projectId": null,
+    "schemaVersion": "number",
+    "type": "string",
+    "data": {
+      "object": {
+        "id": "string",
+        "ownerId": "string",
+        "disabledReason": "string"
+      }
+    }
+  }
+}

@@ -1,8 +1,10 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   createStatusRoute,
+  createTeamStatusRoute,
   deleteStatusRoute,
   listStatusesRoute,
+  listTeamStatusesRoute,
   type Status,
   type StatusType,
   updateStatusRoute,
@@ -30,6 +32,7 @@ import {
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
 import { problem } from "../problem.ts";
+import { registerTeamRoute } from "../team-routes.ts";
 
 const typesThatMayRunOut: ReadonlySet<StatusType> = new Set(["triage"]);
 
@@ -129,64 +132,75 @@ export function registerStatusRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
-  app.openapi(listStatusesRoute, async (c) => {
-    const auth = authorize(c, "read");
-    if ("denied" in auth) return auth.denied;
-    const { key } = c.req.valid("param");
-    const lookup = await projectFor(
-      db,
-      auth.caller.actor,
-      projectKeyIs(key),
-      "read",
-    );
-    if ("problem" in lookup) return problem(c, lookup.problem);
-    const rows = await statusesOf(db, lookup.found.row.id);
-    return c.json({ data: rows.map(toStatus) }, 200);
-  });
-
-  app.openapi(createStatusRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
-    if ("denied" in auth) return auth.denied;
-    const { actor } = auth.caller;
-    const { key } = c.req.valid("param");
-    const { position, ...fields } = c.req.valid("json");
-    try {
-      const { result } = await transactWithEvents<ProjectRefusal | Status>(
+  registerTeamRoute(
+    app,
+    [listStatusesRoute, listTeamStatusesRoute],
+    async (c) => {
+      const auth = authorize(c, "read");
+      if ("denied" in auth) return auth.denied;
+      const { key } = c.req.valid("param");
+      const lookup = await projectFor(
         db,
-        async (tx) => {
-          const lookup = await projectFor(
-            tx,
-            actor,
-            projectKeyIs(key),
-            { manage: auth.caller.authority },
-            { lock: true },
-          );
-          if ("problem" in lookup) return { result: lookup, events: [] };
-          const projectId = lookup.found.row.id;
-          const others = await statusesOf(tx, projectId);
-          const placed = placeAmong(others, position ?? others.length);
-          const shifted = await moveOthers(tx, actor, placed.positions);
-          const created = one(
-            await tx
-              .insert(status)
-              .values({ ...fields, projectId, position: placed.at })
-              .returning(),
-          );
-          return {
-            result: toStatus(created),
-            events: [statusEvent("status.created", actor, created), ...shifted],
-          };
-        },
+        auth.caller.actor,
+        projectKeyIs(key),
+        "read",
       );
-      if ("problem" in result) return problem(c, result.problem);
-      return c.json(result, 201);
-    } catch (error) {
-      if (isUniqueViolation(error, uniqueConstraint.statusName)) {
-        return problem(c, "name-taken");
+      if ("problem" in lookup) return problem(c, lookup.problem);
+      const rows = await statusesOf(db, lookup.found.row.id);
+      return c.json({ data: rows.map(toStatus) }, 200);
+    },
+  );
+
+  registerTeamRoute(
+    app,
+    [createStatusRoute, createTeamStatusRoute],
+    async (c) => {
+      const auth = authorize(c, "tasks:write");
+      if ("denied" in auth) return auth.denied;
+      const { actor } = auth.caller;
+      const { key } = c.req.valid("param");
+      const { position, ...fields } = c.req.valid("json");
+      try {
+        const { result } = await transactWithEvents<ProjectRefusal | Status>(
+          db,
+          async (tx) => {
+            const lookup = await projectFor(
+              tx,
+              actor,
+              projectKeyIs(key),
+              { manage: auth.caller.authority },
+              { lock: true },
+            );
+            if ("problem" in lookup) return { result: lookup, events: [] };
+            const projectId = lookup.found.row.id;
+            const others = await statusesOf(tx, projectId);
+            const placed = placeAmong(others, position ?? others.length);
+            const shifted = await moveOthers(tx, actor, placed.positions);
+            const created = one(
+              await tx
+                .insert(status)
+                .values({ ...fields, projectId, position: placed.at })
+                .returning(),
+            );
+            return {
+              result: toStatus(created),
+              events: [
+                statusEvent("status.created", actor, created),
+                ...shifted,
+              ],
+            };
+          },
+        );
+        if ("problem" in result) return problem(c, result.problem);
+        return c.json(result, 201);
+      } catch (error) {
+        if (isUniqueViolation(error, uniqueConstraint.statusName)) {
+          return problem(c, "name-taken");
+        }
+        throw error;
       }
-      throw error;
-    }
-  });
+    },
+  );
 
   app.openapi(updateStatusRoute, async (c) => {
     const auth = authorize(c, "tasks:write");

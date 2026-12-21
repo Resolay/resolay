@@ -72,6 +72,13 @@ export const Project = z
   .openapi("Project");
 export type Project = z.infer<typeof Project>;
 
+export const Team = Project;
+export type Team = Project;
+export const TeamId = ProjectId;
+export type TeamId = ProjectId;
+export const TeamKey = ProjectKey;
+export type TeamKey = ProjectKey;
+
 export const CreateProject = z
   .object({
     key: ProjectKey,
