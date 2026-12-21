@@ -35,12 +35,11 @@ export function outcomeSearch(search: Record<string, unknown>): OutcomeSearch {
   };
 }
 export function Progress({ value }: { value: number | null }) {
-  if (value === null) return null;
-  const percent = Math.round(value * 100);
+  const percent = Math.round((value ?? 0) * 100);
   return (
     <span className="flex min-w-24 items-center gap-2">
       <progress
-        className="w-20 accent-primary"
+        className="h-1.5 w-20 appearance-none overflow-hidden rounded-full bg-line accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-line [&::-webkit-progress-value]:bg-primary"
         max={100}
         value={percent}
         aria-label="Progress"
@@ -116,31 +115,67 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
       </div>
       {query.data ? (
         query.data.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-line border-b text-ink-muted">
-                  {[
-                    "Name",
-                    "State",
-                    "Lead",
-                    "Target date",
-                    "Progress",
-                    "Teams",
-                  ].map((name) => (
-                    <th className="p-2 font-medium" key={name}>
-                      {name}
-                    </th>
+          <>
+            <ul className="grid gap-3 sm:hidden">
+              {query.data.map((outcome) => (
+                <li
+                  key={outcome.id}
+                  className="grid gap-2 rounded-lg border border-line p-3 text-sm"
+                >
+                  <Link
+                    className="font-medium underline"
+                    to="/project/$id"
+                    params={{ id: outcome.id }}
+                  >
+                    {outcome.name}
+                  </Link>
+                  <dl className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+                    <dt className="text-ink-muted">State</dt>
+                    <dd>{stateLabels[outcome.state]}</dd>
+                    <dt className="text-ink-muted">Lead</dt>
+                    <dd>
+                      {outcome.leadId ? <ActorName id={outcome.leadId} /> : "—"}
+                    </dd>
+                    <dt className="text-ink-muted">Target date</dt>
+                    <dd>{outcome.targetOn ?? "—"}</dd>
+                    <dt className="text-ink-muted">Progress</dt>
+                    <dd>
+                      <Progress value={outcome.progress} />
+                    </dd>
+                    <dt className="text-ink-muted">Teams</dt>
+                    <dd className="break-words">
+                      {outcome.teams.map((team) => team.key).join(", ")}
+                    </dd>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-line border-b text-ink-muted">
+                    {[
+                      "Name",
+                      "State",
+                      "Lead",
+                      "Target date",
+                      "Progress",
+                      "Teams",
+                    ].map((name) => (
+                      <th className="p-2 font-medium" key={name}>
+                        {name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {query.data.map((outcome) => (
+                    <OutcomeRow key={outcome.id} outcome={outcome} />
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {query.data.map((outcome) => (
-                  <OutcomeRow key={outcome.id} outcome={outcome} />
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : (
           <EmptyState
             title="No projects yet"

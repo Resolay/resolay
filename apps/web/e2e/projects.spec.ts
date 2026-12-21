@@ -41,7 +41,15 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   expect(response.status()).toBe(201);
   const outcome = await response.json();
   await expect(page).toHaveURL(`/project/${outcome.id}`);
+  await expect(page.getByText("0% ", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Project name")).toHaveValue(`Shared ${suffix}`);
+  await page.goto(`/projects?team=${first.key}`);
+  const row = page.getByRole("row").filter({ hasText: `Shared ${suffix}` });
+  await expect(
+    row.getByRole("progressbar", { name: "Progress" }),
+  ).toHaveAttribute("value", "0");
+  await expect(row).toContainText("0%");
+  await row.getByRole("link", { name: `Shared ${suffix}` }).click();
   const patch = async (action: () => Promise<void>) => {
     const reply = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
     await action();
@@ -51,30 +59,30 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
     await page.getByLabel("Project name").fill(`Revised ${suffix}`);
     await page.getByLabel("Project name").press("Enter");
   });
-  await patch(() =>
-    page
-      .getByLabel("State")
-      .selectOption("planned")
-      .then(() => {}),
-  );
-  await patch(() =>
-    page
-      .getByLabel("Lead team")
-      .selectOption(second.id)
-      .then(() => {}),
-  );
-  await patch(() =>
-    page
-      .getByLabel("Lead team")
-      .selectOption(first.id)
-      .then(() => {}),
-  );
-  await patch(() =>
-    page
-      .getByLabel("Lead", { exact: true })
-      .selectOption(me.id)
-      .then(() => {}),
-  );
+  await patch(async () => {
+    await page.getByRole("button", { name: "State: Backlog" }).click();
+    await page.getByRole("menuitem", { name: "Planned" }).click();
+  });
+  await patch(async () => {
+    await page
+      .getByRole("button", { name: `Lead team: ${first.name}` })
+      .click();
+    await page
+      .getByRole("menuitem", { name: `${second.name} (${second.key})` })
+      .click();
+  });
+  await patch(async () => {
+    await page
+      .getByRole("button", { name: `Lead team: ${second.name}` })
+      .click();
+    await page
+      .getByRole("menuitem", { name: `${first.name} (${first.key})` })
+      .click();
+  });
+  await patch(async () => {
+    await page.getByRole("button", { name: "Lead: No lead" }).click();
+    await page.getByRole("menuitem", { name: me.displayName }).click();
+  });
   await patch(() => page.getByLabel("Start date").fill("2026-02-01"));
   await patch(() => page.getByLabel("Target date").fill("2026-03-01"));
   await patch(async () => {
@@ -89,12 +97,12 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   await expect(
     page.getByRole("button", { name: `Remove ${second.name}` }),
   ).toHaveCount(0);
-  await patch(() =>
-    page
-      .getByLabel("Add team")
-      .selectOption(second.id)
-      .then(() => {}),
-  );
+  await patch(async () => {
+    await page.getByRole("button", { name: "Add team" }).click();
+    await page
+      .getByRole("menuitem", { name: `${second.name} (${second.key})` })
+      .click();
+  });
   await expect(
     page.getByRole("button", { name: `Remove ${second.name}` }),
   ).toBeVisible();
@@ -174,10 +182,26 @@ test("narrow navigation and creation work with a keyboard", async ({
   await expectNoHorizontalScroll(page);
   const dialog = page.getByRole("dialog", { name: "Create project" });
   await tabTo(page, dialog.getByLabel("Name"));
-  await page.keyboard.type(`Keyboard ${randomBytes(3).toString("hex")}`);
+  const name = `Keyboard ${randomBytes(3).toString("hex")}`;
+  await page.keyboard.type(name);
   await tabTo(page, dialog.getByRole("button", { name: "Create project" }));
   const created = answered(page, "POST", /\/api\/v1\/outcomes$/);
   await page.keyboard.press("Enter");
   expect((await created).status()).toBe(201);
   await expect(page).toHaveURL(/\/project\//);
+  await tabTo(page, page.getByRole("button", { name: "Properties" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "State: Backlog" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Planned" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expectNoHorizontalScroll(page);
+  await page.goto("/projects");
+  const project = page.getByRole("listitem").filter({ hasText: name });
+  await expect(project.getByRole("link", { name })).toBeVisible();
+  await expect(
+    project.getByRole("progressbar", { name: "Progress" }),
+  ).toHaveAttribute("value", "0");
+  await expect(project).toContainText("0%");
+  await expectNoHorizontalScroll(page);
 });

@@ -44,12 +44,16 @@ import {
   withoutEmptyGroups,
 } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
+import {
+  DetailDisclosure,
+  Property,
+  pickerTrigger,
+} from "../ui/detail-properties.tsx";
 import { DisplayMenu } from "../ui/display-menu.tsx";
-import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
-import { useWorkspaceMentionSource } from "../ui/markdown.tsx";
+import { MarkdownEditor, useWorkspaceMentionSource } from "../ui/markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -93,6 +97,7 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
     ...resolveDisplay("myTasks", storedDisplay([]), untouched),
     showCompletedTasks: "all",
   }));
+  const [expanded, setExpanded] = useState(false);
   const [name, setName] = useState(outcome.name);
   const [description, setDescription] = useState(outcome.description);
   const members = useQueries({
@@ -202,207 +207,48 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
     resetToDefault: () => {},
   };
   return (
-    <div className="mx-auto max-w-5xl px-4 py-6">
-      <header className="flex flex-wrap items-center gap-3">
-        <h1 className="min-w-0 flex-1">
-          <input
-            aria-label="Project name"
-            className="w-full min-w-0 rounded border border-line px-2 py-1 text-base font-semibold"
-            value={name}
-            disabled={disabled}
-            onChange={(event) => setName(event.target.value)}
-            onBlur={() => {
-              if (name.trim() && name.trim() !== outcome.name)
-                update.mutate({ name });
-              else setName(outcome.name);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
-          />
-        </h1>
-        <Menu>
-          <MenuTrigger asChild>
-            <Button
-              aria-label="Project actions"
-              disabled={archive.isPending || update.isPending}
-            >
-              ⋯
-            </Button>
-          </MenuTrigger>
-          <MenuContent align="end">
-            <MenuItem onSelect={() => archive.mutate()}>
-              {outcome.archivedAt ? "Restore" : "Archive"}
-            </MenuItem>
-          </MenuContent>
-        </Menu>
-      </header>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <SelectField
-          label="State"
-          value={outcome.state}
-          disabled={disabled}
-          onChange={(event) =>
-            update.mutate({ state: event.target.value as OutcomeState })
-          }
-        >
-          {Object.entries(stateLabels).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </SelectField>
-        {outcome.leadTeamId === null ? null : (
-          <SelectField
-            label="Lead team"
-            value={outcome.leadTeamId}
-            disabled={disabled}
-            onChange={(event) =>
-              update.mutate({ leadTeamId: event.target.value as ProjectId })
-            }
-          >
-            {outcome.teams.map((team) => (
-              <option key={team.id} value={team.id}>
-                {team.name} ({team.key})
-              </option>
-            ))}
-          </SelectField>
-        )}
-        <SelectField
-          label="Lead"
-          value={outcome.leadId ?? ""}
-          disabled={disabled}
-          onChange={(event) =>
-            update.mutate({
-              leadId: event.target.value
-                ? (event.target.value as ActorId)
-                : null,
-            })
-          }
-        >
-          <option value="">No lead</option>
-          {outcome.leadId &&
-          !actors.some((actor) => actor.id === outcome.leadId) ? (
-            <option value={outcome.leadId}>
-              {allActors.find((actor) => actor.id === outcome.leadId)
-                ?.displayName ?? "A former member"}
-            </option>
-          ) : null}
-          {actors.map((actor) => (
-            <option key={actor.id} value={actor.id}>
-              {actor.displayName}
-            </option>
-          ))}
-        </SelectField>
-        {(["startOn", "targetOn"] as const).map((field) => (
-          <label key={field} className="grid gap-1 text-[13px] font-medium">
-            {field === "startOn" ? "Start date" : "Target date"}
+    <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:gap-x-10">
+      <div className="grid min-w-0 content-start gap-6 lg:col-start-1 lg:row-start-1">
+        <header className="flex min-w-0 items-start gap-3">
+          <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight">
             <input
-              className="h-9 rounded-md border border-field-boundary px-2"
-              type="date"
-              value={outcome[field] ?? ""}
+              aria-label="Project name"
+              className="w-full min-w-0 rounded-md bg-transparent outline-offset-2 hover:bg-hover focus:bg-hover"
+              value={name}
               disabled={disabled}
-              onChange={(event) =>
-                update.mutate({ [field]: event.target.value || null })
-              }
+              onChange={(event) => setName(event.target.value)}
+              onBlur={() => {
+                if (name.trim() && name.trim() !== outcome.name)
+                  update.mutate({ name });
+                else setName(outcome.name);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
             />
-          </label>
-        ))}
-      </div>
-      <section className="mt-6">
-        <h2 className="font-semibold">Teams</h2>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {outcome.teams.map((team) => (
-            <span
-              key={team.id}
-              className="rounded border border-line px-2 py-1"
-            >
-              {team.name} ({team.key}){" "}
-              <button
-                type="button"
-                aria-label={`Remove ${team.name}`}
-                disabled={disabled || team.id === outcome.leadTeamId}
-                onClick={() =>
-                  update.mutate({
-                    teamIds: visibleIds.filter((id) => id !== team.id),
-                  })
-                }
+          </h1>
+          <Menu>
+            <MenuTrigger asChild>
+              <Button
+                aria-label="Project actions"
+                disabled={archive.isPending || update.isPending}
               >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-        <SelectField
-          label="Add team"
-          value=""
-          disabled={disabled}
-          onChange={(event) => {
-            if (event.target.value)
-              update.mutate({
-                teamIds: [...visibleIds, event.target.value as ProjectId],
-              });
-          }}
-        >
-          <option value="">Choose a team</option>
-          {teams
-            .filter((team) => !visibleIds.includes(team.id))
-            .map((team) => (
-              <option key={team.id} value={team.id}>
-                {team.name} ({team.key})
-              </option>
-            ))}
-        </SelectField>
-      </section>
-      {removalError ? (
-        <FormAlert>
-          Move this team's {removalError.count} tasks out of the project first.{" "}
-          <a
-            className="underline"
-            href={`?tasksTeam=${encodeURIComponent(outcome.teams.find((team) => team.id === removalError.teamId)?.key ?? "")}#project-tasks`}
-          >
-            View tasks
-          </a>
-        </FormAlert>
-      ) : (
-        <ErrorAlert error={update.error} />
-      )}
-      <ErrorAlert error={archive.error} />
-      <section className="mt-6">
-        <h2 className="font-semibold">Progress</h2>
-        <p className="text-ink-muted">Progress of tasks in your teams</p>
-        <Progress value={outcome.progress} />
-        <p>
-          {outcome.taskCounts.completed} of{" "}
-          {outcome.taskCounts.backlog +
-            outcome.taskCounts.unstarted +
-            outcome.taskCounts.started +
-            outcome.taskCounts.completed}{" "}
-          tasks done
-        </p>
-        {outcome.teams.map((team) => (
-          <div key={team.id} className="mt-2 flex items-center gap-3">
-            <span>
-              {team.name} ({team.key})
-            </span>
-            <Progress value={team.progress} />
-            <span>
-              {team.taskCounts.completed} of{" "}
-              {team.taskCounts.backlog +
-                team.taskCounts.unstarted +
-                team.taskCounts.started +
-                team.taskCounts.completed}{" "}
-              tasks done
-            </span>
-          </div>
-        ))}
-      </section>
-      <section className="mt-6">
-        <h2 className="font-semibold">Description</h2>
-        <div inert={disabled}>
-          <MarkdownField
-            label="Description"
+                ⋯
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem onSelect={() => archive.mutate()}>
+                {outcome.archivedAt ? "Restore" : "Archive"}
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        </header>
+        <section aria-label="Description" inert={disabled}>
+          <MarkdownEditor
+            label={{ "aria-label": "Description" }}
+            variant="bare"
             defaultValue={outcome.description}
+            placeholder="Add description…"
             mentions={mentions}
             onChange={setDescription}
             onBlur={() => {
@@ -410,54 +256,277 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
                 update.mutate({ description });
             }}
           />
-        </div>
-      </section>
-      <section id="project-tasks" className="mt-6">
-        <div className="flex items-center gap-2">
-          <h2 className="font-semibold">Tasks</h2>
-          <DisplayMenu options={options} localOnly />
-          {taskTeam ? (
-            <a
-              className={buttonStyles("secondary")}
-              href={`${window.location.pathname}#project-tasks`}
+        </section>
+        <section className="mt-6">
+          <h2 className="font-semibold">Progress</h2>
+          <p className="text-ink-muted">Progress of tasks in your teams</p>
+          <Progress value={outcome.progress} />
+          <p>
+            {outcome.taskCounts.completed} of{" "}
+            {outcome.taskCounts.backlog +
+              outcome.taskCounts.unstarted +
+              outcome.taskCounts.started +
+              outcome.taskCounts.completed}{" "}
+            tasks done
+          </p>
+          {outcome.teams.map((team) => (
+            <div
+              key={team.id}
+              className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"
             >
-              Show all tasks
-            </a>
-          ) : null}
-        </div>
-        {tasks.isError ? (
-          <LoadError error={tasks.error} onRetry={() => void tasks.refetch()} />
-        ) : tasks.data ? (
-          groups.length ? (
-            display.layout === "board" ? (
-              <TaskBoard
-                groups={groups}
-                presentation={{
-                  fields: display,
-                  statusInHeading: grouping === "status",
-                  holder: "name",
-                }}
-              />
+              <span className="min-w-0 break-words">
+                {team.name} ({team.key})
+              </span>
+              <Progress value={team.progress} />
+              <span>
+                {team.taskCounts.completed} of{" "}
+                {team.taskCounts.backlog +
+                  team.taskCounts.unstarted +
+                  team.taskCounts.started +
+                  team.taskCounts.completed}{" "}
+                tasks done
+              </span>
+            </div>
+          ))}
+        </section>
+        <section id="project-tasks" className="mt-6">
+          <div className="flex items-center gap-2">
+            <h2 className="font-semibold">Tasks</h2>
+            <DisplayMenu options={options} localOnly />
+            {taskTeam ? (
+              <a
+                className={buttonStyles("secondary")}
+                href={`${window.location.pathname}#project-tasks`}
+              >
+                Show all tasks
+              </a>
+            ) : null}
+          </div>
+          {tasks.isError ? (
+            <LoadError
+              error={tasks.error}
+              onRetry={() => void tasks.refetch()}
+            />
+          ) : tasks.data ? (
+            groups.length ? (
+              display.layout === "board" ? (
+                <TaskBoard
+                  groups={groups}
+                  presentation={{
+                    fields: display,
+                    statusInHeading: grouping === "status",
+                    holder: "name",
+                  }}
+                />
+              ) : (
+                <TaskList
+                  groups={groups}
+                  presentation={{
+                    fields: display,
+                    statusInHeading: grouping === "status",
+                    holder: "name",
+                  }}
+                />
+              )
             ) : (
-              <TaskList
-                groups={groups}
-                presentation={{
-                  fields: display,
-                  statusInHeading: grouping === "status",
-                  holder: "name",
-                }}
-              />
+              <p className="mt-2 text-ink-muted">No tasks yet</p>
             )
           ) : (
-            <p className="mt-2 text-ink-muted">No tasks yet</p>
-          )
-        ) : (
-          <LoadingRows />
-        )}
-      </section>
-      <Link className="mt-6 inline-block underline" to="/projects" search={{}}>
-        All projects
-      </Link>
+            <LoadingRows />
+          )}
+        </section>
+        <Link
+          className="text-[13px] text-ink-muted hover:text-ink"
+          to="/projects"
+          search={{}}
+        >
+          All projects
+        </Link>
+      </div>
+      <div className="min-w-0 lg:col-start-2 lg:row-start-1">
+        <DetailDisclosure
+          label="Properties"
+          expanded={expanded}
+          onToggle={() => setExpanded((value) => !value)}
+        >
+          <Property label="State">
+            <Menu>
+              <MenuTrigger
+                className={pickerTrigger}
+                disabled={disabled}
+                aria-label={`State: ${stateLabels[outcome.state]}`}
+              >
+                <span
+                  aria-hidden
+                  className="size-2.5 shrink-0 rounded-full border-2 border-ink-muted"
+                />
+                {stateLabels[outcome.state]}
+              </MenuTrigger>
+              <MenuContent align="start">
+                {Object.entries(stateLabels).map(([value, label]) => (
+                  <MenuItem
+                    key={value}
+                    onSelect={() =>
+                      update.mutate({ state: value as OutcomeState })
+                    }
+                  >
+                    {label}
+                  </MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
+          </Property>
+          <Property label="Lead">
+            <Menu>
+              <MenuTrigger
+                className={pickerTrigger}
+                disabled={disabled}
+                aria-label={`Lead: ${outcome.leadId ? (allActors.find((actor) => actor.id === outcome.leadId)?.displayName ?? "A former member") : "No lead"}`}
+              >
+                <span className="truncate">
+                  {outcome.leadId
+                    ? (allActors.find((actor) => actor.id === outcome.leadId)
+                        ?.displayName ?? "A former member")
+                    : "No lead"}
+                </span>
+              </MenuTrigger>
+              <MenuContent align="start">
+                <MenuItem onSelect={() => update.mutate({ leadId: null })}>
+                  No lead
+                </MenuItem>
+                {actors.map((actor) => (
+                  <MenuItem
+                    key={actor.id}
+                    onSelect={() =>
+                      update.mutate({ leadId: actor.id as ActorId })
+                    }
+                  >
+                    {actor.displayName}
+                  </MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
+          </Property>
+          {outcome.leadTeamId === null ? null : (
+            <Property label="Lead team">
+              <Menu>
+                <MenuTrigger
+                  className={pickerTrigger}
+                  disabled={disabled}
+                  aria-label={`Lead team: ${outcome.teams.find((team) => team.id === outcome.leadTeamId)?.name ?? "Unknown"}`}
+                >
+                  <span className="truncate">
+                    {
+                      outcome.teams.find(
+                        (team) => team.id === outcome.leadTeamId,
+                      )?.name
+                    }
+                  </span>
+                </MenuTrigger>
+                <MenuContent align="start">
+                  {outcome.teams.map((team) => (
+                    <MenuItem
+                      key={team.id}
+                      onSelect={() => update.mutate({ leadTeamId: team.id })}
+                    >
+                      {team.name} ({team.key})
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            </Property>
+          )}
+          {(["startOn", "targetOn"] as const).map((field) => (
+            <Property
+              key={field}
+              label={field === "startOn" ? "Start date" : "Target date"}
+            >
+              <input
+                aria-label={field === "startOn" ? "Start date" : "Target date"}
+                className={`${pickerTrigger} min-w-0`}
+                type="date"
+                value={outcome[field] ?? ""}
+                disabled={disabled}
+                onChange={(event) =>
+                  update.mutate({ [field]: event.target.value || null })
+                }
+              />
+            </Property>
+          ))}
+          <Property label="Teams">
+            <div className="flex flex-wrap gap-1 py-1">
+              {outcome.teams.map((team) => (
+                <span
+                  key={team.id}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-hover px-2 py-1 text-[13px]"
+                >
+                  <span className="min-w-0 break-words">
+                    {team.name} ({team.key})
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${team.name}`}
+                    disabled={disabled || team.id === outcome.leadTeamId}
+                    className="shrink-0 disabled:opacity-40"
+                    onClick={() =>
+                      update.mutate({
+                        teamIds: visibleIds.filter((id) => id !== team.id),
+                      })
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          </Property>
+          <Property label="">
+            <Menu>
+              <MenuTrigger
+                className={pickerTrigger}
+                disabled={
+                  disabled ||
+                  teams.every((team) => visibleIds.includes(team.id))
+                }
+                aria-label="Add team"
+              >
+                + Add team
+              </MenuTrigger>
+              <MenuContent align="start">
+                {teams
+                  .filter((team) => !visibleIds.includes(team.id))
+                  .map((team) => (
+                    <MenuItem
+                      key={team.id}
+                      onSelect={() =>
+                        update.mutate({
+                          teamIds: [...visibleIds, team.id as ProjectId],
+                        })
+                      }
+                    >
+                      {team.name} ({team.key})
+                    </MenuItem>
+                  ))}
+              </MenuContent>
+            </Menu>
+          </Property>
+          {removalError ? (
+            <FormAlert>
+              Move this team's {removalError.count} tasks out of the project
+              first.{" "}
+              <a
+                className="underline"
+                href={`?tasksTeam=${encodeURIComponent(outcome.teams.find((team) => team.id === removalError.teamId)?.key ?? "")}#project-tasks`}
+              >
+                View tasks
+              </a>
+            </FormAlert>
+          ) : (
+            <ErrorAlert error={update.error} />
+          )}
+          <ErrorAlert error={archive.error} />
+        </DetailDisclosure>
+      </div>
     </div>
   );
 }
