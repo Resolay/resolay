@@ -29,13 +29,14 @@ async function copied(page: Page, shown: Locator, label: string) {
   return page.evaluate<string>("navigator.clipboard.readText()");
 }
 
-async function openSecurityAndAccess(page: Page) {
+async function openApiKeys(page: Page) {
   const settings = await openSettings(page);
-  await settings.getByRole("link", { name: "Security & access" }).click();
+  await settings.getByRole("link", { name: "API keys" }).click();
+  await expect(page).toHaveURL("/settings/account/api-keys");
   await expect(
-    page.getByRole("heading", { name: "Security & access" }),
+    page.getByRole("heading", { name: "API keys", exact: true, level: 1 }),
   ).toBeVisible();
-  return page.getByRole("region", { name: "Personal API keys" });
+  return page.getByRole("region", { name: "API keys" });
 }
 
 function keyClient(secret: string) {
@@ -78,7 +79,7 @@ test("a personal API key shows its secret once, works with the API, is stored no
   await page.goto("/sign-in");
   await page.waitForFunction("navigator.serviceWorker.controller !== null");
   await signIn(page, admin);
-  const keys = await openSecurityAndAccess(page);
+  const keys = await openApiKeys(page);
   await expect(keys.getByText("No API keys.")).toBeVisible();
 
   const permissions = keys.getByRole("group", { name: "Permissions" });
@@ -187,10 +188,28 @@ test("a personal API key shows its secret once, works with the API, is stored no
   expect(isProblem(afterRevoke, "unauthenticated")).toBe(true);
 });
 
+test("Security & access keeps the account security sections and has no API keys section", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  await page.goto("/settings/account/security");
+  await expect(
+    page.getByRole("heading", { name: "Security & access", level: 1 }),
+  ).toBeVisible();
+  for (const name of [
+    "Sign-in methods",
+    "Two-factor authentication",
+    "Authorized applications",
+  ]) {
+    await expect(page.getByRole("region", { name })).toBeVisible();
+  }
+  await expect(page.getByRole("region", { name: /API keys/ })).toHaveCount(0);
+});
+
 const hundredCharacterName = `Nightly${"Backup".repeat(15)}Key`;
 
 for (const width of [390, 720, 800, 1280]) {
-  test(`at ${width} pixels wide the Personal API keys table exposes its rows and cells, a 100-character name wraps inside it, and each key's Revoke shows whole, enabled and named for its key, and revokes it from the keyboard`, async ({
+  test(`at ${width} pixels wide the API keys table exposes its rows and cells, a 100-character name wraps inside it, and each key's Revoke shows whole, enabled and named for its key, and revokes it from the keyboard`, async ({
     page,
   }) => {
     expect(hundredCharacterName).toHaveLength(100);
@@ -204,9 +223,9 @@ for (const width of [390, 720, 800, 1280]) {
     }
     await page.setViewportSize({ width, height: 844 });
     await signIn(page, reader.credentials);
-    await page.goto("/settings/account/security");
+    await page.goto("/settings/account/api-keys");
     const table = page
-      .getByRole("region", { name: "Personal API keys" })
+      .getByRole("region", { name: "API keys" })
       .getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText([
       "Name",
@@ -245,7 +264,9 @@ for (const width of [390, 720, 800, 1280]) {
         exact: true,
       });
       await expect(revoke).toBeEnabled();
-      await revoke.scrollIntoViewIfNeeded();
+      await revoke.evaluate((button) =>
+        button.scrollIntoView({ block: "center" }),
+      );
       await expect(revoke).toBeInViewport({ ratio: 1 });
     }
 
@@ -276,7 +297,7 @@ test("a member is offered only the permissions a member holds, and a full access
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
-  const keys = await openSecurityAndAccess(page);
+  const keys = await openApiKeys(page);
 
   const permissions = keys.getByRole("group", { name: "Permissions" });
   await expect(permissions.getByRole("checkbox")).toHaveCount(3);

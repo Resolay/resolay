@@ -13,7 +13,7 @@ const { tools } = await client.listTools();
 await client.close();
 
 writeFileSync(
-  new URL("../tools.json", import.meta.url),
+  process.argv[2] ?? new URL("../tools.json", import.meta.url),
   `${JSON.stringify(
     stableToolList(
       tools.map(({ name, description, inputSchema }) => ({

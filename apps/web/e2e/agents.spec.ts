@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -51,7 +51,7 @@ async function copied(page: Page, shown: Locator, label: string) {
   return page.evaluate<string>("navigator.clipboard.readText()");
 }
 
-test("an admin opens Administration > Applications after API, and creating an agent there shows its client ID and secret once", async ({
+test("an admin opens Administration > Agents after Security, and creating an agent there shows its client ID and secret once", async ({
   page,
 }) => {
   await signIn(page, admin);
@@ -60,14 +60,15 @@ test("an admin opens Administration > Applications after API, and creating an ag
     "Workspace",
     "Members",
     "Security",
-    "API",
-    "Applications",
+    "Agents",
+    "Webhooks",
+    "OAuth clients",
     "Audit log",
   ]);
-  await nav.getByRole("link", { name: "Applications" }).click();
-  await expect(page).toHaveURL("/settings/applications");
+  await nav.getByRole("link", { name: "Agents" }).click();
+  await expect(page).toHaveURL("/settings/admin/agents");
   await expect(
-    page.getByRole("heading", { name: "Applications", level: 1 }),
+    page.getByRole("heading", { name: "Agents", level: 1 }),
   ).toBeVisible();
 
   const coder = agentNamed("Coder");
@@ -113,6 +114,14 @@ test("an admin opens Administration > Applications after API, and creating an ag
   await expect(
     page.getByRole("heading", { name: coder.displayName, level: 1 }),
   ).toBeVisible();
+  await expect(
+    nav.getByRole("link", { name: "Agents", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: "Agents" }),
+  ).toHaveAttribute("href", "/settings/admin/agents");
   await expect(page.getByText("Added by: Ada Admin")).toBeVisible();
   await expect(page.getByRole("region", { name: "Client ID" })).toContainText(
     clientId,
@@ -143,7 +152,7 @@ test("rotating the secret revokes every listed token and the old secret stops wo
 }) => {
   const { agent, asAgent } = await agentWithToken("Rotor");
   await signIn(page, admin);
-  await page.goto(`/settings/applications/${agent.id}`);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
   const clientIdRegion = page.getByRole("region", { name: "Client ID" });
   const tokens = page.getByRole("region", { name: "Access tokens" });
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(1);
@@ -190,7 +199,7 @@ test("revoking a token removes it from the list and the token stops authenticati
   if (!issued) throw new Error("The agent got a token");
   const second = await agentApi(agent);
   await signIn(page, admin);
-  await page.goto(`/settings/applications/${agent.id}`);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
   const tokens = page.getByRole("region", { name: "Access tokens" });
   const rows = keyRows(tokens.getByRole("table"));
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(2);
@@ -234,7 +243,7 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   ]);
 
   await signIn(page, admin);
-  await page.goto(`/settings/applications/${agent.id}`);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
   const table = page
     .getByRole("region", { name: "Access tokens" })
     .getByRole("table");
@@ -302,7 +311,7 @@ for (const width of [390, 720]) {
     expect(listed).toHaveLength(2);
     await page.setViewportSize({ width, height: 844 });
     await signIn(page, admin);
-    await page.goto(`/settings/applications/${agent.id}`);
+    await page.goto(`/settings/admin/agents/${agent.id}`);
     const table = page
       .getByRole("region", { name: "Access tokens" })
       .getByRole("table");
@@ -377,7 +386,7 @@ test("setting an agent's webhook URL shows its signing secret once", async ({
 }) => {
   const { agent } = await newAgent("Hooked");
   await signIn(page, admin);
-  await page.goto(`/settings/applications/${agent.id}`);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
 
   const webhook = page.getByRole("region", { name: "Webhook" });
   await webhook.getByLabel("Webhook URL").fill("http://127.0.0.1:9/hooked");
@@ -392,36 +401,7 @@ test("setting an agent's webhook URL shows its signing secret once", async ({
   await expect(reloaded.getByRole("status")).toHaveCount(0);
 });
 
-test("the old /agents address opens Administration > Applications and an old /agents#<id> link opens that agent's page, and the sidebar no longer lists Agents", async ({
-  page,
-}) => {
-  const { agent } = await newAgent("Moved");
-  await signIn(page, admin);
-  await expect(
-    page.getByRole("navigation", { name: "Main" }).getByRole("link", {
-      name: "Agents",
-    }),
-  ).toHaveCount(0);
-
-  await page.goto("/agents");
-  await expect(page).toHaveURL("/settings/applications");
-  await expect(
-    page.getByRole("heading", { name: "Applications", level: 1 }),
-  ).toBeVisible();
-
-  await page.goto(`/agents#${agent.id}`);
-  await expect(page).toHaveURL(`/settings/applications/${agent.id}`);
-  await expect(
-    page.getByRole("heading", { name: agent.displayName, level: 1 }),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Settings" })
-      .getByRole("link", { name: "Applications" }),
-  ).toHaveAttribute("aria-current", "page");
-});
-
-test("a member sees no Applications item, /settings/applications and /agents show Not found inside the settings without asking for agents, and the API refuses the member's new agent with 403", async ({
+test("a member sees no Agents item, /settings/admin/agents and its details show Not found inside the settings without asking for agents, and the API refuses the member's new agent with 403", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -436,14 +416,13 @@ test("a member sees no Applications item, /settings/applications and /agents sho
   await expect(
     nav.getByRole("heading", { name: "Administration" }),
   ).toHaveCount(0);
-  await expect(nav.getByRole("link", { name: "Applications" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Agents" })).toHaveCount(0);
 
-  await page.goto("/settings/applications");
+  await page.goto("/settings/admin/agents");
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   await expect(nav).toBeVisible();
 
-  await page.goto("/agents");
-  await expect(page).toHaveURL("/settings/applications");
+  await page.goto(`/settings/admin/agents/${randomUUID()}`);
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   await expect(nav).toBeVisible();
   expect(agentRequests).toEqual([]);
