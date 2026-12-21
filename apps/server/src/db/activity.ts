@@ -19,8 +19,14 @@ import {
 import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import MarkdownIt from "markdown-it";
 import { z } from "zod";
+import type { Caller } from "../http/caller.ts";
 import { decodeCursor, unknownCursor } from "../http/pagination.ts";
-import type { Database, Transaction } from "./client.ts";
+import { type Database, readSnapshot, type Transaction } from "./client.ts";
+import {
+  type OutcomeVisibility,
+  outcomeVisibility,
+  showChangeOutcome,
+} from "./outcome-visibility.ts";
 import { actor, comment, project, status, task, taskChange } from "./schema.ts";
 import { visibleTo } from "./tasks.ts";
 
@@ -229,6 +235,7 @@ function toEntry(
   row: Row,
   actors: Awaited<ReturnType<typeof actorsOf>>,
   statuses: Awaited<ReturnType<typeof statusesOf>>,
+  visibleOutcome: OutcomeVisibility | undefined,
 ): ActivityEntry {
   const author = actors.get(row.actor_id)?.summary;
   if (author === undefined) throw new Error("Activity entry has no actor");
@@ -265,7 +272,10 @@ function toEntry(
       ? { id: row.comment_id, excerpt: excerpt(row.body) }
       : null;
   if (row.kind === "created") return { ...common, kind: "created", handoff };
-  const changes = TaskChanges.parse(row.changes);
+  const stored = { changes: TaskChanges.parse(row.changes) };
+  const { changes } = visibleOutcome
+    ? showChangeOutcome(stored, visibleOutcome)
+    : stored;
   const assignment = ({
     from,
     to,
@@ -300,9 +310,10 @@ function toEntry(
 
 export async function listActivity(
   db: Database,
-  reader: Actor,
+  caller: Caller,
   query: ActivityQuery,
 ): Promise<ActivityPage | { errors: ValidationIssue[] }> {
+  const reader = caller.actor;
   const scope = `${reader.id} ${query.actorId?.toLowerCase() ?? "-"} ${query.kind?.toSorted().join(",") ?? "-"}`;
   const start = decodeCursor(query.cursor, /^\S+ \S+ \S+ \S+ \S+$/);
   if (!start.valid) return { errors: start.errors };
@@ -320,25 +331,25 @@ export async function listActivity(
     }
     after = { at, id };
   }
-  return db.transaction(
-    async (tx) => {
-      const rows = await activityRows(tx, reader, query, after);
-      if (rows.length === 0) return { data: [], nextCursor: null };
-      const shown = rows.slice(0, query.limit);
-      const actors = await actorsOf(tx, shown);
-      const statuses = await statusesOf(tx, reader, shown);
-      const data = shown.map((row) => toEntry(row, actors, statuses));
-      const last = shown.at(-1);
-      return {
-        data,
-        nextCursor:
-          last && rows.length > query.limit
-            ? Buffer.from(`${last.at} ${last.id} ${scope}`).toString(
-                "base64url",
-              )
-            : null,
-      };
-    },
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
+  return db.transaction(async (tx) => {
+    const rows = await activityRows(tx, reader, query, after);
+    if (rows.length === 0) return { data: [], nextCursor: null };
+    const shown = rows.slice(0, query.limit);
+    const actors = await actorsOf(tx, shown);
+    const statuses = await statusesOf(tx, reader, shown);
+    const visibleOutcome = shown.some((row) => row.changes?.outcomeId)
+      ? await outcomeVisibility(tx, caller)
+      : undefined;
+    const data = shown.map((row) =>
+      toEntry(row, actors, statuses, visibleOutcome),
+    );
+    const last = shown.at(-1);
+    return {
+      data,
+      nextCursor:
+        last && rows.length > query.limit
+          ? Buffer.from(`${last.at} ${last.id} ${scope}`).toString("base64url")
+          : null,
+    };
+  }, readSnapshot);
 }

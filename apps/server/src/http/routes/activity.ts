@@ -12,11 +12,7 @@ export function registerActivityRoute(
   app.openapi(listActivityRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const result = await listActivity(
-      db,
-      auth.caller.actor,
-      c.req.valid("query"),
-    );
+    const result = await listActivity(db, auth.caller, c.req.valid("query"));
     if ("errors" in result) return problem(c, "validation", result);
     return c.json(result, 200);
   });

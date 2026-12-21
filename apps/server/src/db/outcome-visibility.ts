@@ -80,10 +80,10 @@ export function showTaskOutcome<
     : task;
 }
 
-export function showChangeOutcome(
-  change: TaskChange,
+export function showChangeOutcome<T extends Pick<TaskChange, "changes">>(
+  change: T,
   visible: OutcomeVisibility,
-): TaskChange {
+): T {
   const link = change.changes.outcomeId;
   if (!link) return change;
   const hideFrom = link.from !== null && !visible(link.from);

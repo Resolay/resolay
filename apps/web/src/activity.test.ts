@@ -1,6 +1,7 @@
 import {
   ActorId,
   CommentId,
+  OutcomeId,
   ProjectId,
   StatusId,
   TaskId,
@@ -101,6 +102,36 @@ describe("activity sentences", () => {
       "changed priority",
       " on",
     ]);
+  });
+
+  test("shared project links and unlinks name visible sides and describe hidden sides", () => {
+    const project = OutcomeId.parse(id);
+    const names = new Map([[project, "Delivery"]]);
+    const change = { ...base, kind: "change" as const, handoff: null };
+    for (const [outcomeId, expected] of [
+      [{ from: null, to: project }, ["added to Delivery"]],
+      [{ from: project, to: null }, ["removed from Delivery"]],
+      [
+        { from: null, to: null, toHidden: { hidden: true } },
+        ["added to a shared project you cannot see"],
+      ],
+      [
+        { from: null, to: null, fromHidden: { hidden: true } },
+        ["removed from a shared project you cannot see"],
+      ],
+      [
+        { from: null, to: project, fromHidden: { hidden: true } },
+        [
+          "removed from a shared project you cannot see",
+          ", ",
+          "added to Delivery",
+        ],
+      ],
+    ] as const) {
+      expect(
+        activitySentence({ ...change, changes: { outcomeId } }, names),
+      ).toEqual(expected);
+    }
   });
 
   test("clearing the assignee or delegate and other editable fields use specific descriptions", () => {

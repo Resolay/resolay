@@ -6,6 +6,7 @@ import { expect, test } from "vitest";
 
 const allowedFiles = new Set<string>();
 const allowedLabels: Record<string, readonly string[]> = {
+  "/activity.ts": ["a shared project", "a shared project you cannot see"],
   "/changes.ts": [
     "Removed from project",
     "Removed from a project",

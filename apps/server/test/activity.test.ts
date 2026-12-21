@@ -2,7 +2,14 @@ import { ActivityPage, type Task, Timeline } from "@resolay/schema";
 import pg from "pg";
 import { expect, test, vi } from "vitest";
 import { send } from "./client.ts";
-import { addAgent, agentToken, setMember, setUpWorkspace } from "./fixtures.ts";
+import {
+  addAgent,
+  agentToken,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+} from "./fixtures.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
 import {
   act,
   addStatus,
@@ -298,6 +305,76 @@ test("a moved task keeps timeline changes while the unreadable old status side i
   }
   for (const value of [hidden.id, task.identifier]) {
     expect(rawFeed.text.split(JSON.stringify(value))).toHaveLength(2);
+  }
+});
+
+test("shared project link and unlink changes match the timeline for members, admins, and MCP callers", async () => {
+  const { workspace, reader, shared, hidden, create, change } =
+    await environment();
+  const projects = outcomes(workspace, workspace.admin);
+  const outcome = result(
+    await projects.create({
+      name: "Confidential shared project",
+      leadTeamId: hidden.id,
+      teamIds: [shared.id],
+    }),
+    201,
+  );
+  const { task } = await create("Task with shared project history");
+  const linked = await change(task, { outcomeId: outcome.id });
+  const unlinked = await change(task, { outcomeId: null });
+  result(await projects.edit(outcome.id, { teamIds: [hidden.id] }));
+  const adminToken = await personalToken(workspace, workspace.admin, ["read"]);
+  for (const [request, canSeeProject] of [
+    [{ as: reader.credentials }, false],
+    [{ as: workspace.admin }, true],
+    [{ as: adminToken, headers: { "Resolay-Client": "mcp" } }, false],
+  ] as const) {
+    const timeline = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.id}/timeline`,
+      request,
+    );
+    expect(timeline.status, timeline.text).toBe(200);
+    const history = Timeline.parse(timeline.body).data.flatMap((item) =>
+      item.kind === "change" && item.change.changes.outcomeId
+        ? [{ id: item.change.id, changes: item.change.changes }]
+        : [],
+    );
+    const response = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/activity",
+      request,
+    );
+    expect(response.status, response.text).toBe(200);
+    const changes = ActivityPage.parse(response.body).data.flatMap((entry) =>
+      entry.kind === "change" ? [{ id: entry.id, changes: entry.changes }] : [],
+    );
+    expect(changes).toEqual(history.toReversed());
+    expect(changes).toEqual([
+      {
+        id: unlinked.change?.change.id,
+        changes: {
+          outcomeId: canSeeProject
+            ? { from: outcome.id, to: null }
+            : { from: null, to: null, fromHidden: { hidden: true } },
+        },
+      },
+      {
+        id: linked.change?.change.id,
+        changes: {
+          outcomeId: canSeeProject
+            ? { from: null, to: outcome.id }
+            : { from: null, to: null, toHidden: { hidden: true } },
+        },
+      },
+    ]);
+    if (!canSeeProject) {
+      expect(response.text).not.toContain(outcome.id);
+      expect(response.text).not.toContain(outcome.name);
+    }
   }
 });
 

@@ -3,6 +3,7 @@ import {
   ActivityKind,
   type ActivityStatus,
   ActorId,
+  type OutcomeId,
   type TaskChanges,
 } from "@resolay/schema";
 
@@ -48,7 +49,10 @@ const changedField: Partial<Record<keyof TaskChanges, string>> = {
   blockingIds: "changed dependencies",
 };
 
-export function activitySentence(entry: ActivityEntry): SentencePart[] {
+export function activitySentence(
+  entry: ActivityEntry,
+  outcomeNames?: ReadonlyMap<OutcomeId, string>,
+): SentencePart[] {
   if (entry.kind === "created") return ["created"];
   if (entry.kind === "comment") {
     return [
@@ -91,12 +95,25 @@ export function activitySentence(entry: ActivityEntry): SentencePart[] {
         : "archived the task",
     ]);
   }
+  const outcome = changes.outcomeId;
+  if (outcome) {
+    for (const [verb, id, hidden] of [
+      ["removed from", outcome.from, outcome.fromHidden],
+      ["added to", outcome.to, outcome.toHidden],
+    ] as const) {
+      if (hidden) actions.push([`${verb} a shared project you cannot see`]);
+      else if (id)
+        actions.push([
+          `${verb} ${outcomeNames?.get(id) ?? "a shared project"}`,
+        ]);
+    }
+  }
   if (actions.length === 0) return ["updated"];
   return [
     ...actions.flatMap((action, index) =>
       index === 0 ? action : [", ", ...action],
     ),
-    " on",
+    ...(outcome ? [] : [" on"]),
   ];
 }
 

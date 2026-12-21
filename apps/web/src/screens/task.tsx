@@ -3,9 +3,7 @@ import {
   type ChangeTimelineItem,
   createCommentRoute,
   type DiscussionComment,
-  getOutcomeRoute,
   type Label,
-  type OutcomeId,
   type Project,
   type ProjectId,
   subscribeToTaskRoute,
@@ -19,7 +17,6 @@ import { isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
-  useQueries,
   useQueryClient,
   useSuspenseQueries,
   useSuspenseQuery,
@@ -50,7 +47,7 @@ import {
 } from "../api.ts";
 import { describeChange, type Names } from "../changes.ts";
 import { textOf } from "../forms.ts";
-import { useActorNames } from "../names.ts";
+import { useActorNames, useOutcomeNames } from "../names.ts";
 import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
@@ -126,24 +123,9 @@ function useNames(task: TaskDetail): Names {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
   const homes = projectsOfHistory(task, timeline, projects);
-  const outcomeIds = new Set<OutcomeId>();
-  for (const item of timeline) {
-    if (item.kind !== "change") continue;
-    const change = item.change.changes.outcomeId;
-    if (change?.from) outcomeIds.add(change.from);
-    if (change?.to) outcomeIds.add(change.to);
-  }
-  const outcomes = useQueries({
-    queries: [...outcomeIds].map((id) => ({
-      queryKey: ["outcomes", id],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.request(getOutcomeRoute, { params: { id }, signal }),
-      retry: false,
-    })),
-  });
-  const outcomeNames = new Map(
-    outcomes.flatMap(({ isSuccess, data }) =>
-      isSuccess ? [[data.id, data.name] as const] : [],
+  const outcomeNames = useOutcomeNames(
+    timeline.flatMap((item) =>
+      item.kind === "change" ? [item.change.changes] : [],
     ),
   );
   const statuses = useSuspenseQueries({

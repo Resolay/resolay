@@ -2,6 +2,7 @@ import {
   type ActivityEntry,
   ActivityKind,
   type ActorId,
+  type OutcomeId,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
@@ -22,6 +23,7 @@ import {
   relativeActivityTime,
 } from "../activity.ts";
 import { activityQuery, actorsQuery, meQuery } from "../api.ts";
+import { useOutcomeNames } from "../names.ts";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
@@ -50,6 +52,11 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
   });
   const feed = useInfiniteQuery(options);
   const entries = feed.data?.pages.flatMap((page) => page.data) ?? [];
+  const outcomeNames = useOutcomeNames(
+    entries.flatMap((entry) =>
+      entry.kind === "change" ? [entry.changes] : [],
+    ),
+  );
   const now = new Date();
   const key = JSON.stringify(options.queryKey);
   const refreshButton = useRef<HTMLButtonElement>(null);
@@ -145,7 +152,12 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
                 className="divide-y divide-line rounded-lg border border-line bg-surface"
               >
                 {entries.map((entry) => (
-                  <ActivityRow key={entry.id} entry={entry} now={now} />
+                  <ActivityRow
+                    key={entry.id}
+                    entry={entry}
+                    now={now}
+                    outcomeNames={outcomeNames}
+                  />
                 ))}
               </ul>
             </section>
@@ -284,7 +296,15 @@ function KindFilter({
   );
 }
 
-function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
+function ActivityRow({
+  entry,
+  now,
+  outcomeNames,
+}: {
+  entry: ActivityEntry;
+  now: Date;
+  outcomeNames: ReadonlyMap<OutcomeId, string>;
+}) {
   const { actor, task } = entry;
   const note = entry.kind === "comment" ? undefined : entry.handoff?.excerpt;
   const params = { identifier: task.identifier };
@@ -307,7 +327,7 @@ function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
                 </span>{" "}
               </>
             )}
-            {activitySentence(entry).map((part) => {
+            {activitySentence(entry, outcomeNames).map((part) => {
               if (typeof part === "string") return part;
               if (part.status === null) return "a status in another team";
               return (
