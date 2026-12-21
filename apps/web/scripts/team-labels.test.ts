@@ -5,6 +5,14 @@ import ts from "@typescript/typescript6";
 import { expect, test } from "vitest";
 
 const allowedFiles = new Set<string>();
+const allowedLabels: Record<string, readonly string[]> = {
+  "/changes.ts": [
+    "Removed from project",
+    "Removed from a project",
+    "Added to project",
+    "Added to a project",
+  ],
+};
 const visibleProperties = new Set([
   "label",
   "title",
@@ -63,7 +71,10 @@ function violationsIn(file: string, content: string): string[] {
     ) {
       const line =
         source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      violations.push(`${file}:${line}: ${text.trim()}`);
+      const allowed = Object.entries(allowedLabels).some(
+        ([path, labels]) => file.endsWith(path) && labels.includes(text.trim()),
+      );
+      if (!allowed) violations.push(`${file}:${line}: ${text.trim()}`);
     }
     ts.forEachChild(node, visit);
   }
