@@ -164,7 +164,9 @@ export const listProjectChatIntegrationsRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: settingsForbiddenResponse,
+    403: problemResponse(
+      "`forbidden`: the credentials lack the `read` scope or the caller cannot manage the team's settings.",
+    ),
     404: projectNotFoundResponse,
   },
 });

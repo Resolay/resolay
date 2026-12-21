@@ -12,18 +12,19 @@ import {
   deleteCommentRoute,
   getTaskRoute,
   Label,
+  LabelScopeInput,
   listActorsRoute,
   listCommentsRoute,
-  listLabelsRoute,
   listNotificationsRoute,
   listProjectsRoute,
-  listTasksRoute,
+  listTeamsRoute,
   Me,
   Notification,
   page,
   problemType,
   Status,
   TaskDetail,
+  TaskListInput,
   TaskWriteResult,
   UpdateComment,
   UpdateLabel,
@@ -48,6 +49,7 @@ import {
 } from "./fixtures.ts";
 import {
   dependencyNeighbors,
+  newTask,
   person,
   postTask,
   readTask,
@@ -57,8 +59,8 @@ const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 
 const toolFields = {
   get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
-  list_tasks: fieldsOf(listTasksRoute.request.query),
-  save_task: ["id", ...fieldsOf(CreateTask), ...fieldsOf(UpdateTask)],
+  list_tasks: fieldsOf(TaskListInput),
+  save_task: ["id", ...fieldsOf(CreateTask), ...fieldsOf(UpdateTask), "teamId"],
   list_comments: ["taskId", ...fieldsOf(listCommentsRoute.request.query)],
   save_comment: [
     "id",
@@ -69,12 +71,15 @@ const toolFields = {
   delete_comment: fieldsOf(deleteCommentRoute.request.params),
   list_projects: fieldsOf(listProjectsRoute.request.query),
   get_project: ["query"],
-  list_task_statuses: ["project"],
-  get_task_status: ["project", "id", "name"],
-  list_task_labels: fieldsOf(listLabelsRoute.request.query),
+  list_teams: fieldsOf(listTeamsRoute.request.query),
+  get_team: ["query"],
+  list_task_statuses: ["project", "team"],
+  get_task_status: ["project", "team", "id", "name"],
+  list_task_labels: fieldsOf(LabelScopeInput),
   save_task_label: [
     "id",
     "projectId",
+    "teamId",
     ...fieldsOf(UpdateLabel.omit({ replaceProjectLabels: true })),
   ],
   list_users: fieldsOf(listActorsRoute.request.query),
@@ -145,7 +150,7 @@ async function commentsOf(
 }
 
 describe("the MCP server", () => {
-  test("lists exactly the eighteen tools", async () => {
+  test("lists exactly the twenty tools", async () => {
     const { mcp } = await team();
     const { tools } = await mcp.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
@@ -158,6 +163,8 @@ describe("the MCP server", () => {
         "delete_comment",
         "list_projects",
         "get_project",
+        "list_teams",
+        "get_team",
         "list_task_statuses",
         "get_task_status",
         "list_task_labels",
@@ -171,6 +178,84 @@ describe("the MCP server", () => {
       ].sort(),
     );
   });
+
+  test("Team tools and Team arguments return the same data as the legacy names", async () => {
+    const { mcp, project, workspace, coder } = await team();
+    const other = await createProject(workspace, workspace.admin, "OPS");
+    await setMember(workspace, other.key, coder.id);
+    const elsewhere = await newTask(workspace, workspace.admin, {
+      projectId: other.id,
+      title: "Outside the filter",
+    });
+    for (const [legacy, twin, args] of [
+      ["list_projects", "list_teams", {}],
+      ["get_project", "get_team", { query: project.key }],
+    ] as const) {
+      const old = await call(mcp, legacy, args);
+      const current = await call(mcp, twin, args);
+      expect(answered(current)).toEqual(answered(old));
+      expect(current.structuredContent).toEqual(old.structuredContent);
+    }
+    const { tools } = await mcp.listTools();
+    for (const name of ["list_projects", "get_project"]) {
+      expect(tools.find((tool) => tool.name === name)?.description).toMatch(
+        /^Teams \(named projects in API version 1\)/,
+      );
+    }
+
+    const projects = answered(await call(mcp, "list_teams", {})) as {
+      data: { id: string }[];
+    };
+    expect(projects.data.map(({ id }) => id).sort()).toEqual(
+      [project.id, other.id].sort(),
+    );
+    const result = answered(
+      await call(mcp, "save_task", { teamId: project.id, title: "By team" }),
+    );
+    const { task } = TaskWriteResult.parse(result);
+    expect(result).toMatchObject({ task: { teamId: project.id } });
+    const all = answered(await call(mcp, "list_tasks", {})) as {
+      data: { id: string }[];
+    };
+    expect(all.data.map(({ id }) => id).sort()).toEqual(
+      [task.id, elsewhere.id].sort(),
+    );
+    expect(
+      answered(await call(mcp, "list_tasks", { team: project.key })),
+    ).toMatchObject({
+      data: [{ id: task.id }],
+    });
+    for (const [name, fields] of [
+      ["list_tasks", {}],
+      ["list_task_labels", {}],
+      ["list_task_statuses", {}],
+      ["get_task_status", { name: "Backlog" }],
+    ] as const) {
+      expect(
+        answered(await call(mcp, name, { ...fields, team: project.key })),
+      ).toEqual(
+        answered(await call(mcp, name, { ...fields, project: project.key })),
+      );
+      expect(
+        (
+          await call(mcp, name, {
+            ...fields,
+            project: project.key,
+            team: project.key,
+          })
+        ).isError,
+      ).toBe(true);
+    }
+    await setMember(workspace, project.key, coder.id, "admin");
+    const label = answered(
+      await call(mcp, "save_task_label", {
+        teamId: project.id,
+        name: "By team",
+        color: "#6688cc",
+      }),
+    );
+    expect(label).toMatchObject({ teamId: project.id });
+  }, 30_000);
 
   test("each tool's input schema holds the fields of the route it wraps", async () => {
     const { mcp } = await team();
@@ -441,9 +526,10 @@ describe("the MCP server", () => {
       "/api/v1/projects/ENG/statuses",
       { as: asCoder },
     );
-    const [first, second] = (listed.body as { data: unknown[] }).data.map(
-      (status) => Status.parse(status),
-    );
+    const [firstWire, secondWire] = (listed.body as { data: unknown[] }).data;
+    const first = firstWire === undefined ? undefined : Status.parse(firstWire);
+    const second =
+      secondWire === undefined ? undefined : Status.parse(secondWire);
     if (first === undefined || second === undefined) {
       throw new Error("The project has fewer than two statuses");
     }
@@ -451,7 +537,7 @@ describe("the MCP server", () => {
       answered(
         await call(mcp, "get_task_status", { project: "ENG", id: first.id }),
       ),
-    ).toEqual(first);
+    ).toEqual(firstWire);
     expect(
       answered(
         await call(mcp, "get_task_status", {
@@ -459,7 +545,7 @@ describe("the MCP server", () => {
           name: second.name,
         }),
       ),
-    ).toEqual(second);
+    ).toEqual(secondWire);
     const unmatched = await call(mcp, "get_task_status", {
       project: "ENG",
       name: "No such status",

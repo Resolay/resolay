@@ -19,12 +19,13 @@ import {
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman } from "../caller.ts";
 import { problem, validationProblem } from "../problem.ts";
+import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 export function registerViewPreferencesRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
-  app.openapi(listViewPreferencesRoute, async (c) => {
+  app.openapi(withTeamQuery(listViewPreferencesRoute), async (c) => {
     const auth = authorizeHuman(c, "read");
     if ("denied" in auth) return auth.denied;
     const { viewType, project: key } = c.req.valid("query");
@@ -37,7 +38,12 @@ export function registerViewPreferencesRoutes(
     return c.json({ data }, 200);
   });
 
-  app.openapi(createViewPreferencesRoute, async (c) => {
+  const createWithTeam = withTeamBody(
+    createViewPreferencesRoute,
+    "project",
+    "team",
+  );
+  app.openapi(createWithTeam, async (c) => {
     const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
