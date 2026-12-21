@@ -5,6 +5,7 @@ import {
   contextCapBytes,
   Event,
   type EventType,
+  type OutcomeId,
   type ProjectId,
   type SubjectType,
   type TaskId,
@@ -57,8 +58,27 @@ function addTeamId(value: { projectId: ProjectId | null }): void {
   Object.assign(value, { teamId: value.projectId });
 }
 
-function contextWithTeamIds(context: ContextBundle): ContextBundle {
+type StoredContext = z.input<typeof ContextBundle>;
+
+function preserveStoredOutcomeId(
+  snapshot: { id: TaskId; outcomeId?: OutcomeId | null },
+  stored: object | null | undefined,
+): void {
+  if (stored && !Object.hasOwn(stored, "outcomeId")) delete snapshot.outcomeId;
+}
+
+function contextWithTeamIds(
+  context: ContextBundle,
+  stored: StoredContext,
+): ContextBundle {
   const { task, graph } = context;
+  preserveStoredOutcomeId(task, stored.task);
+  if (graph.parent) preserveStoredOutcomeId(graph.parent, stored.graph.parent);
+  for (const direction of ["children", "blockers", "blocking"] as const) {
+    for (const [index, node] of graph[direction].entries()) {
+      preserveStoredOutcomeId(node, stored.graph[direction][index]);
+    }
+  }
   const enriched = {
     ...context,
     task: withTeamId(task),
@@ -108,7 +128,8 @@ export function toEvent(row: EventRow) {
       "projectId" in node ? withTeamId(node) : node,
     );
   if ("context" in data && data.context) {
-    data.context = contextWithTeamIds(data.context);
+    const { context: stored } = row.data as { context: StoredContext };
+    data.context = contextWithTeamIds(data.context, stored);
   }
   return withTeamId(answer);
 }
