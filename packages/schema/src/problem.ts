@@ -84,6 +84,19 @@ export const problemCatalog = {
     status: 409,
     title: "Members would have no way to sign in",
   },
+  "outcome-team-has-tasks": {
+    status: 409,
+    title: "The team still has tasks in the project",
+  },
+  "team-not-in-outcome": {
+    status: 422,
+    title: "The team does not take part in the project",
+  },
+  "outcome-archived": { status: 422, title: "The project is archived" },
+  "lead-team-required": {
+    status: 422,
+    title: "The lead team must take part in the project",
+  },
   "project-key-taken": { status: 409, title: "Project key already in use" },
   "name-taken": { status: 409, title: "Name already in use here" },
   "idempotency-key-in-use": {

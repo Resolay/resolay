@@ -220,6 +220,11 @@ upgrade_from() {
   test "$readiness" = '{"status":"ready"}'
   require_only_the_later_identity_marked_as_predating_one_per_provider
   require_seeded_client_secret_to_open_with_the_same_key
+  local unlinked
+  unlinked=$(in_db psql --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align -U resolay -d resolay \
+    --command "SELECT count(*) > 0 AND bool_and(outcome_id IS NULL) FROM task")
+  test "$unlinked" = t
+  echo "All seeded tasks have no project after the upgrade."
   run_script "$start_point" upgrade-check.ts
   in_db dropdb -U resolay resolay_before_restore
 

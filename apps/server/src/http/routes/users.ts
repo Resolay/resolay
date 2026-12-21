@@ -25,11 +25,20 @@ import {
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
-import { lockNotificationFanOut, lockUserAccount } from "../../db/locks.ts";
+import {
+  lockAccountForChange,
+  lockNotificationFanOut,
+} from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
 import { lockWindowKey } from "../../db/sliding-window.ts";
-import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
+import {
+  createUser,
+  findUser,
+  toUser,
+  userColumns,
+  usersQuery,
+} from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -256,12 +265,9 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      await lockUserAccount(tx, id, "change");
-      const [row] = await usersQuery(tx)
-        .where(eq(actor.id, id))
-        .for("no key update", { of: actor });
-      if (!row) return { result: { outcome: "not-found" }, events: [] };
-      const target = toUser(row);
+      await lockAccountForChange(tx, id, "human");
+      const target = await findUser(tx, id);
+      if (!target) return { result: { outcome: "not-found" }, events: [] };
       if (target.breakGlass) {
         return { result: { outcome: "break-glass-protected" }, events: [] };
       }

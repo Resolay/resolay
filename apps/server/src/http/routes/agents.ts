@@ -22,6 +22,7 @@ import {
   agentsQuery,
   createAgent,
   findAgent,
+  lockAgentForChange,
   rotateAgentSecret,
   toAgent,
 } from "../../db/agents.ts";
@@ -86,7 +87,7 @@ export function registerAgentRoutes(
     const { result } = await transactWithEvents<Agent | null>(
       db,
       async (tx) => {
-        const before = await findAgent(tx, id, { lock: true });
+        const before = await lockAgentForChange(tx, id);
         if (!before) return { result: null, events: [] };
         if (displayName !== undefined) {
           await tx.update(actor).set({ displayName }).where(eq(actor.id, id));
@@ -137,9 +138,7 @@ export function registerAgentRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const rotated = await db.transaction(async (tx) => {
-      const found = await findAgent(tx, c.req.valid("param").id, {
-        lock: true,
-      });
+      const found = await lockAgentForChange(tx, c.req.valid("param").id);
       return found ? rotateAgentSecret(tx, found.id) : null;
     });
     if (!rotated) return problem(c, "not-found");
@@ -178,9 +177,7 @@ export function registerAgentRoutes(
       return problem(c, "egress-blocked");
     }
     const set = await db.transaction(async (tx) => {
-      const found = await findAgent(tx, c.req.valid("param").id, {
-        lock: true,
-      });
+      const found = await lockAgentForChange(tx, c.req.valid("param").id);
       if (!found) return null;
       const [changed] = await tx
         .update(webhookSubscription)
