@@ -205,6 +205,7 @@ test("a late team list cannot hide a newer created team", async ({ page }) => {
   let releaseFirst!: () => void;
   let firstRead!: () => void;
   let firstFinished!: () => void;
+  let firstRequest!: import("@playwright/test").Request;
   const held = new Promise<void>((resolve) => {
     releaseFirst = resolve;
   });
@@ -223,6 +224,7 @@ test("a late team list cannot hide a newer created team", async ({ page }) => {
         return route.fulfill({ response });
       }
       if (route.request().method() === "GET" && creations === 1) {
+        firstRequest = route.request();
         const response = await fetchFromItsOwnAddress(route, page.context());
         firstRead();
         await held;
@@ -245,6 +247,14 @@ test("a late team list cannot hide a newer created team", async ({ page }) => {
     await dialog.getByRole("button", { name: "Create team" }).click();
     await expect(page).toHaveURL(`/teams/${firstKey}`);
     await firstListRead;
+    const api = await signedInApi(admin);
+    await api.request(updateProjectRoute, {
+      params: { key: firstKey },
+      body: { name: `Updated ${firstKey}` },
+    });
+    const firstAborted = page.waitForEvent("requestfailed", {
+      predicate: (request) => request === firstRequest,
+    });
     await page.getByRole("button", { name: "Create team" }).click();
     dialog = page.getByRole("dialog", { name: "Create team" });
     await dialog.getByLabel("Name").fill(`Second ${secondKey}`);
@@ -258,13 +268,17 @@ test("a late team list cannot hide a newer created team", async ({ page }) => {
     await dialog.getByRole("button", { name: "Create team" }).click();
     await expect(page).toHaveURL(`/teams/${secondKey}`);
     await secondList;
+    expect((await firstAborted).failure()?.errorText).toContain("ERR_ABORTED");
+    await expect(
+      page.getByRole("link", { name: `Updated ${firstKey}` }),
+    ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: `Second ${secondKey}` }),
     ).toBeVisible();
     releaseFirst();
     await firstListFinished;
     await expect(
-      page.getByRole("link", { name: `First ${firstKey}` }),
+      page.getByRole("link", { name: `Updated ${firstKey}` }),
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: `Second ${secondKey}` }),

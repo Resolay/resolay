@@ -38,6 +38,56 @@ test("a saved team list is not accepted as a current server list", async () => {
   await expect(loadCurrentTeams()).rejects.toThrow("Saved team list");
 });
 
+test("a standard observer keeps the created team through saved list responses", async () => {
+  vi.stubGlobal("location", {
+    href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
+  });
+  vi.stubGlobal("navigator", {
+    onLine: true,
+    serviceWorker: { controller: {} },
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async () => {
+    if (fetch.mock.calls.length === 1) await held;
+    return new Response(JSON.stringify({ data: [], nextCursor: null }), {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        ...(fetch.mock.calls.length <= 2
+          ? { "resolay-saved-answer": "server" }
+          : {}),
+      },
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+  });
+  client.setQueryData(meQuery.queryKey, { id: "first" } as never);
+  showCreatedTeam(client, team, teamCreateSession(client), () => {});
+  const pending = client
+    .getQueryCache()
+    .find({ queryKey: projectsQuery.queryKey })?.promise;
+  expect(pending).toBeDefined();
+  const observer = new QueryObserver(client, projectsQuery);
+  const unsubscribe = observer.subscribe(() => {});
+  release();
+  await expect(pending).rejects.toThrow("Saved team list");
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([team]);
+  await observer.refetch();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([team]);
+  await observer.refetch();
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([]);
+  unsubscribe();
+});
+
 test("an older creation refresh cannot replace the newer team list", async () => {
   const client = new QueryClient();
   client.setQueryData(meQuery.queryKey, { id: "first" } as never);
@@ -112,6 +162,7 @@ test("a stalled team members request does not delay navigation or trigger anothe
   expect(client.getQueryData(projectsQuery.queryKey)).toEqual([team]);
   release();
   await expect(response).resolves.toBe("members loaded");
+  expect(request).toHaveBeenCalledOnce();
   unsubscribe();
 });
 

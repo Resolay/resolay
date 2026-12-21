@@ -60,6 +60,7 @@ export function showCreatedTeam(
         return teams;
       },
       staleTime: 0,
+      retry: false,
     })
     .catch(() => {});
 }

@@ -71,6 +71,7 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
+import { savedAnswerReasonOf } from "./offline.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -154,8 +155,26 @@ export const meQuery = queryOptions({
 
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listProjectsRoute, { query: { limit: 200 }, signal }),
+  queryFn: async ({ signal, client }) => {
+    let saved = false;
+    const listClient = createClient({
+      fetch: async (input, init) => {
+        const response = await apiFetch(input, init);
+        if (savedAnswerReasonOf(response) !== null) saved = true;
+        return response;
+      },
+    });
+    const teams = await listClient.requestAll(listProjectsRoute, {
+      query: { limit: 200 },
+      signal,
+    });
+    if (!saved) return teams;
+    const cached = client.getQueryData<Project[]>(["projects"]) ?? [];
+    return [
+      ...teams,
+      ...cached.filter((team) => !teams.some((item) => item.id === team.id)),
+    ];
+  },
 });
 
 export function statusesQuery(key: ProjectKey) {
