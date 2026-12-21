@@ -827,15 +827,17 @@ test("read-scoped agents see the same visible tasks as people and an agent token
   refused(await raw("", writeOnly), "forbidden");
 });
 
-test("SQL query count is bounded independently of the number of tasks and shared projects on a page", {
+test("SQL query count is bounded independently of tasks and shared projects, with visible outcome names", {
   timeout: 20_000,
 }, async () => {
   const { workspace, create, change, feed, reader, shared } =
     await environment();
   const projects = outcomes(workspace, workspace.admin);
+  const expectedOutcomes = new Map<string, string>();
   async function seed(title: string) {
+    const outcomeName = `Shared project for ${title}`;
     const outcome = result(
-      await projects.create({ name: title, leadTeamId: shared.id }),
+      await projects.create({ name: outcomeName, leadTeamId: shared.id }),
       201,
     );
     const { task } = await create(title);
@@ -844,22 +846,29 @@ test("SQL query count is bounded independently of the number of tasks and shared
       assigneeId: reader.id,
       outcomeId: outcome.id,
     });
+    expectedOutcomes.set(title, outcomeName);
   }
   await seed("First");
   const query = vi.spyOn(pg.Client.prototype, "query");
-  async function count(limit: number) {
+  async function page(limit: number) {
     query.mockClear();
-    expect((await feed(`limit=${limit}&kind=status`)).data).toHaveLength(limit);
-    return query.mock.calls.length;
+    const data = (await feed(`limit=${limit}&kind=status`)).data;
+    expect(data).toHaveLength(limit);
+    return { data, queries: query.mock.calls.length };
   }
   try {
-    const one = await count(1);
+    const one = await page(1);
     for (let index = 2; index <= 12; index += 1) {
       await seed(`Task ${index}`);
     }
-    const many = await count(12);
-    expect(one).toBeGreaterThan(0);
-    expect(many).toBe(one);
+    const many = await page(12);
+    const changes = many.data.filter((entry) => entry.kind === "change");
+    expect(changes).toHaveLength(expectedOutcomes.size);
+    expect(
+      changes.map((entry) => [entry.task.title, entry.outcome?.to?.name]),
+    ).toEqual(expect.arrayContaining([...expectedOutcomes]));
+    expect(one.queries).toBeGreaterThan(0);
+    expect(many.queries).toBe(one.queries);
   } finally {
     query.mockRestore();
   }

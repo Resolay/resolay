@@ -849,7 +849,7 @@ function Activity({ identifier, names }: { identifier: string; names: Names }) {
     setChecked(null);
     if (anchor === null) return;
     let current = true;
-    void refetch({ cancelRefetch: false }).then(({ isSuccess, data }) => {
+    void refetch().then(({ isSuccess, data }) => {
       if (current && isSuccess && hasLiveComment(data, anchor)) {
         setChecked({ identifier, anchor });
       }
