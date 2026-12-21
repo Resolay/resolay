@@ -16,6 +16,7 @@ import {
 import { and, asc, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
 import { isWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
+import { lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
   createProject,
@@ -316,6 +317,7 @@ export function registerProjectRoutes(
         );
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
+        await lockTaskGraph(tx);
         const [removed] = await tx
           .delete(projectMember)
           .where(memberKey(projectId, actorId))

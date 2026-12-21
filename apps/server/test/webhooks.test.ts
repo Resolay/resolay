@@ -23,7 +23,7 @@ import {
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
-import { appFor, dispatcherFor, send } from "./client.ts";
+import { appFor, type Credentials, dispatcherFor, send } from "./client.ts";
 import { closePool } from "./database.ts";
 import {
   expectExpiredClaimIgnored,
@@ -37,6 +37,7 @@ import {
 import {
   addUser,
   createProject,
+  setMember,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
@@ -53,10 +54,12 @@ async function subscribe(
   workspace: Workspace,
   url: string,
   types: string[] = [],
+  as: Credentials = workspace.admin,
+  projectIds: string[] = [],
 ): Promise<WebhookWithSecret> {
   const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-    as: workspace.admin,
-    body: { url, filter: { types } },
+    as,
+    body: { url, filter: { types, projectIds } },
   });
   expect(sent.status).toBe(201);
   return WebhookWithSecret.parse(sent.body);
@@ -329,6 +332,21 @@ describe("webhook delivery", () => {
       "task.created",
       "task.updated",
     ]);
+    const member = await addUser(
+      workspace,
+      "reader",
+      "admin",
+      "reader@example.test",
+    );
+    await setMember(workspace, target.key, member.id);
+    const destination = await startReceiver();
+    const destinationHook = await subscribe(
+      workspace,
+      destination.url,
+      ["task.created", "task.updated"],
+      member.credentials,
+      [target.id],
+    );
     const created = await newTask(workspace, admin, {
       projectId: source.id,
       title: "Release task",
@@ -340,6 +358,14 @@ describe("webhook delivery", () => {
     const { task: moved } = written(
       await patchTask(workspace, admin, created.id, { projectId: target.id }),
     );
+    await fanOut(database(workspace.pool));
+    const demoted = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${member.id}`,
+      { as: admin, body: { role: "member" } },
+    );
+    expect(demoted.status).toBe(200);
     await dispatchOnce(dispatcherFor(workspace));
     const received = await receiver.waitFor(3);
     const delivered = received
@@ -380,6 +406,14 @@ describe("webhook delivery", () => {
         },
       }),
     ]);
+    const [only] = await destination.waitFor(1);
+    if (!only) throw new Error("Missing destination delivery");
+    expect(only.body).not.toContain(item.id);
+    expect(verified(destinationHook.secret, only)).toMatchObject({
+      type: "task.updated",
+      projectId: target.id,
+      data: { object: moved, previous: { outcomeId: null } },
+    });
     expect(created.outcomeId).toBe(item.id);
     expect(moved.outcomeId).toBeNull();
   });

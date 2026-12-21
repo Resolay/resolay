@@ -339,7 +339,18 @@ test("Activity names visible projects and keeps a project from the former team a
   await api.request(updateTaskRoute, { params, body: { outcomeId: null } });
 
   await signIn(page, reader.credentials);
+  const timeline = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/timeline"),
+  );
+  const lookup = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/outcomes/${visible.id}`,
+  );
   await page.goto(`/tasks/${moved.identifier}`);
+  const [history, project] = await Promise.all([timeline, lookup]);
+  expect(history.ok()).toBe(true);
+  expect(await history.text()).not.toContain(hidden.id);
+  expect(project.ok()).toBe(true);
   await expect(
     activity(page).getByText("Added to project Launch"),
   ).toBeVisible();
@@ -429,14 +440,17 @@ test("while the server is slow, a description save, a status change and two labe
   }
 
   await expect
-    .poll(async () => {
-      const saved = await serverTask(api, task);
-      return {
-        description: saved.description,
-        labels: saved.labelIds.length,
-        status: saved.statusId === task.statusId,
-      };
-    })
+    .poll(
+      async () => {
+        const saved = await serverTask(api, task);
+        return {
+          description: saved.description,
+          labels: saved.labelIds.length,
+          status: saved.statusId === task.statusId,
+        };
+      },
+      { timeout: 15_000 },
+    )
     .toEqual({
       description: "Check every string.",
       labels: 2,

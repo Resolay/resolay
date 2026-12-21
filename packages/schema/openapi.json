@@ -3601,6 +3601,34 @@
                     "type": "null"
                   }
                 ]
+              },
+              "fromHidden": {
+                "type": "object",
+                "properties": {
+                  "hidden": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "hidden"
+                ]
+              },
+              "toHidden": {
+                "type": "object",
+                "properties": {
+                  "hidden": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "hidden"
+                ]
               }
             },
             "required": [

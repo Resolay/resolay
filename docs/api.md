@@ -171,11 +171,11 @@ Send an `Idempotency-Key` on creation to retry the same request safely for 24 ho
 
 Send `outcomeId` to `POST /tasks` or `PATCH /tasks/{ref}` to link a task to a project. Each task has at most one project. Linking leaves the task's team, number, identifier and readers unchanged. Send `outcomeId: null` to unlink, including from an archived project. An unknown or hidden project ID returns `422 team-not-in-outcome`, as does a project that does not include the task's team. A new link to an archived project returns `422 outcome-archived` once the team check passes.
 
-Over MCP, linking to a project requires membership in the task's team. If that team is hidden, the link returns `422 team-not-in-outcome`. A retry with the same idempotency key and a project ID checks access through the team in the saved response. Filtering tasks by a project ID lists the tasks of participating teams you belong to.
+Over MCP, linking to a project requires membership in the task's team. If that team is hidden, the link returns `422 team-not-in-outcome`. A task write retried with the same idempotency key checks current access to the saved task and hides project IDs the caller can no longer see.
 
-When a task moves to another team, it keeps its project only if the destination team takes part. The same rule applies to each sub-task that moves along. If the move specifies `outcomeId`, Resolay checks it against the destination team. A change of project appears as `outcomeId: { from, to }` in the same history entry as the rest of the write.
+When a task moves to another team, it keeps its project only if the destination team takes part and the caller has access through that team. The same rule applies to each sub-task that moves along. If the move specifies `outcomeId`, Resolay checks it against the destination team. A change of project appears as `outcomeId: { from, to }` in the same history entry as the rest of the write. For a hidden project, `from` or `to` is `null` and the corresponding `fromHidden` or `toHidden` is `{ "hidden": true }`.
 
-Use `GET /tasks?outcome=<id>` to list the linked tasks you can see, or `GET /tasks?outcome=none` for unlinked tasks. A hidden project and an unknown project both return `404 not-found`. The default list and the project totals exclude archived tasks. Use `archived=true` to list archived tasks instead.
+Use `GET /tasks?outcome=<id>` to list the linked tasks you can see, or `GET /tasks?outcome=none` for tasks with no visible project link. Over MCP, a project ID filter lists tasks in participating teams you belong to. A hidden project and an unknown project both return `404 not-found`. The default list and the project totals exclude archived tasks. Use `archived=true` to list archived tasks instead.
 
 ## Safe retries
 

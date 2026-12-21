@@ -36,6 +36,7 @@ import {
   readSnapshot,
   type Transaction,
 } from "./client.ts";
+import { lockTaskGraph } from "./locks.ts";
 import { projectFor, projectKeyIs } from "./projects.ts";
 import {
   actor,
@@ -413,6 +414,7 @@ export async function setOutcomeArchived(
   archived: boolean,
   now: Date,
 ): Promise<Refusable<Outcome, AccessRefusal>> {
+  await lockTaskGraph(tx);
   const access = await lockOutcome(tx, caller, id);
   if ("refusal" in access) return access;
   const { row, current } = access;
@@ -445,6 +447,7 @@ export async function updateOutcome(
   const requested = teamIds && new Set(teamIds);
   const original =
     requested && (await participatingTeams(tx, caller, id, "read"));
+  if (requested) await lockTaskGraph(tx);
   const access = await lockOutcome(tx, caller, id);
   if ("refusal" in access) return access;
   const { row, current } = access;
