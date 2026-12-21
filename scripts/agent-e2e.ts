@@ -6,10 +6,12 @@ import {
   createCommentRoute,
   createDependencyRoute,
   createInviteRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   type Event,
   getTaskRoute,
+  listOutcomesRoute,
   listStatusesRoute,
   meRoute,
   type StatusType,
@@ -203,6 +205,9 @@ const close = (as: Client, task: Task) =>
   });
 
 const me = await alice.request(meRoute);
+const outcome = await alice.request(createOutcomeRoute, {
+  body: { name: "CSV delivery", leadTeamId: project.id },
+});
 
 console.log("Example 1: human to agent A to agent B to human");
 const { task: eng42 } = await alice.request(createTaskRoute, {
@@ -213,6 +218,20 @@ const { task: eng42 } = await alice.request(createTaskRoute, {
     assigneeId: me.id,
   },
 });
+const found = (
+  await planner.client.request(listOutcomesRoute, {
+    query: { team: project.key },
+  })
+).data.find((item) => item.id === outcome.id);
+if (!found) throw new Error("Planner cannot find its project");
+const linked = await planner.client.request(updateTaskRoute, {
+  params: { ref: eng42.identifier },
+  body: { outcomeId: found.id },
+});
+check(
+  linked.task.outcomeId === outcome.id,
+  "the planner finds its project and links its task",
+);
 await handOff(
   alice,
   eng42,
