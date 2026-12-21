@@ -294,6 +294,9 @@ function WorkspaceSidebar({
       >
         <InboxLink />
         <MyTasksLink />
+        <Link to="/projects" search={{}} className={sidebarItem}>
+          Projects
+        </Link>
         <ProjectNav />
       </nav>
     </div>

@@ -1,0 +1,222 @@
+import { type Outcome, OutcomeState, ProjectKey } from "@resolay/schema";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { actorsQuery, outcomesQuery, projectsQuery } from "../api.ts";
+import { useCommandHost } from "../shell/command-host.tsx";
+import { ActorName } from "../ui/actor-name.tsx";
+import { Button } from "../ui/button.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { SelectField } from "../ui/fields.tsx";
+import { LoadError } from "../ui/load-error.tsx";
+import { LoadingRows } from "../ui/loading-rows.tsx";
+
+export const stateLabels: Record<OutcomeState, string> = {
+  backlog: "Backlog",
+  planned: "Planned",
+  started: "In Progress",
+  paused: "Paused",
+  completed: "Completed",
+  canceled: "Canceled",
+};
+export type OutcomeSearch = {
+  team?: ProjectKey | undefined;
+  state?: OutcomeState | undefined;
+  archived?: boolean | undefined;
+};
+export function outcomeSearch(search: Record<string, unknown>): OutcomeSearch {
+  const team = ProjectKey.safeParse(search.team).data;
+  const state = OutcomeState.safeParse(search.state).data;
+  return {
+    ...(team ? { team } : {}),
+    ...(state ? { state } : {}),
+    ...(search.archived === true || search.archived === "true"
+      ? { archived: true }
+      : {}),
+  };
+}
+export function Progress({ value }: { value: number | null }) {
+  if (value === null) return null;
+  const percent = Math.round(value * 100);
+  return (
+    <span className="flex min-w-24 items-center gap-2">
+      <progress
+        className="w-20 accent-primary"
+        max={100}
+        value={percent}
+        aria-label="Progress"
+      />
+      {percent}%
+    </span>
+  );
+}
+export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
+  const { data: teams } = useSuspenseQuery(projectsQuery);
+  useSuspenseQuery(actorsQuery);
+  const query = useQuery(
+    outcomesQuery(search.team, search.state, search.archived),
+  );
+  const navigate = useNavigate();
+  const { openOutcomeCreate } = useCommandHost();
+  const change = (next: OutcomeSearch) =>
+    void navigate({ to: "/projects", search: { ...search, ...next } });
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-6">
+      <header className="flex items-center gap-2">
+        <h1 className="text-base font-semibold">Projects</h1>
+        <Button
+          className="ml-auto"
+          variant="primary"
+          onClick={() =>
+            openOutcomeCreate(
+              teams.find((team) => team.key === search.team)?.id,
+            )
+          }
+          disabled={teams.length === 0}
+        >
+          Create project
+        </Button>
+      </header>
+      <div className="my-4 flex flex-wrap items-end gap-3">
+        <SelectField
+          label="Team"
+          value={search.team ?? ""}
+          onChange={(event) =>
+            change({ team: ProjectKey.safeParse(event.target.value).data })
+          }
+        >
+          <option value="">All teams</option>
+          {teams.map((team) => (
+            <option key={team.id} value={team.key}>
+              {team.name}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="State"
+          value={search.state ?? ""}
+          onChange={(event) =>
+            change({ state: OutcomeState.safeParse(event.target.value).data })
+          }
+        >
+          <option value="">All states</option>
+          {Object.entries(stateLabels).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </SelectField>
+        <label className="flex h-9 items-center gap-2">
+          <input
+            type="checkbox"
+            checked={search.archived ?? false}
+            onChange={(event) => change({ archived: event.target.checked })}
+          />
+          Show archived
+        </label>
+      </div>
+      {query.data ? (
+        query.data.length ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-line border-b text-ink-muted">
+                  {[
+                    "Name",
+                    "State",
+                    "Lead",
+                    "Target date",
+                    "Progress",
+                    "Teams",
+                  ].map((name) => (
+                    <th className="p-2 font-medium" key={name}>
+                      {name}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {query.data.map((outcome) => (
+                  <OutcomeRow key={outcome.id} outcome={outcome} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <EmptyState
+            title="No projects yet"
+            action={
+              <Button
+                variant="primary"
+                onClick={() =>
+                  openOutcomeCreate(
+                    teams.find((team) => team.key === search.team)?.id,
+                  )
+                }
+                disabled={teams.length === 0}
+              >
+                Create project
+              </Button>
+            }
+          >
+            Projects shared by your teams appear here.
+          </EmptyState>
+        )
+      ) : query.isError ? (
+        <LoadError error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <LoadingRows />
+      )}
+    </div>
+  );
+}
+function OutcomeRow({ outcome }: { outcome: Outcome }) {
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const lead = actors.find((actor) => actor.id === outcome.leadId);
+  const icons: Record<OutcomeState, string> = {
+    backlog: "○",
+    planned: "◌",
+    started: "◔",
+    paused: "Ⅱ",
+    completed: "●",
+    canceled: "×",
+  };
+  return (
+    <tr className="border-line border-b">
+      <td className="p-2 font-medium">
+        <Link
+          className="underline"
+          to="/project/$id"
+          params={{ id: outcome.id }}
+        >
+          {outcome.name}
+        </Link>
+      </td>
+      <td className="p-2">
+        <span aria-hidden>{icons[outcome.state]}</span>{" "}
+        {stateLabels[outcome.state]}
+      </td>
+      <td className="p-2">
+        {outcome.leadId ? (
+          <span className="inline-flex items-center gap-2">
+            <span
+              aria-hidden
+              className="grid size-6 place-items-center rounded-full bg-tint text-xs"
+            >
+              {lead?.displayName.slice(0, 1).toUpperCase() ?? "?"}
+            </span>
+            <ActorName id={outcome.leadId} />
+          </span>
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className="p-2">{outcome.targetOn ?? "—"}</td>
+      <td className="p-2">
+        <Progress value={outcome.progress} />
+      </td>
+      <td className="p-2">
+        {outcome.teams.map((team) => team.key).join(", ")}
+      </td>
+    </tr>
+  );
+}

@@ -488,7 +488,7 @@ export function TaskBoard({
   groups,
   presentation,
   onNewTaskIn,
-}: ViewProps & { onNewTaskIn: (status: Status) => void }) {
+}: ViewProps & { onNewTaskIn?: ((status: Status) => void) | undefined }) {
   const boardRef = useRowNavigation<HTMLElement>("column");
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
@@ -548,7 +548,7 @@ export function TaskBoard({
                         heading={group.heading}
                         count={group.rows.length}
                       />
-                      {group.heading.kind === "status" ? (
+                      {group.heading.kind === "status" && onNewTaskIn ? (
                         <NewTaskIn
                           status={group.heading.status}
                           onNewTaskIn={onNewTaskIn}

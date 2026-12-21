@@ -10,6 +10,7 @@ import {
   getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
+  getOutcomeRoute,
   getProjectRoute,
   getSignInLinkRoute,
   getTaskRoute,
@@ -35,6 +36,7 @@ import {
   listNotificationsRoute,
   listOAuthClientApprovalsRoute,
   listOAuthGrantsRoute,
+  listOutcomesRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
@@ -47,6 +49,8 @@ import {
   listViewPreferencesRoute,
   listWebhooksRoute,
   meRoute,
+  type OutcomeId,
+  type OutcomeState,
   type Project,
   type ProjectId,
   ProjectKey,
@@ -688,4 +692,53 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   const clientError = error instanceof ProblemError && error.status < 500;
   const offline = connectivity.current() === "offline";
   return !clientError && !offline && failureCount < 2;
+}
+
+export function outcomesQuery(
+  team?: ProjectKey,
+  state?: OutcomeState,
+  archived = false,
+) {
+  return queryOptions({
+    queryKey: ["outcomes", { team, state, archived }] as const,
+    queryFn: ({ signal }) =>
+      api.requestAll(listOutcomesRoute, {
+        query: {
+          limit: 200,
+          ...(team ? { team } : {}),
+          ...(state ? { state: [state] } : {}),
+          archived: archived ? "true" : "false",
+        },
+        signal,
+      }),
+  });
+}
+
+export function outcomeQuery(id: OutcomeId) {
+  return queryOptions({
+    queryKey: ["outcomes", "detail", id] as const,
+    queryFn: ({ signal }) =>
+      api.request(getOutcomeRoute, { params: { id }, signal }),
+    retry: false,
+  });
+}
+
+export function outcomeTasksQuery(
+  id: OutcomeId,
+  sort: TaskSort = "priority",
+  archived = false,
+) {
+  return queryOptions({
+    queryKey: ["tasks", "outcome", id, sort, archived] as const,
+    queryFn: ({ signal }) =>
+      api.requestAll(listTasksRoute, {
+        query: {
+          outcome: id,
+          limit: 200,
+          sort,
+          archived: archived ? "true" : "false",
+        },
+        signal,
+      }),
+  });
 }

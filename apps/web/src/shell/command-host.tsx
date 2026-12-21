@@ -22,10 +22,12 @@ import {
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { TaskComposeDialog } from "../ui/task-compose-dialog.tsx";
+import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
 
 type Overlay =
   | { kind: "closed" }
   | { kind: "commandMenu" }
+  | { kind: "outcomeCreate"; teamId: ProjectId | undefined }
   | { kind: "composer"; context: ComposeContext | null };
 
 type PageCommands = { group: string; commands: () => Command[] };
@@ -40,6 +42,7 @@ const dismissed: Closing = { kind: "dismissed" };
 type Host = {
   canCreate: boolean;
   openCommandMenu: () => void;
+  openOutcomeCreate: (teamId?: ProjectId) => void;
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
   addComposeProject: (projectId: ProjectId) => () => void;
@@ -146,6 +149,11 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const [host] = useState<Omit<Host, "canCreate">>(() => ({
     openCommandMenu: () => show({ kind: "commandMenu" }),
+    openOutcomeCreate: (teamId) =>
+      show({
+        kind: "outcomeCreate",
+        teamId: teamId ?? composeProjects.current.at(-1),
+      }),
     openComposer: (context) =>
       show({ kind: "composer", context: context ?? pageContext() }),
     addPageCommands: (entry) => {
@@ -202,6 +210,11 @@ export function CommandHost({ children }: { children: ReactNode }) {
               label: "Create",
               commands: [
                 {
+                  id: "create-project",
+                  label: "Create project",
+                  run: () => host.openOutcomeCreate(),
+                },
+                {
                   id: "create-task",
                   label: "Create new task",
                   run: () => host.openComposer(),
@@ -213,6 +226,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       {
         label: "Navigate",
         commands: [
+          { id: "projects", label: "Go to Projects", run: go("/projects") },
           { id: "inbox", label: "Go to Inbox", run: go("/inbox") },
           {
             id: "my-tasks",
@@ -272,6 +286,12 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),
               )
             }
+            onCloseAutoFocus={settleFocus}
+          />
+        ) : overlay.kind === "outcomeCreate" ? (
+          <OutcomeCreateDialog
+            initialTeamId={overlay.teamId}
+            onClose={() => close()}
             onCloseAutoFocus={settleFocus}
           />
         ) : overlay.kind === "composer" ? (
