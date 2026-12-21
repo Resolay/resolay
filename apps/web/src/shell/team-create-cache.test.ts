@@ -42,7 +42,7 @@ test("an older creation refresh cannot replace the newer team list", async () =>
   const client = new QueryClient();
   client.setQueryData(meQuery.queryKey, { id: "first" } as never);
   client.setQueryData(projectsQuery.queryKey, [
-    { ...team, id: "old", key: "OLD" },
+    { ...team, id: "old", key: "OLD" } as Project,
   ]);
   let resolveFirst!: (teams: Project[]) => void;
   let resolveSecond!: (teams: Project[]) => void;
