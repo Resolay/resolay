@@ -1,7 +1,7 @@
 import { type Outcome, OutcomeState, ProjectKey } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { actorsQuery, outcomesQuery, projectsQuery } from "../api.ts";
+import { actorsQuery, meQuery, outcomesQuery, projectsQuery } from "../api.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
@@ -49,10 +49,11 @@ export function Progress({ value }: { value: number | null }) {
   );
 }
 export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
+  const { data: me } = useSuspenseQuery(meQuery);
   const { data: teams } = useSuspenseQuery(projectsQuery);
   useSuspenseQuery(actorsQuery);
   const query = useQuery(
-    outcomesQuery(search.team, search.state, search.archived),
+    outcomesQuery(me.id, search.team, search.state, search.archived),
   );
   const navigate = useNavigate();
   const { openOutcomeCreate } = useCommandHost();
@@ -113,7 +114,9 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
           Show archived
         </label>
       </div>
-      {query.data ? (
+      {query.isError ? (
+        <LoadError error={query.error} onRetry={() => void query.refetch()} />
+      ) : query.data ? (
         query.data.length ? (
           <>
             <ul className="grid gap-3 sm:hidden">
@@ -196,8 +199,6 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
             Projects shared by your teams appear here.
           </EmptyState>
         )
-      ) : query.isError ? (
-        <LoadError error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <LoadingRows />
       )}

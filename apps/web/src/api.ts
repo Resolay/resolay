@@ -262,7 +262,25 @@ export function taskQuery(identifier: string) {
   });
 }
 
-export function showSavedTask(queryClient: QueryClient, saved: Task) {
+export function invalidateOutcomeProgress(
+  client: QueryClient,
+  session: Session,
+  id: OutcomeId | null,
+) {
+  if (!id || !session?.isCurrent()) return;
+  void client.invalidateQueries({ queryKey: outcomeListsKey(session.userId) });
+  void client.invalidateQueries({
+    queryKey: outcomeQuery(session.userId, id).queryKey,
+  });
+}
+
+export function showSavedTask(
+  queryClient: QueryClient,
+  saved: Task,
+  session: Session,
+) {
+  if (!session?.isCurrent()) return;
+  invalidateOutcomeProgress(queryClient, session, saved.outcomeId);
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
     shown === undefined ? shown : { ...shown, ...saved },
   );
@@ -723,13 +741,36 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   return !clientError && !offline && failureCount < 2;
 }
 
+export function captureSession(client: QueryClient) {
+  const userId = client.getQueryData(meQuery.queryKey)?.id;
+  if (!userId) return;
+  const me = { queryKey: meQuery.queryKey, exact: true };
+  const query = client.getQueryCache().find(me);
+  return {
+    userId,
+    isCurrent: () =>
+      client.getQueryData(meQuery.queryKey)?.id === userId &&
+      client.getQueryCache().find(me) === query,
+  };
+}
+
+export type Session = ReturnType<typeof captureSession>;
+
+export const outcomeListsKey = (userId: ActorId) =>
+  ["outcomes", userId, "list"] as const;
+
+export const outcomeTasksKey = (userId: ActorId, id: OutcomeId) =>
+  ["tasks", "outcome", userId, id] as const;
+
 export function outcomesQuery(
+  userId: ActorId,
   team?: ProjectKey,
   state?: OutcomeState,
   archived = false,
 ) {
   return queryOptions({
-    queryKey: ["outcomes", { team, state, archived }] as const,
+    queryKey: [...outcomeListsKey(userId), { team, state, archived }] as const,
+    staleTime: 0,
     queryFn: ({ signal }) =>
       api.requestAll(listOutcomesRoute, {
         query: {
@@ -743,22 +784,32 @@ export function outcomesQuery(
   });
 }
 
-export function outcomeQuery(id: OutcomeId) {
+export function outcomeQuery(userId: ActorId, id: OutcomeId) {
   return queryOptions({
-    queryKey: ["outcomes", "detail", id] as const,
-    queryFn: ({ signal }) =>
+    queryKey: ["outcomes", userId, "detail", id] as const,
+    staleTime: 0,
+    queryFn: keepingANewerShownTask(({ signal }) =>
       api.request(getOutcomeRoute, { params: { id }, signal }),
+    ),
     retry: false,
   });
 }
 
 export function outcomeTasksQuery(
+  userId: ActorId,
   id: OutcomeId,
+  teams: readonly ProjectId[],
   sort: TaskSort = "priority",
   archived = false,
 ) {
   return queryOptions({
-    queryKey: ["tasks", "outcome", id, sort, archived] as const,
+    queryKey: [
+      ...outcomeTasksKey(userId, id),
+      teams.toSorted(),
+      sort,
+      archived,
+    ] as const,
+    staleTime: 0,
     queryFn: ({ signal }) =>
       api.requestAll(listTasksRoute, {
         query: {

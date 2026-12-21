@@ -1,9 +1,13 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveTaskRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  removeProjectMemberRoute,
+  setProjectMemberRoute,
 } from "@resolay/schema";
+import { answered } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -56,6 +60,9 @@ test("a member sees only the participating team and tasks available to them", as
     page.getByText(`${visible.name} (${visible.key})`).first(),
   ).toBeVisible();
   await expect(page.getByText("Visible task")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Project actions" }),
+  ).toHaveCount(0);
   await expect(page.getByText("0 of 1 tasks done").first()).toBeVisible();
   await expect(page.locator("body")).not.toContainText(hidden.name);
   await expect(page.locator("body")).not.toContainText(hidden.key);
@@ -68,4 +75,178 @@ test("a member sees only the participating team and tasks available to them", as
   await page.goto(`/project/${hiddenOutcome.id}`);
   expect((await refused).status()).toBe(404);
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+});
+
+async function sharedProject() {
+  const { api, project: lead } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `T${suffix}`, name: `Contributors ${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: `Shared ${suffix}`, leadTeamId: lead.id, teamIds: [team.id] },
+  });
+  return { api, lead, team, reader, outcome };
+}
+
+test("removing the last visible team clears the project before the list refreshes", async ({
+  page,
+}) => {
+  const { reader, outcome, team } = await sharedProject();
+  await signIn(page, reader.credentials);
+  await page.goto("/projects");
+  const link = page.getByRole("link", { name: outcome.name });
+  await link.click();
+  const held = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === "/api/v1/outcomes",
+    async (route) => {
+      requested.resolve();
+      await held.promise;
+      await route.fallback();
+    },
+  );
+  const patch = answered(page, "PATCH", /\/outcomes\//);
+  const refresh = answered(page, "GET", /\/outcomes$/);
+  await page.getByRole("button", { name: `Remove ${team.name}` }).click();
+  expect((await patch).status()).toBe(204);
+  await requested.promise;
+  await expect(page).toHaveURL("/projects");
+  await expect(page.getByText("No projects yet")).toBeVisible();
+  await expect(link).toHaveCount(0);
+  held.resolve();
+  expect((await refresh).status()).toBe(200);
+  await expect(link).toHaveCount(0);
+});
+
+test("a refused team filter replaces previously visible projects with an error", async ({
+  page,
+}) => {
+  const { api, reader, outcome, team } = await sharedProject();
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects?team=${team.key}`);
+  const link = page.getByRole("link", { name: outcome.name });
+  await expect(link).toBeVisible();
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: reader.user.id },
+  });
+  const refused = answered(page, "GET", /\/outcomes$/);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  expect((await refused).status()).toBe(404);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(link).toHaveCount(0);
+});
+
+test("losing a team hides its removal count and tasks even while task reads are pending", async ({
+  page,
+}) => {
+  const { api, lead, reader, outcome, team } = await sharedProject();
+  await api.request(setProjectMemberRoute, {
+    params: { key: lead.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      outcomeId: outcome.id,
+      title: "Contributors only",
+    },
+  });
+  const { task: archived } = await api.request(createTaskRoute, {
+    body: { projectId: team.id, outcomeId: outcome.id, title: "Former work" },
+  });
+  await api.request(archiveTaskRoute, { params: { ref: archived.identifier } });
+  await signIn(page, reader.credentials);
+  await page.goto(`/project/${outcome.id}?tasksTeam=${team.key}`);
+  const task = page.getByText("Contributors only");
+  await expect(page.getByText(archived.title)).toBeVisible();
+  await expect(task).toBeVisible();
+  const refusal = answered(page, "PATCH", /\/outcomes\//);
+  const remove = page.getByRole("button", { name: `Remove ${team.name}` });
+  await remove.click();
+  expect((await refusal).status()).toBe(409);
+  const count = page.getByText(/Move this team's 2 tasks/);
+  await expect(count).toBeVisible();
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: reader.user.id },
+  });
+  const held = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.searchParams.get("outcome") === outcome.id,
+    async (route) => {
+      await held.promise;
+      await route.fallback();
+    },
+  );
+  const fresh = answered(page, "GET", new RegExp(`/outcomes/${outcome.id}$`));
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  expect((await fresh).status()).toBe(200);
+  await expect(remove).toHaveCount(0);
+  await expect(count).toHaveCount(0);
+  await expect(task).toHaveCount(0);
+  await expect(page.getByText(archived.title)).toHaveCount(0);
+  const tasks = answered(page, "GET", /\/tasks$/);
+  held.resolve();
+  expect((await tasks).status()).toBe(200);
+  await expect(page.getByText("No tasks yet")).toBeVisible();
+});
+
+test("View tasks waits for archived tasks and retries a refused request", async ({
+  page,
+}) => {
+  const { api, reader, outcome, team } = await sharedProject();
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      outcomeId: outcome.id,
+      title: "Archived blocker",
+    },
+  });
+  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await signIn(page, reader.credentials);
+  await page.goto(`/project/${outcome.id}`);
+  const refusal = answered(page, "PATCH", /\/outcomes\//);
+  await page.getByRole("button", { name: `Remove ${team.name}` }).click();
+  expect((await refusal).status()).toBe(409);
+  const held = Promise.withResolvers<void>();
+  const archived = (url: URL) =>
+    url.searchParams.get("outcome") === outcome.id &&
+    url.searchParams.get("archived") === "true";
+  await page.route(
+    archived,
+    async (route) => {
+      await held.promise;
+      await route.fulfill({ status: 403 });
+    },
+    { times: 1 },
+  );
+  const active = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).searchParams.get("archived") === "false" &&
+      new URL(response.url()).searchParams.get("outcome") === outcome.id,
+  );
+  const error = page.waitForResponse((response) =>
+    archived(new URL(response.url())),
+  );
+  await page.getByRole("link", { name: "View tasks" }).click();
+  expect((await active).status()).toBe(200);
+  await expect(
+    page.locator("#project-tasks").getByRole("status"),
+  ).toBeVisible();
+  await expect(page.getByText("No tasks yet")).toHaveCount(0);
+  held.resolve();
+  expect((await error).status()).toBe(403);
+  await expect(page.getByRole("alert")).toBeVisible();
+  const retry = page.waitForResponse((response) =>
+    archived(new URL(response.url())),
+  );
+  await page.getByRole("button", { name: "Try again" }).click();
+  expect((await retry).status()).toBe(200);
+  await expect(page.getByText(task.title)).toBeVisible();
 });
