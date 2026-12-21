@@ -102,10 +102,10 @@ async function loadPair(
 }
 
 function nodeOf({
-  task: { id, identifier, projectId },
+  task: { id, identifier, projectId, outcomeId },
   statusType,
 }: Dependent): GraphNode {
-  return { id, identifier, projectId, statusType };
+  return { id, identifier, projectId, outcomeId, statusType };
 }
 
 async function cycleThrough(

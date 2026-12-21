@@ -38,6 +38,7 @@ import {
   holdEmailStartup,
   lockEmailOfPerson,
 } from "../db/locks.ts";
+import { outcomeVisibility } from "../db/outcome-visibility.ts";
 import {
   actor,
   authAudit,
@@ -980,7 +981,14 @@ async function sendWebhook(
     return;
   }
   const body = JSON.stringify(
-    shownTo(await viewerOf(db, subscription.ownerId), toEvent(row)),
+    shownTo(
+      await viewerOf(db, subscription.ownerId),
+      toEvent(row),
+      await outcomeVisibility(db, {
+        actor: { id: subscription.ownerId },
+        authority: "full",
+      }),
+    ),
   );
   const sentAt = new Date();
   const previousStillSigns =

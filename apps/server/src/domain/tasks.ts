@@ -6,6 +6,7 @@ import {
   type HandoffComment,
   type LabelGroupId,
   type LabelId,
+  type OutcomeId,
   type ProjectId,
   type StatusId,
   StatusType,
@@ -79,6 +80,7 @@ export type TaskContext = {
   statuses: readonly StatusOption[];
   labels: ReadonlyMap<LabelId, LabelPlacement>;
   actors: ReadonlyMap<ActorId, ActorRef>;
+  outcome: { id: OutcomeId; archived: boolean } | null;
   handoffMentions: readonly ActorId[];
   newDescriptionMentions: readonly ActorId[];
   graph: TaskGraphContext;
@@ -95,6 +97,8 @@ export type TaskRefusal =
       delegateId: ActorId | null;
     }
   | { problem: "status-not-in-project" }
+  | { problem: "team-not-in-outcome" }
+  | { problem: "outcome-archived" }
   | { problem: "label-not-in-project"; labelIds: LabelId[] }
   | { problem: "labels-share-group"; labelIds: LabelId[] };
 
@@ -115,6 +119,7 @@ const blankFields: { [Field in TaskField]: Task[Field] | null } = {
   parentId: null,
   labelIds: [],
   dueOn: null,
+  outcomeId: null,
 };
 
 const unreportedKeys: ReadonlySet<string> = new Set([
@@ -190,6 +195,7 @@ function carriedInto(
   status: StatusOption,
   members: ReadonlySet<ActorId>,
   labels: ReadonlyMap<LabelId, LabelPlacement>,
+  outcome: TaskContext["outcome"],
 ): TaskFieldValues {
   const stays = (id: ActorId | null) => (id && members.has(id) ? id : null);
   return {
@@ -197,6 +203,7 @@ function carriedInto(
     statusId: status.id,
     assigneeId: stays(current.assigneeId),
     delegateId: stays(current.delegateId),
+    outcomeId: current.outcomeId === outcome?.id ? current.outcomeId : null,
     labelIds: current.labelIds.filter(
       (id) => labels.get(id)?.projectId === null,
     ),
@@ -277,7 +284,15 @@ export function applyTaskPatch(
   const moved = before !== null && place.projectId !== before.projectId;
   const { projectId } = place;
   const { handoffNote, ...requested } = patch;
-  const { at } = context;
+  const { at, outcome } = context;
+  if (requested.outcomeId) {
+    if (outcome?.id !== requested.outcomeId) {
+      return { problem: "team-not-in-outcome" };
+    }
+    if (outcome.archived && requested.outcomeId !== before?.outcomeId) {
+      return { problem: "outcome-archived" };
+    }
+  }
   const statuses = context.statuses.filter(
     (status) => status.projectId === projectId,
   );
@@ -324,6 +339,7 @@ export function applyTaskPatch(
         parentId: null,
         labelIds: [],
         dueOn: null,
+        outcomeId: null,
       };
   const carried = moved
     ? carriedInto(
@@ -331,6 +347,7 @@ export function applyTaskPatch(
         requireStatus(enteredStatus),
         members,
         context.labels,
+        outcome,
       )
     : current;
   const applied = withRequested(
@@ -546,6 +563,7 @@ function graphEvents(
     id: after.id,
     identifier: after.identifier,
     projectId: after.projectId,
+    outcomeId: after.outcomeId,
     statusType: typeAfter,
   };
   const unblocked = unblockedByResolving(node, graph.dependents);

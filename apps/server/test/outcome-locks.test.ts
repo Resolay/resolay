@@ -1,3 +1,4 @@
+import { Label } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { runAdminCommand } from "./admin-run.ts";
@@ -18,7 +19,7 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
-import { refused } from "./task-fixtures.ts";
+import { postTask, refused, written } from "./task-fixtures.ts";
 
 const orders = ["project write", "deactivation"] as const;
 
@@ -149,4 +150,84 @@ test("a project write reads the caller's current role after waiting for the acto
       ),
   });
   refused(write, "not-found");
+}, 30000);
+
+test("linked task creation, member deactivation, and a project lead edit all finish", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin } = workspace;
+  const team = await createProject(workspace, admin, "TEAM");
+  const member = await addUser(
+    workspace,
+    "owner",
+    "member",
+    "owner@example.test",
+  );
+  await setMember(workspace, team.key, member.id);
+  const api = outcomes(workspace, admin);
+  const item = result(
+    await api.create({ name: "Delivery", leadTeamId: team.id }),
+    201,
+  );
+  const label = await send(workspace.app, "POST", "/api/v1/labels", {
+    as: admin,
+    body: { name: "Work", color: "#eb5757", projectId: team.id },
+  });
+  expect(label.status).toBe(201);
+  const { id: labelId } = Label.parse(label.body);
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT id FROM label WHERE id = $1 FOR UPDATE", [labelId]);
+
+  const link = postTask(workspace, admin, {
+    projectId: team.id,
+    title: "Assigned project work",
+    assigneeId: member.id,
+    labelIds: [labelId],
+    outcomeId: item.id,
+  });
+  settledBeforeTeardown(link);
+  await untilWaitingOnALock(workspace, {
+    waiters: [link],
+    blockedBy: gate.pid,
+  });
+  const deactivate = send(
+    workspace.app,
+    "PATCH",
+    `/api/v1/users/${member.id}`,
+    {
+      as: admin,
+      body: { deactivated: true },
+    },
+  );
+  settledBeforeTeardown(deactivate);
+  await untilWaitingOnALock(workspace, {
+    waiters: [link, deactivate],
+    atLeast: 2,
+  });
+  const edit = api.edit(item.id, {
+    description: "New work",
+    leadId: member.id,
+  });
+  settledBeforeTeardown(edit);
+  await untilWaitingOnALock(workspace, {
+    waiters: [link, deactivate, edit],
+    atLeast: 3,
+  });
+  await gate.end("COMMIT");
+
+  const [linked, deactivated, edited] = await Promise.all([
+    link,
+    deactivate,
+    edit,
+  ]);
+  expect(written(linked, 201).task).toMatchObject({
+    assigneeId: member.id,
+    outcomeId: item.id,
+  });
+  expect(deactivated.status).toBe(200);
+  expect(deactivated.body).toMatchObject({ deactivatedAt: expect.any(String) });
+  refused(edited, "actor-not-member");
+  expect(result(await api.get(item.id))).toMatchObject({
+    description: item.description,
+    leadId: null,
+  });
 }, 30000);

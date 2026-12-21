@@ -5,14 +5,14 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusType } from "./statuses.ts";
 import { BooleanQuery, IdempotencyKey } from "./tasks.ts";
 
-export const OutcomeId = z.uuid().brand<"OutcomeId">().openapi("OutcomeId");
-export type OutcomeId = z.infer<typeof OutcomeId>;
+export { OutcomeId } from "./outcome-id.ts";
 
 export const OutcomeState = z
   .enum(["backlog", "planned", "started", "paused", "completed", "canceled"])

@@ -13,6 +13,7 @@ import {
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
+import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
 import { dependency, project, status, task } from "./schema.ts";
 import { isBlockedColumn, readableBy } from "./tasks.ts";
 
@@ -117,12 +118,14 @@ async function walk(
 export async function summaries(
   db: Queryable,
   ids: readonly TaskId[],
+  reader?: OutcomeReader,
 ): Promise<Map<TaskId, TaskSummary>> {
   if (ids.length === 0) return new Map();
   const rows = await db
     .select({
       id: task.id,
       projectId: task.projectId,
+      outcomeId: reader ? shownTaskOutcome(db, reader) : task.outcomeId,
       key: project.key,
       number: task.number,
       title: task.title,
@@ -181,15 +184,16 @@ async function edgesAmong(
 
 export async function graphAround(
   db: Queryable,
-  reader: Actor,
+  caller: OutcomeReader & { actor: Actor },
   rootId: TaskId,
   options: TaskGraphQuery,
 ): Promise<TaskGraph> {
-  const { reached, truncated } = await walk(db, reader, rootId, options);
+  const { reached, truncated } = await walk(db, caller.actor, rootId, options);
   const { hidden } = reached;
   const nodes = await summaries(
     db,
     reached.ids.filter((id) => !hidden.has(id)),
+    caller,
   );
   const edges = (await edgesAmong(db, reached.ids, options.edges)).filter(
     (edge) => !(hidden.has(edge.from) && hidden.has(edge.to)),

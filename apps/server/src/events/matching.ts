@@ -3,10 +3,18 @@ import {
   defaultChatEventTypes,
   type Event,
   type HiddenTask,
+  type OutcomeId,
+  type Task,
+  type TaskChange,
   type TaskId,
 } from "@resolay/schema";
 import { and, eq, inArray, like, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import {
+  type OutcomeVisibility,
+  showChangeOutcome,
+  showTaskOutcome,
+} from "../db/outcome-visibility.ts";
 import { event } from "../db/schema.ts";
 
 export type Viewer = {
@@ -60,14 +68,54 @@ function removesViewer(viewer: Viewer, event: VisibleEvent): boolean {
   return event.removedActorId === viewer.id;
 }
 
-export function shownTo(viewer: Viewer, event: Event): Event {
-  if (viewer.isAdmin) return event;
-  const hide = <Listed extends { id: TaskId; projectId: string } | HiddenTask>(
-    task: Listed,
+export function shownTo(
+  viewer: Viewer,
+  event: Event,
+  visibleOutcome: OutcomeVisibility,
+): Event {
+  const showObject = <Carrier extends { data: { object: Task } }>(
+    carrier: Carrier,
+  ): Carrier => ({
+    ...carrier,
+    data: {
+      ...carrier.data,
+      object: showTaskOutcome(carrier.data.object, visibleOutcome),
+    },
+  });
+  const hideHandOff = <
+    Carrier extends {
+      data: {
+        object: Task;
+        change: TaskChange;
+        context?: ContextBundle | undefined;
+      };
+    },
+  >(
+    carrier: Carrier,
+  ): Carrier =>
+    hideGraph<Carrier>(
+      showObject<Carrier>({
+        ...carrier,
+        data: {
+          ...carrier.data,
+          change: showChangeOutcome(carrier.data.change, visibleOutcome),
+        },
+      }),
+    );
+  const hide = <
+    Listed extends {
+      id: TaskId;
+      projectId: string;
+      outcomeId: OutcomeId | null;
+    },
+  >(
+    task: Listed | HiddenTask,
   ): Listed | HiddenTask =>
-    "hidden" in task || viewer.projectIds.has(task.projectId)
+    "hidden" in task
       ? task
-      : { id: task.id, hidden: true };
+      : viewer.isAdmin || viewer.projectIds.has(task.projectId)
+        ? showTaskOutcome(task, visibleOutcome)
+        : { id: task.id, hidden: true };
   const hideGraph = <
     Carrier extends { data: { context?: ContextBundle | undefined } },
   >(
@@ -84,22 +132,46 @@ export function shownTo(viewer: Viewer, event: Event): Event {
     };
     return {
       ...carrier,
-      data: { ...carrier.data, context: { ...context, graph } },
+      data: {
+        ...carrier.data,
+        context: {
+          ...context,
+          task: showTaskOutcome(context.task, visibleOutcome),
+          relayTrail: context.relayTrail.map((item) => ({
+            ...item,
+            change: showChangeOutcome(item.change, visibleOutcome),
+          })),
+          graph,
+        },
+      },
     };
   };
   switch (event.type) {
+    case "task.created":
+    case "task.archived":
+    case "task.restored":
+      return showObject(event);
+    case "task.updated":
+      return showObject({
+        ...event,
+        data: {
+          ...event.data,
+          previous: showTaskOutcome(event.data.previous, visibleOutcome),
+        },
+      });
     case "task.unblocked":
-      return {
+      return showObject({
         ...event,
         data: { ...event.data, blockers: event.data.blockers.map(hide) },
-      };
+      });
     case "task.children_resolved":
-      return {
+      return showObject({
         ...event,
         data: { ...event.data, children: event.data.children.map(hide) },
-      };
+      });
     case "task.assigned":
     case "task.delegated":
+      return hideHandOff(event);
     case "comment.created":
       return hideGraph(event);
     default:

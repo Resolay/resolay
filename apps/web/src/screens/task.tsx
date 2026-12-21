@@ -3,7 +3,9 @@ import {
   type ChangeTimelineItem,
   createCommentRoute,
   type DiscussionComment,
+  getOutcomeRoute,
   type Label,
+  type OutcomeId,
   type Project,
   type ProjectId,
   subscribeToTaskRoute,
@@ -17,6 +19,7 @@ import { isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
+  useQueries,
   useQueryClient,
   useSuspenseQueries,
   useSuspenseQuery,
@@ -123,6 +126,26 @@ function useNames(task: TaskDetail): Names {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
   const homes = projectsOfHistory(task, timeline, projects);
+  const outcomeIds = new Set<OutcomeId>();
+  for (const item of timeline) {
+    if (item.kind !== "change") continue;
+    const change = item.change.changes.outcomeId;
+    if (change?.from) outcomeIds.add(change.from);
+    if (change?.to) outcomeIds.add(change.to);
+  }
+  const outcomes = useQueries({
+    queries: [...outcomeIds].map((id) => ({
+      queryKey: ["outcomes", id],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.request(getOutcomeRoute, { params: { id }, signal }),
+      retry: false,
+    })),
+  });
+  const outcomeNames = new Map(
+    outcomes.flatMap(({ isSuccess, data }) =>
+      isSuccess ? [[data.id, data.name] as const] : [],
+    ),
+  );
   const statuses = useSuspenseQueries({
     queries: homes.map(({ key }) => statusesQuery(key)),
   });
@@ -149,6 +172,7 @@ function useNames(task: TaskDetail): Names {
     status: (id) => statusNames.get(id) ?? "a deleted status",
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
+    outcome: (id) => outcomeNames.get(id),
   };
 }
 

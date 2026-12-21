@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { ListedTask, StatusType, TaskCounts } from "@resolay/schema";
+import type { ListedTask, StatusType, Task, TaskCounts } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { expect, test } from "vitest";
+import { send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
@@ -24,6 +25,7 @@ import {
   projectStatuses,
   refused,
   statusIdOf,
+  taskAction,
   written,
 } from "./task-fixtures.ts";
 
@@ -146,6 +148,32 @@ test("the project list reads fields, visible teams and task totals from one snap
   expect(listed(await editor.list()).data).toMatchObject([
     { name: "Updated", leadTeamId: lead.id, taskCounts: { completed: 1 } },
   ]);
+}, 30000);
+
+test("the project task filter reads access and linked tasks from one snapshot", async () => {
+  const { workspace, member, other, item } = await setup();
+  const linked = await newTask(workspace, workspace.admin, {
+    projectId: other.id,
+    title: "In progress",
+    outcomeId: item.id,
+  });
+  const request = () =>
+    send(workspace.app, "GET", `/api/v1/tasks?outcome=${item.id}`, {
+      as: member.credentials,
+    });
+  const read = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE task IN ACCESS EXCLUSIVE MODE`),
+    request,
+    beforeCommit: (tx) =>
+      tx.execute(sql`DELETE FROM project_member
+        WHERE project_id = ${other.id} AND actor_id = ${member.id}`),
+  });
+  expect(read.status).toBe(200);
+  expect(read.body).toEqual({
+    data: [{ ...linked, teamId: linked.projectId }],
+    nextCursor: null,
+  });
+  refused(await request(), "not-found");
 }, 30000);
 
 test("creation replay requires project visibility and access to cached teams in the same snapshot", async () => {
@@ -323,6 +351,44 @@ test("changing the lead requires both teams and archiving or restoring requires 
   result(await mcp.restore(id));
 }, 30000);
 
+test("an administrator using MCP filters linked tasks and checks new links through team membership", async () => {
+  const { workspace, item, lead, other, full } = await setup();
+  const { admin } = workspace;
+  const as = await personalToken(workspace, admin, ["read", "tasks:write"]);
+  const headers = { "Resolay-Client": "mcp" };
+  await newTask(workspace, admin, {
+    projectId: lead.id,
+    title: "Lead task",
+    outcomeId: item.id,
+  });
+  const visible = await newTask(workspace, admin, {
+    projectId: other.id,
+    title: "Other task",
+    outcomeId: item.id,
+  });
+  const unlinked = await newTask(workspace, admin, {
+    projectId: other.id,
+    title: "Unlinked task",
+  });
+  result(await full.archive(item.id));
+  const list = () =>
+    send(workspace.app, "GET", `/api/v1/tasks?outcome=${item.id}`, {
+      as,
+      headers,
+    });
+  const link = (outcomeId: string) =>
+    patchTask(workspace, as, unlinked.id, { outcomeId }, headers);
+  refused(await list(), "not-found");
+  expect(refused(await link(item.id), "team-not-in-outcome")).toEqual(
+    refused(await link(randomUUID()), "team-not-in-outcome"),
+  );
+  await setMember(workspace, other.key, await adminId(workspace));
+  const filtered = await list();
+  expect(filtered.status).toBe(200);
+  expect(filtered.body).toMatchObject({ data: [visible], nextCursor: null });
+  refused(await link(item.id), "outcome-archived");
+}, 30000);
+
 test("each viewer's project and team totals equal the non-archived linked tasks they can list", async () => {
   const workspace = await setUpWorkspace();
   const { admin, pool } = workspace;
@@ -331,7 +397,7 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
   const token = await agentToken(workspace, agent);
   const teams = [];
   const statusTypes = new Map<string, StatusType>();
-  const tasks = [];
+  const tasks: Task[] = [];
   for (const key of ["AA", "BB", "CC"]) {
     const team = await createProject(workspace, admin, key);
     teams.push(team);
@@ -375,6 +441,7 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
   const moving = await newTask(workspace, admin, {
     projectId: ids[0],
     title: "Move between teams",
+    outcomeId: item.id,
   });
   const world = fc.record({
     destination: fc.constantFrom(...ids),
@@ -386,21 +453,48 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
   });
   await fc.assert(
     fc.asyncProperty(world, async (sample) => {
-      await pool.query("UPDATE task SET outcome_id = NULL");
       const { task: moved } = written(
         await patchTask(workspace, admin, moving.id, {
           projectId: sample.destination,
         }),
       );
+      for (const query of ["", "&archived=true"]) {
+        const { data } = await listTasks(
+          workspace,
+          admin,
+          `outcome=${item.id}${query}`,
+        );
+        for (const task of data)
+          written(
+            await patchTask(workspace, admin, task.id, { outcomeId: other.id }),
+          );
+      }
       const participating = [item.leadTeamId, ...sample.participating];
       result(await api.edit(item.id, { teamIds: participating }));
-      const linked = [...sample.linked, moved]
-        .filter((task) => participating.includes(task.projectId))
-        .map((task) => task.id);
-      await pool.query(
-        "UPDATE task SET outcome_id = CASE WHEN id = ANY($1::uuid[]) THEN $2::uuid ELSE $3::uuid END, archived_at = CASE WHEN id = ANY($4::uuid[]) THEN now() END",
-        [linked, item.id, other.id, sample.archived],
+      const selected = new Set(
+        [...sample.linked, moved].map((task) => task.id),
       );
+      const archived = new Set(sample.archived);
+      for (const task of [...tasks, moved]) {
+        written(
+          await patchTask(workspace, admin, task.id, {
+            outcomeId:
+              selected.has(task.id) && participating.includes(task.projectId)
+                ? item.id
+                : other.id,
+          }),
+        );
+        expect(
+          (
+            await taskAction(
+              workspace,
+              admin,
+              task.id,
+              archived.has(task.id) ? "archive" : "restore",
+            )
+          ).status,
+        ).toBe(200);
+      }
       const invalid = await pool.query(
         "SELECT id FROM task LEFT JOIN outcome_team ON task.outcome_id = outcome_team.outcome_id AND task.project_id = outcome_team.team_id WHERE task.outcome_id IS NOT NULL AND outcome_team.team_id IS NULL",
       );
@@ -431,6 +525,11 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
         if (!visible.length) {
           refused(read, "not-found");
           expect(entries.some((row) => row.id === item.id)).toBe(false);
+          const filtered = (id: string) =>
+            send(workspace.app, "GET", `/api/v1/tasks?outcome=${id}`, { as });
+          expect(refused(await filtered(item.id), "not-found")).toEqual(
+            refused(await filtered(randomUUID()), "not-found"),
+          );
           continue;
         }
         const found = result(read);
@@ -441,8 +540,21 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
             ? item.leadTeamId
             : null,
         );
-        const listedTasks = (await listTasks(workspace, as)).data.filter(
-          (task) => linked.includes(task.id),
+        const { data: listedTasks } = await listTasks(
+          workspace,
+          as,
+          `outcome=${item.id}`,
+        );
+        expect(listedTasks.map((task) => task.id).sort()).toEqual(
+          [...tasks, moved]
+            .filter(
+              (task) =>
+                selected.has(task.id) &&
+                !archived.has(task.id) &&
+                visible.includes(task.projectId),
+            )
+            .map((task) => task.id)
+            .sort(),
         );
         expect(found).toMatchObject(totals(listedTasks));
         for (const team of found.teams)

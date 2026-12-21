@@ -165,6 +165,7 @@ class Model {
     this.serial += 1;
     return {
       statuses,
+      outcome: null,
       labels: new Map(),
       actors: new Map(),
       handoffMentions: [],
@@ -197,6 +198,7 @@ class Model {
       id,
       identifier: this.task(id).identifier,
       projectId,
+      outcomeId: null,
       statusType: this.type(id),
     };
   }
