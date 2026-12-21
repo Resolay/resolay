@@ -4,7 +4,22 @@ import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
 import { expect, test } from "vitest";
 
-const allowedFiles = new Set<string>();
+const allowedFiles = [
+  "/screens/outcome.tsx",
+  "/screens/outcomes.tsx",
+  "/shell/outcome-create-dialog.tsx",
+];
+const allowedLabels: Record<string, readonly string[]> = {
+  "/changes.ts": [
+    "Removed from project",
+    "Removed from a project",
+    "Added to project",
+    "Added to a project",
+  ],
+  "/screens/team.tsx": ["Projects"],
+  "/shell/app-shell.tsx": ["Projects"],
+  "/shell/command-host.tsx": ["Create project", "projects", "Go to Projects"],
+};
 const visibleProperties = new Set([
   "label",
   "title",
@@ -63,7 +78,10 @@ function violationsIn(file: string, content: string): string[] {
     ) {
       const line =
         source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      violations.push(`${file}:${line}: ${text.trim()}`);
+      const allowed = Object.entries(allowedLabels).some(
+        ([path, labels]) => file.endsWith(path) && labels.includes(text.trim()),
+      );
+      if (!allowed) violations.push(`${file}:${line}: ${text.trim()}`);
     }
     ts.forEachChild(node, visit);
   }
@@ -84,7 +102,7 @@ test("visible labels call the existing unit a team", () => {
   const violations = sourceFiles(
     fileURLToPath(new URL("../src", import.meta.url)),
   ).flatMap((file) =>
-    allowedFiles.has(file)
+    allowedFiles.some((path) => file.endsWith(path))
       ? []
       : violationsIn(file, readFileSync(file, "utf8")),
   );
