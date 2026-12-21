@@ -363,7 +363,7 @@ test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each
     },
     {
       link: nav.getByRole("link", { name: world.project.name, exact: true }),
-      url: `/projects/${world.project.key}`,
+      url: `/teams/${world.project.key}`,
       heading: world.project.name,
     },
   ];
@@ -438,10 +438,7 @@ test("J and K and the arrow keys move between rows on My tasks and on a project 
     .getByRole("link", { name: world.project.name, exact: true });
   await keys.tabBackTo(project);
   await keys.press("Enter");
-  await moveOpenAndComeBack(
-    `/projects/${world.project.key}`,
-    world.project.name,
-  );
+  await moveOpenAndComeBack(`/teams/${world.project.key}`, world.project.name);
 });
 
 test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Shift+Tab cycle inside it, Escape closes it onto its trigger, and Enter on a page closes it and opens that page", async ({
@@ -470,7 +467,7 @@ test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Sh
   await expect(trigger).not.toBeFocused();
 });
 
-test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to project, Enter opens the dialog, and Escape returns focus to Task actions", async ({
+test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to team, Enter opens the dialog, and Escape returns focus to Task actions", async ({
   openByKeyboard,
 }) => {
   const identifier = world.tasks.imagePipeline;
@@ -485,14 +482,14 @@ test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to 
   await expect(menu).toBeVisible();
   await keys.press("ArrowDown");
   await keys.expectFocusOn(
-    menu.getByRole("menuitem", { name: "Move to project…" }),
+    menu.getByRole("menuitem", { name: "Move to team…" }),
   );
   await keys.press("Enter");
   const dialog = keys.screen.getByRole("dialog", {
     name: `Move ${identifier}`,
   });
   await expect(dialog).toBeVisible();
-  await keys.expectFocusOn(dialog.getByRole("combobox", { name: "Project" }));
+  await keys.expectFocusOn(dialog.getByRole("combobox", { name: "Team" }));
   await keys.press("Escape");
   await expect(dialog).toBeHidden();
   await keys.expectFocusOn(trigger);
@@ -591,7 +588,7 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   });
   const keys = await openByKeyboard({
     as: driller.credentials,
-    at: `/projects/${project.key}`,
+    at: `/teams/${project.key}`,
   });
   await keys.focusFirstRow();
   await keys.press("c");
@@ -622,7 +619,7 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
 test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it onto the row it was opened from, C brings back the typed title, and Discard by keyboard forgets it", async ({
   openByKeyboard,
 }) => {
-  const keys = await openByKeyboard({ at: `/projects/${world.project.key}` });
+  const keys = await openByKeyboard({ at: `/teams/${world.project.key}` });
   const row = await keys.focusFirstRow();
 
   await keys.press("c");
@@ -691,7 +688,7 @@ test("a command or New task that opens a page focuses that page's heading, wheth
 }) => {
   const { project, driller } = await drillProject();
   const as = driller.credentials;
-  const projectPage = `/projects/${project.key}`;
+  const projectPage = `/teams/${project.key}`;
   const taskPage = new RegExp(`/tasks/${project.key}-\\d+$`);
   const heading = (keys: KeyboardOnly, name: string) =>
     keys.screen.getByRole("heading", { level: 1, name, exact: true });
@@ -836,7 +833,7 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     },
     {
       name: world.project.name,
-      url: `/projects/${world.project.key}/settings`,
+      url: `/teams/${world.project.key}/settings`,
       heading: "Settings",
     },
   ]) {

@@ -18,6 +18,7 @@ import {
 import { api } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
+import { problemMessage } from "../problem-message.ts";
 import type {
   GroupHeading,
   HoldingRole,
@@ -99,7 +100,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       setProblem(
         isProblem(error, "precondition-failed")
           ? `${task.identifier} changed since the list loaded, so your change was not saved. The list now shows the latest.`
-          : error.message,
+          : problemMessage(error),
       ),
     onSettled: async (_, __, { task }) => {
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });

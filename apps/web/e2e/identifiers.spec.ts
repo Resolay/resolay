@@ -20,10 +20,10 @@ test("a project admin changes the key, and the old task and project URLs open un
   expect(task.identifier).toBe("BEFORE-1");
 
   await signIn(page, admin);
-  await page.goto("/projects/BEFORE/settings");
+  await page.goto("/teams/BEFORE/settings");
   const nameAndKey = page.getByRole("region", { name: "Name and key" });
   await expect(nameAndKey).toContainText(
-    "Changing the key changes the identifier of every task in this project",
+    "Changing the key changes the identifier of every task in this team",
   );
   await expect(nameAndKey).toContainText(
     "Old identifiers and links keep working.",
@@ -32,14 +32,14 @@ test("a project admin changes the key, and the old task and project URLs open un
   await nameAndKey.getByLabel("Key").fill("OTHER");
   await nameAndKey.getByRole("button", { name: "Save" }).click();
   await expect(
-    nameAndKey.getByText("Another project uses this key or used it before."),
+    nameAndKey.getByText("Another team uses this key or used it before."),
   ).toBeVisible();
-  await expect(page).toHaveURL("/projects/BEFORE/settings");
+  await expect(page).toHaveURL("/teams/BEFORE/settings");
 
   await nameAndKey.getByLabel("Name").fill("Invoicing");
   await nameAndKey.getByLabel("Key").fill("AFTER");
   await nameAndKey.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL("/projects/AFTER/settings");
+  await expect(page).toHaveURL("/teams/AFTER/settings");
   await expect(
     page.getByRole("link", { name: "AFTER · Invoicing" }),
   ).toBeVisible();
@@ -51,15 +51,15 @@ test("a project admin changes the key, and the old task and project URLs open un
     page.getByRole("heading", { name: "Send the invoices" }),
   ).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL("/projects/AFTER/settings");
+  await expect(page).toHaveURL("/teams/AFTER/settings");
 
-  await page.goto("/projects/BEFORE?view=board");
-  await expect(page).toHaveURL("/projects/AFTER?view=board");
+  await page.goto("/teams/BEFORE?view=board");
+  await expect(page).toHaveURL("/teams/AFTER?view=board");
   await expect(page.getByRole("link", { name: "AFTER-1" })).toContainText(
     "Send the invoices",
   );
   await page.goBack();
-  await expect(page).toHaveURL("/projects/AFTER/settings");
+  await expect(page).toHaveURL("/teams/AFTER/settings");
 });
 
 test("a task moved to another project takes that project's next number, and its old URL opens it", async ({
@@ -84,12 +84,12 @@ test("a task moved to another project takes that project's next number, and its 
   await page.goto("/tasks/FROM-1");
   await page.getByRole("button", { name: "Task actions" }).click();
   const actions = page.getByRole("menu", { name: "Task actions" });
-  await expect(actions.getByRole("menuitem")).toHaveText(["Move to project…"]);
-  await actions.getByRole("menuitem", { name: "Move to project…" }).click();
+  await expect(actions.getByRole("menuitem")).toHaveText(["Move to team…"]);
+  await actions.getByRole("menuitem", { name: "Move to team…" }).click();
   const move = page.getByRole("dialog");
   await expect(move).toContainText("FROM-1 keeps opening it");
-  await expect(move.getByLabel("Project")).not.toContainText("Support (FROM)");
-  await move.getByLabel("Project").selectOption({ label: "Platform (INTO)" });
+  await expect(move.getByLabel("Team")).not.toContainText("Support (FROM)");
+  await move.getByLabel("Team").selectOption({ label: "Platform (INTO)" });
   await move.getByRole("button", { name: "Move", exact: true }).click();
 
   await expect(page).toHaveURL("/tasks/INTO-2");

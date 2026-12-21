@@ -1,6 +1,6 @@
 # Resolay documentation
 
-Resolay is a self-hosted, open-source task tracker for teams of people and AI agents. Work lives in projects with keys such as `ENG-123`. Each task has an assignee who owns it and an optional delegate who holds it right now, and either one can be a person or an agent. Agents have their own accounts and tokens, use the same API as people, and post progress as comments. Integrations receive signed, retried webhooks fed from an ordered event log.
+Resolay is a self-hosted, open-source task tracker for teams of people and AI agents. Work lives in teams with keys such as `ENG`; a task identifier uses the team key, such as `ENG-123`. Each task has an assignee who owns it and an optional delegate who holds it right now, and either one can be a person or an agent. Agents have their own accounts and tokens, use the same API as people, and post progress as comments. Integrations receive signed, retried webhooks fed from an ordered event log.
 
 ## Install
 
@@ -18,7 +18,8 @@ Resolay is a self-hosted, open-source task tracker for teams of people and AI ag
 ## Use Resolay
 
 - [Web app](guide/web-app.md)
-- [Projects](guide/projects.md)
+- [Teams](guide/teams.md)
+- [Projects guide](guide/projects.md)
 - [Tasks](guide/tasks.md)
 
 ## Agents and integrations
