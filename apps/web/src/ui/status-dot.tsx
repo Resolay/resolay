@@ -58,7 +58,11 @@ const shapes: Record<StatusType, (maskId: string) => ReactNode> = {
     discWithout(maskId, "M4.75 4.75l4.5 4.5m0-4.5l-4.5 4.5"),
 };
 
-export function StatusDot({ status }: { status: Status | undefined }) {
+export function StatusDot({
+  status,
+}: {
+  status: Pick<Status, "type" | "color"> | undefined;
+}) {
   const maskId = useId();
   return (
     <svg

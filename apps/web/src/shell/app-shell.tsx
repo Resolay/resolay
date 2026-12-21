@@ -297,6 +297,13 @@ function WorkspaceSidebar({
       >
         <InboxLink />
         <MyTasksLink />
+        <Link
+          to="/activity"
+          activeOptions={{ exact: true, includeSearch: false }}
+          className={sidebarItem}
+        >
+          Activity
+        </Link>
         <Link to="/projects" search={{}} className={sidebarItem}>
           Projects
         </Link>

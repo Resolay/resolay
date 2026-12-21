@@ -10,6 +10,7 @@ const allowedFiles = [
   "/shell/outcome-create-dialog.tsx",
 ];
 const allowedLabels: Record<string, readonly string[]> = {
+  "/activity.ts": ["a shared project", "a shared project you cannot see"],
   "/changes.ts": [
     "Removed from project",
     "Removed from a project",

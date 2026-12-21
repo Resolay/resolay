@@ -1,0 +1,208 @@
+import {
+  ActorId,
+  CommentId,
+  OutcomeId,
+  ProjectId,
+  StatusId,
+  TaskId,
+  TaskIdentifier,
+} from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import { activitySearchOf, activitySentence, groupByDay } from "./activity.ts";
+
+const id = "018f0000-0000-7000-8000-000000000001";
+const base = {
+  id,
+  at: "2026-12-21T12:00:00.000Z",
+  actor: { id: ActorId.parse(id), kind: "human" as const, name: "Ada" },
+  task: {
+    id: TaskId.parse(id),
+    title: "Review the release",
+    identifier: TaskIdentifier.parse("APP-1"),
+    projectId: ProjectId.parse(id),
+  },
+};
+const todo = {
+  id: StatusId.parse(id),
+  name: "Todo",
+  color: "#aabbcc",
+  type: "unstarted" as const,
+};
+const progress = { ...todo, name: "In Progress", type: "started" as const };
+
+test("invalid activity search fields overwrite the original router search with undefined", () => {
+  const search = { actor: "bad", kind: "nope" };
+  expect({ ...search, ...activitySearchOf(search) }).toEqual({
+    actor: undefined,
+    kind: undefined,
+  });
+});
+
+describe("activity sentences", () => {
+  test("creation, discussion and agent progress use distinct verbs", () => {
+    expect(
+      activitySentence({ ...base, kind: "created", handoff: null }),
+    ).toEqual(["created"]);
+    const comment = {
+      ...base,
+      kind: "comment" as const,
+      commentId: CommentId.parse(id),
+      excerpt: "Checked",
+      parentId: null,
+    };
+    expect(activitySentence({ ...comment, commentType: "comment" })).toEqual([
+      "commented on",
+    ]);
+    expect(
+      activitySentence({ ...comment, commentType: "agent_progress" }),
+    ).toEqual(["posted progress on"]);
+  });
+
+  test("status changes keep both status icons and use a placeholder for an unreadable side", () => {
+    const status = {
+      ...base,
+      kind: "change" as const,
+      handoff: null,
+      changes: { statusId: { from: todo.id, to: progress.id } },
+    };
+    expect(
+      activitySentence({ ...status, status: { from: todo, to: progress } }),
+    ).toEqual([
+      "changed status from ",
+      { side: "from", status: todo },
+      " to ",
+      { side: "to", status: progress },
+      " on",
+    ]);
+    expect(
+      activitySentence({ ...status, status: { from: null, to: progress } }),
+    ).toEqual([
+      "changed status from ",
+      { side: "from", status: null },
+      " to ",
+      { side: "to", status: progress },
+      " on",
+    ]);
+  });
+
+  test("assignment, delegation, title and priority each contribute once to a multi-field change", () => {
+    expect(
+      activitySentence({
+        ...base,
+        kind: "change",
+        handoff: null,
+        changes: {
+          assigneeId: { from: null, to: base.actor.id },
+          delegateId: { from: null, to: base.actor.id },
+          title: { from: "Draft", to: "Ready" },
+          priority: { from: 0, to: 1 },
+        },
+        assignee: { from: null, to: { ...base.actor, name: "Bea" } },
+        delegate: { from: null, to: { ...base.actor, name: "Coder" } },
+      }),
+    ).toEqual([
+      "assigned Bea",
+      ", ",
+      "delegated to Coder",
+      ", ",
+      "changed title",
+      ", ",
+      "changed priority",
+      " on",
+    ]);
+  });
+
+  test("shared project links and unlinks use feed names for visible sides and describe hidden sides", () => {
+    const project = OutcomeId.parse(id);
+    const delivery = { id: project, name: "Delivery" };
+    const change = { ...base, kind: "change" as const, handoff: null };
+    for (const [outcomeId, outcome, expected] of [
+      [
+        { from: null, to: project },
+        { from: null, to: delivery },
+        ["added to Delivery"],
+      ],
+      [
+        { from: project, to: null },
+        { from: delivery, to: null },
+        ["removed from Delivery"],
+      ],
+      [
+        { from: null, to: null, toHidden: { hidden: true } },
+        { from: null, to: null },
+        ["added to a shared project you cannot see"],
+      ],
+      [
+        { from: null, to: null, fromHidden: { hidden: true } },
+        { from: null, to: null },
+        ["removed from a shared project you cannot see"],
+      ],
+      [
+        { from: null, to: project, fromHidden: { hidden: true } },
+        { from: null, to: delivery },
+        [
+          "removed from a shared project you cannot see",
+          ", ",
+          "added to Delivery",
+        ],
+      ],
+    ] as const) {
+      const entry = { ...change, changes: { outcomeId }, outcome };
+      expect(activitySentence(entry)).toEqual(expected);
+    }
+  });
+
+  test("clearing the assignee or delegate and other editable fields use specific descriptions", () => {
+    expect(
+      activitySentence({
+        ...base,
+        kind: "change",
+        handoff: null,
+        changes: {
+          assigneeId: { from: base.actor.id, to: null },
+          delegateId: { from: base.actor.id, to: null },
+          description: { from: "Before", to: "After" },
+          dueOn: { from: "2026-12-21", to: null },
+          archivedAt: { from: base.at, to: null },
+        },
+      }),
+    ).toEqual([
+      "removed the assignee",
+      ", ",
+      "handed back to the assignee",
+      ", ",
+      "changed description",
+      ", ",
+      "changed due date",
+      ", ",
+      "restored the task",
+      " on",
+    ]);
+  });
+});
+
+test("day grouping uses local midnight, keeps the feed order, and labels today, yesterday and older dates", () => {
+  const local = (day: number, hour: number, minute = 0) =>
+    new Date(2026, 11, day, hour, minute).toISOString();
+  const rows = [
+    { at: local(21, 12), id: "a" },
+    { at: local(21, 0), id: "b" },
+    { at: local(20, 23, 59), id: "c" },
+    { at: local(19, 9), id: "d" },
+  ];
+  expect(
+    groupByDay(rows, new Date(local(21, 15))).map(({ label, entries }) => [
+      label,
+      entries.map(({ id }) => id),
+    ]),
+  ).toEqual([
+    ["Today", ["a", "b"]],
+    ["Yesterday", ["c"]],
+    [
+      new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(
+        new Date(local(19, 9)),
+      ),
+      ["d"],
+    ],
+  ]);
+});

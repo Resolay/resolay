@@ -229,10 +229,13 @@ function refCondition(ref: TaskRef): SQL {
   );
 }
 
-export function visibleTo(reader: Actor): SQL | undefined {
+export function visibleTo(
+  reader: Actor,
+  projectId: AnyColumn = task.projectId,
+): SQL | undefined {
   if (isWorkspaceAdmin(reader)) return undefined;
   return inArray(
-    task.projectId,
+    projectId,
     sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${reader.id})`,
   );
 }

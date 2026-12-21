@@ -1,0 +1,169 @@
+import {
+  type ActivityEntry,
+  ActivityKind,
+  type ActivityStatus,
+  ActorId,
+  type TaskChanges,
+} from "@resolay/schema";
+
+export const kindLabels: Record<ActivityKind, string> = {
+  created: "Created",
+  status: "Status",
+  assignment: "Assignment",
+  comment: "Comments",
+  other: "Other",
+};
+
+export type ActivitySearch = {
+  actor?: ActorId | undefined;
+  kind?: string | undefined;
+};
+
+export function kindsOf(value: unknown): ActivityKind[] {
+  const given = typeof value === "string" ? value.split(",") : [];
+  return ActivityKind.options.filter((kind) => given.includes(kind));
+}
+
+export function activitySearchOf(
+  search: Record<string, unknown>,
+): ActivitySearch {
+  const actor = ActorId.safeParse(search.actor);
+  const kinds = kindsOf(search.kind);
+  return {
+    actor: actor.data,
+    kind: kinds.length > 0 ? kinds.join(",") : undefined,
+  };
+}
+
+type SentencePart =
+  | string
+  | { side: "from" | "to"; status: ActivityStatus | null };
+
+const changedField: Partial<Record<keyof TaskChanges, string>> = {
+  title: "changed title",
+  description: "changed description",
+  priority: "changed priority",
+  dueOn: "changed due date",
+  parentId: "changed parent task",
+  labelIds: "changed labels",
+  projectId: "moved to another team",
+  blockerIds: "changed blockers",
+  blockingIds: "changed dependencies",
+};
+
+export function activitySentence(entry: ActivityEntry): SentencePart[] {
+  if (entry.kind === "created") return ["created"];
+  if (entry.kind === "comment") {
+    return [
+      entry.commentType === "agent_progress"
+        ? "posted progress on"
+        : "commented on",
+    ];
+  }
+  const { changes, status, assignee, delegate } = entry;
+  const actions: SentencePart[][] = [];
+  if (changes.statusId) {
+    actions.push([
+      "changed status from ",
+      { side: "from", status: status?.from ?? null },
+      " to ",
+      { side: "to", status: status?.to ?? null },
+    ]);
+  }
+  if (changes.assigneeId) {
+    actions.push([
+      changes.assigneeId.to === null
+        ? "removed the assignee"
+        : `assigned ${assignee?.to?.name ?? "a former member"}`,
+    ]);
+  }
+  if (changes.delegateId) {
+    actions.push([
+      changes.delegateId.to === null
+        ? "handed back to the assignee"
+        : `delegated to ${delegate?.to?.name ?? "a former member"}`,
+    ]);
+  }
+  for (const [field, text] of Object.entries(changedField)) {
+    if (changes[field as keyof TaskChanges]) actions.push([text]);
+  }
+  if (changes.archivedAt) {
+    actions.push([
+      changes.archivedAt.to === null
+        ? "restored the task"
+        : "archived the task",
+    ]);
+  }
+  const outcome = changes.outcomeId;
+  if (outcome) {
+    for (const [verb, id, hidden, name] of [
+      [
+        "removed from",
+        outcome.from,
+        outcome.fromHidden,
+        entry.outcome?.from?.name,
+      ],
+      ["added to", outcome.to, outcome.toHidden, entry.outcome?.to?.name],
+    ] as const) {
+      if (hidden) actions.push([`${verb} a shared project you cannot see`]);
+      else if (id) actions.push([`${verb} ${name ?? "a shared project"}`]);
+    }
+  }
+  if (actions.length === 0) return ["updated"];
+  return [
+    ...actions.flatMap((action, index) =>
+      index === 0 ? action : [", ", ...action],
+    ),
+    ...(outcome ? [] : [" on"]),
+  ];
+}
+
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const relativeTime = new Intl.RelativeTimeFormat(undefined, {
+  numeric: "auto",
+});
+
+function localDay(date: Date): number {
+  const day = new Date(date);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+}
+
+export function groupByDay<Entry extends { at: string }>(
+  entries: readonly Entry[],
+  now = new Date(),
+) {
+  const today = localDay(now);
+  const previous = new Date(now);
+  previous.setDate(previous.getDate() - 1);
+  const yesterday = localDay(previous);
+  const groups = new Map<
+    number,
+    { day: number; label: string; entries: Entry[] }
+  >();
+  for (const entry of entries) {
+    const day = localDay(new Date(entry.at));
+    const group = groups.get(day);
+    if (group) group.entries.push(entry);
+    else
+      groups.set(day, {
+        day,
+        label:
+          day === today
+            ? "Today"
+            : day === yesterday
+              ? "Yesterday"
+              : dayFormat.format(day),
+        entries: [entry],
+      });
+  }
+  return [...groups.values()];
+}
+
+export function relativeActivityTime(at: string, now: Date): string {
+  const minutes = Math.trunc((new Date(at).getTime() - now.getTime()) / 60_000);
+  if (Math.abs(minutes) < 60) return relativeTime.format(minutes, "minute");
+  const hours = Math.trunc(minutes / 60);
+  if (Math.abs(hours) < 24) return relativeTime.format(hours, "hour");
+  return relativeTime.format(Math.trunc(hours / 24), "day");
+}
