@@ -13,6 +13,7 @@ import {
   reviseComment,
   shownRow,
 } from "../../db/comments.ts";
+import { locateCurrentTask } from "../../db/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize } from "../caller.ts";
 import {
@@ -64,11 +65,10 @@ export function registerCommentRoutes(
       ({ comment }) => ({ status: 201, body: comment }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    return c.json(
-      Comment.parse(run.response.body),
-      201,
-      replayHeaders(run.replayed),
-    );
+    const body = Comment.parse(run.response.body);
+    if (run.replayed && !(await locateCurrentTask(db, actor, body.taskId)))
+      return problem(c, "not-found");
+    return c.json(body, 201, replayHeaders(run.replayed));
   });
 
   app.openapi(updateCommentRoute, async (c) => {

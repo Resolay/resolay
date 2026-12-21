@@ -11,6 +11,7 @@ import {
   TaskId,
   type UpdateNotification,
   type UpdateNotificationSettings,
+  withTeamId,
 } from "@resolay/schema";
 import {
   and,
@@ -34,6 +35,7 @@ import {
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
+import type { OutcomeReader } from "./outcome-visibility.ts";
 import {
   comment,
   notification,
@@ -133,9 +135,10 @@ export type InboxFilter = {
 
 export async function inboxGroups(
   db: Queryable,
-  reader: Actor,
+  caller: OutcomeReader & { actor: Actor },
   filter: InboxFilter,
 ): Promise<Notification[]> {
+  const reader = caller.actor;
   const { rows } = await db.execute(sql`
     WITH active AS (
       SELECT n.* FROM ${notification} n JOIN ${task} ON ${task.id} = n.task_id
@@ -170,12 +173,14 @@ export async function inboxGroups(
   return shownNotifications(
     db,
     rows.map((row) => InboxRow.parse(row)),
+    caller,
   );
 }
 
 async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
+  reader: OutcomeReader,
 ): Promise<Notification[]> {
   const commentIds = rows.flatMap((row) =>
     row.comment_id ? [row.comment_id] : [],
@@ -184,6 +189,7 @@ async function shownNotifications(
     summaries(
       db,
       rows.map((row) => row.task_id),
+      reader,
     ),
     actorRefs(
       db,
@@ -206,8 +212,8 @@ async function shownNotifications(
       each.deletedAt ? "" : each.body.slice(0, commentExcerptLength),
     ]),
   );
-  return rows.map((row) =>
-    Notification.parse({
+  return rows.map((row) => {
+    const notice = Notification.parse({
       id: row.id,
       type: row.type,
       category: notificationCategoryOf[row.type],
@@ -221,8 +227,9 @@ async function shownNotifications(
       comment: row.comment_id
         ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
         : null,
-    }),
-  );
+    });
+    return { ...notice, task: withTeamId(notice.task) };
+  });
 }
 
 export type NamedNotification = { taskId: TaskId; eventSeq: number };

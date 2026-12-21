@@ -367,6 +367,7 @@ export function registerAuthRoutes(
     const callerFields = {
       scopes: Scope.options.filter((scope) => scopes.has(scope)),
       projects,
+      teams: projects,
     };
     if (me.kind === "agent") return c.json({ ...me, ...callerFields }, 200);
     return c.json(

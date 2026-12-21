@@ -2,13 +2,17 @@ import { type Task, TaskGraph } from "@resolay/schema";
 import { beforeAll, describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import { createProject, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import { holdTaskSummary, settledBeforeTeardown } from "./held-locks.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
 import {
   link,
   newTask,
+  patchTask,
   person,
   projectWithStatuses,
   refused,
   type TestProject,
+  written,
 } from "./task-fixtures.ts";
 
 let workspace: Workspace;
@@ -250,3 +254,37 @@ describe("the task graph", () => {
     }
   });
 });
+
+test("a graph summary hides a Project linked after its neighbor moved to a private team", async () => {
+  const { id } = await project();
+  const { admin } = workspace;
+  const target = await createProject(workspace, admin, "GRAPH");
+  const outcome = result(
+    await outcomes(workspace, admin).create({
+      name: "Private delivery",
+      leadTeamId: target.id,
+    }),
+    201,
+  );
+  const parent = await task(id, "Parent");
+  const child = await task(id, "Child", { parentId: parent.id });
+  const gate = holdTaskSummary(workspace);
+  const read = send(workspace.app, "GET", `/api/v1/tasks/${parent.id}/graph`, {
+    as: alice,
+  });
+  settledBeforeTeardown(read);
+  await gate.queried;
+  written(
+    await patchTask(workspace, admin, child.id, {
+      projectId: target.id,
+      outcomeId: outcome.id,
+    }),
+  );
+  gate.resume();
+  const response = await read;
+  expect(response.status).toBe(200);
+  expect(JSON.stringify(response.body)).not.toContain(outcome.id);
+  expect(response.body).toMatchObject({
+    nodes: [{ id: parent.id }, { id: child.id, outcomeId: null }],
+  });
+}, 30000);

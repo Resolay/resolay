@@ -29,6 +29,7 @@ import { canManageWorkspace } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
+import { findAgent } from "./agents.ts";
 import {
   type Database,
   one,
@@ -36,9 +37,9 @@ import {
   readSnapshot,
   type Transaction,
 } from "./client.ts";
+import { lockActor, lockTaskGraph } from "./locks.ts";
 import { projectFor, projectKeyIs } from "./projects.ts";
 import {
-  actor,
   outcome,
   outcomeTeam,
   project,
@@ -46,6 +47,7 @@ import {
   status,
   task,
 } from "./schema.ts";
+import { findUser } from "./users.ts";
 
 type Row = typeof outcome.$inferSelect;
 type AccessRefusal = { problem: "forbidden" | "not-found" };
@@ -57,6 +59,17 @@ type EditRefusal =
   | { problem: "lead-team-required" | "outcome-archived" }
   | { problem: "precondition-failed"; version: number }
   | { problem: "outcome-team-has-tasks"; teamId: ProjectId; count: number };
+
+async function callerInSnapshot(
+  tx: Transaction,
+  caller: Caller,
+): Promise<Caller | null> {
+  const { id, kind } = caller.actor;
+  const actor =
+    kind === "human" ? await findUser(tx, id) : await findAgent(tx, id);
+  if (!actor || actor.deactivatedAt) return null;
+  return { ...caller, actor };
+}
 
 const zero: TaskCounts = {
   triage: 0,
@@ -72,7 +85,7 @@ function progress({ backlog, unstarted, started, completed }: TaskCounts) {
   return total === 0 ? null : (completed + started / 4) / total;
 }
 
-export function visibleTeams(
+function visibleTeams(
   db: Queryable,
   caller: Caller,
   column: typeof outcomeTeam.teamId | typeof project.id,
@@ -166,8 +179,14 @@ async function withTotals(
   });
 }
 
-export function findOutcome(db: Database, caller: Caller, id: OutcomeId) {
+export function findOutcome(
+  db: Database,
+  authenticated: Caller,
+  id: OutcomeId,
+) {
   return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    if (!caller) return null;
     const rows = await tx.select().from(outcome).where(eq(outcome.id, id));
     const [result] = await withTotals(tx, caller, rows);
     return result?.teams.length ? result : null;
@@ -176,10 +195,14 @@ export function findOutcome(db: Database, caller: Caller, id: OutcomeId) {
 
 export function listOutcomes(
   db: Database,
-  caller: Caller,
+  authenticated: Caller,
   query: OutcomeListQuery,
 ) {
-  return db.transaction((tx) => outcomePage(tx, caller, query), readSnapshot);
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    if (!caller) return { problem: "not-found" } as const;
+    return outcomePage(tx, caller, query);
+  }, readSnapshot);
 }
 
 async function outcomePage(
@@ -255,25 +278,23 @@ async function canNameTeams(
   return rows.length === ids.size;
 }
 
-async function eligibleLead(
+async function lockLeadMemberships(
   tx: Transaction,
   id: ActorId,
   teams: Set<ProjectId>,
 ) {
-  const [member] = await tx
-    .select({ id: actor.id })
-    .from(actor)
-    .innerJoin(projectMember, eq(projectMember.actorId, actor.id))
+  const members = await tx
+    .select({ teamId: projectMember.projectId })
+    .from(projectMember)
     .where(
       and(
-        eq(actor.id, id),
-        isNull(actor.deactivatedAt),
+        eq(projectMember.actorId, id),
         inArray(projectMember.projectId, [...teams]),
       ),
     )
-    .limit(1)
+    .orderBy(projectMember.projectId)
     .for("share");
-  return !!member;
+  return new Set(members.map(({ teamId }) => teamId));
 }
 
 function datesInvalid({
@@ -306,15 +327,18 @@ async function addTeams(
 
 export async function createOutcome(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   request: CreateOutcome,
   now: Date,
 ): Promise<Refusable<Outcome, CreateRefusal>> {
   const { teamIds, leadId, ...fields } = request;
   const teams = new Set([request.leadTeamId, ...(teamIds ?? [])]);
-  if (!(await canNameTeams(tx, caller, teams, "lock")))
-    return { refusal: { problem: "not-found" } };
-  if (leadId && !(await eligibleLead(tx, leadId, teams)))
+  const access = await lockOutcomeWrite(tx, authenticated, {
+    requested: teams,
+    leadId,
+  });
+  if (!access?.canNameRequested) return { refusal: { problem: "not-found" } };
+  if (leadId && !access.leadTeams.size)
     return { refusal: { problem: "actor-not-member" } };
   const startOn =
     request.startOn ??
@@ -329,7 +353,10 @@ export async function createOutcome(
     .insert(outcome)
     .values({ ...fields, id, leadId, startOn, targetOn })
     .returning();
-  return { result: one(await withTotals(tx, caller, created)), events: [] };
+  return {
+    result: one(await withTotals(tx, access.caller, created)),
+    events: [],
+  };
 }
 
 export async function participatingTeams(
@@ -352,11 +379,13 @@ export async function participatingTeams(
 
 export async function canReplayOutcome(
   db: Database,
-  caller: Caller,
+  authenticated: Caller,
   created: Outcome,
 ) {
-  if (canManageWorkspace(caller)) return true;
   return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    if (!caller) return false;
+    if (canManageWorkspace(caller)) return true;
     const visible = await participatingTeams(tx, caller, created.id, "read");
     if (!visible.size) return false;
     return canNameTeams(
@@ -390,32 +419,77 @@ async function removalConflict(
   return linked;
 }
 
-async function lockOutcome(
+async function lockOutcomeWrite(
   tx: Transaction,
-  caller: Caller,
-  id: OutcomeId,
-): Promise<{ row: Row; current: Set<ProjectId> } | { refusal: AccessRefusal }> {
-  const [row] = await tx
-    .select()
-    .from(outcome)
-    .where(eq(outcome.id, id))
-    .for("update");
-  if (!row) return { refusal: { problem: "not-found" } };
-  const current = await participatingTeams(tx, caller, id, "lock");
-  if (!current.size) return { refusal: { problem: "not-found" } };
-  return { row, current };
+  authenticated: Caller,
+  {
+    id,
+    requested,
+    leadTeamId,
+    leadId,
+  }: {
+    id?: OutcomeId;
+    requested?: Set<ProjectId> | undefined;
+    leadTeamId?: ProjectId | undefined;
+    leadId?: ActorId | null | undefined;
+  },
+) {
+  const actorIds = new Set([authenticated.actor.id]);
+  if (leadId) actorIds.add(leadId);
+  let leadActive = false;
+  for (const actorId of [...actorIds].sort()) {
+    const locked = await lockActor(tx, actorId, "share");
+    if (actorId === leadId) leadActive = locked?.deactivatedAt === null;
+  }
+  const caller = await callerInSnapshot(tx, authenticated);
+  if (!caller) return null;
+
+  const original =
+    id && requested && (await participatingTeams(tx, caller, id, "read"));
+  await lockTaskGraph(tx);
+
+  const current = id
+    ? await participatingTeams(tx, caller, id, "lock")
+    : new Set<ProjectId>();
+  if (id && !current.size) return null;
+  const canNameRequested =
+    !requested || (await canNameTeams(tx, caller, requested, "lock"));
+  const canNameLeadTeam =
+    !leadTeamId ||
+    (await canNameTeams(tx, caller, new Set([leadTeamId]), "lock"));
+  const leadTeams =
+    leadId && leadActive && canNameRequested
+      ? await lockLeadMemberships(
+          tx,
+          leadId,
+          requested ? current.union(requested) : current,
+        )
+      : new Set<ProjectId>();
+
+  const [row] = id
+    ? await tx.select().from(outcome).where(eq(outcome.id, id)).for("update")
+    : [];
+  return {
+    caller,
+    original,
+    current,
+    canNameRequested,
+    canNameLeadTeam,
+    leadTeams,
+    row,
+  };
 }
 
 export async function setOutcomeArchived(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   id: OutcomeId,
   archived: boolean,
   now: Date,
 ): Promise<Refusable<Outcome, AccessRefusal>> {
-  const access = await lockOutcome(tx, caller, id);
-  if ("refusal" in access) return access;
-  const { row, current } = access;
+  const access = await lockOutcomeWrite(tx, authenticated, { id });
+  if (!access?.row) return { refusal: { problem: "not-found" } };
+  const { caller, row, current } = access;
   if (!current.has(row.leadTeamId))
     return { refusal: { problem: "forbidden" } };
   const rows =
@@ -435,7 +509,7 @@ export async function setOutcomeArchived(
 
 export async function updateOutcome(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   id: OutcomeId,
   patch: UpdateOutcome,
   expectedVersion: number | null,
@@ -443,11 +517,14 @@ export async function updateOutcome(
 ): Promise<Refusable<Outcome | null, EditRefusal>> {
   const { teamIds, ...fields } = patch;
   const requested = teamIds && new Set(teamIds);
-  const original =
-    requested && (await participatingTeams(tx, caller, id, "read"));
-  const access = await lockOutcome(tx, caller, id);
-  if ("refusal" in access) return access;
-  const { row, current } = access;
+  const access = await lockOutcomeWrite(tx, authenticated, {
+    id,
+    requested,
+    leadTeamId: fields.leadTeamId,
+    leadId: fields.leadId,
+  });
+  if (!access?.row) return { refusal: { problem: "not-found" } };
+  const { caller, row, current, original } = access;
   if (expectedVersion !== null && expectedVersion !== row.version) {
     return {
       refusal: { problem: "precondition-failed", version: row.version },
@@ -456,13 +533,11 @@ export async function updateOutcome(
   if (row.archivedAt) return { refusal: { problem: "outcome-archived" } };
   if (
     fields.leadTeamId &&
-    (!current.has(row.leadTeamId) ||
-      !(await canNameTeams(tx, caller, new Set([fields.leadTeamId]), "lock")))
+    (!current.has(row.leadTeamId) || !access.canNameLeadTeam)
   ) {
     return { refusal: { problem: "forbidden" } };
   }
-  if (requested && !(await canNameTeams(tx, caller, requested, "lock")))
-    return { refusal: { problem: "not-found" } };
+  if (!access.canNameRequested) return { refusal: { problem: "not-found" } };
   const removed =
     original && requested
       ? original.difference(requested).intersection(current)
@@ -478,7 +553,7 @@ export async function updateOutcome(
   ) {
     return { refusal: { problem: "lead-team-required" } };
   }
-  if (fields.leadId && !(await eligibleLead(tx, fields.leadId, next)))
+  if (fields.leadId && access.leadTeams.isDisjointFrom(next))
     return { refusal: { problem: "actor-not-member" } };
   const startOn = fields.startOn === undefined ? row.startOn : fields.startOn;
   if (fields.state === "started" && row.state !== "started" && !startOn) {

@@ -29,6 +29,7 @@ import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { listen, publicUrl, send, sendForm, type TestApp } from "./client.ts";
 import {
   addAgentCreatedBy,
+  addUser,
   agentToken,
   basicAuthorization,
   createProject,
@@ -37,9 +38,10 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import { toolCall } from "./mcp-client.ts";
-import { person } from "./task-fixtures.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
+import { newTask, person, readTask } from "./task-fixtures.ts";
 
-const readTools = [
+const legacyReadTools = [
   "get_task",
   "list_tasks",
   "list_comments",
@@ -54,6 +56,8 @@ const readTools = [
   "get_workspace",
   "get_notifications",
 ];
+
+const readTools = [...legacyReadTools, "list_teams", "get_team"];
 
 const mcpEndpoints = ["/mcp", "/mcp/readonly"] as const;
 
@@ -448,11 +452,11 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(20);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
-  test("/mcp/readonly lists exactly the thirteen read tools, with the schemas /mcp lists for them", async () => {
+  test("/mcp/readonly keeps every legacy read tool and lists the two Team tools", async () => {
     const { workspace, asMia } = await team();
     const url = await listen(workspace.app);
     const all = (await (await overHttp(url, asMia.secret)).listTools()).tools;
@@ -1455,5 +1459,82 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(Timeline.parse(timeline.body).data).toMatchObject([
       { kind: "change", change: { actorId: crew.mia.id } },
     ]);
+  });
+});
+
+test("an MCP workspace admin without a participating team reads tasks without their Project links or history IDs", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin } = workspace;
+  const source = await createProject(workspace, admin, "SOURCE");
+  const target = await createProject(workspace, admin, "TARGET");
+  const viewer = await addUser(
+    workspace,
+    "viewer",
+    "admin",
+    "viewer@example.test",
+  );
+  const outcome = result(
+    await outcomes(workspace, admin).create({
+      name: "Restricted delivery",
+      leadTeamId: source.id,
+      teamIds: [target.id],
+    }),
+    201,
+  );
+  const assignee = await person(workspace, "assignee");
+  await setMember(workspace, source.key, assignee.id);
+  const task = await newTask(workspace, admin, {
+    projectId: source.id,
+    title: "Moving task",
+    outcomeId: outcome.id,
+    assigneeId: assignee.id,
+  });
+  const token = await personalToken(workspace, viewer.credentials, [
+    "read",
+    "tasks:write",
+  ]);
+  const client = await overHttp(await listen(workspace.app), token.secret);
+  const filtered = await call(client, "list_tasks", { outcome: outcome.id });
+  expect(filtered.isError).toBe(true);
+  expect(filtered.structuredContent).toMatchObject({
+    status: 404,
+    type: problemType("not-found"),
+  });
+  const listed = await call(client, "list_tasks");
+  expect(listed.isError).toBeFalsy();
+  expect(listed.structuredContent).toMatchObject({
+    data: [{ id: task.id, outcomeId: null }],
+  });
+  expect(JSON.stringify(listed)).not.toContain(outcome.id);
+  const noVisibleLink = await call(client, "list_tasks", { outcome: "none" });
+  expect(noVisibleLink.structuredContent).toEqual(listed.structuredContent);
+  const shown = await call(client, "get_task", {
+    id: task.id,
+    include: "relay,graph",
+  });
+  expect(shown.isError).toBeFalsy();
+  expect(shown.structuredContent).toMatchObject({
+    id: task.id,
+    outcomeId: null,
+    relay: [
+      {
+        change: {
+          changes: {
+            outcomeId: { from: null, to: null, toHidden: { hidden: true } },
+          },
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(shown)).not.toContain(outcome.id);
+  const move = await call(client, "save_task", {
+    id: task.id,
+    projectId: target.id,
+  });
+  expect(move.isError).toBeFalsy();
+  expect(JSON.stringify(move)).not.toContain(outcome.id);
+  expect(await readTask(workspace, admin, task.id)).toMatchObject({
+    projectId: target.id,
+    outcomeId: null,
   });
 });

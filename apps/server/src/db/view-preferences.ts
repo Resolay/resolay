@@ -8,6 +8,7 @@ import {
   type ViewPreferencesType,
   type ViewPreferencesValues,
   type ViewType,
+  withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { acceptedPreferences } from "../domain/view-preferences.ts";
@@ -20,12 +21,14 @@ type ViewPreferencesRow = typeof viewPreferences.$inferSelect;
 type ViewScope = { viewType: ViewType; projectId: ProjectId | null };
 
 export function toViewPreferences(row: ViewPreferencesRow): ViewPreferences {
-  return ViewPreferences.parse({
-    ...row,
-    preferences: acceptedPreferences(row.viewType, row.preferences),
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  });
+  return withTeamId(
+    ViewPreferences.parse({
+      ...row,
+      preferences: acceptedPreferences(row.viewType, row.preferences),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }),
+  );
 }
 
 export async function visibleProjectId(

@@ -4,6 +4,7 @@ import { appFor, send } from "./client.ts";
 import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
 import {
   heldTransaction,
+  runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
@@ -13,6 +14,8 @@ import {
   noChildren,
   patchTask,
   person,
+  postTask,
+  readTask,
   refused,
   statusIdOf,
   taskAction,
@@ -390,3 +393,107 @@ test("team removal holds membership while waiting for a pending task link and re
   refused(await member.get(item.id), "not-found");
   expect(result(await api.get(item.id)).name).toBe(input.name);
 }, 30000);
+
+test.each([
+  ["create", "link first"],
+  ["create", "archive first"],
+  ["patch", "link first"],
+  ["patch", "archive first"],
+  ["create", "removal first"],
+  ["patch", "removal first"],
+  ["create", "before removal"],
+  ["patch", "before removal"],
+] as const)(
+  "task %s keeps its stored link and history consistent with %s",
+  async (operation, order) => {
+    const { workspace, lead, other, api, input } = await setup();
+    const { admin } = workspace;
+    const item = result(
+      await api.create({ ...input, teamIds: [other.id] }),
+      201,
+    );
+    const title = "Pending Project work";
+    const task =
+      operation === "patch"
+        ? await newTask(workspace, admin, { title, projectId: other.id })
+        : null;
+    const link = () =>
+      task
+        ? patchTask(workspace, admin, task.id, { outcomeId: item.id })
+        : postTask(workspace, admin, {
+            title,
+            projectId: other.id,
+            outcomeId: item.id,
+          });
+    const archive = order === "archive first" || order === "link first";
+    const edit = () =>
+      archive
+        ? api.archive(item.id)
+        : api.edit(item.id, { teamIds: [lead.id] });
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT id FROM outcome WHERE id = $1 FOR UPDATE", [
+      item.id,
+    ]);
+    const linkFirst = order === "link first" || order === "before removal";
+    const [first, second] = await runInLockOrder(
+      workspace,
+      gate,
+      linkFirst ? link : edit,
+      linkFirst ? edit : link,
+    );
+    const [linked, edited] = linkFirst ? [first, second] : [second, first];
+    let taskId = task?.id;
+    if (linkFirst) {
+      const saved = written(linked, operation === "create" ? 201 : 200);
+      expect(saved.task.outcomeId).toBe(item.id);
+      expect(saved.change?.change.changes.outcomeId).toEqual({
+        from: null,
+        to: item.id,
+      });
+      taskId = saved.task.id;
+    } else {
+      refused(linked, archive ? "outcome-archived" : "team-not-in-outcome");
+    }
+    if (archive) expect(result(edited).archivedAt).not.toBeNull();
+    else if (linkFirst)
+      expect(refused(edited, "outcome-team-has-tasks")).toMatchObject({
+        teamId: other.id,
+        count: 1,
+      });
+    else expect(result(edited).teams.map(({ id }) => id)).toEqual([lead.id]);
+    if (taskId) {
+      expect((await readTask(workspace, admin, taskId)).outcomeId).toBe(
+        linkFirst ? item.id : null,
+      );
+      const history = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${taskId}/timeline`,
+        { as: admin },
+      );
+      expect(history.status).toBe(200);
+      if (linkFirst)
+        expect(history.body).toMatchObject({
+          data: expect.arrayContaining([
+            {
+              kind: "change",
+              change: expect.objectContaining({
+                changes: expect.objectContaining({
+                  outcomeId: { from: null, to: item.id },
+                }),
+              }),
+              handoff: null,
+            },
+          ]),
+        });
+      else expect(JSON.stringify(history.body)).not.toContain(item.id);
+    } else {
+      const { rows } = await workspace.pool.query(
+        "SELECT id FROM task WHERE title = $1",
+        [title],
+      );
+      expect(rows).toEqual([]);
+    }
+  },
+  30000,
+);

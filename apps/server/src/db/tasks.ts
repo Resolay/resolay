@@ -42,7 +42,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import { isWorkspaceAdmin } from "../auth/scopes.ts";
+import { canManageWorkspace, isWorkspaceAdmin } from "../auth/scopes.ts";
 import {
   type DependencyEdits,
   type DependencyField,
@@ -73,6 +73,7 @@ import {
 } from "../domain/tasks.ts";
 import { type NewEvent, type Refusable, systemActor } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
+import { findAgent } from "./agents.ts";
 import {
   type Database,
   one,
@@ -81,8 +82,9 @@ import {
   type Transaction,
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
-import { lockTaskGraph } from "./locks.ts";
-import { participatingTeams, visibleTeams } from "./outcomes.ts";
+import { lockActor, lockTaskGraph } from "./locks.ts";
+import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
+import { participatingTeams } from "./outcomes.ts";
 import { projectFor, projectKeyIs, statusesOf } from "./projects.ts";
 import {
   actor,
@@ -101,6 +103,7 @@ import {
   taskLabel,
   taskSubscriber,
 } from "./schema.ts";
+import { findUser } from "./users.ts";
 
 export type TaskWriteRefusal =
   | TaskRefusal
@@ -148,9 +151,14 @@ const taskColumns = {
 function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
   db: Queryable,
   extra?: Extra,
+  reader?: OutcomeReader,
 ) {
   return db
-    .select({ ...taskColumns, ...(extra as Extra) })
+    .select({
+      ...taskColumns,
+      outcomeId: reader ? shownTaskOutcome(db, reader) : taskColumns.outcomeId,
+      ...(extra as Extra),
+    })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .innerJoin(status, eq(status.id, task.statusId))
@@ -239,11 +247,11 @@ export async function taskById(db: Queryable, id: TaskId): Promise<Task> {
 
 export async function findTask(
   db: Queryable,
-  reader: Actor,
+  caller: Caller,
   ref: TaskRef,
 ): Promise<Task | null> {
-  const [row] = await tasksQuery(db).where(
-    and(refCondition(ref), visibleTo(reader)),
+  const [row] = await tasksQuery(db, undefined, caller).where(
+    and(refCondition(ref), visibleTo(caller.actor)),
   );
   return row ? toTask(row) : null;
 }
@@ -266,6 +274,23 @@ export async function locateTask(
   if (!located || !lock) return located;
   await lockTaskRows(db, [located.id], lock);
   return locate();
+}
+
+async function currentReader(db: Queryable, reader: Actor) {
+  const current =
+    reader.kind === "human"
+      ? await findUser(db, reader.id)
+      : await findAgent(db, reader.id);
+  return current?.deactivatedAt === null ? current : null;
+}
+
+export async function locateCurrentTask(
+  db: Queryable,
+  reader: Actor,
+  ref: TaskRef,
+) {
+  const current = await currentReader(db, reader);
+  return current && locateTask(db, current, ref);
 }
 
 async function withParent(
@@ -440,10 +465,12 @@ async function subTasksMovingWith(
   return rows.map((row) => TaskId.parse(row.id));
 }
 
-function handOffTargets(patch: TaskPatch): ActorId[] {
-  return [patch.assigneeId, patch.delegateId].flatMap((id) =>
-    id === undefined || id === null ? [] : [id],
-  );
+function membershipTargets(patch: TaskPatch, callerId: ActorId): ActorId[] {
+  return [
+    patch.assigneeId,
+    patch.delegateId,
+    patch.outcomeId ? callerId : null,
+  ].flatMap((id) => (id === undefined || id === null ? [] : [id]));
 }
 
 async function lockActiveMembers(
@@ -593,65 +620,36 @@ async function labelPlacements(
   );
 }
 
-function outcomeParticipation(
-  db: Queryable,
-  id: OutcomeId,
-  teamId: ProjectId,
-  caller: Caller | undefined,
-  mode: "read" | "lock",
-) {
-  return db
-    .select({ teamId: outcomeTeam.teamId })
-    .from(outcomeTeam)
-    .where(
-      and(
-        eq(outcomeTeam.outcomeId, id),
-        eq(outcomeTeam.teamId, teamId),
-        caller && visibleTeams(db, caller, outcomeTeam.teamId, mode),
-      ),
-    );
-}
-
-export async function canReplayTaskLink(
-  db: Database,
-  caller: Caller,
-  id: OutcomeId,
-  teamId: ProjectId,
-): Promise<boolean> {
-  const [participation] = await outcomeParticipation(
-    db,
-    id,
-    teamId,
-    caller,
-    "read",
-  );
-  return participation !== undefined;
-}
-
-async function outcomeAtDestination(
+async function lockOutcomeAtDestination(
   tx: Transaction,
   teamId: ProjectId,
-  existing: OutcomeId | null | undefined,
-  requested: OutcomeId | null | undefined,
-  caller: Caller | undefined,
+  id: OutcomeId | null | undefined,
+  caller: Caller,
+  members: ReadonlySet<ActorId>,
+  mode: "link" | "carry",
 ): Promise<TaskContext["outcome"]> {
-  const id = requested === undefined ? existing : requested;
   if (!id) return null;
-  const [requestedOutcome] = requested
-    ? await tx
-        .select({ archivedAt: outcome.archivedAt })
-        .from(outcome)
-        .where(eq(outcome.id, id))
-        .for("share")
-    : [];
-  if (requested && !requestedOutcome) return null;
-  const [participation] = await outcomeParticipation(
-    tx,
-    id,
-    teamId,
-    requested ? caller : undefined,
-    "lock",
-  ).for("key share");
+  const reader = await currentReader(tx, caller.actor);
+  if (
+    !reader ||
+    (!members.has(reader.id) &&
+      !canManageWorkspace({ ...caller, actor: reader }))
+  )
+    return null;
+  const [requestedOutcome] =
+    mode === "link"
+      ? await tx
+          .select({ archivedAt: outcome.archivedAt })
+          .from(outcome)
+          .where(eq(outcome.id, id))
+          .for("share")
+      : [];
+  if (mode === "link" && !requestedOutcome) return null;
+  const [participation] = await tx
+    .select({ teamId: outcomeTeam.teamId })
+    .from(outcomeTeam)
+    .where(and(eq(outcomeTeam.outcomeId, id), eq(outcomeTeam.teamId, teamId)))
+    .for("key share");
   return participation
     ? { id, archived: Boolean(requestedOutcome?.archivedAt) }
     : null;
@@ -664,7 +662,7 @@ async function loadContext(
   patch: TaskPatch,
   labels: Placements,
   ids: NewRowIds,
-  caller?: Caller,
+  linkedOutcome: TaskContext["outcome"],
 ): Promise<TaskContext> {
   const source = before?.task.projectId ?? projectId;
   const moved = source !== projectId;
@@ -673,13 +671,7 @@ async function loadContext(
     ...(moved ? await statusesOf(tx, source) : []),
   ];
   return {
-    outcome: await outcomeAtDestination(
-      tx,
-      projectId,
-      moved ? before?.task.outcomeId : undefined,
-      patch.outcomeId,
-      caller,
-    ),
+    outcome: linkedOutcome,
     statuses: statuses.map((row) => ({
       id: StatusId.parse(row.id),
       projectId: row.projectId,
@@ -837,7 +829,7 @@ async function writeTask(
   members: ReadonlySet<ActorId>,
   labels: Placements,
   destination?: TaskPlace,
-  caller?: Caller,
+  linkedOutcome: TaskContext["outcome"] = null,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   const projectId = destination?.projectId ?? before.task.projectId;
@@ -849,7 +841,7 @@ async function writeTask(
     patch,
     by,
     members,
-    await loadContext(tx, projectId, before, patch, labels, ids, caller),
+    await loadContext(tx, projectId, before, patch, labels, ids, linkedOutcome),
   );
 }
 
@@ -860,6 +852,7 @@ async function writeTaskOrThrow(
   by: Writer,
   members: ReadonlySet<ActorId>,
   destination?: TaskPlace,
+  linkedOutcome?: TaskContext["outcome"],
 ): Promise<NewEvent[]> {
   const written = await writeTask(
     tx,
@@ -869,6 +862,7 @@ async function writeTaskOrThrow(
     members,
     await labelPlacements(tx, patch.labelIds, "read"),
     destination,
+    linkedOutcome,
   );
   if ("refusal" in written) {
     throw new Error(
@@ -912,13 +906,22 @@ async function moveSubTasks(
   by: Writer,
   members: ReadonlySet<ActorId>,
   destinationId: ProjectId,
+  outcomes: ReadonlyMap<OutcomeId, TaskContext["outcome"]>,
 ): Promise<NewEvent[]> {
   const events: NewEvent[] = [];
   for (const id of ids) {
     const before = await loadTask(tx, id);
     const place = await allocatePlace(tx, destinationId);
     events.push(
-      ...(await writeTaskOrThrow(tx, before, {}, by, members, place)),
+      ...(await writeTaskOrThrow(
+        tx,
+        before,
+        {},
+        by,
+        members,
+        place,
+        before.task.outcomeId ? outcomes.get(before.task.outcomeId) : null,
+      )),
     );
   }
   return events;
@@ -981,13 +984,25 @@ export async function createTask(
   });
   if (!dependencies) return { refusal: { problem: "not-found" } };
   const { located, counterparts } = dependencies;
-  if (movesInGraph(request) || counterparts.length > 0) {
+  if (request.outcomeId || movesInGraph(request) || counterparts.length > 0) {
     await lockTaskGraph(tx);
   }
   const patch = await withParent(tx, by, request);
   if (!patch) return { refusal: { problem: "not-found" } };
-  const members = await lockActiveMembers(tx, projectId, handOffTargets(patch));
+  const members = await lockActiveMembers(
+    tx,
+    projectId,
+    membershipTargets(patch, by.id),
+  );
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
+  const linkedOutcome = await lockOutcomeAtDestination(
+    tx,
+    projectId,
+    patch.outcomeId,
+    caller,
+    members,
+    "link",
+  );
   const place = await allocatePlace(tx, projectId);
   if (counterparts.length > 0) await lockTaskRows(tx, counterparts, "update");
   const ids = await newRowIds(tx);
@@ -998,7 +1013,7 @@ export async function createTask(
     patch,
     by,
     members,
-    await loadContext(tx, projectId, null, patch, labels, ids, caller),
+    await loadContext(tx, projectId, null, patch, labels, ids, linkedOutcome),
   );
   if ("refusal" in written) return written;
   return withDependencyEdits(tx, by, ids.task, located, written);
@@ -1046,31 +1061,86 @@ export async function updateTask(
   });
   if (!dependencies) return { refusal: { problem: "not-found" } };
   const { located: dependencyIds, counterparts } = dependencies;
-  if (moves || movesInGraph(fields) || counterparts.length > 0) {
+  if (moves) await lockActor(tx, by.id, "share");
+  if (
+    moves ||
+    fields.outcomeId !== undefined ||
+    movesInGraph(fields) ||
+    counterparts.length > 0
+  ) {
     await lockTaskGraph(tx);
   }
   const patch = await withParent(tx, by, fields);
   if (!patch) return { refusal: { problem: "not-found" } };
   const members = moves
     ? await lockActiveMembers(tx, destinationId)
-    : await lockActiveMembers(tx, located.projectId, handOffTargets(patch));
+    : await lockActiveMembers(
+        tx,
+        located.projectId,
+        membershipTargets(patch, by.id),
+      );
+  if (moves) {
+    const current = await currentReader(tx, by);
+    if (!current || (!members.has(current.id) && !isWorkspaceAdmin(current))) {
+      return { refusal: { problem: "not-found" } };
+    }
+  }
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
-  const move = moves
-    ? {
-        place: await allocatePlace(tx, destinationId),
-        subTasks: await subTasksMovingWith(tx, located.id, located.projectId),
-      }
-    : null;
-  await lockTaskRows(
+  const target = destinationId ?? located.projectId;
+  const subTasks = moves
+    ? await subTasksMovingWith(tx, located.id, located.projectId)
+    : [];
+  const carried = new Map<OutcomeId, TaskContext["outcome"]>();
+  if (moves) {
+    const links = await tx
+      .selectDistinct({ id: task.outcomeId })
+      .from(task)
+      .where(inArray(task.id, [located.id, ...subTasks]));
+    for (const { id } of links) {
+      if (id)
+        carried.set(
+          id,
+          await lockOutcomeAtDestination(
+            tx,
+            target,
+            id,
+            caller,
+            members,
+            "carry",
+          ),
+        );
+    }
+  }
+  const requestedOutcome = await lockOutcomeAtDestination(
     tx,
-    [located.id, ...(move?.subTasks ?? []), ...counterparts],
-    "update",
+    target,
+    patch.outcomeId,
+    caller,
+    members,
+    "link",
   );
+  const place = moves ? await allocatePlace(tx, target) : undefined;
+  await lockTaskRows(tx, [located.id, ...subTasks, ...counterparts], "update");
+  const confirmed = await locateCurrentTask(tx, by, located.id);
+  if (!confirmed) return { refusal: { problem: "not-found" } };
+  if (confirmed.projectId !== located.projectId) {
+    const { version } = one(
+      await tx
+        .select({ version: task.version })
+        .from(task)
+        .where(eq(task.id, located.id)),
+    );
+    return { refusal: { problem: "precondition-failed", version } };
+  }
   const before = await loadTask(tx, located.id);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
   }
+  const linkedOutcome =
+    patch.outcomeId === undefined && before.task.outcomeId
+      ? carried.get(before.task.outcomeId)
+      : requestedOutcome;
   const written = await writeTask(
     tx,
     before,
@@ -1078,13 +1148,18 @@ export async function updateTask(
     by,
     members,
     labels,
-    move?.place,
-    caller,
+    place,
+    linkedOutcome,
   );
   if ("refusal" in written) return written;
-  const subTaskEvents = move
-    ? await moveSubTasks(tx, move.subTasks, by, members, move.place.projectId)
-    : [];
+  const subTaskEvents = await moveSubTasks(
+    tx,
+    subTasks,
+    by,
+    members,
+    target,
+    carried,
+  );
   return withDependencyEdits(
     tx,
     by,
@@ -1104,7 +1179,11 @@ export async function setTaskArchived(
   const located = await locateTask(tx, by, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   await lockTaskGraph(tx);
-  const before = await lockTask(tx, located.id);
+  await lockTaskRows(tx, [located.id], "update");
+  const confirmed = await locateCurrentTask(tx, by, located.id);
+  if (confirmed?.projectId !== located.projectId)
+    return { refusal: { problem: "not-found" } };
+  const before = await loadTask(tx, located.id);
   const { at, change: changeId } = await newRowIds(tx);
   const {
     task: after,
@@ -1330,9 +1409,12 @@ function descendantsOf(ancestorId: TaskId): SQL {
 }
 
 export function listTasks(db: Database, caller: Caller, query: TaskListQuery) {
-  if (query.outcome === undefined || query.outcome === "none")
-    return taskPage(db, caller, query);
-  return db.transaction((tx) => taskPage(tx, caller, query), readSnapshot);
+  if (query.outcome === undefined) return taskPage(db, caller, query);
+  return db.transaction(async (tx) => {
+    const actor = await currentReader(tx, caller.actor);
+    if (!actor) return { problem: "not-found" } as const;
+    return taskPage(tx, { ...caller, actor }, query);
+  }, readSnapshot);
 }
 
 async function taskPage(
@@ -1383,7 +1465,7 @@ async function taskPage(
   }
   let inOutcome: SQL | undefined;
   if (query.outcome === "none") {
-    inOutcome = isNull(task.outcomeId);
+    inOutcome = isNull(shownTaskOutcome(db, caller));
   } else if (query.outcome !== undefined) {
     const teams = await participatingTeams(db, caller, query.outcome, "read");
     if (!teams.size) return { problem: "not-found" };
@@ -1395,9 +1477,13 @@ async function taskPage(
   const actorOf = (filter: ActorId | "me") =>
     filter === "me" ? reader.id : filter;
   const after = start.after;
-  const listed = tasksQuery(db, {
-    myActivityAt: activity ? activity.at : sql<null>`null`,
-  });
+  const listed = tasksQuery(
+    db,
+    {
+      myActivityAt: activity ? activity.at : sql<null>`null`,
+    },
+    caller,
+  );
   const rows = await (activity
     ? listed.innerJoin(activity, eq(activity.taskId, task.id))
     : listed

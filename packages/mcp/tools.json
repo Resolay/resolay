@@ -93,6 +93,10 @@
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
           },
+          "team": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -102,8 +106,21 @@
             "type": "string"
           }
         },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_team",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          }
+        },
         "required": [
-          "project"
+          "query"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -212,6 +229,10 @@
           "project": {
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          },
+          "team": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,9}$"
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -225,11 +246,12 @@
           "project": {
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          },
+          "team": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,9}$"
           }
         },
-        "required": [
-          "project"
-        ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
@@ -456,6 +478,29 @@
               "myActivityAt",
               "-myActivityAt"
             ]
+          },
+          "team": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_teams",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -723,6 +768,11 @@
               ]
             }
           },
+          "teamId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "removeBlocks": {
             "maxItems": 50,
             "type": "array",
@@ -794,6 +844,18 @@
             ]
           },
           "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "teamId": {
             "anyOf": [
               {
                 "type": "string",
