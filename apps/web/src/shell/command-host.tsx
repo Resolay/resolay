@@ -219,6 +219,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             label: "Go to My tasks",
             run: go("/my-tasks/assigned"),
           },
+          { id: "activity", label: "Go to Activity", run: go("/activity") },
           ...projects.map((project) => ({
             id: `project-${project.id}`,
             label: `Go to ${project.name}`,

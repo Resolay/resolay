@@ -11,7 +11,7 @@ function suffix() {
   return randomBytes(3).toString("hex").toUpperCase();
 }
 
-test("the sidebar lists Inbox, My tasks and the projects the person has joined, leaves out a project they have not joined, and reaches each page", async ({
+test("the sidebar lists Inbox, My tasks, Activity and the teams the person has joined, leaves out a team they have not joined, and reaches each page", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -26,6 +26,7 @@ test("the sidebar lists Inbox, My tasks and the projects the person has joined, 
     - navigation "Main":
       - link "Inbox"
       - link "My tasks"
+      - link "Activity"
       - button "Teams" [expanded]
       - list:
         - listitem:

@@ -21,8 +21,16 @@ import {
   useSuspenseQueries,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { lazy, type ReactNode, Suspense, useId, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   actorsQuery,
   api,
@@ -44,6 +52,7 @@ import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
+import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
@@ -413,19 +422,11 @@ function Properties({
             </span>
           </MenuTrigger>
           <MenuContent align="start">
-            <MenuItem
-              onSelect={() => write.mutate(() => ({ assigneeId: null }))}
-            >
-              No assignee
-            </MenuItem>
-            {activeMembers.map(({ actor }) => (
-              <MenuItem
-                key={actor.id}
-                onSelect={() => write.mutate(() => ({ assigneeId: actor.id }))}
-              >
-                {actor.displayName}
-              </MenuItem>
-            ))}
+            <ActorChoices
+              actors={activeMembers.map(({ actor }) => actor)}
+              emptyLabel="No assignee"
+              onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
+            />
           </MenuContent>
         </Menu>
       </Property>
@@ -823,6 +824,26 @@ function ChangeLine({
 
 function Activity({ identifier, names }: { identifier: string; names: Names }) {
   const { data: items } = useSuspenseQuery(timelineQuery(identifier));
+  const hash = useLocation({ select: (location) => location.hash });
+  const commentAnchor =
+    hash.startsWith("comment-") &&
+    items.some(
+      (item) =>
+        item.kind === "comment" &&
+        item.comment.deletedAt === null &&
+        hash === `comment-${item.comment.id}`,
+    )
+      ? hash
+      : null;
+  useEffect(() => {
+    if (commentAnchor === null) return;
+    const target = document.getElementById(commentAnchor);
+    if (target === null) return;
+    const progress = target.closest("details");
+    if (progress) progress.open = true;
+    target.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
+  }, [commentAnchor]);
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
@@ -924,7 +945,11 @@ function CommentCard({
   names: Names;
 }) {
   return (
-    <article className="rounded-lg border border-line bg-surface px-3 py-2.5">
+    <article
+      id={comment.deletedAt === null ? `comment-${comment.id}` : undefined}
+      tabIndex={comment.deletedAt === null ? -1 : undefined}
+      className="scroll-mt-16 rounded-lg border border-line bg-surface px-3 py-2.5"
+    >
       <p className="flex items-baseline gap-2">
         <span className="font-medium">{names.actor(comment.authorId)}</span>
         <When at={comment.createdAt} />

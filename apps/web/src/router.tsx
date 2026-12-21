@@ -13,6 +13,7 @@ import {
   type ParsedLocation,
   redirect,
 } from "@tanstack/react-router";
+import { activitySearchOf } from "./activity.ts";
 import {
   findProject,
   inboxQuery,
@@ -31,6 +32,7 @@ import {
   assignedView,
   type MyTasksView,
 } from "./my-tasks.ts";
+import { ActivityScreen } from "./screens/activity.tsx";
 import {
   AgentScreen,
   AgentsScreen,
@@ -271,6 +273,15 @@ const inboxRoute = createRoute({
   component: InboxScreen,
 });
 
+const activityRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/activity",
+  validateSearch: activitySearchOf,
+  component: function ActivityRoute() {
+    return <ActivityScreen search={activityRoute.useSearch()} />;
+  },
+});
+
 const projectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/teams/$key",
@@ -504,12 +515,13 @@ const unknownSettingsRoute = createRoute({
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
-  loader: async ({ context: { queryClient }, params }) => {
+  loader: async ({ context: { queryClient }, params, location }) => {
     const task = await loadTask(queryClient, params.identifier);
     if (task.identifier !== params.identifier) {
       throw redirect({
         to: "/tasks/$identifier",
         params: { identifier: task.identifier },
+        hash: location.hash,
       });
     }
   },
@@ -534,6 +546,7 @@ const routeTree = rootRoute.addChildren([
       myTasksListRoute("/my-tasks/activity", "activity"),
     ]),
     inboxRoute,
+    activityRoute,
     projectRoute,
     legacyProjectRoute,
     taskRoute,
