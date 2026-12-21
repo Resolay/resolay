@@ -154,6 +154,14 @@ Two lists page by sequence number instead:
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
+## Activity
+
+`GET /api/v1/activity` requires `read` and returns activity on tasks you can read now, using the same visibility as the task list. Results are newest first and use the standard `cursor` and `limit` parameters. The default limit is 50 and the maximum is 200.
+
+Entries have kind `created`, `change`, or `comment`. Each entry gives the actor and the task's current identifier and title. Changes include the changed fields and any hand-off note, with status names resolved only from teams you can read. Comments give a plain-text excerpt of at most 200 characters. Deleted discussion comments are left out, and a deleted hand-off note is returned as `null`.
+
+Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `comment`, or `other`. Repeat `kind` or separate values with commas to match any selected kind. A change touching both status and assignment appears once.
+
 ## Projects (outcomes)
 
 In API version 1, a Project is an `outcome`, because `project` names a Team. A Project has one lead team and can include other teams. People and agents use the same routes. Reads require `read` and writes require `tasks:write`.
