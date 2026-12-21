@@ -177,7 +177,9 @@ Set `leadId` to an active person or agent in a participating team you can see, o
 
 Each project and each team reports `taskCounts` by status type for linked tasks that are visible to you and not archived. Progress is `(completed + 0.25 × started) / (backlog + unstarted + started + completed)`. Triage and canceled tasks appear in the counts and contribute nothing to the formula. When the denominator is zero, `progress` is `null`.
 
-Send an `Idempotency-Key` on creation to retry the same request safely for 24 hours. To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Only changes to the project's own fields affect its `version`, `updatedAt` and `ETag`. Adding or removing teams and changes to task counts leave all three unchanged.
+Send an `Idempotency-Key` on creation to retry the same request safely for 24 hours. The server replays the saved response only if you can still see the project and every team in that response. Otherwise, it returns `404 not-found`, just as for an unknown project. A fresh `GET /outcomes/{id}` can still succeed through a remaining team.
+
+To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Only changes to the project's own fields affect its `version`, `updatedAt` and `ETag`. Adding or removing teams and changes to task counts leave all three unchanged.
 
 ## Safe retries
 
