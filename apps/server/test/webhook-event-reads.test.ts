@@ -1,5 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { Event, WebhookDelivery } from "@resolay/schema";
+import {
+  type ContextBundle,
+  contextCapBytes,
+  Event,
+  WebhookDelivery,
+} from "@resolay/schema";
 import type pg from "pg";
 import { expect, test } from "vitest";
 import {
@@ -133,6 +138,100 @@ test("a fan-out pass over many subscriptions reads none of an event's context bu
     }),
   ).toEqual(Array.from({ length: subscriptions }, () => description));
 });
+
+test.each([
+  { boundary: "with Team aliases", aliasesFit: true },
+  { boundary: "before Team aliases", aliasesFit: false },
+])(
+  "event reads and webhook deliveries preserve a legacy context at the cap $boundary",
+  async ({ aliasesFit }) => {
+    const workspace = await setUpWorkspace();
+    const { admin, app, pool } = workspace;
+    const project = await createProject(workspace, admin, "ENG");
+    const coder = await addAgent(workspace, "coder");
+    await setMember(workspace, project.key, coder.id);
+    const task = await newTask(workspace, admin, {
+      projectId: project.id,
+      title: "Context",
+    });
+    await newTask(workspace, admin, {
+      projectId: project.id,
+      title: "Child task",
+      parentId: task.id,
+    });
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url, ["task.delegated"]);
+    written(
+      await patchTask(workspace, admin, task.id, {
+        delegateId: coder.id,
+        handoffNote: "Over to you.",
+      }),
+    );
+
+    const {
+      rows: [stored],
+    } = await pool.query<{
+      seq: number;
+      data: { context: ContextBundle };
+    }>(
+      "SELECT seq, data FROM event WHERE task_id = $1 AND type = 'task.delegated'",
+      [task.id],
+    );
+    if (!stored) throw new Error("No delegation event");
+    const { context } = stored.data;
+    const [child] = context.graph.children;
+    if (!child || !("projectId" in child)) throw new Error("No child summary");
+    const { outcomeId: taskOutcomeId, ...legacyTask } = context.task;
+    const { outcomeId: childOutcomeId, ...legacyChild } = child;
+    expect([taskOutcomeId, childOutcomeId]).toEqual([null, null]);
+
+    const legacy = {
+      ...context,
+      task: { ...legacyTask, description: "" },
+      graph: { ...context.graph, children: [legacyChild] },
+    };
+    const expected = aliasesFit
+      ? {
+          ...legacy,
+          task: { ...legacy.task, teamId: project.id },
+          graph: {
+            ...legacy.graph,
+            children: [{ ...legacyChild, teamId: project.id }],
+          },
+        }
+      : legacy;
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    const description = "x".repeat(contextCapBytes - bytes(expected));
+    legacy.task.description = description;
+    expected.task.description = description;
+    expect(bytes(expected)).toBe(contextCapBytes);
+    await pool.query("UPDATE event SET data = $1 WHERE seq = $2", [
+      JSON.stringify({ ...stored.data, context: legacy }),
+      stored.seq,
+    ]);
+
+    const page = await send(
+      app,
+      "GET",
+      `/api/v1/events?after=${stored.seq - 1}&types=task.delegated`,
+      { as: admin },
+    );
+    expect(page.status).toBe(200);
+    const {
+      data: [pulled],
+    } = page.body as { data: { data: { context: unknown } }[] };
+    await dispatchOnce(dispatcherFor(workspace));
+    const [delivery] = await receiver.waitFor(1);
+    if (!delivery) throw new Error("No webhook delivery");
+    const delivered = JSON.parse(delivery.body);
+
+    for (const received of [pulled?.data.context, delivered.data.context]) {
+      expect(bytes(received)).toBeLessThanOrEqual(contextCapBytes);
+      expect(received).toEqual(expected);
+    }
+  },
+  30_000,
+);
 
 test("a delivery whose event was pruned before it was sent ends dead with event-pruned, while the rest of its batch is sent", async () => {
   const workspace = await setUpWorkspace();
