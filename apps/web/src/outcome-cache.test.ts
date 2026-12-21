@@ -16,7 +16,7 @@ import {
   outcomeTasksQuery,
   showSavedTask,
 } from "./api.ts";
-import { showSavedOutcome, startOutcomeRequest } from "./outcome-cache.ts";
+import { refreshOutcomeAfterWrite, showSavedOutcome } from "./outcome-cache.ts";
 import { sampleOutcome } from "./outcome-fixture.ts";
 
 const person = { id: "person" } as User;
@@ -59,6 +59,19 @@ function denied(slug: "not-found" | "forbidden") {
   );
 }
 
+function unavailable() {
+  return new Response("Service unavailable", { status: 503 });
+}
+
+function answering(...answers: (Response | Promise<Response>)[]) {
+  vi.stubGlobal("location", new URL("https://example.test/"));
+  const fetch = vi.fn<(request: Request) => Promise<Response>>();
+  for (const answer of answers)
+    fetch.mockReturnValueOnce(Promise.resolve(answer));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
 const firstTeam = {
   id: crypto.randomUUID() as ProjectId,
   key: "ABC" as ProjectKey,
@@ -75,12 +88,14 @@ const secondTeam = {
 };
 const wide = {
   ...project,
+  leadTeamId: secondTeam.id,
   teams: [firstTeam, secondTeam],
   taskCounts: { ...project.taskCounts, backlog: 1, completed: 1 },
   progress: 0.5,
 };
 const narrow = {
   ...wide,
+  leadTeamId: null,
   teams: [firstTeam],
   taskCounts: firstTeam.taskCounts,
   progress: firstTeam.progress,
@@ -110,45 +125,29 @@ test("project lists, details and tasks belong to one viewer and task reads follo
   }
 });
 
-test("late edits, archives and removals cannot affect a new session", async () => {
-  const client = signedIn();
-  const session = captureSession(client);
-  const leave = vi.fn();
-  client.clear();
-  client.setQueryData(meQuery.queryKey, other);
-  for (const next of [
-    project,
-    { ...project, archivedAt: "2026-01-01T00:00:00Z" },
-    undefined,
-  ]) {
-    await showSavedOutcome(
-      client,
-      session,
-      project.id,
-      startOutcomeRequest(),
-      next,
-      leave,
-    );
-  }
-  expect(client.getQueriesData({ queryKey: ["outcomes"] })).toEqual([]);
-  expect(leave).not.toHaveBeenCalled();
-});
-
-test("a new session for the same person discards a response during cancellation", async () => {
-  const client = signedIn();
-  const applying = showSavedOutcome(
-    client,
-    captureSession(client),
-    project.id,
-    startOutcomeRequest(),
-    project,
-    vi.fn(),
-  );
-  client.clear();
-  client.setQueryData(meQuery.queryKey, person);
-  await applying;
-  expect(client.getQueryData(detail.queryKey)).toBeUndefined();
-});
+test.each([
+  ["another person", other],
+  ["the same person", person],
+])(
+  "late edits, archives and removals cannot affect a new session of %s",
+  async (_, next) => {
+    const client = signedIn();
+    const session = captureSession(client);
+    const leave = vi.fn();
+    client.clear();
+    client.setQueryData(meQuery.queryKey, next);
+    for (const saved of [
+      project,
+      { ...project, archivedAt: "2026-01-01T00:00:00Z" },
+      undefined,
+    ]) {
+      await showSavedOutcome(client, session, project.id, saved, leave);
+      await refreshOutcomeAfterWrite(client, session, project.id, leave);
+    }
+    expect(client.getQueriesData({ queryKey: ["outcomes"] })).toEqual([]);
+    expect(leave).not.toHaveBeenCalled();
+  },
+);
 
 test("a refused detail cannot turn a refused list back into visible cached rows", async () => {
   const client = signedIn();
@@ -162,22 +161,14 @@ test("a refused detail cannot turn a refused list back into visible cached rows"
       },
     }),
   ).rejects.toThrow("Not found");
-  vi.stubGlobal("location", new URL("https://example.test/"));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => denied("not-found")),
-  );
+  answering(denied("not-found"));
   await expect(client.fetchQuery(detail)).rejects.toMatchObject({
     status: 404,
   });
   expect(client.getQueryData(queryKey)).toBeUndefined();
 });
 
-test("a removal confirmed by detail cancels list reads and clears every list, detail and task variant before leaving", async () => {
-  const client = signedIn();
-  const remaining = { ...project, id: "remaining" } as Outcome;
-  for (const queryKey of lists)
-    client.setQueryData(queryKey, [remaining, project]);
+function pendingListReads(client: QueryClient) {
   const signals: AbortSignal[] = [];
   const reads = lists.map((queryKey) =>
     client
@@ -190,98 +181,181 @@ test("a removal confirmed by detail cancels list reads and clears every list, de
       })
       .catch(() => "canceled"),
   );
-  const leave = vi.fn(() => {
-    for (const key of lists) {
-      expect(client.getQueryData(key)).toEqual([remaining]);
-      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-    }
-    for (const key of [detail.queryKey, ...tasks])
-      expect(client.getQueryState(key)).toBeUndefined();
-  });
-  vi.stubGlobal("location", new URL("https://example.test/"));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => denied("not-found")),
-  );
+  return { signals, settled: Promise.all(reads) };
+}
+
+const remaining = { ...project, id: "remaining" } as Outcome;
+
+function seedLists(client: QueryClient) {
+  for (const queryKey of lists)
+    client.setQueryData(queryKey, [remaining, project]);
+}
+
+function expectForgotten(client: QueryClient) {
+  for (const key of lists) {
+    expect(client.getQueryData(key)).toEqual([remaining]);
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  }
+  for (const key of [detail.queryKey, ...tasks])
+    expect(client.getQueryState(key)).toBeUndefined();
+}
+
+test("an edit answered with no content forgets the project and leaves without waiting for a detail read", async () => {
+  const client = signedIn();
+  seedLists(client);
+  const reads = pendingListReads(client);
+  const fetch = answering(unavailable(), unavailable());
+  const leave = vi.fn(() => expectForgotten(client));
   await showSavedOutcome(
     client,
     captureSession(client),
     project.id,
-    startOutcomeRequest(),
     undefined,
     leave,
   );
   expect(leave).toHaveBeenCalledOnce();
-  await Promise.all(reads);
-  expect(signals).toHaveLength(reads.length);
-  expect(signals.every((signal) => signal.aborted)).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+  await reads.settled;
+  expect(reads.signals).toHaveLength(lists.length);
+  expect(reads.signals.every((signal) => signal.aborted)).toBe(true);
+  expectForgotten(client);
 });
+
+test.each([
+  ["not found", denied("not-found"), true],
+  ["still visible", Response.json(project), false],
+])(
+  "a refused edit confirmed as %s by a detail read decides whether to leave",
+  async (_, answer, leaves) => {
+    const client = signedIn();
+    seedLists(client);
+    answering(answer);
+    const leave = vi.fn();
+    await refreshOutcomeAfterWrite(
+      client,
+      captureSession(client),
+      project.id,
+      leave,
+    );
+    expect(leave).toHaveBeenCalledTimes(leaves ? 1 : 0);
+    if (leaves) expectForgotten(client);
+    else expect(client.getQueryData(detail.queryKey)).toEqual(project);
+  },
+);
 
 test("an older detail read finishing after a save and a lower version arriving later cannot undo it", async () => {
   const client = signedIn();
   client.setQueryData(detail.queryKey, earlier);
-  vi.stubGlobal("location", new URL("https://example.test/"));
   const pending = Promise.withResolvers<Response>();
-  const fetch = vi
-    .fn<(request: Request) => Promise<Response>>()
-    .mockReturnValueOnce(pending.promise)
-    .mockImplementation(async () => Response.json(earlier));
-  vi.stubGlobal("fetch", fetch);
+  const fetch = answering(pending.promise).mockImplementation(async () =>
+    Response.json(earlier),
+  );
   const read = client.fetchQuery(detail).catch(() => "canceled");
   const session = captureSession(client);
-  await showSavedOutcome(
-    client,
-    session,
-    project.id,
-    startOutcomeRequest(),
-    project,
-    vi.fn(),
-  );
+  await showSavedOutcome(client, session, project.id, project, vi.fn());
   expect(fetch.mock.calls[0]?.[0].signal.aborted).toBe(true);
   pending.resolve(Response.json(earlier));
   await read;
   expect(client.getQueryData(detail.queryKey)).toEqual(project);
   expect(await client.fetchQuery(detail)).toEqual(project);
-  await showSavedOutcome(
-    client,
-    session,
-    project.id,
-    startOutcomeRequest(),
-    earlier,
-    vi.fn(),
-  );
+  await showSavedOutcome(client, session, project.id, earlier, vi.fn());
   expect(client.getQueryData(detail.queryKey)).toEqual(project);
 });
 
-test("a delayed equal-version edit cannot restore a team hidden by a detail read", async () => {
+test.each(["the detail read", "the edit"])(
+  "a delayed edit response cannot restore a team that a detail read hid when %s started first",
+  async (startedFirst) => {
+    const client = signedIn();
+    client.setQueryData(detail.queryKey, { ...wide, version: 1 });
+    const firstRead = Promise.withResolvers<Response>();
+    const refresh = Promise.withResolvers<Response>();
+    const fetch = answering(firstRead.promise, refresh.promise);
+    const session = captureSession(client);
+    let patch: PromiseWithResolvers<Outcome> | undefined;
+    let read: Promise<Outcome> | undefined;
+    const startRead = () => {
+      read = client.fetchQuery(detail);
+    };
+    const startPatch = () => {
+      patch = Promise.withResolvers<Outcome>();
+    };
+    if (startedFirst === "the detail read") {
+      startRead();
+      startPatch();
+    } else {
+      startPatch();
+      startRead();
+    }
+    if (!read || !patch) throw new Error("Both requests started");
+    const renamed = { ...wide, name: "Renamed" };
+    firstRead.resolve(Response.json(narrow));
+    expect(await read).toEqual(narrow);
+    patch.resolve(renamed);
+    const leave = vi.fn();
+    const save = patch.promise.then((saved) =>
+      showSavedOutcome(client, session, project.id, saved, leave),
+    );
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(client.getQueryData(detail.queryKey)).toEqual({
+      ...narrow,
+      name: "Renamed",
+    });
+    refresh.resolve(Response.json({ ...narrow, name: "Renamed" }));
+    await save;
+    expect(client.getQueryData(detail.queryKey)).toEqual({
+      ...narrow,
+      name: "Renamed",
+    });
+    expect(leave).not.toHaveBeenCalled();
+  },
+);
+
+test("an edit response with a newer version updates fields but keeps the teams, counts and lead team of the last detail read", async () => {
   const client = signedIn();
-  client.setQueryData(detail.queryKey, {
-    ...wide,
-    name: "Original",
-    version: 1,
-  });
-  vi.stubGlobal("location", new URL("https://example.test/"));
+  client.setQueryData(detail.queryKey, narrow);
   const held = Promise.withResolvers<Response>();
-  const fetch = vi
-    .fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json(narrow))
-    .mockReturnValueOnce(held.promise);
-  vi.stubGlobal("fetch", fetch);
-  const session = captureSession(client);
-  const order = startOutcomeRequest();
-  const patch = Promise.withResolvers<Outcome>();
-  const leave = vi.fn();
-  const save = patch.promise.then((next) =>
-    showSavedOutcome(client, session, project.id, order, next, leave),
+  answering(held.promise);
+  const saving = showSavedOutcome(
+    client,
+    captureSession(client),
+    project.id,
+    { ...wide, version: 3, state: "started" },
+    vi.fn(),
   );
-  expect(await client.fetchQuery(detail)).toEqual(narrow);
-  patch.resolve(wide);
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-  expect(client.getQueryData(detail.queryKey)).toEqual(narrow);
-  held.resolve(Response.json(narrow));
-  await save;
-  expect(client.getQueryData(detail.queryKey)).toEqual(narrow);
-  expect(leave).not.toHaveBeenCalled();
+  expect(client.getQueryData(detail.queryKey)).toEqual({
+    ...narrow,
+    version: 3,
+    state: "started",
+  });
+  held.resolve(Response.json({ ...narrow, version: 3, state: "started" }));
+  await saving;
+});
+
+test("a denied detail stays denied through later failed reads until a read succeeds", async () => {
+  const client = signedIn();
+  answering(
+    denied("not-found"),
+    unavailable(),
+    unavailable(),
+    Response.json(project),
+    unavailable(),
+  );
+  await expect(client.fetchQuery(detail)).rejects.toMatchObject({
+    status: 404,
+  });
+  for (const key of tasks) expect(client.getQueryState(key)).toBeUndefined();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(client.fetchQuery(detail)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(client.getQueryState(detail.queryKey)?.error).toMatchObject({
+      status: 404,
+    });
+  }
+  expect(await client.fetchQuery(detail)).toEqual(project);
+  await expect(client.fetchQuery(detail)).rejects.not.toMatchObject({
+    status: 404,
+  });
 });
 
 test.each(["narrowed", "not-found", "forbidden"] as const)(
@@ -292,13 +366,7 @@ test.each(["narrowed", "not-found", "forbidden"] as const)(
     for (const key of lists) client.setQueryData(key, [wide, remaining]);
     const otherList = outcomesQuery(other.id).queryKey;
     client.setQueryData(otherList, [wide]);
-    vi.stubGlobal("location", new URL("https://example.test/"));
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        answer === "narrowed" ? Response.json(narrow) : denied(answer),
-      ),
-    );
+    answering(answer === "narrowed" ? Response.json(narrow) : denied(answer));
     if (answer === "narrowed") {
       expect(await client.fetchQuery(detail)).toEqual(narrow);
     } else {
@@ -313,6 +381,25 @@ test.each(["narrowed", "not-found", "forbidden"] as const)(
     expect(client.getQueryData(otherList)).toEqual([wide]);
   },
 );
+
+test("a detail answer without a team evicts every cached row of other projects in that team", async () => {
+  const client = signedIn();
+  client.setQueryData(detail.queryKey, wide);
+  const onlySecond = {
+    ...sampleOutcome("Second only"),
+    teams: [secondTeam],
+    progress: 1,
+  };
+  const onlyFirst = { ...sampleOutcome("First only"), teams: [firstTeam] };
+  for (const key of lists)
+    client.setQueryData(key, [narrow, onlySecond, onlyFirst]);
+  answering(Response.json(narrow));
+  expect(await client.fetchQuery(detail)).toEqual(narrow);
+  for (const key of lists) {
+    expect(client.getQueryData(key)).toEqual([narrow, onlyFirst]);
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  }
+});
 
 test("saving a linked task invalidates cached project detail and every list before navigation", () => {
   const client = signedIn();

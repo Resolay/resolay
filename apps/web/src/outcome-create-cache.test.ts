@@ -8,6 +8,7 @@ import { sampleOutcome } from "./outcome-fixture.ts";
 const person = { id: "person" } as User;
 const first = sampleOutcome("First");
 const second = sampleOutcome("Second");
+const firstOnServer = { ...first, description: "Written on the server" };
 const listKey = outcomesQuery(person.id).queryKey;
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,7 +33,7 @@ test("creation refreshes observed filtered lists and detail, and the later unfil
     const url = new URL(request.url);
     if (url.searchParams.has("team")) return filteredReply();
     if (url.pathname.endsWith(first.id))
-      return Promise.resolve(Response.json(first));
+      return Promise.resolve(Response.json(firstOnServer));
     if (url.pathname.endsWith(second.id))
       return Promise.resolve(Response.json(second));
     return fetchList(request);
@@ -52,9 +53,11 @@ test("creation refreshes observed filtered lists and detail, and the later unfil
   const open = vi.fn();
   await showCreatedOutcome(client, first, session, open);
   expect(fetchList).toHaveBeenCalledTimes(1);
-  expect(
-    fetch.mock.calls.some(([request]) => request.url.endsWith(first.id)),
-  ).toBe(true);
+  await vi.waitFor(() =>
+    expect(
+      client.getQueryData(outcomeQuery(person.id, first.id).queryKey),
+    ).toEqual(firstOnServer),
+  );
   await vi.waitFor(() =>
     expect(observed.getCurrentResult().data).toEqual([first]),
   );

@@ -12,12 +12,7 @@ export const outcomeDetailKey = (userId: ActorId, id: OutcomeId) =>
 export const outcomeTasksKey = (userId: ActorId, id: OutcomeId) =>
   ["tasks", "outcome", userId, id] as const;
 
-const latestDetailAnswers = new WeakMap<Query, number>();
-let requestOrder = 0;
-
-export function startOutcomeRequest() {
-  return ++requestOrder;
-}
+const standingDenials = new WeakMap<Query, unknown>();
 
 export function outcomeNotFound(error: unknown) {
   return isProblem(error) && error.status === 404;
@@ -31,10 +26,10 @@ function listFilter(userId: ActorId) {
   return { queryKey: outcomeListsKey(userId) };
 }
 
-function evictOutcomeFromLists(
+function evictRows(
   client: QueryClient,
   userId: ActorId,
-  id: OutcomeId,
+  hidden: (row: Outcome) => boolean,
 ) {
   const lists = listFilter(userId);
   void client.cancelQueries(lists);
@@ -42,39 +37,58 @@ function evictOutcomeFromLists(
     ...lists,
     predicate: (query) => query.state.status === "error",
   });
-  client.setQueriesData<Outcome[]>(lists, (items) =>
-    items?.some((item) => item.id === id)
-      ? items.filter((item) => item.id !== id)
-      : undefined,
+  client.setQueriesData<Outcome[]>(lists, (rows) =>
+    rows?.some(hidden) ? rows.filter((row) => !hidden(row)) : undefined,
   );
+  void client.invalidateQueries(lists);
 }
 
-function hidesTeams(shown: Outcome | undefined, next: Outcome) {
-  return shown?.teams.some(
-    (team) => !next.teams.some(({ id }) => id === team.id),
-  );
+function forgetTasksAndRows(
+  client: QueryClient,
+  userId: ActorId,
+  id: OutcomeId,
+) {
+  const tasks = { queryKey: outcomeTasksKey(userId, id) };
+  void client.cancelQueries(tasks);
+  client.removeQueries(tasks);
+  evictRows(client, userId, (row) => row.id === id);
 }
 
-function evictWiderOutcomeRows(
+function forgetOutcome(client: QueryClient, userId: ActorId, id: OutcomeId) {
+  const detail = { queryKey: outcomeDetailKey(userId, id), exact: true };
+  void client.cancelQueries(detail);
+  client.removeQueries(detail);
+  forgetTasksAndRows(client, userId, id);
+}
+
+function teamsNoLongerVisible(
   client: QueryClient,
   userId: ActorId,
   shown: Outcome | undefined,
   next: Outcome,
 ) {
-  const lists = listFilter(userId);
-  if (
-    hidesTeams(shown, next) ||
-    client.getQueriesData<Outcome[]>(lists).some(([, items]) =>
-      hidesTeams(
-        items?.find((item) => item.id === next.id),
-        next,
-      ),
-    )
-  ) {
-    evictOutcomeFromLists(client, userId, next.id);
-    return true;
-  }
-  return false;
+  const cachedRows = client
+    .getQueriesData<Outcome[]>(listFilter(userId))
+    .flatMap(([, rows]) => rows?.filter((row) => row.id === next.id) ?? []);
+  const lost = new Set(
+    [shown, ...cachedRows].flatMap((outcome) =>
+      (outcome?.teams ?? []).map((team) => team.id),
+    ),
+  );
+  for (const team of next.teams) lost.delete(team.id);
+  return lost;
+}
+
+function seenThrough(outcome: Outcome, visible: Outcome): Outcome {
+  return {
+    ...outcome,
+    teams: visible.teams,
+    taskCounts: visible.taskCounts,
+    progress: visible.progress,
+    leadTeamId: visible.teams.some((team) => team.id === outcome.leadTeamId)
+      ? outcome.leadTeamId
+      : null,
+  };
 }
 
 export async function readOutcome(
@@ -85,7 +99,6 @@ export async function readOutcome(
   signal: AbortSignal,
   load: () => Promise<Outcome>,
 ): Promise<Outcome> {
-  const order = startOutcomeRequest();
   const queryKey = outcomeDetailKey(userId, id);
   const query = client.getQueryCache().find({ queryKey, exact: true });
   const isCurrentRead = () =>
@@ -94,31 +107,25 @@ export async function readOutcome(
   try {
     next = await load();
   } catch (error) {
-    if (accessDenied(error) && isCurrentRead()) {
-      if (query) latestDetailAnswers.set(query, order);
-      evictOutcomeFromLists(client, userId, id);
-      void client.invalidateQueries(listFilter(userId));
+    if (!isCurrentRead() || !query) throw error;
+    if (accessDenied(error)) {
+      standingDenials.set(query, error);
+      forgetTasksAndRows(client, userId, id);
+      throw error;
     }
-    throw error;
+    throw standingDenials.get(query) ?? error;
   }
   if (!isCurrentRead()) return next;
-  if (query) latestDetailAnswers.set(query, order);
+  if (query) standingDenials.delete(query);
   const shown = client.getQueryData<Outcome>(queryKey);
-  if (evictWiderOutcomeRows(client, userId, shown, next))
-    void client.invalidateQueries(listFilter(userId));
-  if (shown && shown.version > next.version) {
-    if (!hidesTeams(shown, next)) return shown;
-    return {
-      ...shown,
-      teams: next.teams,
-      taskCounts: next.taskCounts,
-      progress: next.progress,
-      leadTeamId: next.teams.some(({ id }) => id === shown.leadTeamId)
-        ? shown.leadTeamId
-        : null,
-    };
-  }
-  return next;
+  const lost = teamsNoLongerVisible(client, userId, shown, next);
+  if (lost.size)
+    evictRows(client, userId, (row) =>
+      row.teams.some((team) => lost.has(team.id)),
+    );
+  return shown && shown.version > next.version
+    ? seenThrough(shown, next)
+    : next;
 }
 
 export async function refreshOutcomeAfterWrite(
@@ -128,18 +135,14 @@ export async function refreshOutcomeAfterWrite(
   leave: () => void,
 ) {
   if (!session?.isCurrent()) return;
-  const detail = {
-    queryKey: outcomeDetailKey(session.userId, id),
-    exact: true,
-  };
-  await client.invalidateQueries({ ...detail, refetchType: "all" });
+  const queryKey = outcomeDetailKey(session.userId, id);
+  await client.invalidateQueries({ queryKey, exact: true, refetchType: "all" });
   if (
     !session.isCurrent() ||
-    !outcomeNotFound(client.getQueryState(detail.queryKey)?.error)
+    !outcomeNotFound(client.getQueryState(queryKey)?.error)
   )
     return;
-  client.removeQueries(detail);
-  client.removeQueries({ queryKey: outcomeTasksKey(session.userId, id) });
+  forgetOutcome(client, session.userId, id);
   leave();
 }
 
@@ -147,31 +150,24 @@ export async function showSavedOutcome(
   client: QueryClient,
   session: Session,
   id: OutcomeId,
-  order: number,
-  next: Outcome | undefined,
+  saved: Outcome | undefined,
   leave: () => void,
 ) {
   if (!session?.isCurrent()) return;
-  const detail = {
-    queryKey: outcomeDetailKey(session.userId, id),
-    exact: true,
-  };
-  if (next) {
-    await client.cancelQueries(detail);
-    if (!session.isCurrent()) return;
-    const query = client.getQueryCache().find(detail);
-    const shown = client.getQueryData<Outcome>(detail.queryKey);
-    if (
-      query &&
-      order > (latestDetailAnswers.get(query) ?? 0) &&
-      !accessDenied(query.state.error) &&
-      (!shown || shown.version <= next.version)
-    ) {
-      latestDetailAnswers.set(query, order);
-      evictWiderOutcomeRows(client, session.userId, shown, next);
-      client.setQueryData(detail.queryKey, next);
-    }
+  if (!saved) {
+    forgetOutcome(client, session.userId, id);
+    leave();
+    return;
   }
+  const queryKey = outcomeDetailKey(session.userId, id);
+  const query = client.getQueryCache().find<Outcome>({ queryKey, exact: true });
+  const shown = query?.state.data;
+  if (
+    query?.state.status === "success" &&
+    shown &&
+    shown.version <= saved.version
+  )
+    client.setQueryData(queryKey, seenThrough(saved, shown));
   void client.invalidateQueries(listFilter(session.userId));
   await refreshOutcomeAfterWrite(client, session, id, leave);
 }
