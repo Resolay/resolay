@@ -117,6 +117,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `vapid-key-changed`          | 409    | The push subscription was made with a key that is not current                |
 | `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
 | `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
+| `outcome-team-has-tasks`     | 409    | The team still has tasks in the project                                      |
 | `events-pruned`              | 410    | Retention already pruned the requested events                                |
 | `precondition-failed`        | 412    | The task changed since the version in If-Match                               |
 | `egress-blocked`             | 422    | The URL is not an allowed destination                                        |
@@ -124,6 +125,9 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `invalid-move-target`        | 422    | Tasks can only move to another status of the same project                    |
 | `label-scope-mismatch`       | 422    | A label belongs to the same project as its group                             |
 | `actor-not-member`           | 422    | An assignee, delegate, or subscriber must be an active member of the project |
+| `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
+| `outcome-archived`           | 422    | The project is archived                                                      |
+| `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
 | `label-not-in-project`       | 422    | A task's labels are workspace-wide or of the task's project                  |
@@ -149,6 +153,33 @@ Two lists page by sequence number instead:
 - `GET /api/v1/webhooks/{id}/deliveries` takes `beforeSeq` and `limit`, from 1 to 200 and 50 by default, and answers `{ "data": […] }`, newest first.
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
+
+## Projects (outcomes)
+
+In API version 1, a Project is an `outcome`, because `project` names a Team. A Project has one lead team and can include other teams. People and agents use the same routes. Reads require `read` and writes require `tasks:write`.
+
+| Request under `/api/v1`       | Result                                                                                                                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /outcomes`               | A page of visible projects, newest first. Filter by `team` using a current or earlier key, repeat `state` to include several states, or set `archived=true` for archived projects only.                                        |
+| `POST /outcomes`              | Creates a project and returns it with status `201`. Send `name` and `leadTeamId`. You can also send `teamIds`, `description` (Markdown), `state`, `leadId`, `startOn` and `targetOn`. The lead team is included automatically. |
+| `GET /outcomes/{id}`          | The project and its `ETag`, including when archived.                                                                                                                                                                           |
+| `PATCH /outcomes/{id}`        | Updates only the fields you send. A supplied `teamIds` replaces the teams you can see and preserves every hidden team.                                                                                                         |
+| `POST /outcomes/{id}/archive` | Hides the project from the default list and prevents edits. Existing task links stay in place.                                                                                                                                 |
+| `POST /outcomes/{id}/restore` | Returns the project to the default list and allows edits again.                                                                                                                                                                |
+
+You can see and edit a project when you belong to at least one participating team. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Workspace admins can act across all teams through a session or personal token. Over MCP they act as members.
+
+The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. If your `PATCH` removes the last team you can see, the server saves your changes and returns `204` with no body. Subsequent requests for a project with no visible teams return `404`.
+
+To remove the lead team, choose another participating team as lead first. A team with linked tasks, even closed or archived ones, cannot leave. The `409 outcome-team-has-tasks` response includes `teamId` and `count`.
+
+Set `leadId` to an active person or agent in a participating team you can see, or to `null` to clear it. Leaving a team later does not clear the lead. Projects start in `backlog` by default and can move freely between `backlog`, `planned`, `started`, `paused`, `completed` and `canceled`. Entering `started` without a start date sets it to today in UTC. Dates use `YYYY-MM-DD`. The target date must be on or after the start date when both are set.
+
+Each project and each team reports `taskCounts` by status type for linked tasks that are visible to you and not archived. Progress is `(completed + 0.25 × started) / (backlog + unstarted + started + completed)`. Triage and canceled tasks appear in the counts and contribute nothing to the formula. When the denominator is zero, `progress` is `null`.
+
+Send an `Idempotency-Key` on creation to retry the same request safely for 24 hours. The server replays the saved response only if you can still see the project and every team in that response. Otherwise, it returns `404 not-found`, just as for an unknown project. A fresh `GET /outcomes/{id}` can still succeed through a remaining team.
+
+To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Only changes to the project's own fields affect its `version`, `updatedAt` and `ETag`. Adding or removing teams and changes to task counts leave all three unchanged.
 
 ## Safe retries
 

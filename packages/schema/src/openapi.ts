@@ -97,6 +97,14 @@ import {
   updateOAuthClientPolicyRoute,
 } from "./oauth.ts";
 import {
+  archiveOutcomeRoute,
+  createOutcomeRoute,
+  getOutcomeRoute,
+  listOutcomesRoute,
+  restoreOutcomeRoute,
+  updateOutcomeRoute,
+} from "./outcomes.ts";
+import {
   bodyTooLargeResponse,
   problemMediaType,
   retryAfterHeader,
@@ -351,6 +359,12 @@ export const contractRoutes = [
   createLabelRoute,
   updateLabelRoute,
   deleteLabelRoute,
+  listOutcomesRoute,
+  createOutcomeRoute,
+  getOutcomeRoute,
+  updateOutcomeRoute,
+  archiveOutcomeRoute,
+  restoreOutcomeRoute,
   listTasksRoute,
   createTaskRoute,
   getTaskRoute,
