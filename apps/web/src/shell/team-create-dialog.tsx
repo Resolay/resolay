@@ -1,0 +1,162 @@
+import {
+  createProjectRoute,
+  ProjectKey,
+  ProjectName,
+  suggestTeamKey,
+} from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useRef, useState } from "react";
+import { api } from "../api.ts";
+import { errorAt, fieldErrors } from "../forms.ts";
+import { Button } from "../ui/button.tsx";
+import { DialogContent } from "../ui/dialog.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
+import { TextField } from "../ui/text-field.tsx";
+import { showCreatedTeam, teamCreateSession } from "./team-create-cache.ts";
+
+const keyRule = ProjectKey.safeParse("").error?.issues[0]?.message ?? "";
+
+export function TeamCreateDialog({
+  onCreated,
+  onCancel,
+  onCloseAutoFocus,
+}: {
+  onCreated: (key: ProjectKey) => void;
+  onCancel: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState("");
+  const [key, setKey] = useState("");
+  const [keyEdited, setKeyEdited] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const keyRef = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
+  const create = useMutation({
+    mutationFn: ({
+      body,
+    }: {
+      body: { name: string; key: ProjectKey };
+      sessionIsCurrent: () => boolean;
+    }) => api.request(createProjectRoute, { body }),
+    onSuccess: (team, { sessionIsCurrent }) => {
+      showCreatedTeam(queryClient, team, sessionIsCurrent, () =>
+        onCreated(team.key),
+      );
+    },
+    onError: (error) => {
+      const errors = fieldErrors(error);
+      if (isProblem(error, "project-key-taken") || errorAt(errors, "/key"))
+        keyRef.current?.focus();
+      else if (errorAt(errors, "/name")) nameRef.current?.focus();
+    },
+    onSettled: () => {
+      submitting.current = false;
+    },
+  });
+  const errors = fieldErrors(create.error);
+  const taken = isProblem(create.error, "project-key-taken");
+  const nameError =
+    errorAt(errors, "/name") ??
+    (submitted && !ProjectName.safeParse(name).success
+      ? "Enter a name of up to 100 characters."
+      : undefined);
+  const keyError = taken
+    ? "Another team uses this key or used it before."
+    : (errorAt(errors, "/key") ??
+      ((key !== "" || submitted) && !ProjectKey.safeParse(key).success
+        ? keyRule
+        : undefined));
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
+    setSubmitted(true);
+    const parsedName = ProjectName.safeParse(name);
+    const parsedKey = ProjectKey.safeParse(key);
+    if (!parsedName.success) {
+      nameRef.current?.focus();
+      return;
+    }
+    if (!parsedKey.success) {
+      keyRef.current?.focus();
+      return;
+    }
+    submitting.current = true;
+    create.mutate({
+      body: { name: parsedName.data, key: parsedKey.data },
+      sessionIsCurrent: teamCreateSession(queryClient),
+    });
+  }
+  return (
+    <DialogContent
+      title="Create team"
+      onCloseAutoFocus={onCloseAutoFocus}
+      onEscapeKeyDown={(event) => {
+        if (submitting.current) event.preventDefault();
+      }}
+      onInteractOutside={(event) => {
+        if (submitting.current) event.preventDefault();
+      }}
+    >
+      <form className="grid gap-4" noValidate onSubmit={submit}>
+        <TextField
+          ref={nameRef}
+          label="Name"
+          autoFocus
+          autoComplete="off"
+          maxLength={100}
+          value={name}
+          readOnly={create.isPending}
+          error={nameError}
+          onChange={(event) => {
+            if (submitting.current) return;
+            const value = event.target.value;
+            setName(value);
+            if (!keyEdited) setKey(suggestTeamKey(value) ?? "");
+            create.reset();
+          }}
+        />
+        <TextField
+          ref={keyRef}
+          label="Key"
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          maxLength={10}
+          value={key}
+          readOnly={create.isPending}
+          hint={keyRule}
+          error={keyError}
+          onChange={(event) => {
+            if (submitting.current) return;
+            setKeyEdited(true);
+            setKey(event.target.value);
+            create.reset();
+          }}
+        />
+        <ErrorAlert
+          error={
+            taken || errorAt(errors, "/name") || errorAt(errors, "/key")
+              ? null
+              : create.error
+          }
+        />
+        <div className="flex justify-end gap-2">
+          <Button
+            onClick={() => {
+              if (!submitting.current) onCancel();
+            }}
+            disabled={create.isPending}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={create.isPending}>
+            Create team
+          </Button>
+        </div>
+      </form>
+    </DialogContent>
+  );
+}

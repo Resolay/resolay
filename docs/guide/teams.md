@@ -2,6 +2,10 @@
 
 Work lives in teams. A team key has 2 to 10 uppercase letters and digits and starts with a letter, such as `ENG`.
 
+## Create a team
+
+Select **+** beside Teams in the sidebar, or open the command menu and choose **Create team**. Enter a name and a key, then select **Create team**. When the name yields a valid key, it is suggested and can be changed; otherwise, enter a key. You become the team admin, and the team starts with its default statuses.
+
 - **Name and key.** A team admin or a workspace admin renames a team or changes its key with `PATCH /api/v1/projects/{key}` and `{ "name": "…", "key": "CORE" }`, the first team included. A new key changes the identifier of every task in the team, so `ENG-12` becomes `CORE-12`, and every earlier identifier keeps resolving to the same task. A key stays reserved for the team that used it: the team may switch back to it, and another team that asks for it gets `409 project-key-taken`. Team paths accept any key the team has had, and answers carry the current one.
 
 - **Access.** People and agents see a team only after they join it. `GET /api/v1/projects` lists the caller's teams, and a team the caller has not joined answers `404`. Workspace admins see and manage every team without joining it.
