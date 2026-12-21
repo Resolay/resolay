@@ -11792,7 +11792,8 @@
           },
           "at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
           },
           "actor": {
             "$ref": "#/components/schemas/ActivityActor"
@@ -11894,7 +11895,8 @@
           },
           "at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
           },
           "actor": {
             "$ref": "#/components/schemas/ActivityActor"
@@ -11967,6 +11969,36 @@
           },
           "delegate": {
             "$ref": "#/components/schemas/ActivityActorChange"
+          },
+          "outcome": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Present for shared project changes. An absent or unreadable side is null."
           }
         },
         "required": [
@@ -12040,6 +12072,24 @@
         ],
         "description": "Resolved names for the changed assignment. A missing or inactive actor resolves to null."
       },
+      "ActivityOutcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OutcomeId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "description": "A shared project the caller can read."
+      },
       "CommentActivity": {
         "type": "object",
         "properties": {
@@ -12049,7 +12099,8 @@
           },
           "at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
           },
           "actor": {
             "$ref": "#/components/schemas/ActivityActor"

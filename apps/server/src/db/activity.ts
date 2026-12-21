@@ -9,6 +9,7 @@ import {
   ActorId,
   activityExcerptLength,
   type CommentId,
+  type OutcomeId,
   type ProjectId,
   type StatusId,
   TaskChanges,
@@ -27,7 +28,15 @@ import {
   outcomeVisibility,
   showChangeOutcome,
 } from "./outcome-visibility.ts";
-import { actor, comment, project, status, task, taskChange } from "./schema.ts";
+import {
+  actor,
+  comment,
+  outcome,
+  project,
+  status,
+  task,
+  taskChange,
+} from "./schema.ts";
 import { visibleTo } from "./tasks.ts";
 
 type Cursor = { at: string; id: string };
@@ -231,6 +240,30 @@ async function statusesOf(
   return new Map(found.map((row) => [row.id, ActivityStatus.parse(row)]));
 }
 
+async function withOutcomeNames(tx: Transaction, entries: ActivityEntry[]) {
+  const ids = new Set<OutcomeId>();
+  for (const entry of entries) {
+    if (entry.kind !== "change") continue;
+    const link = entry.changes.outcomeId;
+    if (link?.from) ids.add(link.from);
+    if (link?.to) ids.add(link.to);
+  }
+  const found = ids.size
+    ? await tx
+        .select({ id: outcome.id, name: outcome.name })
+        .from(outcome)
+        .where(inArray(outcome.id, [...ids]))
+    : [];
+  const names = new Map(found.map((row) => [row.id, row]));
+  const side = (id: OutcomeId | null) =>
+    id === null ? null : (names.get(id) ?? null);
+  return entries.map((entry) => {
+    if (entry.kind !== "change" || !entry.changes.outcomeId) return entry;
+    const { from, to } = entry.changes.outcomeId;
+    return { ...entry, outcome: { from: side(from), to: side(to) } };
+  });
+}
+
 function toEntry(
   row: Row,
   actors: Awaited<ReturnType<typeof actorsOf>>,
@@ -241,7 +274,7 @@ function toEntry(
   if (author === undefined) throw new Error("Activity entry has no actor");
   const common = {
     id: row.id,
-    at: new Date(row.at).toISOString(),
+    at: row.at,
     actor: author,
     task: {
       id: row.task_id,
@@ -340,12 +373,12 @@ export async function listActivity(
     const visibleOutcome = shown.some((row) => row.changes?.outcomeId)
       ? await outcomeVisibility(tx, caller)
       : undefined;
-    const data = shown.map((row) =>
+    const entries = shown.map((row) =>
       toEntry(row, actors, statuses, visibleOutcome),
     );
     const last = shown.at(-1);
     return {
-      data,
+      data: await withOutcomeNames(tx, entries),
       nextCursor:
         last && rows.length > query.limit
           ? Buffer.from(`${last.at} ${last.id} ${scope}`).toString("base64url")

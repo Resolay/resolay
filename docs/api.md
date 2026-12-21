@@ -156,9 +156,9 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Activity
 
-`GET /api/v1/activity` requires `read` and returns activity on tasks you can read now, using the same visibility as the task list. Results are newest first and use the standard `cursor` and `limit` parameters. The default limit is 50 and the maximum is 200.
+`GET /api/v1/activity` requires `read` and returns activity on tasks you can read now, using the same visibility as the task list. Results are ordered by `at` descending, then `id` descending, and use the standard `cursor` and `limit` parameters. The UTC `at` value ends in `Z` and may carry microseconds, with up to six fractional digits. The default limit is 50 and the maximum is 200.
 
-Entries have kind `created`, `change`, or `comment`. Each entry gives the actor and the task's current identifier and title. Changes include the changed fields, with status names resolved only from teams you can read. Creation and change entries include `handoff: { id, excerpt }` for a live hand-off note, or `handoff: null` if the note is absent or deleted. Discussion comments and hand-off notes give a plain-text excerpt of at most 200 characters. Deleted discussion comments are left out.
+Entries have kind `created`, `change`, or `comment`. Each entry gives the actor and the task's current identifier and title. Changes include the changed fields, with status names resolved only from teams you can read. Changes to `outcomeId` also include `outcome: { from, to }`. Each side contains `{ id, name }` for a shared project you can read, or `null` if the side is absent or unreadable. Creation and change entries include `handoff: { id, excerpt }` for a live hand-off note, or `handoff: null` if the note is absent or deleted. Discussion comments and hand-off notes give a plain-text excerpt of at most 200 characters. Deleted discussion comments are left out.
 
 Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `comment`, or `other`. Repeat `kind` or separate values with commas to match any selected kind. A change touching both status and assignment appears once. Continue an activity cursor with the same signed-in actor and filters. A cursor issued to another actor or for different filters answers `400 validation` with the pointer `/cursor`.
 

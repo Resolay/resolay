@@ -298,6 +298,32 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await expect(loadMore).toBeFocused();
 });
 
+test("invalid URL filters are dropped and the valid kind still reaches the feed", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { name: "Activity filters", key: `A${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  await signIn(page, reader.credentials);
+
+  const requested = answered(page, "GET", activityPath);
+  await page.goto("/activity?actor=bad&kind=nope,status");
+  const response = await requested;
+  const query = new URL(response.url()).searchParams;
+  expect(query.has("actorId")).toBe(false);
+  expect(query.getAll("kind")).toEqual(["status"]);
+  expect(response.status()).toBe(200);
+  await expect(
+    page.getByRole("button", { name: /Kind.*Status/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("No activity matches these filters"),
+  ).toBeVisible();
+});
+
 test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", async ({
   page,
 }) => {
@@ -398,4 +424,73 @@ test("opening a newly posted comment from Activity refreshes the cached task tim
   await expect(rows.filter({ hasText: "created" })).toContainText(
     "Take the first look.",
   );
+});
+
+test("a cached Activity comment link revalidates before focus and skips a deleted comment", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { name: "Deleted comment links", key: `A${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  const writer = await newReader(api, team);
+  const title = "Task with a deleted comment";
+  const { task } = await writer.api.request(createTaskRoute, {
+    body: { projectId: team.id, title },
+  });
+  const body = "A comment to delete";
+  const note = await writer.api.request(createCommentRoute, {
+    params: { ref: task.id },
+    body: { body },
+  });
+  const anchor = `comment-${note.id}`;
+  const card = page.locator(`#${anchor}`);
+  const link = entries(page)
+    .filter({ hasText: body })
+    .getByRole("link", { name: "Open comment" });
+  await signIn(page, reader.credentials);
+  await goToActivity(page).click();
+  await link.click();
+  await expect(card).toBeFocused();
+  await writer.api.request(deleteCommentRoute, { params: { id: note.id } });
+  await page.goBack();
+  await expect(link).toBeVisible();
+
+  await page.evaluate((id) => {
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof HTMLElement && event.target.id === id) {
+        document.body.dataset.deletedCommentFocused = "true";
+      }
+    });
+  }, anchor);
+  const timelinePath = `/api/v1/tasks/${task.identifier}/timeline`;
+  const release = Promise.withResolvers<void>();
+  let timelineRequests = 0;
+  await page.context().route(
+    (url) => url.pathname === timelinePath,
+    async (route) => {
+      timelineRequests++;
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  const heading = page.getByRole("heading", { name: title, level: 1 });
+  try {
+    await link.click();
+    await expect(heading).toBeVisible();
+    await expect(card).toBeVisible();
+    await expect(card).not.toBeFocused();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByText("The comment was deleted.")).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveAttribute(
+    "data-deleted-comment-focused",
+    "true",
+  );
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(timelineRequests).toBe(1);
 });

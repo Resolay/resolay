@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { send } from "./client.ts";
 import {
   addAgent,
+  adminId,
   agentToken,
   personalToken,
   setMember,
@@ -308,9 +309,10 @@ test("a moved task keeps timeline changes while the unreadable old status side i
   }
 });
 
-test("shared project link and unlink changes match the timeline for members, admins, and MCP callers", async () => {
+test("shared project changes name visible sides and hide both the name and ID of unreadable sides for members and MCP callers", async () => {
   const { workspace, reader, shared, hidden, create, change } =
     await environment();
+  await setMember(workspace, shared.key, await adminId(workspace));
   const projects = outcomes(workspace, workspace.admin);
   const outcome = result(
     await projects.create({
@@ -320,8 +322,16 @@ test("shared project link and unlink changes match the timeline for members, adm
     }),
     201,
   );
+  const visible = result(
+    await projects.create({
+      name: "Visible shared project",
+      leadTeamId: shared.id,
+    }),
+    201,
+  );
   const { task } = await create("Task with shared project history");
   const linked = await change(task, { outcomeId: outcome.id });
+  const switched = await change(task, { outcomeId: visible.id });
   const unlinked = await change(task, { outcomeId: null });
   result(await projects.edit(outcome.id, { teamIds: [hidden.id] }));
   const adminToken = await personalToken(workspace, workspace.admin, ["read"]);
@@ -349,18 +359,30 @@ test("shared project link and unlink changes match the timeline for members, adm
       request,
     );
     expect(response.status, response.text).toBe(200);
-    const changes = ActivityPage.parse(response.body).data.flatMap((entry) =>
-      entry.kind === "change" ? [{ id: entry.id, changes: entry.changes }] : [],
+    const changes = ActivityPage.parse(response.body).data.filter(
+      (entry) => entry.kind === "change",
     );
-    expect(changes).toEqual(history.toReversed());
-    expect(changes).toEqual([
+    expect(changes.map(({ id, changes }) => ({ id, changes }))).toEqual(
+      history.toReversed(),
+    );
+    const visibleSide = { id: visible.id, name: visible.name };
+    const confidentialSide = canSeeProject
+      ? { id: outcome.id, name: outcome.name }
+      : null;
+    expect(changes).toMatchObject([
       {
         id: unlinked.change?.change.id,
+        changes: { outcomeId: { from: visible.id, to: null } },
+        outcome: { from: visibleSide, to: null },
+      },
+      {
+        id: switched.change?.change.id,
         changes: {
           outcomeId: canSeeProject
-            ? { from: outcome.id, to: null }
-            : { from: null, to: null, fromHidden: { hidden: true } },
+            ? { from: outcome.id, to: visible.id }
+            : { from: null, to: visible.id, fromHidden: { hidden: true } },
         },
+        outcome: { from: confidentialSide, to: visibleSide },
       },
       {
         id: linked.change?.change.id,
@@ -369,6 +391,7 @@ test("shared project link and unlink changes match the timeline for members, adm
             ? { from: null, to: outcome.id }
             : { from: null, to: null, toHidden: { hidden: true } },
         },
+        outcome: { from: null, to: confidentialSide },
       },
     ]);
     if (!canSeeProject) {
@@ -476,7 +499,7 @@ test.each([1, 2, 3])(
   "identical timestamps mix creation, change and comment rows in descending ID order exactly once with limit %i",
   async (limit) => {
     const { workspace, create, change, comment, feed } = await environment();
-    const at = "2026-01-02T03:04:05.678Z";
+    const at = "2026-01-02T03:04:05.678000Z";
     const expected = [];
     for (const title of ["One", "Two", "Three"]) {
       const made = await create(title);
@@ -510,12 +533,12 @@ test.each([1, 2, 3])(
   },
 );
 
-test("limit one pages microsecond-separated comments and task changes and tied database defaults exactly once in order", async () => {
+test("response timestamps keep distinct microseconds within one millisecond and limit one pages tied timestamps in ID order", async () => {
   const { workspace, writer, create, feed } = await environment();
   const { task, change: creation } = await create("Precise activity");
   const db = await workspace.pool.connect();
   const params = [task.id, writer.id];
-  let expected: { id: string; kind: string }[];
+  let expected: { id: string; kind: string; at: string }[];
   try {
     await db.query("begin");
     await db.query(
@@ -545,15 +568,18 @@ test("limit one pages microsecond-separated comments and task changes and tied d
     );
     expect(change.rows[0]?.at).toBeTruthy();
     expect(change.rows[0]?.at).toBe(discussion.rows[0]?.at);
-    const order = await db.query<{ id: string; kind: string }>(
-      `select id, case when id = $1 then 'created' else 'change' end as kind, created_at
-       from task_change
-       union all
-       select id, 'comment', created_at from comment
+    const order = await db.query<{ id: string; kind: string; at: string }>(
+      `select id, kind, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at
+       from (
+         select id, case when id = $1 then 'created' else 'change' end as kind, created_at
+         from task_change
+         union all
+         select id, 'comment', created_at from comment
+       ) as history
        order by created_at desc, id desc`,
       [creation?.change.id],
     );
-    expected = order.rows.map(({ id, kind }) => ({ id, kind }));
+    expected = order.rows;
     await db.query("commit");
   } catch (error) {
     await db.query("rollback");
@@ -563,6 +589,12 @@ test("limit one pages microsecond-separated comments and task changes and tied d
   }
 
   expect(expected).toHaveLength(5);
+  const { data } = await feed();
+  expect(data.map(({ id, kind, at }) => ({ id, kind, at }))).toEqual(expected);
+  expect(data.slice(2, 4).map(({ at }) => at)).toEqual([
+    "2000-01-01T00:00:00.123456Z",
+    "2000-01-01T00:00:00.123455Z",
+  ]);
   const seen = [];
   let cursor: string | null = null;
   do {
@@ -570,14 +602,28 @@ test("limit one pages microsecond-separated comments and task changes and tied d
       `limit=1${cursor ? `&cursor=${cursor}` : ""}`,
     );
     expect(page.data).toHaveLength(1);
-    for (const { id, kind, at } of page.data) {
-      expect(at).toBe(new Date(at).toISOString());
-      seen.push({ id, kind });
-    }
+    seen.push(...page.data.map(({ id, kind, at }) => ({ id, kind, at })));
     expect(seen.length).toBeLessThanOrEqual(expected.length);
     cursor = page.nextCursor;
   } while (cursor);
   expect(seen).toEqual(expected);
+});
+
+test("a scoped activity cursor rejects a year-zero timestamp", async () => {
+  const { create, comment, feed, raw } = await environment();
+  const { task } = await create("Cursor scope");
+  await comment(task, "A second entry");
+  const { nextCursor } = await feed("limit=1");
+  expect(nextCursor).toBeTypeOf("string");
+  if (nextCursor === null) throw new Error("Expected another activity page");
+  expect((await feed(`limit=1&cursor=${nextCursor}`)).data).toHaveLength(1);
+  const yearZero = Buffer.from(nextCursor, "base64url")
+    .toString("utf8")
+    .replace(/^\S+/, "0000-01-01T00:00:00.000000Z");
+  const cursor = Buffer.from(yearZero).toString("base64url");
+  expect(refused(await raw(`cursor=${cursor}`), "validation")).toMatchObject({
+    errors: [{ in: "query", pointer: "/cursor", detail: "Unknown cursor." }],
+  });
 });
 
 test.each(["reader", "actor filter", "kind filter"])(
@@ -729,7 +775,6 @@ test("actor filters work for people and agents, every kind and combination match
     "actorId=bad",
     "cursor=bad",
     "cursor=",
-    `cursor=${Buffer.from(`0000-01-01T00:00:00.000Z ${task.id}`).toString("base64url")}`,
     "limit=0",
     "limit=201",
   ]) {
@@ -782,15 +827,22 @@ test("read-scoped agents see the same visible tasks as people and an agent token
   refused(await raw("", writeOnly), "forbidden");
 });
 
-test("SQL query count is bounded independently of the number of tasks on a page", {
+test("SQL query count is bounded independently of the number of tasks and shared projects on a page", {
   timeout: 20_000,
 }, async () => {
-  const { create, change, feed, reader, shared } = await environment();
+  const { workspace, create, change, feed, reader, shared } =
+    await environment();
+  const projects = outcomes(workspace, workspace.admin);
   async function seed(title: string) {
+    const outcome = result(
+      await projects.create({ name: title, leadTeamId: shared.id }),
+      201,
+    );
     const { task } = await create(title);
     await change(task, {
       statusId: shared.statuses.started,
       assigneeId: reader.id,
+      outcomeId: outcome.id,
     });
   }
   await seed("First");

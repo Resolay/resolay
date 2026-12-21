@@ -3,7 +3,6 @@ import {
   ActivityKind,
   type ActivityStatus,
   ActorId,
-  type OutcomeId,
   type TaskChanges,
 } from "@resolay/schema";
 
@@ -15,7 +14,10 @@ export const kindLabels: Record<ActivityKind, string> = {
   other: "Other",
 };
 
-export type ActivitySearch = { actor?: ActorId; kind?: string };
+export type ActivitySearch = {
+  actor?: ActorId | undefined;
+  kind?: string | undefined;
+};
 
 export function kindsOf(value: unknown): ActivityKind[] {
   const given = typeof value === "string" ? value.split(",") : [];
@@ -28,8 +30,8 @@ export function activitySearchOf(
   const actor = ActorId.safeParse(search.actor);
   const kinds = kindsOf(search.kind);
   return {
-    ...(actor.success && { actor: actor.data }),
-    ...(kinds.length > 0 && { kind: kinds.join(",") }),
+    actor: actor.data,
+    kind: kinds.length > 0 ? kinds.join(",") : undefined,
   };
 }
 
@@ -49,10 +51,7 @@ const changedField: Partial<Record<keyof TaskChanges, string>> = {
   blockingIds: "changed dependencies",
 };
 
-export function activitySentence(
-  entry: ActivityEntry,
-  outcomeNames?: ReadonlyMap<OutcomeId, string>,
-): SentencePart[] {
+export function activitySentence(entry: ActivityEntry): SentencePart[] {
   if (entry.kind === "created") return ["created"];
   if (entry.kind === "comment") {
     return [
@@ -97,15 +96,17 @@ export function activitySentence(
   }
   const outcome = changes.outcomeId;
   if (outcome) {
-    for (const [verb, id, hidden] of [
-      ["removed from", outcome.from, outcome.fromHidden],
-      ["added to", outcome.to, outcome.toHidden],
+    for (const [verb, id, hidden, name] of [
+      [
+        "removed from",
+        outcome.from,
+        outcome.fromHidden,
+        entry.outcome?.from?.name,
+      ],
+      ["added to", outcome.to, outcome.toHidden, entry.outcome?.to?.name],
     ] as const) {
       if (hidden) actions.push([`${verb} a shared project you cannot see`]);
-      else if (id)
-        actions.push([
-          `${verb} ${outcomeNames?.get(id) ?? "a shared project"}`,
-        ]);
+      else if (id) actions.push([`${verb} ${name ?? "a shared project"}`]);
     }
   }
   if (actions.length === 0) return ["updated"];

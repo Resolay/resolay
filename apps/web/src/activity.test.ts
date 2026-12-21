@@ -8,7 +8,7 @@ import {
   TaskIdentifier,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { activitySentence, groupByDay } from "./activity.ts";
+import { activitySearchOf, activitySentence, groupByDay } from "./activity.ts";
 
 const id = "018f0000-0000-7000-8000-000000000001";
 const base = {
@@ -29,6 +29,14 @@ const todo = {
   type: "unstarted" as const,
 };
 const progress = { ...todo, name: "In Progress", type: "started" as const };
+
+test("invalid activity search fields overwrite the original router search with undefined", () => {
+  const search = { actor: "bad", kind: "nope" };
+  expect({ ...search, ...activitySearchOf(search) }).toEqual({
+    actor: undefined,
+    kind: undefined,
+  });
+});
 
 describe("activity sentences", () => {
   test("creation, discussion and agent progress use distinct verbs", () => {
@@ -104,23 +112,34 @@ describe("activity sentences", () => {
     ]);
   });
 
-  test("shared project links and unlinks name visible sides and describe hidden sides", () => {
+  test("shared project links and unlinks use feed names for visible sides and describe hidden sides", () => {
     const project = OutcomeId.parse(id);
-    const names = new Map([[project, "Delivery"]]);
+    const delivery = { id: project, name: "Delivery" };
     const change = { ...base, kind: "change" as const, handoff: null };
-    for (const [outcomeId, expected] of [
-      [{ from: null, to: project }, ["added to Delivery"]],
-      [{ from: project, to: null }, ["removed from Delivery"]],
+    for (const [outcomeId, outcome, expected] of [
+      [
+        { from: null, to: project },
+        { from: null, to: delivery },
+        ["added to Delivery"],
+      ],
+      [
+        { from: project, to: null },
+        { from: delivery, to: null },
+        ["removed from Delivery"],
+      ],
       [
         { from: null, to: null, toHidden: { hidden: true } },
+        { from: null, to: null },
         ["added to a shared project you cannot see"],
       ],
       [
         { from: null, to: null, fromHidden: { hidden: true } },
+        { from: null, to: null },
         ["removed from a shared project you cannot see"],
       ],
       [
         { from: null, to: project, fromHidden: { hidden: true } },
+        { from: null, to: delivery },
         [
           "removed from a shared project you cannot see",
           ", ",
@@ -128,9 +147,8 @@ describe("activity sentences", () => {
         ],
       ],
     ] as const) {
-      expect(
-        activitySentence({ ...change, changes: { outcomeId } }, names),
-      ).toEqual(expected);
+      const entry = { ...change, changes: { outcomeId }, outcome };
+      expect(activitySentence(entry)).toEqual(expected);
     }
   });
 

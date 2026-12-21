@@ -828,39 +828,52 @@ function ChangeLine({
   );
 }
 
+function hasLiveComment(items: readonly TimelineItem[], anchor: string) {
+  return items.some(
+    (item) =>
+      item.kind === "comment" &&
+      item.comment.deletedAt === null &&
+      anchor === `comment-${item.comment.id}`,
+  );
+}
+
 function Activity({ identifier, names }: { identifier: string; names: Names }) {
   const { data: items, refetch } = useSuspenseQuery(timelineQuery(identifier));
   const hash = useLocation({ select: (location) => location.hash });
-  const attemptedAnchor = useRef<string | null>(null);
+  const anchor = hash.startsWith("comment-") ? hash : null;
+  const [checked, setChecked] = useState<{
+    identifier: string;
+    anchor: string;
+  } | null>(null);
+  useEffect(() => {
+    setChecked(null);
+    if (anchor === null) return;
+    let current = true;
+    void refetch({ cancelRefetch: false }).then(({ isSuccess, data }) => {
+      if (current && isSuccess && hasLiveComment(data, anchor)) {
+        setChecked({ identifier, anchor });
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [anchor, identifier, refetch]);
+
   const commentAnchor =
-    hash.startsWith("comment-") &&
-    items.some(
-      (item) =>
-        item.kind === "comment" &&
-        item.comment.deletedAt === null &&
-        hash === `comment-${item.comment.id}`,
-    )
-      ? hash
+    checked?.identifier === identifier &&
+    checked.anchor === anchor &&
+    hasLiveComment(items, anchor)
+      ? anchor
       : null;
   useEffect(() => {
-    if (commentAnchor === null) {
-      const requested = hash.startsWith("comment-")
-        ? `${identifier}#${hash}`
-        : null;
-      if (requested !== null && requested !== attemptedAnchor.current) {
-        void refetch({ cancelRefetch: false });
-      }
-      attemptedAnchor.current = requested;
-      return;
-    }
-    attemptedAnchor.current = null;
+    if (commentAnchor === null) return;
     const target = document.getElementById(commentAnchor);
     if (target === null) return;
     const progress = target.closest("details");
     if (progress) progress.open = true;
     target.scrollIntoView({ block: "center" });
     target.focus({ preventScroll: true });
-  }, [commentAnchor, hash, identifier, refetch]);
+  }, [commentAnchor]);
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />

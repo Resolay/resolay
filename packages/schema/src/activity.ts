@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { Outcome } from "./outcomes.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { validationResponse } from "./problem.ts";
 import { ProjectId } from "./projects.ts";
@@ -86,7 +87,9 @@ const ActorChange = z
 
 const ActivityBase = z.object({
   id: z.uuid(),
-  at: z.iso.datetime(),
+  at: z.iso.datetime().openapi({
+    description: "UTC ordering timestamp, with up to six fractional digits.",
+  }),
   actor: ActivityActor,
   task: z
     .object({
@@ -115,6 +118,11 @@ const CreatedActivity = ActivityBase.extend({
 });
 
 const ResolvedStatus = z.union([ActivityStatus, z.null()]);
+const ActivityOutcome = Outcome.pick({ id: true, name: true }).openapi(
+  "ActivityOutcome",
+  { description: "A shared project the caller can read." },
+);
+const ResolvedOutcome = z.union([ActivityOutcome, z.null()]);
 
 const ChangedActivity = ActivityBase.extend({
   kind: z.literal("change"),
@@ -132,6 +140,13 @@ const ChangedActivity = ActivityBase.extend({
     }),
   assignee: ActorChange.optional(),
   delegate: ActorChange.optional(),
+  outcome: z
+    .object({ from: ResolvedOutcome, to: ResolvedOutcome })
+    .optional()
+    .openapi({
+      description:
+        "Present for shared project changes. An absent or unreadable side is null.",
+    }),
 }).openapi("ChangedActivity", {
   description:
     "A task history entry with its hand-off note and resolved fields.",
