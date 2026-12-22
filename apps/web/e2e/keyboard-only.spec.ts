@@ -734,6 +734,9 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   await fromButtons.press("Enter");
   const fromButton = `Rinse the seed trays ${suffix()}`;
   await fromButtons.type(fromButton);
+  await expect(
+    composer.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await fromButtons.press("Enter");
   await fromButtons.expectAt(taskPage);
   await fromButtons.expectFocusOn(heading(fromButtons, fromButton));
@@ -763,6 +766,11 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   );
   const byShortcut = `Label the seed trays ${suffix()}`;
   await fromC.type(byShortcut);
+  await expect(
+    fromC.screen
+      .getByRole("dialog", { name: "New task" })
+      .getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await fromC.press("Enter");
   await fromC.expectAt(taskPage);
   await fromC.expectFocusOn(heading(fromC, byShortcut));

@@ -265,7 +265,7 @@ test("set, change and clear the project with the keyboard, and remove an archive
   await checkRefusedOption(page, team.key, first.name, second.name);
 });
 
-test("compose submits after a team switch and omits the incompatible project", async ({
+test("compose waits to create during a team switch and omits the incompatible project", async ({
   page,
 }) => {
   const { api, team, other, first } = await setup();
@@ -296,7 +296,6 @@ test("compose submits after a team switch and omits the incompatible project", a
       );
   });
   const settled = projectsAnswered(page, other.key);
-  const created = answered(page, "POST", /\/api\/v1\/tasks$/);
   try {
     await teamSelect.selectOption(other.id);
     await title.press("Enter");
@@ -311,6 +310,9 @@ test("compose submits after a team switch and omits the incompatible project", a
     lookup.release();
   }
   expect((await settled).status()).toBe(200);
+  await expect(create).toBeEnabled();
+  const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+  await create.click();
   expect((await created).status()).toBe(201);
   await expect(
     page.getByRole("heading", { name: "Task for the destination team" }),
@@ -504,7 +506,7 @@ test.describe("Compose lookup failures", () => {
   test.use({ serviceWorkers: "block" });
 
   for (const lookupName of ["projects", "statuses"] as const) {
-    test(`Enter creates one task after the ${lookupName} lookup settles`, async ({
+    test(`Enter waits for an explicit create after the ${lookupName} lookup settles`, async ({
       page,
     }) => {
       const { team } = await setup();
@@ -531,7 +533,10 @@ test.describe("Compose lookup failures", () => {
       });
       await page.getByRole("button", { name: "Create new task" }).click();
       const dialog = page.getByRole("dialog", { name: "New task" });
-      const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+      const create = dialog.getByRole("button", { name: "Create task" });
+      const message = dialog.getByRole("status").filter({
+        hasText: "Loading team options. Create is available when they finish.",
+      });
       try {
         await dialog
           .getByRole("combobox", { name: "Team" })
@@ -543,13 +548,20 @@ test.describe("Compose lookup failures", () => {
         await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
         await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
         expect(posts).toHaveLength(0);
-        await expect(
-          dialog.getByRole("button", { name: "Create task" }),
-        ).toBeDisabled();
+        await expect(create).toBeDisabled();
+        await expect(message).toBeVisible();
+        await expect(create).toHaveAccessibleDescription(
+          "Loading team options. Create is available when they finish.",
+        );
       } finally {
         lookup.release();
       }
       expect((await settled).status()).toBe(200);
+      await expect(create).toBeEnabled();
+      await expect(message).toHaveCount(0);
+      expect(posts).toHaveLength(0);
+      const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+      await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
       const response = await created;
       expect(response.status()).toBe(201);
       expect(posts).toEqual([
@@ -567,6 +579,53 @@ test.describe("Compose lookup failures", () => {
       ).toBeVisible();
     });
   }
+
+  test("a pending create ignores another Enter", async ({ page }) => {
+    const { api, team } = await setup();
+    await signIn(page, admin);
+    await page.goto("/my-tasks/assigned");
+    await page.getByRole("button", { name: "Create new task" }).click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
+    const title = dialog.getByRole("textbox", { name: "Title" });
+    const create = dialog.getByRole("button", { name: "Create task" });
+    await title.fill("Create only once");
+    await expect(create).toBeEnabled();
+    const lookup = await holdRequest(
+      page,
+      (url) => url.pathname === "/api/v1/tasks",
+      "POST",
+    );
+    const posts: unknown[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/api/v1/tasks"
+      )
+        posts.push(request.postDataJSON());
+    });
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    try {
+      await title.press("Enter");
+      await lookup.requested;
+      await expect(create).toBeDisabled();
+      await title.press("Enter");
+      expect(posts).toHaveLength(1);
+    } finally {
+      lookup.release();
+    }
+    const response = await created;
+    expect(response.status()).toBe(201);
+    const { task } = await response.json();
+    await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
+    expect(posts).toHaveLength(1);
+    const tasks = await api.requestAll(listTasksRoute, {
+      query: { project: team.key },
+    });
+    expect(
+      tasks.filter((item) => item.title === "Create only once"),
+    ).toHaveLength(1);
+  });
 
   test("a failed held project lookup drops the create request", async ({
     page,
@@ -1039,7 +1098,6 @@ test.describe("Requests held during task edits", () => {
     const members = page.waitForResponse(
       (response) => new URL(response.url()).pathname === path,
     );
-    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
     try {
       await teamSelect.selectOption(other.id);
       await lookup.requested;
@@ -1064,6 +1122,14 @@ test.describe("Requests held during task edits", () => {
       lookup.release();
     }
     expect((await members).status()).toBe(200);
+    await expect(create).toBeEnabled();
+    await expect(assignee).toBeEnabled();
+    await expect(assignee).toHaveValue("");
+    await expect(
+      assignee.getByRole("option", { name: reader.user.displayName }),
+    ).toHaveCount(0);
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await create.click();
     const response = await created;
     expect(response.status()).toBe(201);
     expect(response.request().postDataJSON()).not.toHaveProperty("assigneeId");

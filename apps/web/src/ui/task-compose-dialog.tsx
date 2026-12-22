@@ -112,10 +112,9 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const [problems, setProblems] = useState<ComposeProblems>({});
-  const [waitingToSubmit, setWaitingToSubmit] = useState(false);
-  const waitingRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const projectFieldId = useId();
+  const loadingMessageId = useId();
   const project =
     draft.projectId === null
       ? null
@@ -226,8 +225,6 @@ export function TaskComposeDialog({
   };
 
   function chooseProject(projectId: ProjectId | null) {
-    waitingRef.current = false;
-    setWaitingToSubmit(false);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
   }
@@ -275,42 +272,17 @@ export function TaskComposeDialog({
     checkingOutcomes ||
     checkingAssignee ||
     (project !== null && (!statuses?.isSuccess || members?.isError));
-
-  useEffect(() => {
-    if (!waitingToSubmit || !waitingRef.current) return;
-    if (
-      !sessionIsCurrent ||
-      outcomes.isError ||
-      statuses?.isError ||
-      members?.isError
-    ) {
-      waitingRef.current = false;
-      setWaitingToSubmit(false);
-      return;
-    }
-    if (submissionPending) return;
-    waitingRef.current = false;
-    setWaitingToSubmit(false);
-    formRef.current?.requestSubmit();
-  }, [
-    waitingToSubmit,
-    sessionIsCurrent,
-    outcomes.isError,
-    statuses?.isError,
-    members?.isError,
-    submissionPending,
-  ]);
+  const loadingTeamOptions =
+    submissionPending &&
+    !create.isPending &&
+    (checkingOutcomes ||
+      checkingAssignee ||
+      statuses?.isPending ||
+      statuses?.isFetching);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending || !session?.isCurrent()) return;
-    if (submissionPending) {
-      if (!outcomes.isError && !statuses?.isError && !members?.isError) {
-        waitingRef.current = true;
-        setWaitingToSubmit(true);
-      }
-      return;
-    }
+    if (create.isPending || !session?.isCurrent() || submissionPending) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -484,6 +456,11 @@ export function TaskComposeDialog({
             }
           />
         </div>
+        {loadingTeamOptions ? (
+          <p id={loadingMessageId} role="status" className="px-4 text-xs">
+            Loading team options. Create is available when they finish.
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">
           {hasContent(draft) ? (
             <Button
@@ -505,6 +482,9 @@ export function TaskComposeDialog({
               type="submit"
               variant="primary"
               disabled={submissionPending || !sessionIsCurrent}
+              aria-describedby={
+                loadingTeamOptions ? loadingMessageId : undefined
+              }
             >
               Create task
             </Button>
