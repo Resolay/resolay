@@ -1047,18 +1047,27 @@ test.describe("Requests held during task edits", () => {
     const afterCreate = projectRead(page, first);
     const refreshed = projectsAnswered(page, team.key);
     const created = answered(page, "POST", /\/api\/v1\/tasks$/);
-    await dialog.getByRole("button", { name: "Create task" }).click();
-    const creation = await created;
-    expect(creation.status()).toBe(201);
-    expect(creation.request().postDataJSON()).toMatchObject({
-      projectId: team.id,
-      outcomeId: first.id,
-    });
-    expect(await afterCreate).toMatchObject(totals(first, 1));
-    const updated = await projectRows(refreshed);
-    expect(updated.find(({ id }) => id === first.id)).toMatchObject(
-      totals(first, 1),
+    const taskList = await holdRequest(
+      page,
+      (url) => url.pathname === "/api/v1/tasks",
     );
+    try {
+      await dialog.getByRole("button", { name: "Create task" }).click();
+      await taskList.requested;
+      const creation = await created;
+      expect(creation.status()).toBe(201);
+      expect(creation.request().postDataJSON()).toMatchObject({
+        projectId: team.id,
+        outcomeId: first.id,
+      });
+      expect(await afterCreate).toMatchObject(totals(first, 1));
+      const updated = await projectRows(refreshed);
+      expect(updated.find(({ id }) => id === first.id)).toMatchObject(
+        totals(first, 1),
+      );
+    } finally {
+      taskList.release();
+    }
     await expect(
       page.getByRole("button", { name: `Project: ${first.name}` }),
     ).toBeVisible();
