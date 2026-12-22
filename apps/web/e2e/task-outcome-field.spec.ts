@@ -28,6 +28,23 @@ async function tabTo(page: Page, target: Locator) {
   throw new Error("Could not reach the control with the keyboard");
 }
 
+async function focusMenuItem(page: Page, menu: Locator, name: string) {
+  const items = menu.getByRole("menuitem");
+  const target = menu.getByRole("menuitem", { name, exact: true });
+  const count = await items.count();
+  if ((await target.count()) !== 1)
+    throw new Error(`Could not find exactly one menu item named "${name}"`);
+  await page.keyboard.press("Home");
+  for (let position = 0; position < count; position++) {
+    if (await target.evaluate((element) => element === document.activeElement))
+      return;
+    if (position + 1 < count) await page.keyboard.press("ArrowDown");
+  }
+  throw new Error(
+    `Could not focus menu item named "${name}" with the keyboard`,
+  );
+}
+
 async function createTeams() {
   const { api } = await workspace();
   const suffix = randomBytes(3).toString("hex").toUpperCase();
@@ -212,7 +229,7 @@ test("set, change and clear the project with the keyboard, and remove an archive
   ).toHaveCount(0);
   const selected = answered(page, "PATCH", /\/api\/v1\/tasks\//);
   const selectedRead = projectRead(page, first);
-  await page.keyboard.press("End");
+  await focusMenuItem(page, menu, first.name);
   await expect(menu.getByRole("menuitem", { name: first.name })).toBeFocused();
   await page.keyboard.press("Enter");
   const selection = await selected;
@@ -228,8 +245,7 @@ test("set, change and clear the project with the keyboard, and remove an archive
   await expect(menu.getByRole("menuitem", { name: second.name })).toBeVisible();
   const changed = answered(page, "PATCH", /\/api\/v1\/tasks\//);
   const confirmed = projectRead(page, second);
-  await page.keyboard.press("End");
-  await page.keyboard.press("ArrowUp");
+  await focusMenuItem(page, menu, second.name);
   await page.keyboard.press("Enter");
   expect((await changed).status()).toBe(200);
   expect(await confirmed).toMatchObject({ id: second.id });
@@ -252,7 +268,7 @@ test("set, change and clear the project with the keyboard, and remove an archive
   await expect(menu.getByRole("menuitem", { name: first.name })).toBeVisible();
   await api.request(archiveOutcomeRoute, { params: { id: first.id } });
   const refused = answered(page, "PATCH", /\/api\/v1\/tasks\//);
-  await page.keyboard.press("End");
+  await focusMenuItem(page, menu, first.name);
   await page.keyboard.press("Enter");
   const refusal = await refused;
   expect(refusal.status()).toBe(422);
@@ -467,8 +483,7 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
       }),
     )
     .toBe(true);
-  await page.keyboard.press("Home");
-  await page.keyboard.press("ArrowDown");
+  await focusMenuItem(page, menu, longName);
   await expect(menu.getByRole("menuitem", { name: longName })).toBeFocused();
   const linked = answered(page, "PATCH", /\/api\/v1\/tasks\//);
   await page.keyboard.press("Enter");
@@ -478,7 +493,7 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
   await picker.press("Enter");
   expect((await alternatives).status()).toBe(200);
   await expect(menu.getByRole("menuitem", { name: first.name })).toBeVisible();
-  await page.keyboard.press("End");
+  await focusMenuItem(page, menu, first.name);
   await expect(menu.getByRole("menuitem", { name: first.name })).toBeFocused();
   const changed = answered(page, "PATCH", /\/api\/v1\/tasks\//);
   await page.keyboard.press("Enter");
@@ -493,8 +508,7 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
     body: { teamIds: [other.id] },
   });
   const refused = answered(page, "PATCH", /\/api\/v1\/tasks\//);
-  await page.keyboard.press("Home");
-  await page.keyboard.press("ArrowDown");
+  await focusMenuItem(page, menu, longName);
   await expect(menu.getByRole("menuitem", { name: longName })).toBeFocused();
   await page.keyboard.press("Enter");
   const refusal = await refused;
