@@ -86,3 +86,17 @@ export function onThePage(page: Page, secret: string): Promise<boolean> {
     secret,
   );
 }
+
+export function inThePageOrItsFields(
+  page: Page,
+  secret: string,
+): Promise<boolean> {
+  return page.evaluate(
+    (wanted) =>
+      document.documentElement.outerHTML.includes(wanted) ||
+      [...document.querySelectorAll("input")].some(({ value }) =>
+        value.includes(wanted),
+      ),
+    secret,
+  );
+}

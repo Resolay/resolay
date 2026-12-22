@@ -10,6 +10,7 @@ import {
   replayWebhookRoute,
   rotateWebhookSecretRoute,
   updateWebhookRoute,
+  type WebhookCustomHeaderInput,
   WebhookDelivery,
   WebhookSubscription,
   type WebhookWithSecret,
@@ -23,6 +24,10 @@ import {
   webhookDelivery,
   webhookSubscription,
 } from "../../db/schema.ts";
+import {
+  customHeadersAfter,
+  sealCustomHeaders,
+} from "../../events/custom-headers.ts";
 import {
   type EgressAllowList,
   hostOf,
@@ -53,6 +58,7 @@ export function toSubscription(row: SubscriptionRow): WebhookSubscription {
   return WebhookSubscription.parse({
     ...row,
     filter: { ...row.filter, involvesOwner: row.ownerKind === "agent" },
+    customHeaders: row.customHeaders.map(({ name }) => ({ name })),
     createdAt: row.createdAt.toISOString(),
   });
 }
@@ -66,17 +72,29 @@ function newSecret(): string {
 export async function insertSubscription(
   tx: Transaction,
   secretKey: SecretKey,
-  values: Pick<
+  {
+    ownerId,
+    ownerKind,
+    url,
+    description,
+    filter,
+    customHeaders,
+  }: Pick<
     SubscriptionRow,
     "ownerId" | "ownerKind" | "url" | "description" | "filter"
-  >,
+  > & { customHeaders: readonly WebhookCustomHeaderInput[] },
 ): Promise<WebhookWithSecret> {
   const secret = newSecret();
   const row = one(
     await tx
       .insert(webhookSubscription)
       .values({
-        ...values,
+        ownerId,
+        ownerKind,
+        url,
+        description,
+        filter,
+        customHeaders: sealCustomHeaders(secretKey, url, customHeaders),
         signingSecret: seal(secretKey, secret),
         fanoutSeq: await headSeq(tx),
         lastMatchedSeq: 0,
@@ -178,16 +196,28 @@ export function registerWebhookRoutes(
     if (change.url && !(await urlAllowed(egressAllow, change.url))) {
       return problem(c, "egress-blocked");
     }
-    const [row] =
-      Object.keys(change).length === 0
-        ? [await findOwned(db, auth.caller, id)].filter(
-            (found) => found !== null,
-          )
-        : await db
-            .update(webhookSubscription)
-            .set(change)
-            .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
-            .returning();
+    const owned = and(eq(webhookSubscription.id, id), ownedBy(auth.caller));
+    const row = await db.transaction(async (tx) => {
+      const [stored] = await tx
+        .select()
+        .from(webhookSubscription)
+        .where(owned)
+        .for("update");
+      if (!stored || Object.keys(change).length === 0) return stored;
+      return one(
+        await tx
+          .update(webhookSubscription)
+          .set({
+            url: change.url,
+            description: change.description,
+            filter: change.filter,
+            disabledReason: change.disabledReason,
+            customHeaders: customHeadersAfter(secretKey, stored, change),
+          })
+          .where(owned)
+          .returning(),
+      );
+    });
     if (!row) return problem(c, "not-found");
     return c.json(toSubscription(row), 200);
   });

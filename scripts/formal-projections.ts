@@ -5,10 +5,12 @@ import type {
   TaskId,
   TaskIdentifier,
 } from "@resolay/schema";
+import type { StoredCustomHeader } from "../apps/server/src/db/schema.ts";
 import type {
   TaskContext,
   TaskPatch,
 } from "../apps/server/src/domain/tasks.ts";
+import type { SecretKey } from "../apps/server/src/secret-box.ts";
 import type { DependencyCase, ParentCase } from "../formal/graph.tla.ts";
 import {
   blockingCycle,
@@ -40,6 +42,114 @@ import {
   targets,
   taskFixture,
 } from "../formal/handoff-payload.ts";
+import type {
+  Binding,
+  Destination,
+  HeaderCases,
+  HeaderOpen,
+  HeadersField,
+  HeaderWrite,
+  UrlField,
+} from "../formal/webhook-headers.tla.ts";
+
+type CustomHeaders =
+  typeof import("../apps/server/src/events/custom-headers.ts");
+
+const destinationUrls: Record<Destination, string> = {
+  alpha: "https://alpha.example/hooks",
+  beta: "https://beta.example/hooks",
+};
+const destinations = Object.keys(destinationUrls) as Destination[];
+
+function headerCases(
+  {
+    CustomHeadersWithoutUrl,
+    customHeadersAfter,
+    openCustomHeaders,
+    sealCustomHeaders,
+  }: CustomHeaders,
+  UpdateWebhook: typeof import("@resolay/schema").UpdateWebhook,
+): HeaderCases {
+  const key = Buffer.alloc(32, 7) as SecretKey;
+  const name = "Authorization";
+  const storedValue = "stored-token";
+  const requestedValue = "requested-token";
+  const stored: Record<Binding, StoredCustomHeader[]> = {
+    none: [],
+    alpha: sealCustomHeaders(key, destinationUrls.alpha, [
+      { name, value: storedValue },
+    ]),
+    beta: sealCustomHeaders(key, destinationUrls.beta, [
+      { name, value: storedValue },
+    ]),
+  };
+  const opened = (customHeaders: StoredCustomHeader[], url: Destination) =>
+    openCustomHeaders(key, { url: destinationUrls[url], customHeaders });
+  const written = (customHeaders: StoredCustomHeader[]): HeaderWrite => {
+    if (customHeaders.length === 0) return "none";
+    const openings = destinations.flatMap((url) => {
+      const value = opened(customHeaders, url)?.[name];
+      return value === undefined ? [] : [{ boundTo: url, value }];
+    });
+    const [opening] = openings;
+    if (openings.length !== 1 || !opening)
+      throw new Error(
+        `Written headers open for ${openings.length} destinations`,
+      );
+    if (opening.value === storedValue)
+      return { boundTo: opening.boundTo, source: "stored" };
+    if (opening.value === requestedValue)
+      return { boundTo: opening.boundTo, source: "request" };
+    throw new Error(`Unexpected header value ${opening.value}`);
+  };
+  const opens: Record<string, HeaderOpen> = {};
+  const writes: Record<string, HeaderWrite> = {};
+  for (const url of destinations) {
+    for (const binding of ["none", ...destinations] as Binding[]) {
+      const customHeaders = stored[binding];
+      const result = opened(customHeaders, url);
+      const expected = binding === "none" ? {} : { [name]: storedValue };
+      if (
+        result !== null &&
+        JSON.stringify(result) !== JSON.stringify(expected)
+      )
+        throw new Error(`Unexpected opened headers ${JSON.stringify(result)}`);
+      opens[`${url}/${binding}`] =
+        result === null ? "refused" : binding === "none" ? "empty" : "opened";
+      for (const requestUrl of ["omitted", ...destinations] as UrlField[]) {
+        for (const headers of ["omitted", "set", "clear"] as HeadersField[]) {
+          const change = {
+            url:
+              requestUrl === "omitted"
+                ? undefined
+                : destinationUrls[requestUrl],
+            customHeaders:
+              headers === "omitted"
+                ? undefined
+                : headers === "set"
+                  ? [{ name, value: requestedValue }]
+                  : [],
+          };
+          const stored = { url: destinationUrls[url], customHeaders };
+          const refusal = UpdateWebhook.safeParse(change);
+          let result: HeaderWrite;
+          try {
+            result = written(customHeadersAfter(key, stored, change));
+          } catch (error) {
+            if (!(error instanceof CustomHeadersWithoutUrl)) throw error;
+            result = "rejected";
+          }
+          if (refusal.success === (result === "rejected"))
+            throw new Error(
+              `The request schema and the write rule disagree on ${requestUrl}/${headers}`,
+            );
+          writes[`${url}/${binding}/${requestUrl}/${headers}`] = result;
+        }
+      }
+    }
+  }
+  return { writes, opens };
+}
 
 function actorNumber(id: ActorId | null): Actor {
   const index = actorIds.indexOf(id);
@@ -70,9 +180,13 @@ export async function domainCases() {
     const [
       { applyTaskPatch, departurePatch, mentionedHandles, noGraph },
       { addDependency },
+      customHeaders,
+      { UpdateWebhook },
     ] = await Promise.all([
       import("../apps/server/src/domain/tasks.ts"),
       import("../apps/server/src/domain/dependencies.ts"),
+      import("../apps/server/src/events/custom-headers.ts"),
+      import("@resolay/schema"),
     ]);
     const handles = new Map(
       people.flatMap((ref) => (ref ? [[ref.handle as string, ref.id]] : [])),
@@ -366,7 +480,12 @@ export async function domainCases() {
         }
       }
     }
-    return { taskWrites, payloads, graph: { dependency, parent } };
+    return {
+      taskWrites,
+      payloads,
+      graph: { dependency, parent },
+      webhookHeaders: headerCases(customHeaders, UpdateWebhook),
+    };
   } finally {
     hook.deregister();
   }

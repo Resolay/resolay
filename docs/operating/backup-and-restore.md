@@ -3,7 +3,7 @@
 A backup of Resolay has two parts, and a restore needs both:
 
 - **A dump of the database.** Everything Resolay stores is in Postgres.
-- **`RESOLAY_SECRET_KEY`.** The key encrypts identity provider client secrets, webhook signing secrets, chat integration URLs, the Web Push private key, and each push subscription's endpoint and keys. Email unsubscribe links are derived from it.
+- **`RESOLAY_SECRET_KEY`.** The key encrypts identity provider client secrets, webhook signing secrets, webhook custom header values, chat integration URLs, the Web Push private key, and each push subscription's endpoint and keys. Email unsubscribe links are derived from it.
 
 Keep the key apart from the dumps, in your secret store. A dump without the key exposes none of the encrypted values. The Web Push key pair is in the database, so it needs no separate backup.
 
@@ -204,6 +204,7 @@ The table lists the kinds of change that are known to matter. It is not complete
 | A person or an agent left a project                                                 | Remove them again with `DELETE /api/v1/projects/{key}/members/{actorId}`. Deliveries that were queued for their webhook or chat channel at the backup are still sent, so pause or delete that webhook or channel as well.                                                                                                                                                                                                              |
 | An agent's secret was rotated, one of its tokens was revoked, or it was deactivated | Rotate the secret with `POST /api/v1/agents/{id}/rotate-secret` from a signed-in session, or **Rotate secret** under **Settings > Administration > Agents**. It revokes every token of the agent. Deactivate with `PATCH /api/v1/agents/{id}` and `{ "deactivated": true }`.                                                                                                                                                           |
 | A webhook's secret was rotated, its URL changed, or it was deleted                  | Set the URL again, or delete the webhook. Rotate the secret twice with **Rotate secret**, and give the second secret to the receiver. After one rotation the restored secret still signs deliveries for 24 hours as the previous secret.                                                                                                                                                                                               |
+| A webhook's custom headers changed                                                  | The restored headers are sent again. Save the current list again with `customHeaders` on `PATCH /api/v1/webhooks/{id}`, or on `PUT /api/v1/agents/{id}/webhook` for an agent's webhook. When you also set the URL again, send the URL and the headers in the same request, because a new URL without `customHeaders` removes the stored headers.                                                                                       |
 | A chat integration's URL changed, or it was removed                                 | Set the URL again with `PATCH /api/v1/chat-integrations/{id}`, or remove the integration with `DELETE`. An admin can do so for a project channel. A personal channel answers `404` to everyone but its owner, so its owner does it.                                                                                                                                                                                                    |
 | A person removed a device from push notifications                                   | The device gets notifications again. The person removes it with **Remove** under **Settings > Notifications**. `resolay-server admin rotate-vapid-key` deletes the push subscriptions of everyone.                                                                                                                                                                                                                                     |
 | An identity provider or the password sign-in switch changed                         | Set them again under **Settings > Administration > Security**.                                                                                                                                                                                                                                                                                                                                                                         |
@@ -235,14 +236,15 @@ With a new `RESOLAY_SECRET_KEY`, Resolay starts, but it cannot read any value th
    - Leave an integration alone when its reason is `paused`. A person paused it on purpose.
    - Resume an integration whose reason is `failing` with `PATCH /api/v1/chat-integrations/{id}` and `{ "disabledReason": null }`, after you checked that it failed because of the key. Resuming drops the messages that queued up, and the integration posts again from the events that follow.
 5. Rotate the signing secret of each webhook with **Rotate secret** on the webhook's page under **Settings > Administration > Webhooks**, and give the new secret to its receiver. The server cannot open the previous secret encrypted by the lost key, so deliveries use only the new secret. A rotation does not turn a webhook on or off.
-6. Turn on again the webhooks that the lost key stopped, one at a time. The webhook's page says why a webhook is off. Use **Enabled** only when the page says that Resolay disabled the webhook after failures, and leave a webhook that an admin turned off as it is.
-7. Replace the Web Push key pair. The command also deletes every push subscription:
+6. For each webhook that has [custom headers](../webhooks.md#custom-headers), save the full list of headers again. Use `customHeaders` on `PATCH /api/v1/webhooks/{id}`, or on `PUT /api/v1/agents/{id}/webhook` for an agent's webhook. Until then the server cannot open the stored values, so the webhook sends nothing and its deliveries show `custom-headers-unreadable`.
+7. Turn on again the webhooks that the lost key stopped, one at a time. The webhook's page says why a webhook is off. Use **Enabled** only when the page says that Resolay disabled the webhook after failures, and leave a webhook that an admin turned off as it is.
+8. Replace the Web Push key pair. The command also deletes every push subscription:
 
    ```sh
    docker compose exec resolay resolay-server admin rotate-vapid-key
    ```
 
-8. Ask each person to open Resolay again, so that their browser registers for push again.
+9. Ask each person to open Resolay again, so that their browser registers for push again.
 
 Unsubscribe links in emails that were sent before the restore stop working. People turn notification emails off under **Settings > Notifications** instead.
 

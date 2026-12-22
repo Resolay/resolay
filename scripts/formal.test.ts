@@ -417,4 +417,39 @@ describe("formal witness arguments and state", () => {
       }).failure,
     ).toContain("trace");
   });
+
+  test("requires a stale read in the no-row-lock witness", () => {
+    const expected =
+      checks["formal/mutants/webhook-headers-no-row-lock.tla.ts"];
+    const current =
+      '[url |-> "beta", headers |-> [boundTo |-> "beta", secret |-> "first"]]';
+    const replaced =
+      '[url |-> "alpha", headers |-> [boundTo |-> "alpha", secret |-> "initial"]]';
+    const witness = (read: string) =>
+      fixture(
+        expected,
+        [
+          'lockSubscription("first","beta","set")',
+          'lockSubscription("second","omitted","omitted")',
+          'updateSubscription("first")',
+          'updateSubscription("second")',
+        ],
+        [
+          `/\\ row = ${current}`,
+          `/\\ requests = [first |-> "done", second |-> [read |-> ${read}, url |-> "omitted", headers |-> "omitted"]]`,
+        ],
+        [
+          '/\\ row = [url |-> "beta", headers |-> [boundTo |-> "alpha", secret |-> "initial"]]',
+        ],
+      );
+    expect(
+      classifyCheck(expected, { status: 12, output: witness(replaced) })
+        .failure,
+    ).toBeUndefined();
+    expect(
+      classifyCheck(expected, { status: 12, output: witness(current) }).failure,
+    ).toBe(
+      "witness did not show the last writer computed from a row the other writer had replaced",
+    );
+  });
 });

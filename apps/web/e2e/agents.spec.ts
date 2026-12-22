@@ -15,6 +15,7 @@ import { admin } from "./instance.ts";
 import {
   cellsOf,
   expectExplicitRoles,
+  inThePageOrItsFields,
   keyRows,
   namedRevokeFor,
   onThePage,
@@ -399,6 +400,84 @@ test("setting an agent's webhook URL shows its signing secret once", async ({
     "http://127.0.0.1:9/hooked",
   );
   await expect(reloaded.getByRole("status")).toHaveCount(0);
+});
+
+test("an agent's webhook takes custom headers, shows only their names, and warns that a new URL removes them", async ({
+  page,
+}) => {
+  const { agent } = await newAgent("Headed");
+  const token = `fake-agent-token-${randomBytes(4).toString("hex")}`;
+  const replaced = `fake-agent-replaced-${randomBytes(4).toString("hex")}`;
+  const url = "http://127.0.0.1:9/headed";
+  const moved = "http://127.0.0.1:9/headed-moved";
+  const written = () =>
+    page.waitForRequest(
+      (request) =>
+        request.method() === "PUT" &&
+        new URL(request.url()).pathname ===
+          `/api/v1/agents/${agent.id}/webhook`,
+    );
+  await signIn(page, admin);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
+
+  const webhook = page.getByRole("region", { name: "Webhook" });
+  const headers = webhook.getByRole("group", { name: "Custom headers" });
+  const stored = headers.getByRole("list", { name: "Stored headers" });
+  await webhook.getByLabel("Webhook URL").fill(url);
+  await headers.getByRole("button", { name: "Add header" }).click();
+  const row = headers.getByRole("group", { name: "Header 1" });
+  await expect(row.getByLabel("Name")).toBeFocused();
+  await row.getByLabel("Name").fill("Authorization");
+  await expect(row.getByLabel("Value")).toHaveAttribute("type", "password");
+  await row.getByLabel("Value").fill(`Bearer ${token}`);
+  const created = written();
+  await webhook.getByRole("button", { name: "Save" }).click();
+  expect((await created).postDataJSON()).toEqual({
+    url,
+    customHeaders: [{ name: "Authorization", value: `Bearer ${token}` }],
+  });
+  await expect(webhook.getByRole("status")).toContainText(/whsec_\S+/);
+  await expect(stored).toHaveText("Authorization");
+  await expect(headers).toContainText(
+    "Sent with every delivery. Their values are stored encrypted and never shown.",
+  );
+  expect(
+    await inThePageOrItsFields(page, token),
+    "the saved value left the page",
+  ).toBe(false);
+
+  await page.reload();
+  await expect(stored).toHaveText("Authorization");
+  expect(
+    await inThePageOrItsFields(page, token),
+    "the reloaded page holds no header value",
+  ).toBe(false);
+
+  await headers.getByRole("button", { name: "Replace headers" }).click();
+  await row.getByLabel("Name").fill("Authorization");
+  await row.getByLabel("Value").fill(`Bearer ${replaced}`);
+  const replacing = written();
+  await webhook.getByRole("button", { name: "Save" }).click();
+  expect((await replacing).postDataJSON()).toEqual({
+    url,
+    customHeaders: [{ name: "Authorization", value: `Bearer ${replaced}` }],
+  });
+  await expect(stored).toHaveText("Authorization");
+  await expect(headers.getByLabel("Value")).toHaveCount(0);
+
+  const warning = headers.getByRole("alert");
+  await webhook.getByLabel("Webhook URL").fill(moved);
+  await expect(warning).toHaveText(
+    "Changing the URL removes the stored headers. Enter them again with Replace headers to keep sending them.",
+  );
+  const moving = written();
+  await webhook.getByRole("button", { name: "Save" }).click();
+  expect((await moving).postDataJSON()).toEqual({ url: moved });
+  await expect(stored).toHaveCount(0);
+  await expect(warning).toHaveCount(0);
+  await expect(
+    headers.getByRole("button", { name: "Add header" }),
+  ).toBeVisible();
 });
 
 test("a member sees no Agents item, /settings/admin/agents and its details show Not found inside the settings without asking for agents, and the API refuses the member's new agent with 403", async ({

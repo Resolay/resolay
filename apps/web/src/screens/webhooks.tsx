@@ -1,5 +1,4 @@
 import {
-  type CreateWebhook,
   createWebhookRoute,
   deleteWebhookRoute,
   type EventSeq,
@@ -9,6 +8,7 @@ import {
   rotateWebhookSecretRoute,
   type UpdateWebhook,
   updateWebhookRoute,
+  type WebhookCustomHeader,
   WebhookId,
   type WebhookSubscription,
   type WebhookWithSecret,
@@ -37,6 +37,13 @@ import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import {
+  type CustomHeaders,
+  CustomHeadersField,
+  StoredHeaderNames,
+  storedHeadersNote,
+  useCustomHeaders,
+} from "../ui/custom-headers-field.tsx";
+import {
   Dialog,
   DialogClose,
   DialogContent,
@@ -53,8 +60,10 @@ import {
   deliveriesRefreshIn,
   deliveryStateLabels,
   eventOptionsWith,
+  keepHeaders,
   projectOptionsWith,
   prunedReplayOf,
+  type WebhookBody,
   type WebhookStatus,
   webhookBodyOf,
   webhookStatusOf,
@@ -246,26 +255,40 @@ function NewWebhookForm({
   onClose: () => void;
   onCreated: (webhook: WebhookWithSecret) => void;
 }) {
+  const headers = useCustomHeaders();
   const create = useInvalidatingWrite(
     [webhooksQuery.queryKey],
-    (body: CreateWebhook) => api.request(createWebhookRoute, { body }),
+    (body: WebhookBody) => api.request(createWebhookRoute, { body }),
   );
-  const errors = fieldErrors(create.error);
+  const errors = new Map([...fieldErrors(create.error), ...headers.invalid]);
   return (
     <form
       aria-label="New webhook"
       className="grid gap-4 rounded-xl border border-line p-5"
       onSubmit={(event) => {
         event.preventDefault();
-        create.mutate(webhookBodyOf(new FormData(event.currentTarget)), {
-          onSuccess: onCreated,
-        });
+        const body = webhookBodyOf(
+          new FormData(event.currentTarget),
+          headers.draft,
+        );
+        if (!headers.accepts(body.customHeaders)) {
+          create.reset();
+          return;
+        }
+        create.mutate(body, { onSuccess: onCreated });
       }}
     >
       <h3 className="text-[15px] font-semibold">New webhook</h3>
       <WebhookFields
-        defaults={{ description: "", url: "", types: [], projectIds: [] }}
+        defaults={{
+          description: "",
+          url: "",
+          types: [],
+          projectIds: [],
+          customHeaders: [],
+        }}
         errors={errors}
+        headers={headers}
       />
       {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
       <div className="flex gap-2">
@@ -283,16 +306,20 @@ function NewWebhookForm({
 function WebhookFields({
   defaults,
   errors,
+  headers,
 }: {
   defaults: {
     description: string;
     url: string;
     types: readonly string[];
     projectIds: readonly string[];
+    customHeaders: readonly WebhookCustomHeader[];
   };
   errors: ReadonlyMap<string, string>;
+  headers: CustomHeaders;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const [url, setUrl] = useState(defaults.url);
   return (
     <>
       <TextField
@@ -312,7 +339,14 @@ function WebhookFields({
         autoComplete="off"
         placeholder="https://receiver.example.com/resolay"
         defaultValue={defaults.url}
+        onChange={(event) => setUrl(event.currentTarget.value)}
         error={errors.get("/url")}
+      />
+      <CustomHeadersField
+        headers={headers}
+        stored={defaults.customHeaders}
+        urlChanged={url !== defaults.url}
+        errors={errors}
       />
       <CheckboxGroup
         legend="Events"
@@ -427,15 +461,24 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
       </header>
       <Section title="Details">
         {webhook.filter.involvesOwner ? (
-          <p className="text-[13px] text-ink-muted">
-            This webhook belongs to the agent{" "}
-            <Owner
-              webhook={webhook}
-              className="font-medium text-ink underline"
-            />
-            . It sends the events that involve the agent, and its URL is set on
-            the Agents page.
-          </p>
+          <>
+            <p className="text-[13px] text-ink-muted">
+              This webhook belongs to the agent{" "}
+              <Owner
+                webhook={webhook}
+                className="font-medium text-ink underline"
+              />
+              . It sends the events that involve the agent, and its URL is set
+              on the Agents page.
+            </p>
+            {webhook.customHeaders.length === 0 ? null : (
+              <div className="grid gap-1.5">
+                <h3 className="text-[13px] font-medium">Custom headers</h3>
+                <StoredHeaderNames stored={webhook.customHeaders} />
+                <p className="text-xs text-ink-muted">{storedHeadersNote}</p>
+              </div>
+            )}
+          </>
         ) : (
           <EditWebhookForm webhook={webhook} />
         )}
@@ -534,29 +577,47 @@ function DeleteWebhook({ webhook }: { webhook: WebhookSubscription }) {
 }
 
 function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
+  const [saved, setSaved] = useState(false);
+  const headers = useCustomHeaders();
   const update = useInvalidatingWrite(shownBy(webhook), (body: UpdateWebhook) =>
     api.request(updateWebhookRoute, { params: { id: webhook.id }, body }),
   );
-  const errors = fieldErrors(update.error);
+  const errors = new Map([...fieldErrors(update.error), ...headers.invalid]);
   return (
     <form
       aria-label="Edit webhook"
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        update.mutate(webhookBodyOf(new FormData(event.currentTarget)));
+        setSaved(false);
+        const body = webhookBodyOf(
+          new FormData(event.currentTarget),
+          headers.draft,
+        );
+        if (!headers.accepts(body.customHeaders)) {
+          update.reset();
+          return;
+        }
+        update.mutate(body, {
+          onSuccess: () => {
+            update.reset();
+            headers.change(keepHeaders);
+            setSaved(true);
+          },
+        });
       }}
     >
       <WebhookFields
         defaults={{ ...webhook, ...webhook.filter }}
         errors={errors}
+        headers={headers}
       />
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex items-center gap-3">
         <Button type="submit" variant="primary" disabled={update.isPending}>
           Save
         </Button>
-        {update.isSuccess ? (
+        {saved ? (
           <p role="status" className="text-[13px] text-ink-muted">
             Saved.
           </p>

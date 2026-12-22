@@ -21,7 +21,7 @@ The server reads its configuration from environment variables when it starts. It
 
 ## The secret key
 
-`RESOLAY_SECRET_KEY` encrypts webhook signing secrets, chat integration URLs, identity provider client secrets, the Web Push key, and each push subscription. Losing it means rotating all of them. Keep it outside the database backup. [Backup and restore](../operating/backup-and-restore.md) lists what the key protects and describes a restore without the key.
+`RESOLAY_SECRET_KEY` encrypts webhook signing secrets, webhook custom header values, chat integration URLs, identity provider client secrets, the Web Push key, and each push subscription. Losing it means rotating all of them. Keep it outside the database backup. [Backup and restore](../operating/backup-and-restore.md) lists what the key protects and describes a restore without the key.
 
 ## Trusted proxies
 

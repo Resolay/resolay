@@ -30,6 +30,7 @@ import { one } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { actor, agent, webhookSubscription } from "../../db/schema.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
+import { customHeadersAfter } from "../../events/custom-headers.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, authorizeSession } from "../caller.ts";
@@ -172,28 +173,42 @@ export function registerAgentRoutes(
   app.openapi(setAgentWebhookRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const { url } = c.req.valid("json");
+    const { url, customHeaders } = c.req.valid("json");
     if (!(await urlAllowed(egressAllow, url))) {
       return problem(c, "egress-blocked");
     }
     const set = await db.transaction(async (tx) => {
       const found = await lockAgentForChange(tx, c.req.valid("param").id);
       if (!found) return null;
-      const [changed] = await tx
-        .update(webhookSubscription)
-        .set({
-          url,
-          disabledReason: sql`CASE WHEN ${webhookSubscription.disabledReason} = 'paused' THEN 'paused' END`,
-        })
+      const [stored] = await tx
+        .select()
+        .from(webhookSubscription)
         .where(eq(webhookSubscription.ownerId, found.id))
-        .returning();
-      if (changed) return { changed: toSubscription(changed) };
+        .for("update");
+      if (stored) {
+        const changed = one(
+          await tx
+            .update(webhookSubscription)
+            .set({
+              url,
+              customHeaders: customHeadersAfter(secretKey, stored, {
+                url,
+                customHeaders,
+              }),
+              disabledReason: sql`CASE WHEN ${webhookSubscription.disabledReason} = 'paused' THEN 'paused' END`,
+            })
+            .where(eq(webhookSubscription.id, stored.id))
+            .returning(),
+        );
+        return { changed: toSubscription(changed) };
+      }
       const created = await insertSubscription(tx, secretKey, {
         ownerId: found.id,
         ownerKind: "agent",
         url,
         description: "",
         filter: { types: [], projectIds: [] },
+        customHeaders: customHeaders ?? [],
       });
       return { created };
     });

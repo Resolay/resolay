@@ -205,6 +205,11 @@ async function stageModels(
       declaration: "const realWrites: Cases =",
       value: cases.graph,
     },
+    "formal/webhook-headers.tla.ts": {
+      marker: "const realHeaders: HeaderCases = { writes: {}, opens: {} };",
+      declaration: "const realHeaders: HeaderCases =",
+      value: cases.webhookHeaders,
+    },
   } as const;
   mkdirSync(join(cwd, "formal"));
   symlinkSync(join(root, "apps"), join(cwd, "apps"), "dir");
@@ -276,10 +281,7 @@ async function stageModels(
     }
     if ("kind" in expected && expected.kind === "coverage") {
       const modelImport = `../${expected.model}.tla.ts`;
-      const getter =
-        expected.model === "event-log"
-          ? "eventLogCoverage"
-          : `${expected.model}Coverage`;
+      const getter = `${expected.model.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())}Coverage`;
       const probe = readFileSync(join(root, file), "utf8");
       const imports = [
         `import { ${getter} } from "${modelImport}";`,

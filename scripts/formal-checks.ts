@@ -113,6 +113,20 @@ export const inventory = {
       "snoozedGroupsFollowAwakeRows",
     ],
   },
+  "webhook-headers": {
+    actions: [
+      "lockSubscription",
+      "updateSubscription",
+      "readSubscription",
+      "sendDelivery",
+    ],
+    invariants: [
+      "secretReachesOnlyItsDestination",
+      "storedHeadersOpenForStoredUrl",
+      "urlChangeWithoutHeadersLeavesNone",
+      "refusedOpenSendsNothing",
+    ],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -125,7 +139,8 @@ type Search =
   | {
       model: "inbox";
       branch: "alpha-alpha" | "alpha-beta" | "beta-alpha" | "beta-beta";
-    };
+    }
+  | { model: "webhook-headers"; branch: "unlocked" };
 export type Expected = {
   inventory: Inventory;
   allowPauseBeyondMargin?: true;
@@ -384,6 +399,44 @@ const expiredWorkerSendsSecond = [
 ];
 const mixedPatch =
   'chooseGraph("mixed",true) requestLink("first","alpha",*) checkLink("first") checkMixedBlocking("first") commitLink("first")';
+const unlocked = {
+  search: { model: "webhook-headers", branch: "unlocked" },
+} as const;
+const unlockedRace =
+  'lockSubscription("first",*,*) lockSubscription("second",*,*) updateSubscription(*) updateSubscription(*)';
+const readDuringMove = (headers: string, delivery: string) =>
+  `lockSubscription("first","beta",${headers}) readSubscription(${delivery}) updateSubscription("first")`;
+const headersBoundElsewhere = describes(
+  "the stored headers are bound to the other destination",
+  (last) => {
+    const row = field(last, "row");
+    const boundTo = at(row, "headers", "boundTo");
+    return typeof boundTo === "string" && boundTo !== at(row, "url");
+  },
+);
+
+function wires(step: Step): Value[] {
+  return tuple(field(step, "deliveries")).flatMap((delivery) =>
+    tuple(at(delivery, "outcomes")).filter(
+      (outcome) => typeof outcome === "object",
+    ),
+  );
+}
+
+function wireShows(
+  description: string,
+  destination: string,
+  secret: string,
+): Evidence {
+  return describes(description, (last) =>
+    wires(last).some(
+      (wire) =>
+        at(wire, "destination") === destination &&
+        at(wire, "secret") === secret &&
+        at(wire, "refused") === false,
+    ),
+  );
+}
 
 export const checks = {
   "formal/handoff.tla.ts": {
@@ -449,6 +502,17 @@ export const checks = {
     inventory: inventory.inbox,
     minimumStates: 2000,
     search: { model: "inbox", branch: "beta-beta" },
+    singleWorker: true,
+  },
+  "formal/webhook-headers.tla.ts": {
+    inventory: inventory["webhook-headers"],
+    minimumStates: 5000,
+    singleWorker: true,
+  },
+  "formal/searches/webhook-headers-unlocked.tla.ts": {
+    inventory: inventory["webhook-headers"],
+    minimumStates: 3000,
+    ...unlocked,
     singleWorker: true,
   },
 
@@ -903,6 +967,64 @@ export const checks = {
     valueIs("wrongVisibility", true),
   ),
 
+  "formal/mutants/webhook-headers-carry-headers-to-new-url.tla.ts": mutant(
+    "webhook-headers",
+    "urlChangeWithoutHeadersLeavesNone",
+    'lockSubscription("first","beta","omitted") updateSubscription("first")',
+    valueIs("row", "beta", "url"),
+    valueIs("row", "initial", "headers", "secret"),
+    valueIs("row", "beta", "headers", "boundTo"),
+    valueIs("sealedFor", "alpha", "initial"),
+  ),
+  "formal/mutants/webhook-headers-bind-headers-to-stored-url.tla.ts": mutant(
+    "webhook-headers",
+    "secretReachesOnlyItsDestination",
+    'lockSubscription("first","beta",*) updateSubscription("first") lockSubscription("second","omitted","set") updateSubscription("second") readSubscription(*) sendDelivery(*,*)',
+    wireShows("beta received the second writer's secret", "beta", "second"),
+    valueIs("sealedFor", "alpha", "second"),
+    valueIs("row", "beta", "url"),
+  ),
+  "formal/mutants/webhook-headers-no-row-lock.tla.ts": mutant(
+    "webhook-headers",
+    "storedHeadersOpenForStoredUrl",
+    unlockedRace,
+    headersBoundElsewhere,
+    describes(
+      "the last writer computed from a row the other writer had replaced",
+      (last, before) =>
+        JSON.stringify(
+          at(field(before, "requests"), String(last.args[0]), "read"),
+        ) !== JSON.stringify(field(before, "row")),
+    ),
+  ),
+  "formal/mutants/webhook-headers-read-headers-separately.tla.ts": mutant(
+    "webhook-headers",
+    "secretReachesOnlyItsDestination",
+    `${readDuringMove('"set"', "*")} sendDelivery(*,*)`,
+    wireShows("alpha received the first writer's secret", "alpha", "first"),
+    valueIs("sealedFor", "beta", "first"),
+    valueIs("row", "beta", "url"),
+  ),
+  "formal/mutants/webhook-headers-send-on-refusal.tla.ts": {
+    ...mutant(
+      "webhook-headers",
+      "refusedOpenSendsNothing",
+      `${unlockedRace} readSubscription(*) sendDelivery(*,*)`,
+      headersBoundElsewhere,
+      describes(
+        "a refused open sent a request without headers to the stored URL",
+        (last) =>
+          wires(last).some(
+            (wire) =>
+              at(wire, "refused") === true &&
+              at(wire, "secret") === null &&
+              at(wire, "destination") === at(field(last, "row"), "url"),
+          ),
+      ),
+    ),
+    ...unlocked,
+  },
+
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
     "event-log",
     "FullPoll",
@@ -1189,6 +1311,23 @@ export const checks = {
         return at(viewed, "read") === true && at(newer, "read") === false;
       },
     ),
+  ),
+  "formal/coverage/webhook-headers-in-flight-to-old-url.tla.ts": cover(
+    "webhook-headers",
+    "InFlightToOldUrl",
+    `${readDuringMove("*", "*")} sendDelivery(*,*)`,
+    wireShows("alpha received the initial secret", "alpha", "initial"),
+    valueIs("row", "beta", "url"),
+  ),
+  "formal/coverage/webhook-headers-retry-without-headers.tla.ts": cover(
+    "webhook-headers",
+    "RetryWithoutHeaders",
+    `${readDuringMove("*", "0")} sendDelivery(0,false) readSubscription(0) sendDelivery(0,*)`,
+    valueIs("deliveries", "alpha", 0, "outcomes", 0, "destination"),
+    valueIs("deliveries", "initial", 0, "outcomes", 0, "secret"),
+    valueIs("deliveries", "beta", 0, "outcomes", 1, "destination"),
+    valueIs("deliveries", null, 0, "outcomes", 1, "secret"),
+    valueIs("row", null, "headers"),
   ),
   "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
     ...witness(

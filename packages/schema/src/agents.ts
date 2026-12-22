@@ -7,6 +7,7 @@ import { AgentToken, TokenId } from "./tokens.ts";
 import { adminOnlyResponse } from "./users.ts";
 import {
   egressBlockedResponse,
+  WebhookCustomHeadersInput,
   WebhookSubscription,
   WebhookUrl,
   WebhookWithSecret,
@@ -184,7 +185,13 @@ export const rotateAgentSecretRoute = createRoute({
 });
 
 export const SetAgentWebhook = z
-  .strictObject({ url: WebhookUrl })
+  .strictObject({
+    url: WebhookUrl,
+    customHeaders: WebhookCustomHeadersInput.optional().openapi({
+      description:
+        "Replaces every custom header. An empty list removes them. Without it, the headers stay while `url` is the stored URL and are removed when `url` differs, so a stored value never reaches another URL.",
+    }),
+  })
   .openapi("SetAgentWebhook");
 export type SetAgentWebhook = z.infer<typeof SetAgentWebhook>;
 

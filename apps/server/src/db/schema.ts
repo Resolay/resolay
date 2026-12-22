@@ -709,6 +709,8 @@ export const event = pgTable(
   ],
 );
 
+export type StoredCustomHeader = { name: string; sealedValue: string };
+
 export const webhookSubscription = pgTable(
   "webhook_subscription",
   {
@@ -720,6 +722,10 @@ export const webhookSubscription = pgTable(
     url: text().notNull(),
     description: text().notNull().default(""),
     filter: jsonb().notNull().$type<WebhookFilter>(),
+    customHeaders: jsonb()
+      .notNull()
+      .default(sql`'[]'::jsonb`)
+      .$type<StoredCustomHeader[]>(),
     signingSecret: bytea().notNull(),
     previousSecret: bytea(),
     secretRotatedAt: instant(),

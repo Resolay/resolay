@@ -83,6 +83,10 @@ import {
   open,
   type SecretKey,
 } from "../secret-box.ts";
+import {
+  customHeadersUnreadable,
+  openCustomHeaders,
+} from "./custom-headers.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
@@ -980,6 +984,16 @@ async function sendWebhook(
     });
     return;
   }
+  const customHeaders = openCustomHeaders(deps.secretKey, subscription);
+  if (!customHeaders) {
+    await record(deps, webhookQueue, delivery, attempt, {
+      kind: "failed",
+      status: null,
+      error: customHeadersUnreadable,
+      retryAfterSeconds: null,
+    });
+    return;
+  }
   const body = JSON.stringify(
     shownTo(
       await viewerOf(db, subscription.ownerId),
@@ -1004,6 +1018,7 @@ async function sendWebhook(
     .filter((secret) => secret !== null)
     .map((secret) => new Webhook(secret).sign(row.id, sentAt, body));
   const headers: Record<string, string> = {
+    ...customHeaders,
     "content-type": "application/json",
     "user-agent": "Resolay-Webhooks/1",
     "webhook-id": row.id,

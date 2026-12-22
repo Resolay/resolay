@@ -6,6 +6,7 @@ import {
   deleteAgentWebhookRoute,
   revokeAgentTokenRoute,
   rotateAgentSecretRoute,
+  type SetAgentWebhook,
   setAgentWebhookRoute,
 } from "@resolay/schema";
 import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -24,6 +25,10 @@ import { fieldErrors, textOf } from "../forms.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
+import {
+  CustomHeadersField,
+  useCustomHeaders,
+} from "../ui/custom-headers-field.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { KeyActionCell, KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
@@ -32,6 +37,7 @@ import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
+import { customHeadersBodyOf, keepHeaders } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadAgents(queryClient: QueryClient): Promise<void> {
@@ -375,15 +381,16 @@ function Tokens({ agent }: { agent: Agent }) {
 function Webhook({ agent }: { agent: Agent }) {
   const { data: webhook } = useSuspenseQuery(agentWebhookQuery(agent.id));
   const webhookKey = agentWebhookQuery(agent.id).queryKey;
-  const set = useInvalidatingWrite([webhookKey], (url: string) =>
-    api.request(setAgentWebhookRoute, {
-      params: { id: agent.id },
-      body: { url },
-    }),
+  const [url, setUrl] = useState(webhook?.url ?? "");
+  const [secret, setSecret] = useState<string | null>(null);
+  const headers = useCustomHeaders();
+  const set = useInvalidatingWrite([webhookKey], (body: SetAgentWebhook) =>
+    api.request(setAgentWebhookRoute, { params: { id: agent.id }, body }),
   );
   const remove = useInvalidatingWrite([webhookKey], () =>
     api.request(deleteAgentWebhookRoute, { params: { id: agent.id } }),
   );
+  const errors = new Map([...fieldErrors(set.error), ...headers.invalid]);
   return (
     <Section title="Webhook">
       <p className="-mt-1 text-[13px] text-ink-muted">
@@ -403,43 +410,77 @@ function Webhook({ agent }: { agent: Agent }) {
           . Saving the URL again resumes it.
         </p>
       ) : null}
-      {set.data !== undefined && "secret" in set.data ? (
-        <ShownOnce label="Signing secret" value={set.data.secret} />
-      ) : null}
+      {secret === null ? null : (
+        <ShownOnce label="Signing secret" value={secret} />
+      )}
       <form
-        key={webhook?.url ?? ""}
-        className="flex flex-wrap items-end gap-3"
+        className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          set.mutate(textOf(new FormData(event.currentTarget), "url"));
+          const body = {
+            url,
+            ...customHeadersBodyOf(
+              new FormData(event.currentTarget),
+              headers.draft,
+            ),
+          };
+          if (!headers.accepts(body.customHeaders)) {
+            set.reset();
+            return;
+          }
+          set.mutate(body, {
+            onSuccess: (saved) => {
+              set.reset();
+              headers.change(keepHeaders);
+              setSecret("secret" in saved ? saved.secret : null);
+            },
+          });
         }}
       >
-        <div className="min-w-56 flex-1">
-          <TextField
-            label="Webhook URL"
-            name="url"
-            type="url"
-            required
-            defaultValue={webhook?.url ?? ""}
-            placeholder="https://agent.example.com/resolay"
-          />
-        </div>
-        <Button type="submit" disabled={set.isPending}>
-          Save
-        </Button>
-        {webhook === null ? null : (
-          <Button
-            variant="ghost"
-            disabled={remove.isPending}
-            onClick={() =>
-              remove.mutate(undefined, { onSuccess: () => set.reset() })
-            }
-          >
-            Remove
+        <TextField
+          label="Webhook URL"
+          name="url"
+          type="url"
+          required
+          spellCheck={false}
+          autoComplete="off"
+          value={url}
+          onChange={(event) => setUrl(event.currentTarget.value)}
+          placeholder="https://agent.example.com/resolay"
+          error={errors.get("/url")}
+        />
+        <CustomHeadersField
+          headers={headers}
+          stored={webhook?.customHeaders ?? []}
+          urlChanged={url !== webhook?.url}
+          errors={errors}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={set.isPending}>
+            Save
           </Button>
-        )}
+          {webhook === null ? null : (
+            <Button
+              variant="ghost"
+              disabled={remove.isPending}
+              onClick={() =>
+                remove.mutate(undefined, {
+                  onSuccess: () => {
+                    setSecret(null);
+                    setUrl("");
+                    headers.change(keepHeaders);
+                  },
+                })
+              }
+            >
+              Remove
+            </Button>
+          )}
+        </div>
       </form>
-      <ErrorAlert error={set.error ?? remove.error} />
+      <ErrorAlert
+        error={errors.size === 0 ? (set.error ?? remove.error) : remove.error}
+      />
     </Section>
   );
 }

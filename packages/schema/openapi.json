@@ -2176,6 +2176,13 @@
           "filter": {
             "$ref": "#/components/schemas/SubscriptionFilter"
           },
+          "customHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookCustomHeader"
+            },
+            "description": "The names of the custom headers sent with every delivery. Their values are write-only."
+          },
           "disabledReason": {
             "type": [
               "string",
@@ -2200,6 +2207,7 @@
           "url",
           "description",
           "filter",
+          "customHeaders",
           "disabledReason",
           "createdAt"
         ]
@@ -2255,6 +2263,18 @@
         },
         "additionalProperties": false
       },
+      "WebhookCustomHeader": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "A custom header of the subscription. Only its name can be read."
+      },
       "WebhookWithSecret": {
         "allOf": [
           {
@@ -2285,12 +2305,54 @@
             "type": "string",
             "maxLength": 2048,
             "format": "uri"
+          },
+          "customHeaders": {
+            "$ref": "#/components/schemas/WebhookCustomHeadersInput"
           }
         },
         "required": [
           "url"
         ],
         "additionalProperties": false
+      },
+      "WebhookCustomHeadersInput": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/WebhookCustomHeaderInput"
+        },
+        "maxItems": 20,
+        "description": "Replaces every custom header. An empty list removes them. Without it, the headers stay while `url` is the stored URL and are removed when `url` differs, so a stored value never reaches another URL."
+      },
+      "WebhookCustomHeaderInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/WebhookCustomHeaderName"
+          },
+          "value": {
+            "$ref": "#/components/schemas/WebhookCustomHeaderValue"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "WebhookCustomHeaderName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$",
+        "description": "The header's name. Names that the server or the connection sets are refused: connection, content-encoding, content-length, content-type, expect, host, keep-alive, te, trailer, transfer-encoding, upgrade, user-agent, and every name that starts with proxy-, resolay-, webhook-. Case does not count.",
+        "example": "Authorization"
+      },
+      "WebhookCustomHeaderValue": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "pattern": "^[\\x21-\\x7e]([\\t\\x20-\\x7e]*[\\x21-\\x7e])?$",
+        "description": "The header's value. It is stored encrypted, and no response returns it."
       },
       "Project": {
         "type": "object",
@@ -10526,6 +10588,16 @@
           },
           "filter": {
             "$ref": "#/components/schemas/WebhookFilterInput"
+          },
+          "customHeaders": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookCustomHeadersInput"
+              },
+              {
+                "description": "Headers to send with every delivery, next to the ones the server sets."
+              }
+            ]
           }
         },
         "required": [
@@ -10546,6 +10618,16 @@
           },
           "filter": {
             "$ref": "#/components/schemas/WebhookFilterInput"
+          },
+          "customHeaders": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookCustomHeadersInput"
+              },
+              {
+                "description": "Replaces every custom header. An empty list removes them. A list with headers needs `url` in the same request, and the headers are stored for that URL only. A request that changes `url` and has no `customHeaders` removes them, so a stored value never reaches another URL."
+              }
+            ]
           },
           "disabledReason": {
             "type": [

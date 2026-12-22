@@ -5,6 +5,8 @@ import {
   type EventType,
   type Project,
   ProjectId,
+  type WebhookCustomHeaderInput,
+  WebhookCustomHeadersInput,
   type WebhookDelivery,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
@@ -60,7 +62,56 @@ export function projectOptionsWith(
   ];
 }
 
-export function webhookBodyOf(form: FormData): CreateWebhook {
+export type HeadersDraft =
+  | { kind: "keep" }
+  | { kind: "remove" }
+  | { kind: "replace"; rows: readonly number[] };
+
+export const keepHeaders: HeadersDraft = { kind: "keep" };
+
+type CustomHeadersBody = { customHeaders?: WebhookCustomHeaderInput[] };
+
+export function customHeadersBodyOf(
+  form: FormData,
+  draft: HeadersDraft,
+): CustomHeadersBody {
+  switch (draft.kind) {
+    case "keep":
+      return {};
+    case "remove":
+      return { customHeaders: [] };
+    case "replace": {
+      const values = form.getAll("customHeaderValue").map(String);
+      return {
+        customHeaders: form.getAll("customHeaderName").map((name, index) => ({
+          name: String(name),
+          value: values[index] ?? "",
+        })),
+      };
+    }
+  }
+}
+
+export function customHeaderErrorsOf(
+  headers: readonly WebhookCustomHeaderInput[] | undefined,
+): Map<string, string> {
+  const errors = new Map<string, string>();
+  if (headers === undefined) return errors;
+  const parsed = WebhookCustomHeadersInput.safeParse(headers);
+  for (const issue of parsed.error?.issues ?? []) {
+    const pointer = ["/customHeaders", ...issue.path].join("/");
+    if (!errors.has(pointer)) errors.set(pointer, issue.message);
+  }
+  return errors;
+}
+
+export type WebhookBody = Omit<CreateWebhook, "customHeaders"> &
+  CustomHeadersBody;
+
+export function webhookBodyOf(
+  form: FormData,
+  headers: HeadersDraft,
+): WebhookBody {
   return {
     description: textOf(form, "description"),
     url: textOf(form, "url"),
@@ -68,6 +119,7 @@ export function webhookBodyOf(form: FormData): CreateWebhook {
       types: form.getAll("types").map(String),
       projectIds: form.getAll("projectIds").map((id) => ProjectId.parse(id)),
     },
+    ...customHeadersBodyOf(form, headers),
   };
 }
 

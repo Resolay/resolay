@@ -3,14 +3,18 @@ import {
   ProjectKey,
   problemType,
   type WebhookDelivery,
+  webhookCustomHeadersMax,
 } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
 import { describe, expect, test } from "vitest";
 import {
+  customHeaderErrorsOf,
+  customHeadersBodyOf,
   deliveriesPageSize,
   deliveriesRefreshIn,
   eventOptions,
   eventOptionsWith,
+  keepHeaders,
   olderDeliveriesBefore,
   projectOptionsWith,
   prunedReplayOf,
@@ -91,7 +95,7 @@ describe("webhookBodyOf", () => {
     const form = new FormData();
     form.set("description", "Deploys");
     form.set("url", "https://hooks.example.test/resolay");
-    expect(webhookBodyOf(form)).toEqual({
+    expect(webhookBodyOf(form, keepHeaders)).toEqual({
       description: "Deploys",
       url: "https://hooks.example.test/resolay",
       filter: { types: [], projectIds: [] },
@@ -104,10 +108,95 @@ describe("webhookBodyOf", () => {
     form.append("types", "task.*");
     form.append("types", "comment.*");
     form.append("projectIds", "0195f3a4-0000-7000-8000-000000000001");
-    expect(webhookBodyOf(form).filter).toEqual({
+    expect(webhookBodyOf(form, keepHeaders).filter).toEqual({
       types: ["task.*", "comment.*"],
       projectIds: ["0195f3a4-0000-7000-8000-000000000001"],
     });
+  });
+
+  test("a closed headers editor sends no customHeaders, so the server keeps the stored ones while the URL stays", () => {
+    const form = headerRows(["X-Fake-Token", "fake-value"]);
+    form.set("url", "https://hooks.example.test/resolay");
+    expect(webhookBodyOf(form, keepHeaders)).not.toHaveProperty(
+      "customHeaders",
+    );
+  });
+});
+
+function headerRows(...rows: [name: string, value: string][]): FormData {
+  const form = new FormData();
+  for (const [name, value] of rows) {
+    form.append("customHeaderName", name);
+    form.append("customHeaderValue", value);
+  }
+  return form;
+}
+
+describe("customHeadersBodyOf", () => {
+  const rows = headerRows(
+    ["X-Fake-Token", "fake-token-value"],
+    ["X-Tenant", "fake-tenant"],
+  );
+
+  test("replacing sends every row in the order shown, pairing each name with its value", () => {
+    expect(
+      customHeadersBodyOf(rows, { kind: "replace", rows: [3, 1] }),
+    ).toEqual({
+      customHeaders: [
+        { name: "X-Fake-Token", value: "fake-token-value" },
+        { name: "X-Tenant", value: "fake-tenant" },
+      ],
+    });
+  });
+
+  test("removing sends an empty list, whatever the form holds", () => {
+    expect(customHeadersBodyOf(rows, { kind: "remove" })).toEqual({
+      customHeaders: [],
+    });
+  });
+
+  test("keeping sends nothing", () => {
+    expect(customHeadersBodyOf(rows, keepHeaders)).toEqual({});
+  });
+});
+
+describe("customHeaderErrorsOf", () => {
+  test("valid headers and a closed editor have no errors", () => {
+    expect(
+      customHeaderErrorsOf([{ name: "Authorization", value: "Bearer fake" }]),
+    ).toEqual(new Map());
+    expect(customHeaderErrorsOf(undefined)).toEqual(new Map());
+  });
+
+  test("each problem is reported at the field it belongs to", () => {
+    const errors = customHeaderErrorsOf([
+      { name: "Content-Type", value: "text/plain" },
+      { name: "X-Fake", value: " padded" },
+      { name: "x-fake", value: "fake" },
+      { name: "Has Space", value: "fake" },
+    ]);
+    expect([...errors.keys()].sort()).toEqual([
+      "/customHeaders/0/name",
+      "/customHeaders/1/value",
+      "/customHeaders/2/name",
+      "/customHeaders/3/name",
+    ]);
+    expect(errors.get("/customHeaders/0/name")).toBe(
+      "The server sets this header itself.",
+    );
+    expect(errors.get("/customHeaders/2/name")).toBe(
+      "Another header in this list has the same name. Case does not count.",
+    );
+  });
+
+  test("more headers than a webhook sends is reported on the list", () => {
+    const tooMany = Array.from(
+      { length: webhookCustomHeadersMax + 1 },
+      (_, index) => ({ name: `X-Fake-${index}`, value: "fake" }),
+    );
+    expect([...customHeaderErrorsOf(tooMany).keys()]).toEqual([
+      "/customHeaders",
+    ]);
   });
 });
 
