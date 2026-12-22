@@ -1010,6 +1010,7 @@ test.describe("Requests held during task edits", () => {
     await page.goto(`/project/${first.id}`);
     expect(await detail).toMatchObject(totals(first, 0));
     await expect(page.getByText("0 of 0 tasks done").first()).toBeVisible();
+    await expect(page.getByText("No tasks yet", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Create new task" }).click();
     const dialog = page.getByRole("dialog", { name: "New task" });
     const teamSelect = dialog.getByRole("combobox", { name: "Team" });
@@ -1049,7 +1050,10 @@ test.describe("Requests held during task edits", () => {
     const created = answered(page, "POST", /\/api\/v1\/tasks$/);
     const taskList = await holdRequest(
       page,
-      (url) => url.pathname === "/api/v1/tasks",
+      (url) =>
+        url.pathname === "/api/v1/tasks" &&
+        url.searchParams.get("outcome") === first.id &&
+        url.searchParams.get("archived") === "false",
     );
     try {
       await dialog.getByRole("button", { name: "Create task" }).click();
