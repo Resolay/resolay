@@ -35,10 +35,14 @@ async function focusMenuItem(page: Page, menu: Locator, name: string) {
   if ((await target.count()) !== 1)
     throw new Error(`Could not find exactly one menu item named "${name}"`);
   await page.keyboard.press("Home");
-  for (let position = 0; position < count; position++) {
+  await expect(items.nth(0)).toBeFocused();
+  if (await target.evaluate((element) => element === document.activeElement))
+    return;
+  for (let position = 1; position < count; position++) {
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(position)).toBeFocused();
     if (await target.evaluate((element) => element === document.activeElement))
       return;
-    if (position + 1 < count) await page.keyboard.press("ArrowDown");
   }
   throw new Error(
     `Could not focus menu item named "${name}" with the keyboard`,
