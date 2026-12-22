@@ -601,6 +601,9 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   const title = `Label the seed trays ${suffix()}`;
   const projectField = composer.getByLabel("Project", { exact: true });
   await expect(projectField).toBeEnabled();
+  await expect(
+    composer.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await keys.type(title);
   await keys.tabThrough([
     composer.getByRole("textbox", { name: "Description" }),

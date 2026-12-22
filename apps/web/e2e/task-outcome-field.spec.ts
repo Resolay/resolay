@@ -366,6 +366,9 @@ test("a reopened draft keeps a shared project in the destination team and clears
     0,
   );
   await expect(title).toHaveValue("Keep this draft");
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   const created = answered(page, "POST", /\/api\/v1\/tasks$/);
   await dialog.getByRole("button", { name: "Create task" }).click();
   const creation = await created;
@@ -560,6 +563,9 @@ test.describe("Compose lookup failures", () => {
       await expect(create).toBeEnabled();
       await expect(message).toHaveCount(0);
       expect(posts).toHaveLength(0);
+      await dialog
+        .getByRole("textbox", { name: "Title" })
+        .fill("Create after lookup, again");
       const created = answered(page, "POST", /\/api\/v1\/tasks$/);
       await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
       const response = await created;
@@ -567,7 +573,7 @@ test.describe("Compose lookup failures", () => {
       expect(posts).toEqual([
         {
           projectId: team.id,
-          title: "Create after lookup",
+          title: "Create after lookup, again",
           description: "",
           priority: 0,
         },
@@ -575,7 +581,7 @@ test.describe("Compose lookup failures", () => {
       const { task } = await response.json();
       await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
       await expect(
-        page.getByRole("heading", { name: "Create after lookup" }),
+        page.getByRole("heading", { name: "Create after lookup, again" }),
       ).toBeVisible();
     });
   }
@@ -820,6 +826,7 @@ test("compose clears a refused project even when it remains eligible", async ({
   const refused = answered(page, "POST", /\/api\/v1\/tasks$/);
   const refreshed = projectsAnswered(page, team.key);
   const create = dialog.getByRole("button", { name: "Create task" });
+  await expect(create).toBeEnabled();
   await create.click();
   const refusal = await refused;
   expect(refusal.status()).toBe(422);
@@ -831,6 +838,7 @@ test("compose clears a refused project even when it remains eligible", async ({
     1,
   );
   await expect(project).toHaveValue("");
+  await expect(create).toBeEnabled();
   const created = answered(page, "POST", /\/api\/v1\/tasks$/);
   await create.click();
   const response = await created;
@@ -878,6 +886,7 @@ for (const slug of ["team-not-in-outcome", "outcome-archived"] as const) {
     const refreshed = projectsAnswered(page, other.key);
     const refused = answered(page, "POST", /\/api\/v1\/tasks$/);
     try {
+      await expect(create).toBeEnabled();
       await create.click();
       const response = await refused;
       expect(response.status()).toBe(422);
@@ -905,6 +914,7 @@ for (const slug of ["team-not-in-outcome", "outcome-archived"] as const) {
     ).toHaveCount(1);
     await expect(project).toHaveAccessibleDescription(problem.title);
     await expect(title).toHaveValue("Keep the rest of the task");
+    await expect(create).toBeEnabled();
     const created = answered(page, "POST", /\/api\/v1\/tasks$/);
     await create.click();
     const creation = await created;
@@ -1016,6 +1026,9 @@ test.describe("Requests held during task edits", () => {
     const afterCreate = projectRead(page, first);
     const refreshed = projectsAnswered(page, team.key);
     const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await expect(
+      dialog.getByRole("button", { name: "Create task" }),
+    ).toBeEnabled();
     await dialog.getByRole("button", { name: "Create task" }).click();
     const creation = await created;
     expect(creation.status()).toBe(201);

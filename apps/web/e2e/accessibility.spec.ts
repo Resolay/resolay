@@ -309,6 +309,11 @@ for (const look of zoomLooks) {
       );
       const name = `Water the ferns ${suffix()}`;
       await page.keyboard.type(name);
+      await expect(
+        page
+          .getByRole("dialog", { name: "New task" })
+          .getByRole("button", { name: "Create task" }),
+      ).toBeEnabled();
       await page.keyboard.press("Enter");
       await expect(
         page.getByRole("heading", { level: 1, name, exact: true }),
