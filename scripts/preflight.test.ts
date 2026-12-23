@@ -180,13 +180,89 @@ test("every file under apps/web/e2e that is not a spec, such as api.ts, selects 
   ).toEqual([spec]);
 });
 
+test("a Playwright spec or a unit test never selects the image, compose smoke, and agent checks, because the image build neither compiles nor ships it, and a product file beside it still does", () => {
+  const ciOnly = ["image", "compose-smoke", "agent-e2e", "agent-outage"];
+  for (const path of [
+    "apps/web/e2e/inbox.spec.ts",
+    "apps/web/src/inbox.test.ts",
+    "apps/server/test/tasks.test.ts",
+    "packages/sdk/test/client.test.ts",
+    "scripts/upgrade-start-points.test.ts",
+  ]) {
+    expect(
+      selectedIn(modified(path)).filter((id) => ciOnly.includes(id)),
+      path,
+    ).toEqual([]);
+    expect(
+      selectedIn([{ path, kind: "deleted" }]).filter((id) =>
+        ciOnly.includes(id),
+      ),
+      path,
+    ).toEqual([]);
+    expect(selectedIn(modified(path, "apps/web/src/main.tsx")), path).toEqual(
+      expect.arrayContaining(ciOnly),
+    );
+  }
+  for (const builtOrRun of [
+    "apps/server/test/receiver.ts",
+    "scripts/upgrade-start-points.ts",
+    "apps/web/e2e/api.ts",
+  ]) {
+    expect(
+      selectedIn(modified(builtOrRun, "apps/web/src/inbox.test.ts")),
+      builtOrRun,
+    ).toEqual(selectedIn(modified(builtOrRun)));
+  }
+  const serverBuild = JSON.parse(
+    readFileSync(join(root, "apps/server/tsconfig.json"), "utf8"),
+  );
+  expect(serverBuild.include).toEqual(["src"]);
+  for (const built of [
+    "packages/schema",
+    "packages/sdk",
+    "packages/mcp",
+    "packages/cli",
+  ]) {
+    expect(
+      JSON.parse(readFileSync(join(root, built, "tsconfig.json"), "utf8"))
+        .include,
+      built,
+    ).toEqual(["src"]);
+  }
+  const rootPackage = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  );
+  expect(rootPackage.scripts.build).toBe(
+    "tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build",
+  );
+  expect(
+    JSON.parse(readFileSync(join(root, "apps/web/package.json"), "utf8"))
+      .scripts.build,
+  ).toBe("vite build");
+  expect(
+    JSON.parse(readFileSync(join(root, "apps/server/package.json"), "utf8"))
+      .files,
+  ).toEqual(["dist", "drizzle"]);
+  expect(
+    execFileSync(
+      "git",
+      [
+        "ls-files",
+        "apps/server/src/**/*.test.ts",
+        "packages/*/src/**/*.test.ts",
+      ],
+      { cwd: root, encoding: "utf8" },
+    ),
+  ).toBe("");
+});
+
 test("every product source path selects the CI-only image, compose smoke, and agent checks, which run the built product", () => {
   const ciOnly = ["image", "compose-smoke", "agent-e2e", "agent-outage"];
   for (const path of [
     "apps/server/src/routes/tasks.ts",
     "apps/web/src/main.tsx",
     "apps/web/index.html",
-    "apps/web/e2e/inbox.spec.ts",
+    "apps/web/e2e/api.ts",
     "packages/schema/src/index.ts",
     "packages/sdk/src/client.ts",
     "packages/mcp/src/tools.ts",
@@ -1026,7 +1102,7 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
-    "Planned 11 checks: 4 fast, 3 heavy, 4 CI only. Nothing ran.",
+    "Planned 7 checks: 4 fast, 3 heavy, 0 CI only. Nothing ran.",
   );
 });
 

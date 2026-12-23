@@ -336,6 +336,7 @@ export type TestRule = {
   projects: Project[];
   related?: true;
   pinned?: string[];
+  importedByTestsOf?: Project[];
 };
 
 export type Area = {
@@ -625,7 +626,10 @@ export const areas: Area[] = [
   {
     paths: ["apps/server/drizzle/**"],
     checks: ["migrations", "tests"],
-    tests: { projects: ["@resolay/server"] },
+    tests: {
+      projects: ["@resolay/server"],
+      pinned: ["scripts/preflight.test.ts"],
+    },
   },
   {
     paths: ["apps/server/drizzle.config.ts"],
@@ -686,6 +690,7 @@ export const areas: Area[] = [
         "@resolay/web",
       ],
       related: true,
+      importedByTestsOf: ["scripts"],
     },
   },
   {
@@ -699,6 +704,7 @@ export const areas: Area[] = [
         "@resolay/web",
       ],
       related: true,
+      importedByTestsOf: ["scripts"],
     },
   },
   {
@@ -708,6 +714,7 @@ export const areas: Area[] = [
       projects: ["@resolay/mcp", "@resolay/server"],
       related: true,
       pinned: ["scripts/api-check.test.ts"],
+      importedByTestsOf: ["scripts"],
     },
   },
   {
@@ -716,6 +723,7 @@ export const areas: Area[] = [
     tests: {
       projects: ["@resolay/server"],
       related: true,
+      importedByTestsOf: ["scripts"],
       pinned: [
         "apps/server/test/resolay-cli.test.ts",
         "apps/server/test/mcp-http.test.ts",
@@ -869,12 +877,33 @@ export type TestScope = {
   related: string[];
 };
 
+export type ProjectTests = { projects: Project[]; pinned: string[] };
+
+export const projectRoots: Record<Project, string> = {
+  scripts: "scripts",
+  "@resolay/server": "apps/server",
+  "@resolay/web": "apps/web",
+  "@resolay/schema": "packages/schema",
+  "@resolay/sdk": "packages/sdk",
+  "@resolay/mcp": "packages/mcp",
+};
+
+export function projectOf(testFile: string): Project | undefined {
+  return (Object.keys(projectRoots) as Project[]).find((project) =>
+    testFile.startsWith(`${projectRoots[project]}/`),
+  );
+}
+
+const productOrItsTests = /^(?:apps|packages)\//;
+const filesTheImageNeverHolds = ["apps/web/e2e/**/*.spec.ts", "**/*.test.ts"];
+
 type SpecSelection = { whole: string[] } | { specs: Map<string, string[]> };
 
 export type Plan = {
   checks: Map<CheckId, string[]>;
   everything: string[];
   tests: TestScope;
+  projectTests: ProjectTests;
   specs: SpecSelection;
 };
 
@@ -960,6 +989,8 @@ export function plan(
   const everything: string[] = [];
   const projects = new Set<Project>();
   const related = new Set<string>();
+  const wholeProjects = new Set<Project>();
+  const pinnedTests = new Set<string>();
   const somethingDeleted = changes.some(({ kind }) => kind === "deleted");
   if ("unreadable" in formalPaths && changes.length > 0) {
     select("formal", formalPaths.unreadable);
@@ -971,15 +1002,33 @@ export function plan(
       everything.push(path);
       for (const id of checkOrder) select(id, path);
     }
+    const selectForItsRules = matchesAny(path, filesTheImageNeverHolds)
+      ? (id: CheckId) => {
+          if (!ciOnlyChecks.includes(id)) select(id, path);
+        }
+      : (id: CheckId) => select(id, path);
     for (const id of checkOrder) {
-      if (matchesAny(path, checks[id].inputs)) select(id, path);
+      if (matchesAny(path, checks[id].inputs)) selectForItsRules(id);
     }
     const everyPathMatched = everyPath.filter((area) => inArea(path, area));
     for (const area of [...everyPathMatched, ...matched]) {
-      for (const id of area.checks) select(id, path);
+      for (const id of area.checks) selectForItsRules(id);
       const rule = area.tests;
       if (rule === undefined) continue;
-      for (const pinned of rule.pinned ?? []) related.add(pinned);
+      for (const pinned of rule.pinned ?? []) {
+        related.add(pinned);
+        pinnedTests.add(pinned);
+      }
+      for (const project of [
+        ...rule.projects,
+        ...(rule.importedByTestsOf ?? []),
+      ]) {
+        wholeProjects.add(project);
+      }
+      if (productOrItsTests.test(path)) pinnedTests.add(testsOfTheSpecTable);
+      if (kind === "deleted" || kind === "renamed") {
+        pinnedTests.add(markdownLinks);
+      }
       const editedSource =
         rule.related &&
         narrowable.test(path) &&
@@ -1051,6 +1100,10 @@ export function plan(
       projects: [...projects].sort(),
       related: [...related].sort(),
     },
+    projectTests: {
+      projects: [...wholeProjects].sort(),
+      pinned: [...pinnedTests].sort(),
+    },
     specs,
   };
 }
@@ -1060,6 +1113,7 @@ export function planForUnknownChange(reason: string): Plan {
     checks: new Map(checkOrder.map((id) => [id, [reason]])),
     everything: [reason],
     tests: { projects: [], related: [] },
+    projectTests: { projects: [], pinned: [] },
     specs: { whole: [reason] },
   };
 }

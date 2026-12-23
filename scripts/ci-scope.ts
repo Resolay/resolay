@@ -9,6 +9,7 @@ import {
   playwrightFilters,
   plural,
   shortList,
+  vitest,
 } from "./preflight.ts";
 import {
   browserRun,
@@ -16,9 +17,11 @@ import {
   checks,
   e2eProjects,
   type Plan,
+  type Project,
   plan,
   planForUnknownChange,
   playwrightTest,
+  projectOf,
   readFormalPaths,
   runsIn,
   specFilesIn,
@@ -207,8 +210,16 @@ export function decide(root: string, env: NodeJS.ProcessEnv): Decision {
     return everythingRuns(
       nothingCompared,
       `the decision failed: ${code(error instanceof Error ? error.message : String(error))}`,
-      [],
+      specFilesWhenReadable(root),
     );
+  }
+}
+
+function specFilesWhenReadable(root: string): string[] {
+  try {
+    return specFilesIn(root);
+  } catch {
+    return [];
   }
 }
 
@@ -247,29 +258,74 @@ function specLines(
   ];
 }
 
-const testFile = /\.test\.tsx?$/;
+type Exists = (path: string) => boolean;
 
-function selectsOnlyTestFiles({ everything, tests }: Plan): boolean {
-  return (
+type VitestRun =
+  | "every test"
+  | { projects: Project[]; pinnedOutsideThem: string[] };
+
+export function vitestRun(
+  { everything, projectTests }: Plan,
+  exists: Exists,
+): VitestRun {
+  const { projects } = projectTests;
+  const pinnedOutsideThem = projectTests.pinned.filter((file) => {
+    const project = projectOf(file);
+    return exists(file) && !(project && projects.includes(project));
+  });
+  const narrows =
     everything.length === 0 &&
-    tests.projects.length === 0 &&
-    tests.related.length > 0 &&
-    tests.related.every((path) => testFile.test(path))
-  );
+    projects.length + pinnedOutsideThem.length > 0 &&
+    pinnedOutsideThem.every((file) => projectOf(file) !== undefined);
+  return narrows ? { projects, pinnedOutsideThem } : "every test";
 }
 
-function testLines({ selection }: Decision): string[] {
-  const { related } = selection.tests;
-  return selectsOnlyTestFiles(selection)
-    ? [
-        `  - ${plural(related.length, "test file")}: ${related.map(code).join(", ")}`,
-      ]
-    : [
-        "  - every Vitest test runs, because the change is not limited to test files and files that only named tests read",
-      ];
+const inProject = (project: string) => `--project=${project}`;
+
+function vitestCommands(run: VitestRun): string[][] {
+  if (run === "every test") return checks.tests.local;
+  const { projects, pinnedOutsideThem } = run;
+  const projectsOfPinned = [
+    ...new Set(pinnedOutsideThem.flatMap((file) => projectOf(file) ?? [])),
+  ];
+  return [
+    ...(projects.length === 0
+      ? []
+      : [vitest("run", ...projects.map(inProject))]),
+    ...(pinnedOutsideThem.length === 0
+      ? []
+      : [
+          vitest(
+            "run",
+            ...projectsOfPinned.map(inProject),
+            ...pinnedOutsideThem,
+          ),
+        ]),
+  ];
 }
 
-function renderDecision(job: CiJob, decision: Decision): string {
+function testLines({ selection }: Decision, exists: Exists): string[] {
+  const run = vitestRun(selection, exists);
+  if (run === "every test") return ["  - every Vitest test runs"];
+  return [
+    ...(run.projects.length === 0
+      ? []
+      : [
+          `  - every test of ${plural(run.projects.length, "Vitest project")}: ${run.projects.map(code).join(", ")}`,
+        ]),
+    ...(run.pinnedOutsideThem.length === 0
+      ? []
+      : [
+          `  - ${plural(run.pinnedOutsideThem.length, "test file")} outside them: ${run.pinnedOutsideThem.map(code).join(", ")}`,
+        ]),
+  ];
+}
+
+function renderDecision(
+  job: CiJob,
+  decision: Decision,
+  exists: Exists,
+): string {
   const { selection } = decision;
   const decided = gates(job, decision);
   const running = Object.values(decided).filter(Boolean).length;
@@ -297,7 +353,7 @@ function renderDecision(job: CiJob, decision: Decision): string {
     lines.push(
       `- ${gate}: runs ${selected.join(", ")}, selected by ${decision.everythingBecause === undefined ? codeList(why, pathsShown) : "everything"}`,
     );
-    if (gate === "tests") lines.push(...testLines(decision));
+    if (gate === "tests") lines.push(...testLines(decision, exists));
     if (gate === "e2e" || gate === "e2e-browsers") {
       lines.push(...specLines(gate, decision));
     }
@@ -322,12 +378,8 @@ function commandsOfStep(
       error: `The decision does not select ${step}, so its gate must have kept this step from running.`,
     };
   }
-  if (step === "tests" && !selectsOnlyTestFiles(selection)) {
-    return checks.tests.local;
-  }
-  if (step === "tests" || step === "captures") {
-    return commandsFor(step, selection, exists);
-  }
+  if (step === "tests") return vitestCommands(vitestRun(selection, exists));
+  if (step === "captures") return commandsFor(step, selection, exists);
   const filters = playwrightFilters(step, selection);
   if (step === "e2e") {
     return filters.length === 0
@@ -464,7 +516,9 @@ async function main(): Promise<void> {
     return;
   }
   const decision = decide(root, process.env);
-  const rendered = renderDecision(parsed.job, decision);
+  const rendered = renderDecision(parsed.job, decision, (path) =>
+    existsSync(join(root, path)),
+  );
   process.stdout.write(rendered);
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary !== undefined && summary !== "") {

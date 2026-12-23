@@ -270,7 +270,7 @@ export function collectChangeSet(
   };
 }
 
-const vitest = (...args: string[]) => [
+export const vitest = (...args: string[]) => [
   "pnpm",
   "exec",
   "vitest",
