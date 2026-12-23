@@ -10,6 +10,8 @@ const interruptedRunMs = 4000;
 const leftoverMs = 3000;
 
 let interruption: NodeJS.Signals | undefined;
+let escalation: NodeJS.Timeout | undefined;
+let groupEnded = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
     if (interruption !== undefined) {
@@ -18,7 +20,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     }
     interruption = signal;
     signalGroup(signal);
-    setTimeout(signalGroup, interruptedRunMs, "SIGKILL").unref();
+    escalation = setTimeout(signalGroup, interruptedRunMs, "SIGKILL").unref();
   });
 }
 
@@ -31,9 +33,11 @@ const runner = spawn(command, args, {
 });
 
 function signalGroup(signal: NodeJS.Signals | 0): boolean {
+  if (groupEnded) return false;
   try {
     return process.kill(-Number(runner.pid), signal);
   } catch {
+    groupEnded = true;
     return false;
   }
 }
@@ -61,6 +65,7 @@ if (!(await groupEnds(leftoverMs))) {
       : "the run left a live process that SIGKILL did not end",
   );
 }
+clearTimeout(escalation);
 await rm(folder, { recursive: true, force: true, maxRetries: 10 }).catch(
   (error: Error) => problems.push(`${folder} is left: ${error.message}`),
 );

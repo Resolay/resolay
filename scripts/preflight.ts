@@ -1176,7 +1176,7 @@ export async function stopRun(
 ): Promise<void> {
   const again = context.stopping;
   context.stopping = true;
-  await stopChildren(context.children, again ? "SIGKILL" : signal, graceMs);
+  await stopChildren(context.children, signal, again ? 1000 : graceMs);
   for (const folder of context.removedWhenStopped) {
     rmSync(folder, { recursive: true, force: true });
   }
