@@ -14,6 +14,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { expectFocusShown } from "./acceptance/keyboard.ts";
 import { agentApi } from "./api.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -592,6 +593,11 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expectFocusShown(page, toggle);
+  await expect(properties(page)).toHaveAttribute(
+    "id",
+    (await toggle.getAttribute("aria-controls")) ?? "",
+  );
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeVisible();
@@ -615,6 +621,11 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   const collapsedActivityTop = await top(activityHeading);
   await page.keyboard.press("Enter");
   await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
+  await expectFocusShown(page, trailToggle);
+  await expect(relay).toHaveAttribute(
+    "id",
+    (await trailToggle.getAttribute("aria-controls")) ?? "",
+  );
   await expect(handoff).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expect
