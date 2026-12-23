@@ -67,6 +67,19 @@ describe("offlineRuleFor", () => {
     },
   );
 
+  test.each([
+    ["POST", "/api/v1/webhooks"],
+    ["GET", "/api/v1/webhooks/0195f3a4-0000-7000-8000-000000000001"],
+    ["PATCH", "/api/v1/webhooks/0195f3a4-0000-7000-8000-000000000001"],
+    ["GET", "/api/v1/agents/0195f3a4-0000-7000-8000-000000000002/webhook"],
+    ["PUT", "/api/v1/agents/0195f3a4-0000-7000-8000-000000000002/webhook"],
+  ])(
+    "%s %s is never saved, because it can carry custom headers",
+    (method, path) => {
+      expect(offlineRuleFor({ ...get(path), method })).toBeNull();
+    },
+  );
+
   test("a request with an authorization header is never saved, because it acts for a token, not the signed-in person", () => {
     expect(
       offlineRuleFor(get("/api/v1/me", { authorization: "Bearer secret" })),

@@ -6,6 +6,7 @@ import {
   listAgentTokensRoute,
   listStatusesRoute,
   meRoute,
+  setAgentWebhookRoute,
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -399,6 +400,55 @@ test("setting an agent's webhook URL shows its signing secret once", async ({
     "http://127.0.0.1:9/hooked",
   );
   await expect(reloaded.getByRole("status")).toHaveCount(0);
+});
+
+test("an agent's custom headers are kept, replaced and removed on its page, which shows only their names", async ({
+  page,
+}) => {
+  const { api, agent } = await newAgent("Gateway");
+  const oldValue = randomUUID();
+  const newValue = randomUUID();
+  await api.request(setAgentWebhookRoute, {
+    params: { id: agent.id },
+    body: {
+      url: "http://127.0.0.1:9/gateway",
+      customHeaders: [{ name: "Authorization", value: oldValue }],
+    },
+  });
+  await signIn(page, admin);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
+  const webhook = page.getByRole("region", { name: "Webhook" });
+  const headers = webhook.getByRole("group", { name: "Custom headers" });
+  const stored = headers.getByRole("list", { name: "Stored headers" });
+  await expect(stored.getByRole("listitem")).toHaveText(["Authorization"]);
+  await expect(headers).toHaveAccessibleDescription(
+    /Changing the URL removes the stored headers\./,
+  );
+
+  await headers.getByRole("button", { name: "Replace headers" }).click();
+  await headers.getByLabel("Name").fill("X-Abandoned");
+  await headers.getByRole("button", { name: "Keep current headers" }).click();
+  await webhook.getByRole("button", { name: "Save" }).click();
+  await expect(stored.getByRole("listitem")).toHaveText(["Authorization"]);
+
+  await headers.getByRole("button", { name: "Replace headers" }).click();
+  await headers.getByLabel("Name").fill("X-Gateway-Key");
+  await headers.getByLabel("Value").fill(newValue);
+  await webhook.getByRole("button", { name: "Save" }).click();
+  await expect(stored.getByRole("listitem")).toHaveText(["X-Gateway-Key"]);
+  const shown = await page.content();
+  expect(shown).not.toContain(oldValue);
+  expect(shown).not.toContain(newValue);
+
+  await headers.getByRole("button", { name: "Replace headers" }).click();
+  await headers.getByRole("button", { name: "Remove header" }).click();
+  await webhook.getByRole("button", { name: "Save" }).click();
+  await expect(
+    headers.getByRole("button", { name: "Replace headers" }),
+  ).toHaveCount(0);
+  await page.reload();
+  await expect(headers).toBeVisible();
+  await expect(stored).toHaveCount(0);
 });
 
 test("a member sees no Agents item, /settings/admin/agents and its details show Not found inside the settings without asking for agents, and the API refuses the member's new agent with 403", async ({
