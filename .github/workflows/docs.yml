@@ -5,9 +5,23 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+      - "scripts/deploy-docs.sh"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+      - "tsconfig.json"
+      - "tsconfig.base.json"
 
 permissions:
   contents: read
+
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

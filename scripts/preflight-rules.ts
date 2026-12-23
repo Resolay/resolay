@@ -36,11 +36,6 @@ export type Check = {
 
 export const vitestOptions = ["--maxWorkers=3"];
 
-const builtApp = {
-  check: "build",
-  because: "the browser tests serve the built app",
-} as const;
-
 const pnpmIn = (workspacePackage: string) => [
   "pnpm",
   "--filter",
@@ -48,22 +43,22 @@ const pnpmIn = (workspacePackage: string) => [
   "--fail-if-no-match",
 ];
 
-const browserRun = (browser: string) => [
-  ...pnpmIn("@resolay/web"),
-  "exec",
-  "playwright",
-  "test",
-  "--project",
-  browser,
-];
+export const e2eComposeScript = "scripts/e2e-compose.sh";
 
 const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
 const browserSetup = "scripts/install-browsers-without-root.sh";
 const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
+const ciScopeDecision = [
+  "scripts/ci-scope.ts",
+  "scripts/preflight.ts",
+  "scripts/preflight-rules.ts",
+  ".github/workflows/ci.yml",
+];
 const agentRuns = [
   ...productSources,
   migrationFiles,
+  ...ciScopeDecision,
   "scripts/agent-*.ts",
   "scripts/agent-*.sh",
   "docker/compose.yaml",
@@ -151,30 +146,36 @@ export const checks: Record<CheckId, Check> = {
   e2e: {
     cost: "heavy",
     ciCommands: ["pnpm e2e"],
-    local: [["pnpm", "e2e"]],
+    local: [[e2eComposeScript]],
     inputs: [
       migrationFiles,
       browserSetup,
       failureArtifacts,
       "scripts/authentik-checklist*.ts",
+      e2eComposeScript,
+      "docker/compose.e2e.yaml",
+      "docker/e2e.Dockerfile",
+      ...ciScopeDecision,
     ],
-    needs: builtApp,
   },
   captures: {
-    cost: "heavy",
+    cost: "ci-only",
     ciCommands: ["pnpm --filter @resolay/web captures"],
-    local: [[...pnpmIn("@resolay/web"), "captures"]],
-    inputs: [migrationFiles, browserSetup],
-    needs: builtApp,
+    local: [],
+    inputs: [migrationFiles, browserSetup, ...ciScopeDecision],
   },
   "e2e-browsers": {
-    cost: "heavy",
+    cost: "ci-only",
     ciCommands: [
       `pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
     ],
-    local: [browserRun("firefox"), browserRun("webkit")],
-    inputs: [migrationFiles, browserSetup, failureArtifacts],
-    needs: builtApp,
+    local: [],
+    inputs: [
+      migrationFiles,
+      browserSetup,
+      failureArtifacts,
+      ...ciScopeDecision,
+    ],
   },
   formal: {
     cost: "heavy",
@@ -213,6 +214,7 @@ export const checks: Record<CheckId, Check> = {
       "scripts/upgrade-test.sh",
       "scripts/upgrade-*.ts",
       "scripts/agent-common.ts",
+      ...ciScopeDecision,
     ],
   },
   "compose-smoke": {
@@ -225,6 +227,7 @@ export const checks: Record<CheckId, Check> = {
       "scripts/compose-smoke.sh",
       "docker/**",
       ".dockerignore",
+      ...ciScopeDecision,
     ],
   },
   "agent-e2e": {
@@ -290,7 +293,10 @@ const documentationDeploy = [
   "bash scripts/deploy-docs.sh",
 ];
 
+const ciScope = ["node scripts/ci-scope.ts", "node scripts/ci-scope.ts report"];
+
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
+  ...ciScope,
   ...runnerSetup,
   ...browserInstalls,
   ...failureUploadScreening,

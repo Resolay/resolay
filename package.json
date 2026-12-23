@@ -25,6 +25,7 @@
     "build": "tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build",
     "e2e": "pnpm --filter @resolay/web e2e",
     "preflight": "node scripts/preflight.ts",
+    "ci:scope": "node scripts/ci-scope.ts --base origin/main",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs"
   },

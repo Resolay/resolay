@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
+import { matchesWorkflowPaths } from "./preflight-rules.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const workflow = parse(
@@ -41,10 +43,8 @@ test("the assets-only Worker serves the custom domain with default HTML handling
 });
 
 test("main and version tag pushes deploy the build artifact in a queued fixed group", () => {
-  expect(workflow.on).toEqual({
-    push: { branches: ["main"], tags: ["v*"] },
-    pull_request: null,
-  });
+  expect(Object.keys(workflow.on)).toEqual(["push", "pull_request"]);
+  expect(workflow.on.push).toEqual({ branches: ["main"], tags: ["v*"] });
   expect(workflow.jobs.deploy.if).toBe(deployCondition);
   expect(workflow.jobs.deploy.needs).toBe("build");
   expect(workflow.jobs.deploy.concurrency).toEqual({
@@ -61,6 +61,48 @@ test("main and version tag pushes deploy the build artifact in a queued fixed gr
   expect(upload.if).toBe(deployCondition);
   expect(upload.with.name).toBe(download.with.name);
   expect(upload.with.path).toBe(download.with.path);
+});
+
+test("a pull request builds the docs only when a file the docs build reads changes, and a newer push to it cancels the older run", () => {
+  const pullRequestPaths: string[] = workflow.on.pull_request.paths;
+  const docsBuildInputs = [
+    ...execFileSync("git", ["ls-files", "-z", "docs"], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter((path) => path !== ""),
+    ".github/workflows/docs.yml",
+    "scripts/deploy-docs.sh",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".nvmrc",
+    "tsconfig.json",
+    "tsconfig.base.json",
+  ];
+  expect(docsBuildInputs).toContain("docs/.vitepress/config.ts");
+  expect(
+    docsBuildInputs.filter(
+      (path) =>
+        existsSync(join(root, path)) &&
+        !matchesWorkflowPaths(path, pullRequestPaths),
+    ),
+  ).toEqual([]);
+  expect(
+    [
+      "apps/server/src/index.ts",
+      "apps/web/src/main.tsx",
+      "scripts/preflight.ts",
+    ].filter((path) => matchesWorkflowPaths(path, pullRequestPaths)),
+  ).toEqual([]);
+  expect(workflow.on.push).not.toHaveProperty("paths");
+  expect(workflow.on.push).not.toHaveProperty("paths-ignore");
+  expect(workflow.on.pull_request).not.toHaveProperty("paths-ignore");
+  expect(workflow.concurrency).toEqual({
+    group: `docs-\${{ github.workflow }}-\${{ github.event_name == 'pull_request' && github.ref || github.run_id }}`,
+    "cancel-in-progress": `\${{ github.event_name == 'pull_request' }}`,
+  });
 });
 
 test("only the deploy job runs in the docs environment", () => {

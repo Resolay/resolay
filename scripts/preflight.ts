@@ -24,6 +24,7 @@ import {
   type Cost,
   checkOrder,
   checks,
+  e2eComposeScript,
   globPattern,
   isCrossCutting,
   type Plan,
@@ -45,7 +46,8 @@ change is unknown and every check is selected; name another base with
 
 Options:
   --plan          print the plan and run nothing
-  --heavy         also run the heavy checks
+  --heavy         also run the heavy checks; e2e runs in Docker Compose
+                  through scripts/e2e-compose.sh, never on this host
   --only a,b      run only these checks, heavy ones included
   --skip a,b      do not run these checks
   --base <ref>    compare with <ref> instead of origin/main
@@ -152,30 +154,43 @@ export type ChangeSet =
   | { source: "git"; base: string; behind: number; changes: Change[] }
   | { source: "unknown"; reason: string };
 
-export function parseNameStatus(output: string): Change[] {
+export type NameStatusRecord = { status: string; paths: string[] };
+
+export function nameStatusRecords(output: string): NameStatusRecord[] {
   const fields = output.split("\0").filter((field) => field !== "");
-  const changes: Change[] = [];
+  const records: NameStatusRecord[] = [];
   for (
     let status = fields.shift();
     status !== undefined;
     status = fields.shift()
   ) {
-    const path = fields.shift() ?? "";
-    const letter = status[0];
-    if (letter === "R") {
-      changes.push(
-        { path, kind: "renamed" },
-        { path: fields.shift() ?? "", kind: "renamed" },
-      );
-    } else if (letter === "C") {
-      changes.push({ path: fields.shift() ?? "", kind: "added" });
-    } else {
+    const pathCount = status[0] === "R" || status[0] === "C" ? 2 : 1;
+    const paths = Array.from({ length: pathCount }, () => fields.shift() ?? "");
+    records.push({ status, paths });
+  }
+  return records;
+}
+
+export function changesOf(records: readonly NameStatusRecord[]): Change[] {
+  return records.flatMap(
+    ({ status, paths: [path = "", target = ""] }): Change[] => {
+      const letter = status[0];
+      if (letter === "R") {
+        return [
+          { path, kind: "renamed" },
+          { path: target, kind: "renamed" },
+        ];
+      }
+      if (letter === "C") return [{ path: target, kind: "added" }];
       const kind =
         letter === "A" ? "added" : letter === "D" ? "deleted" : "modified";
-      changes.push({ path, kind });
-    }
-  }
-  return changes;
+      return [{ path, kind }];
+    },
+  );
+}
+
+export function parseNameStatus(output: string): Change[] {
+  return changesOf(nameStatusRecords(output));
 }
 
 const conservativeness: Record<ChangeKind, number> = {
@@ -198,7 +213,7 @@ export function mergeChanges(changes: readonly Change[]): Change[] {
     .map(([path, kind]) => ({ path, kind }));
 }
 
-function gitIn(root: string, env: NodeJS.ProcessEnv) {
+export function gitIn(root: string, env: NodeJS.ProcessEnv) {
   return (...args: string[]) =>
     spawnSync("git", args, {
       cwd: root,
@@ -378,13 +393,13 @@ function reasonNotToRun(
   return undefined;
 }
 
-function shortList(items: readonly string[], shown: number): string {
+export function shortList(items: readonly string[], shown: number): string {
   return items.length <= shown
     ? items.join(", ")
     : `${items.slice(0, shown).join(", ")} +${items.length - shown} more`;
 }
 
-function plural(count: number, noun: string): string {
+export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
@@ -629,8 +644,9 @@ export type Context = {
   echo: (text: string) => void;
   children: Set<ChildProcess>;
   stopping: boolean;
-  removedWhenStopped: Set<string>;
 };
+
+const graceToCleanUpMs = new WeakMap<ChildProcess, number>();
 
 type Exit = {
   code: number | null;
@@ -644,6 +660,7 @@ function runCommand(
   cwd: string,
   context: Context,
   env = context.env,
+  cleanUpGraceMs = 0,
 ): Promise<Exit> {
   if (context.stopping) return new Promise<Exit>(() => {});
   const [command = "", ...args] = argv;
@@ -661,6 +678,7 @@ function runCommand(
       stdio: ["ignore", "pipe", "pipe"],
     });
     context.children.add(child);
+    graceToCleanUpMs.set(child, cleanUpGraceMs);
     let started = false;
     let output = "";
     const take = (chunk: string) => {
@@ -978,21 +996,53 @@ export async function checkApi(context: Context): Promise<CheckRun> {
   return runCommands(checks["api-check"].local, context);
 }
 
-export async function checkCaptures(
+const composeUnavailable = "docker compose is not available";
+
+const composeUnavailableExitCode = 2;
+const composeCleanUpGraceMs = 120_000;
+
+export async function checkE2eInCompose(
   context: Context,
-  commands = checks.captures.local,
+  argv: readonly string[],
 ): Promise<CheckRun> {
-  const folder = mkdtempSync(join(tmpdir(), "resolay-preflight-captures-"));
-  context.removedWhenStopped.add(folder);
-  const run = await runCommands(commands, context, {
-    ...context.env,
-    RESOLAY_CAPTURES_DIR: folder,
-  });
-  const where = `the screenshots are in ${folder}`;
-  return {
-    ...run,
-    reason: run.reason === undefined ? where : `${run.reason}; ${where}`,
-  };
+  if (!existsSync(join(context.root, e2eComposeScript))) {
+    return {
+      outcome: "unavailable",
+      output: "",
+      reason: `${e2eComposeScript} is missing`,
+    };
+  }
+  const compose = await runCommand(
+    ["docker", "compose", "version"],
+    context.root,
+    context,
+  );
+  if (compose.code !== 0) {
+    return {
+      outcome: "unavailable",
+      output: compose.output,
+      reason: composeUnavailable,
+    };
+  }
+  const exit = await runCommand(
+    argv,
+    context.root,
+    context,
+    context.env,
+    composeCleanUpGraceMs,
+  );
+  const run = runOf(argv, exit);
+  if (exit.code === composeUnavailableExitCode) {
+    return {
+      ...run,
+      outcome: "unavailable",
+      reason: `${composeUnavailable}: ${run.reason}`,
+    };
+  }
+  const [outputDirectoryLine] = lines(exit.output);
+  return run.outcome === "failed" && outputDirectoryLine !== undefined
+    ? { ...run, reason: `${run.reason}; ${outputDirectoryLine}` }
+    : run;
 }
 
 function subdirectories(directory: string): string[] {
@@ -1100,10 +1150,8 @@ export function checkRunner(
   exists: (path: string) => boolean,
 ): RunCheck {
   return async (id) => {
-    const missing = missingFilterPackages(
-      context.root,
-      commandsFor(id, selection, exists),
-    );
+    const commands = commandsFor(id, selection, exists);
+    const missing = missingFilterPackages(context.root, commands);
     if (missing.length > 0) {
       return {
         outcome: "unavailable",
@@ -1116,8 +1164,7 @@ export function checkRunner(
     }
     if (id === "migrations") return checkMigrations(context);
     if (id === "api-check") return checkApi(context);
-    if (id === "captures") return checkCaptures(context);
-    const commands = commandsFor(id, selection, exists);
+    if (id === "e2e") return checkE2eInCompose(context, commands[0] ?? []);
     const run = await runCommands(commands, context);
     const onlyRelated = commands.length === 1 && commands[0]?.[3] === "related";
     return run.outcome === "passed" &&
@@ -1176,10 +1223,16 @@ export async function stopRun(
 ): Promise<void> {
   const again = context.stopping;
   context.stopping = true;
-  await stopChildren(context.children, again ? "SIGKILL" : signal, graceMs);
-  for (const folder of context.removedWhenStopped) {
-    rmSync(folder, { recursive: true, force: true });
-  }
+  const longestGraceMs = Math.max(
+    graceMs,
+    ...[...context.children].map((child) => graceToCleanUpMs.get(child) ?? 0),
+  );
+  await stopChildren(
+    context.children,
+    again ? "SIGKILL" : signal,
+    longestGraceMs,
+  );
+  rmSync(context.scratch, { recursive: true, force: true });
 }
 
 const stopGraceMs = 5000;
@@ -1250,7 +1303,6 @@ async function main(): Promise<void> {
     echo,
     children: new Set(),
     stopping: false,
-    removedWhenStopped: new Set([scratch]),
   };
   for (const [signal, code] of Object.entries(signalExitCodes)) {
     process.on(signal, async () => {
