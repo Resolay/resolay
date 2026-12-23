@@ -1045,27 +1045,30 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
           No recorded change to this task came through an app connection.
         </p>
       )}
-      <ol aria-label="App connections" className="mt-2 grid gap-3">
-        {events?.map(({ id, type, occurredAt, actor, connection }) => (
-          <li key={id} className="wrap-anywhere">
-            <p>
-              <span className="font-medium">{nameOf(actor.id)}</span>{" "}
-              <code className="font-mono text-xs">{type}</code>{" "}
-              <When at={occurredAt} />
-            </p>
-            <p>
-              {connection.clientName}, approved by{" "}
-              {nameOf(connection.approvedBy)}
-              {!connection.active && " (ended)"}
-            </p>
-            <p className="text-ink-muted text-xs">
-              Client <code className="font-mono">{connection.clientId}</code>,
-              connection <code className="font-mono">{connection.grantId}</code>
-            </p>
-          </li>
-        ))}
-      </ol>
-      {list.hasNextPage && (
+      {!!events?.length && (
+        <ol aria-label="App connections" className="mt-2 grid gap-3">
+          {events.map(({ id, type, occurredAt, actor, connection }) => (
+            <li key={id} className="wrap-anywhere">
+              <p>
+                <span className="font-medium">{nameOf(actor.id)}</span>{" "}
+                <code className="font-mono text-xs">{type}</code>{" "}
+                <When at={occurredAt} />
+              </p>
+              <p>
+                {connection.clientName}, approved by{" "}
+                {nameOf(connection.approvedBy)}
+                {!connection.active && " (ended)"}
+              </p>
+              <p className="text-ink-muted text-xs">
+                Client <code className="font-mono">{connection.clientId}</code>,
+                connection{" "}
+                <code className="font-mono">{connection.grantId}</code>
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+      {!list.isError && list.hasNextPage && (
         <Button
           className="mt-3"
           disabled={list.isFetching}

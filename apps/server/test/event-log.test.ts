@@ -13,6 +13,7 @@ import {
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
+import { unknownCursor } from "../src/http/pagination.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
@@ -31,7 +32,13 @@ import {
 import { postMcp, toolCall } from "./mcp-client.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import { startReceiver } from "./receiver.ts";
-import { commentOn, lastSeq, newTask, person } from "./task-fixtures.ts";
+import {
+  commentOn,
+  lastSeq,
+  newTask,
+  person,
+  refused,
+} from "./task-fixtures.ts";
 
 async function appendPings(workspace: Workspace, count: number) {
   const db = database(workspace.pool);
@@ -397,7 +404,7 @@ describe("the app connection stored with an event", () => {
 });
 
 describe("GET /connection-events", () => {
-  test("an admin pages through the events of one task, newest first, and still reads the approver and the app after the connection expires and after its app is deleted", async () => {
+  test("an admin pages through the events of one task, newest first, and still reads the approver and the app after the connection expires and after its app is deleted, and a cursor whose event is gone is refused", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const create = async (title: string) =>
       taskOf(
@@ -417,13 +424,12 @@ describe("GET /connection-events", () => {
       "INSERT INTO oauth_refresh_token (hash, grant_id, expires_at) VALUES ('\\x01', $1, now() + interval '1 day')",
       [grant.grantId],
     );
+    const read = (query: string) =>
+      send(workspace.app, "GET", `/api/v1/connection-events?${query}`, {
+        as: workspace.admin,
+      });
     const list = async (query: string) => {
-      const sent = await send(
-        workspace.app,
-        "GET",
-        `/api/v1/connection-events?${query}`,
-        { as: workspace.admin },
-      );
+      const sent = await read(query);
       expect(sent.status, sent.text).toBe(200);
       return page(ConnectionEvent).parse(sent.body);
     };
@@ -440,9 +446,11 @@ describe("GET /connection-events", () => {
       ],
       nextCursor: expect.any(String),
     });
-    expect(
-      await list(`taskId=${task.id}&limit=1&cursor=${newest.nextCursor}`),
-    ).toMatchObject({ data: [{ type: "task.created" }], nextCursor: null });
+    const next = `taskId=${task.id}&limit=1&cursor=${newest.nextCursor}`;
+    expect(await list(next)).toMatchObject({
+      data: [{ type: "task.created" }],
+      nextCursor: null,
+    });
 
     const ended = { ...connectionOf(grant, mia.id), active: false };
     for (const end of [
@@ -454,6 +462,12 @@ describe("GET /connection-events", () => {
         [ended, ended, ended],
       );
     }
+    await workspace.pool.query("DELETE FROM event WHERE id = $1", [
+      newest.data[0]?.id,
+    ]);
+    expect(refused(await read(next), "validation").errors).toEqual([
+      unknownCursor,
+    ]);
   });
 
   test("the connection stays out of the tool answer, the events, the webhook, the task's history and the notification", async () => {

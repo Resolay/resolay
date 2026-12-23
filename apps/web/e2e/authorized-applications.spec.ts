@@ -402,6 +402,12 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   await openTask(asAdmin);
   const list = appConnections(asAdmin);
   await expect(list).toBeVisible();
+  const path = "**/api/v1/connection-events*";
+  await asAdmin.route(path, async (route) => {
+    const response = await route.fetch();
+    const json = { ...(await response.json()), nextCursor: "more" };
+    await route.fulfill({ response, json });
+  });
   expect(loads).toBe(0);
   await list.getByText("App connections").click();
   const entry = list.getByRole("listitem");
@@ -412,13 +418,15 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   await expect(entry).toContainText(client.clientId);
   await expect(entry).toContainText(grant.id);
 
-  await asAdmin.route("**/api/v1/connection-events*", (route) =>
-    route.fulfill({ status: 500 }),
-  );
+  const loadMore = list.getByRole("button", { name: "Load more" });
+  await expect(loadMore).toBeVisible();
+
+  await asAdmin.route(path, (route) => route.fulfill({ status: 500 }));
   await asAdmin
     .getByRole("textbox", { name: "Comment", exact: true })
     .fill("Refresh the list");
   await asAdmin.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(list.getByRole("alert")).toBeVisible();
-  await expect(entry).toHaveCount(0);
+  await expect(list.getByRole("list")).toHaveCount(0);
+  await expect(loadMore).toHaveCount(0);
 });

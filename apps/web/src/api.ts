@@ -639,6 +639,7 @@ export function connectionEventsQuery({
       }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
+    retry: false,
   });
 }
 

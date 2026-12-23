@@ -4,7 +4,7 @@ import {
   listConnectionEventsRoute,
   listEventsRoute,
 } from "@resolay/schema";
-import { and, asc, desc, eq, gt, isNotNull, min, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, lt, min, sql } from "drizzle-orm";
 import { liveGrant } from "../../auth/oauth/clients.ts";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
 import { event, eventLogHead, oauthGrant } from "../../db/schema.ts";
@@ -17,7 +17,7 @@ import {
 import { viewerOf } from "../../events/viewer.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
-import { decodeCursor, pageOf } from "../pagination.ts";
+import { decodeCursor, pageOf, unknownCursor } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
 export function prunedPast(
@@ -92,6 +92,17 @@ export function registerEventRoutes(
     const { taskId, cursor, limit } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const { after } = start;
+    const [last] =
+      after === null
+        ? []
+        : await db
+            .select({ seq: event.seq })
+            .from(event)
+            .where(eq(event.id, after));
+    if (after !== null && !last) {
+      return problem(c, "validation", { errors: [unknownCursor] });
+    }
     const rows = await db
       .select({
         id: event.id,
@@ -115,9 +126,7 @@ export function registerEventRoutes(
         and(
           isNotNull(event.connection),
           taskId === undefined ? undefined : eq(event.taskId, taskId),
-          start.after === null
-            ? undefined
-            : sql`${event.seq} < (SELECT seq FROM ${event} WHERE id = ${start.after})`,
+          last && lt(event.seq, last.seq),
         ),
       )
       .orderBy(desc(event.seq))
