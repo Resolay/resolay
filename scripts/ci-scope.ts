@@ -52,6 +52,12 @@ export const stepsThatRunFromNode = [
 
 type StepFromNode = (typeof stepsThatRunFromNode)[number];
 
+const stepsThatNarrow: Partial<Record<CiJob, StepFromNode>> = {
+  check: "tests",
+  e2e: "e2e",
+  "e2e-browsers": "e2e-browsers",
+};
+
 export const browsersOfTheMatrix = ["firefox", "webkit"];
 
 const usage = `Usage: node scripts/ci-scope.ts decide <job>
@@ -65,13 +71,16 @@ cannot read or classify, runs everything.
 
 decide prints the decision for <job>, appends it to GITHUB_STEP_SUMMARY, and
 appends <gate>=true or <gate>=false for each gate of the job to GITHUB_OUTPUT.
+A job that can run some of its tests or specs also gets whole=true when it
+runs all of them, and whole=false otherwise.
 
-run decides again and starts <step> without a shell: every test or spec, or
-the ones the decision selects. CI_SCOPE_BROWSER names the browser of
-e2e-browsers.
+run starts <step> without a shell. It runs every test or spec unless
+CI_SCOPE_WHOLE, the whole output of the decide step, is false. Then it reads
+the change again and runs what the decision selects, or everything when that
+read fails. CI_SCOPE_BROWSER names the browser of e2e-browsers.
 
 report fails unless CI_SCOPE_OUTPUTS, the JSON of the decide step's outputs,
-holds exactly true or false for every gate of <job>.
+holds exactly true or false for every output of <job>.
 
 Jobs: ${jobs.join(", ")}
 Steps: ${stepsThatRunFromNode.join(", ")}
@@ -232,6 +241,29 @@ export function gates(job: CiJob, { selection }: Decision) {
   );
 }
 
+function outputsOf(
+  job: CiJob,
+  decision: Decision,
+  exists: Exists,
+): Record<string, boolean> {
+  const step = stepsThatNarrow[job];
+  return {
+    ...gates(job, decision),
+    ...(step === undefined ? {} : { whole: runsWhole(step, decision, exists) }),
+  };
+}
+
+function runsWhole(
+  step: StepFromNode,
+  { selection }: Decision,
+  exists: Exists,
+): boolean {
+  if (!selection.checks.has(step)) return false;
+  return step === "tests"
+    ? vitestRun(selection, exists) === "every test"
+    : "whole" in selection.specs;
+}
+
 const pathsShown = 5;
 
 function specLines(
@@ -376,10 +408,23 @@ function renderDecision(
   return `${lines.join("\n")}\n`;
 }
 
-function outputLines(job: CiJob, decision: Decision): string {
-  return Object.entries(gates(job, decision))
-    .map(([gate, runs]) => `${gate}=${runs}\n`)
+function outputLines(job: CiJob, decision: Decision, exists: Exists): string {
+  return Object.entries(outputsOf(job, decision, exists))
+    .map(([name, value]) => `${name}=${value}\n`)
     .join("");
+}
+
+function decisionOfTheRun(root: string, env: NodeJS.ProcessEnv): Decision {
+  const whole = env.CI_SCOPE_WHOLE ?? "";
+  return whole === "false"
+    ? decide(root, env)
+    : everythingRuns(
+        nothingCompared,
+        whole === "true"
+          ? "the scope step decided so"
+          : `CI_SCOPE_WHOLE is ${code(whole)}, not true or false`,
+        [],
+      );
 }
 
 function commandsOfStep(
@@ -439,15 +484,18 @@ function start(argv: readonly string[]): Promise<number> {
 }
 
 async function run(step: StepFromNode, root: string): Promise<number> {
-  const commands = commandsOfStep(
-    step,
-    decide(root, process.env),
-    process.env,
-    (path) => existsSync(join(root, path)),
+  const decision = decisionOfTheRun(root, process.env);
+  const commands = commandsOfStep(step, decision, process.env, (path) =>
+    existsSync(join(root, path)),
   );
   if ("error" in commands) {
     process.stdout.write(`::error::${commands.error}\n`);
     return 1;
+  }
+  if (decision.everythingBecause !== undefined) {
+    process.stdout.write(
+      `This step runs in full, because ${decision.everythingBecause}.\n`,
+    );
   }
   for (const argv of commands) {
     process.stdout.write(`Running ${argv.map(code).join(" ")}\n`);
@@ -471,13 +519,16 @@ export function reportProblem(job: CiJob, outputs: string): string | undefined {
   ) {
     return `CI_SCOPE_OUTPUTS is not an object: ${code(outputs)}`;
   }
-  const expected = gatesOf(job).map(([gate]) => gate);
+  const expected = [
+    ...gatesOf(job).map(([gate]) => gate),
+    ...(stepsThatNarrow[job] === undefined ? [] : ["whole"]),
+  ];
   const names = Object.keys(decided);
   const values: Record<string, unknown> = { ...decided };
   const wellFormed =
     names.length === expected.length &&
     expected.every(
-      (gate) => values[gate] === "true" || values[gate] === "false",
+      (name) => values[name] === "true" || values[name] === "false",
     );
   return wellFormed
     ? undefined
@@ -531,9 +582,8 @@ async function main(): Promise<void> {
     return;
   }
   const decision = decide(root, process.env);
-  const rendered = renderDecision(parsed.job, decision, (path) =>
-    existsSync(join(root, path)),
-  );
+  const exists: Exists = (path) => existsSync(join(root, path));
+  const rendered = renderDecision(parsed.job, decision, exists);
   process.stdout.write(rendered);
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary !== undefined && summary !== "") {
@@ -541,7 +591,7 @@ async function main(): Promise<void> {
   }
   const output = process.env.GITHUB_OUTPUT;
   if (output !== undefined && output !== "") {
-    appendFileSync(output, outputLines(parsed.job, decision));
+    appendFileSync(output, outputLines(parsed.job, decision, exists));
   }
 }
 

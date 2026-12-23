@@ -37,6 +37,8 @@ jobs:
       - run: pnpm typecheck
       - name: Run every Vitest test, or on a pull request the ones its change selects
         if: steps.scope.outputs.tests == 'true'
+        env:
+          CI_SCOPE_WHOLE: ${{ steps.scope.outputs.whole }}
         run: node scripts/ci-scope.ts run tests
       - name: OpenAPI document matches the schema
         run: |
@@ -57,7 +59,7 @@ jobs:
       - name: Documentation site builds without dead links
         if: steps.scope.outputs.docs == 'true'
         run: pnpm docs:build
-      - name: The scope step set every gate of this job to true or false
+      - name: The scope step set every output of this job to true or false
         if: ${{ !cancelled() }}
         env:
           CI_SCOPE_OUTPUTS: ${{ toJSON(steps.scope.outputs) }}
@@ -91,6 +93,8 @@ jobs:
         run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium
       - name: Run every spec file, or on a pull request the ones its change selects
         if: steps.scope.outputs.e2e == 'true'
+        env:
+          CI_SCOPE_WHOLE: ${{ steps.scope.outputs.whole }}
         run: node scripts/ci-scope.ts run e2e
       - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
         id: failure-files
@@ -109,6 +113,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.scope.outputs.captures == 'true' }}
         run: node scripts/ci-scope.ts run captures
         env:
+          CI_SCOPE_WHOLE: ${{ steps.scope.outputs.whole }}
           RESOLAY_CAPTURES_DIR: ${{ runner.temp }}/web-captures
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.captures.outcome != 'skipped' && steps.scope.outputs.captures == 'true' }}
@@ -119,7 +124,7 @@ jobs:
             ${{ runner.temp }}/web-captures/**/*.png
           if-no-files-found: error
           retention-days: 14
-      - name: The scope step set every gate of this job to true or false
+      - name: The scope step set every output of this job to true or false
         if: ${{ !cancelled() }}
         env:
           CI_SCOPE_OUTPUTS: ${{ toJSON(steps.scope.outputs) }}
@@ -159,6 +164,7 @@ jobs:
         if: steps.scope.outputs.e2e-browsers == 'true'
         env:
           CI_SCOPE_BROWSER: ${{ matrix.browser }}
+          CI_SCOPE_WHOLE: ${{ steps.scope.outputs.whole }}
         run: node scripts/ci-scope.ts run e2e-browsers
       - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
         id: failure-files
@@ -172,7 +178,7 @@ jobs:
           name: e2e-failures-${{ matrix.browser }}
           path: apps/web/test-results
           retention-days: 14
-      - name: The scope step set every gate of this job to true or false
+      - name: The scope step set every output of this job to true or false
         if: ${{ !cancelled() }}
         env:
           CI_SCOPE_OUTPUTS: ${{ toJSON(steps.scope.outputs) }}
@@ -317,7 +323,7 @@ jobs:
       - name: Drop this run's image tag
         if: always() && steps.build.outcome == 'success' && steps.scope.outputs.image == 'true'
         run: docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
-      - name: The scope step set every gate of this job to true or false
+      - name: The scope step set every output of this job to true or false
         if: ${{ !cancelled() }}
         env:
           CI_SCOPE_OUTPUTS: ${{ toJSON(steps.scope.outputs) }}

@@ -247,7 +247,15 @@ function cli(args: string[], env: NodeJS.ProcessEnv, cwd: string) {
   });
 }
 
+type StepFromNode = (typeof stepsThatRunFromNode)[number];
 type Launched = string[][] | "not selected";
+
+const jobOfStep: Record<StepFromNode, CiJob> = {
+  tests: "check",
+  e2e: "e2e",
+  captures: "e2e",
+  "e2e-browsers": "e2e-browsers",
+};
 
 async function decideJob(job: CiJob, env: NodeJS.ProcessEnv, cwd: string) {
   const files = temporaryDirectory("resolay-ci-scope-files-");
@@ -265,8 +273,20 @@ async function decideJob(job: CiJob, env: NodeJS.ProcessEnv, cwd: string) {
   };
 }
 
+function readOutputs(output: string): Record<string, string> {
+  return Object.fromEntries(
+    output
+      .trimEnd()
+      .split("\n")
+      .map((line) => {
+        const [name = "", value = ""] = line.split("=");
+        return [name, value] as const;
+      }),
+  );
+}
+
 async function launchedBy(
-  step: (typeof stepsThatRunFromNode)[number],
+  step: StepFromNode,
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): Promise<Launched> {
@@ -356,27 +376,40 @@ function specsLaunched(
     .sort();
 }
 
-async function ciRun(env: NodeJS.ProcessEnv, directory: string) {
-  const [decisions, tests, e2e, captures, onFirefox] = await Promise.all([
-    Promise.all(jobs.map((job) => decideJob(job, env, directory))),
-    launchedBy("tests", env, directory),
-    launchedBy("e2e", env, directory),
-    launchedBy("captures", env, directory),
-    launchedBy("e2e-browsers", env, directory),
+async function ciRun(
+  env: NodeJS.ProcessEnv,
+  directory: string,
+  afterTheDecision: () => NodeJS.ProcessEnv = () => env,
+) {
+  const decisions = await Promise.all(
+    jobs.map((job) => decideJob(job, env, directory)),
+  );
+  const outputs = Object.fromEntries(
+    decisions.map(({ output }, index) => [jobs[index], readOutputs(output)]),
+  ) as Record<CiJob, Record<string, string>>;
+  const envOfTheSteps = afterTheDecision();
+  const launch = (step: StepFromNode) =>
+    launchedBy(
+      step,
+      { ...envOfTheSteps, CI_SCOPE_WHOLE: outputs[jobOfStep[step]].whole },
+      directory,
+    );
+  const [tests, e2e, captures, onFirefox] = await Promise.all([
+    launch("tests"),
+    launch("e2e"),
+    launch("captures"),
+    launch("e2e-browsers"),
   ]);
   for (const { exit, output } of decisions) {
     expect(exit.status).toBe(0);
     expect(output).toMatch(/^(?:[a-z0-9-]+=(?:true|false)\n)+$/);
   }
   const gates: Record<string, boolean> = Object.fromEntries(
-    decisions.flatMap(({ output }) =>
-      output
-        .trimEnd()
-        .split("\n")
-        .map((line) => {
-          const [gate = "", runs] = line.split("=");
-          return [gate, runs === "true"] as const;
-        }),
+    jobs.flatMap((job) =>
+      Object.keys(ciJobs[job]).map((gate) => [
+        gate,
+        outputs[job][gate] === "true",
+      ]),
     ),
   );
   const inRepository = specFilesIn(directory);
@@ -488,6 +521,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
         "relay",
         "shell",
         "task-detail",
+        "task-outcome-field",
         "task-views",
         ...everyScreen,
       ),
@@ -498,40 +532,6 @@ test.concurrent.each<[string, Edit[], Expected]>([
       tests: theWebAndScriptsProjects,
     },
   ],
-  [
-    "a screen whose specs include ones that every browser runs passes Firefox only those",
-    [edit("apps/web/src/screens/notifications.tsx")],
-    {
-      e2e: sorted(
-        "chat-channels",
-        "email",
-        "inbox",
-        "push",
-        "settings",
-        "shell",
-        ...everyScreen,
-      ),
-      firefox: sorted("inbox", "push"),
-      captures: true,
-      image: true,
-      docs: false,
-      tests: theWebAndScriptsProjects,
-    },
-  ],
-  [
-    "a file that two screens render selects the specs of both",
-    [edit("apps/web/src/screens/chat-channels.tsx")],
-        "task-outcome-field",
-    {
-      e2e: sorted(
-        "chat-channels",
-        "email",
-        "identifiers",
-        "inbox",
-        "push",
-        "relay",
-        "settings",
-        "shell",
   [
     "the project screen runs the spec that links tasks to a project",
     [edit("apps/web/src/screens/outcome.tsx")],
@@ -577,6 +577,39 @@ test.concurrent.each<[string, Edit[], Expected]>([
       tests: theWebAndScriptsProjects,
     },
   ],
+  [
+    "a screen whose specs include ones that every browser runs passes Firefox only those",
+    [edit("apps/web/src/screens/notifications.tsx")],
+    {
+      e2e: sorted(
+        "chat-channels",
+        "email",
+        "inbox",
+        "push",
+        "settings",
+        "shell",
+        ...everyScreen,
+      ),
+      firefox: sorted("inbox", "push"),
+      captures: true,
+      image: true,
+      docs: false,
+      tests: theWebAndScriptsProjects,
+    },
+  ],
+  [
+    "a file that two screens render selects the specs of both",
+    [edit("apps/web/src/screens/chat-channels.tsx")],
+    {
+      e2e: sorted(
+        "chat-channels",
+        "email",
+        "identifiers",
+        "inbox",
+        "push",
+        "relay",
+        "settings",
+        "shell",
         "statuses",
         "team-create",
         "team-urls",
@@ -825,7 +858,7 @@ test("a decision that fails still counts the spec files of the checkout in its s
     directory,
   );
   const total = specsOfThisRepository.length - 1;
-  expect(output).toBe("build=true\ne2e=true\ncaptures=true\n");
+  expect(output).toBe("build=true\ne2e=true\ncaptures=true\nwhole=true\n");
   expect(summary).toContain("Everything runs, because ");
   expect(summary).toContain(`  - every spec file runs (${total} of ${total})`);
 });
@@ -932,6 +965,68 @@ test("when git cannot start, everything runs, even for a docs-only change", asyn
   const env = { ...eventEnvironment({ base, head }), PATH: stubs };
   expectRun(await ciRun(env, directory), everything);
 });
+
+test.concurrent.each([
+  ["a screen", "apps/web/src/screens/activity.tsx"],
+  ["a docs page", "docs/guide/x.md"],
+])(
+  "when git cannot start for the scope step and works again for the later steps, a change to %s still runs everything",
+  async (_, path) => {
+    const { directory, base, head } = pullRequest([edit(path)]);
+    const working = eventEnvironment({ base, head });
+    const run = await ciRun(
+      { ...working, PATH: stubs },
+      directory,
+      () => working,
+    );
+    expectRun(run, everything);
+    expect(run.summaries.e2e).toContain("Everything runs, because ");
+  },
+);
+
+test("when git works for the scope step and cannot start for the later steps, the steps it selected run everything", async () => {
+  const { directory, base, head } = pullRequest([
+    edit("apps/web/src/screens/notifications.tsx"),
+  ]);
+  const working = eventEnvironment({ base, head });
+  const run = await ciRun(working, directory, () => ({
+    ...working,
+    PATH: stubs,
+  }));
+  expect(run.summaries.e2e).toContain("A selection runs: ");
+  expect(run.tests).toEqual(everyVitestTest);
+  expect(run.e2e).toBe("every spec");
+  expect(run.firefox).toBe("every spec");
+});
+
+test("a spec that the table names and only the scope step misses still runs every spec", async () => {
+  const { directory, base, head } = pullRequest([
+    edit("apps/web/src/screens/activity.tsx"),
+  ]);
+  const env = eventEnvironment({ base, head });
+  const missing = "apps/web/e2e/keyboard-only.spec.ts";
+  rmSync(join(directory, missing));
+  const run = await ciRun(env, directory, () => {
+    git(directory, "restore", missing);
+    return env;
+  });
+  expect(run.e2e).toBe("every spec");
+  expect(run.tests).toEqual(theWebAndScriptsProjects);
+});
+
+test.concurrent.each([undefined, "", "False", "false ", "0"])(
+  "a step whose CI_SCOPE_WHOLE is %j runs everything",
+  async (whole) => {
+    const { directory, base, head } = pullRequest([
+      edit("apps/web/src/screens/activity.tsx"),
+    ]);
+    const env = { ...eventEnvironment({ base, head }), CI_SCOPE_WHOLE: whole };
+    expect(await launchedBy("e2e", env, directory)).toEqual(
+      everySpecOnChromium,
+    );
+    expect(await launchedBy("tests", env, directory)).toEqual(everyVitestTest);
+  },
+);
 
 test("a shallow clone that lacks the base commit runs everything", async () => {
   const { directory, base, head } = pullRequest([edit("docs/guide/x.md")]);
@@ -1063,7 +1158,11 @@ test.concurrent.each(hostileNames)(
     const calls = join(temporaryDirectory("resolay-ci-scope-calls-"), "calls");
     const exit = await cli(
       ["run", "e2e"],
-      { ...eventEnvironment({ base, head }), CI_SCOPE_TEST_CALLS: calls },
+      {
+        ...eventEnvironment({ base, head }),
+        CI_SCOPE_WHOLE: "false",
+        CI_SCOPE_TEST_CALLS: calls,
+      },
       directory,
     );
     expect(exit.status).toBe(0);
@@ -1147,7 +1246,7 @@ test("run refuses a step the decision does not select, and a browser the matrix 
   const calls = join(temporaryDirectory("resolay-ci-scope-calls-"), "calls");
   const refused = await cli(
     ["run", "e2e"],
-    { ...env, CI_SCOPE_TEST_CALLS: calls },
+    { ...env, CI_SCOPE_WHOLE: "false", CI_SCOPE_TEST_CALLS: calls },
     directory,
   );
   expect(refused.status).toBe(1);
@@ -1182,9 +1281,9 @@ test("run exits with the exit code of the command it started", async () => {
 });
 
 test.concurrent.each<[CiJob, string]>([
-  ["check", '{"tests":"true","docs":"false"}'],
-  ["e2e", '{"build":"true","e2e":"true","captures":"false"}'],
-  ["e2e-browsers", '{"e2e-browsers":"false"}'],
+  ["check", '{"tests":"true","docs":"false","whole":"false"}'],
+  ["e2e", '{"build":"true","e2e":"true","captures":"false","whole":"true"}'],
+  ["e2e-browsers", '{"e2e-browsers":"false","whole":"false"}'],
   ["image", '{"image":"true"}'],
 ])("report passes for %s when its outputs are %s", async (job, outputs) => {
   expect(reportProblem(job, outputs)).toBeUndefined();
@@ -1206,8 +1305,10 @@ test.concurrent.each<[CiJob, string | undefined]>([
   ["image", '{"image":true}'],
   ["image", '{"image":""}'],
   ["image", '{"image":"true","other":"true"}'],
-  ["check", '{"tests":"true"}'],
-  ["e2e", '{"e2e":"true","captures":"true"}'],
+  ["check", '{"tests":"true","whole":"false"}'],
+  ["check", '{"tests":"true","docs":"false"}'],
+  ["e2e", '{"e2e":"true","captures":"true","whole":"false"}'],
+  ["e2e", '{"build":"true","e2e":"true","captures":"true","whole":"every"}'],
   ["e2e-browsers", '["true"]'],
 ])(
   "report fails with an error annotation for %s when its outputs are %j",
@@ -1351,6 +1452,14 @@ function scopeProblems(workflow: Workflow): string[] {
         step.if === undefined &&
         stepsTheCheckJobAlwaysRuns.includes((step.run ?? "").trim());
       if (alwaysRuns) continue;
+      if (
+        step.run?.includes("scripts/ci-scope.ts run ") &&
+        step.env?.CI_SCOPE_WHOLE !== `\${{ steps.scope.outputs.whole }}`
+      ) {
+        problems.push(
+          `${job}: ${describeStep(step)} does not receive the whole output of the scope step`,
+        );
+      }
       const condition = expressionOf(step.if);
       const conjuncts = condition.split("&&").map((part) => part.trim());
       if (
@@ -1383,7 +1492,7 @@ test("in each job of ci.yml the dependency setup comes first and unconditionally
   expect(scopeProblems(ciWorkflow)).toEqual([]);
 });
 
-test("the gate check reports a heavy step placed before the scope step, an ungated step, a gate joined with ||, a quiet scope step, and a shallow checkout", () => {
+test("the gate check reports a heavy step placed before the scope step, an ungated step, a gate joined with ||, a quiet scope step, a step that decides without the scope step, and a shallow checkout", () => {
   const changed = structuredClone(ciWorkflow);
   const stepsOf = (job: CiJob) => changed.jobs[job]?.steps ?? [];
   const step = (job: CiJob, run: string) => {
@@ -1403,6 +1512,8 @@ test("the gate check reports a heavy step placed before the scope step, an ungat
     "continue-on-error"
   ] = true;
   delete step("check", "node scripts/ci-scope.ts run tests").if;
+  delete step("e2e-browsers", "node scripts/ci-scope.ts run e2e-browsers").env
+    ?.CI_SCOPE_WHOLE;
   const [checkout] = stepsOf("e2e-browsers");
   if (checkout?.with !== undefined) checkout.with["fetch-depth"] = 2;
   expect(scopeProblems(changed)).toEqual([
@@ -1411,6 +1522,7 @@ test("the gate check reports a heavy step placed before the scope step, an ungat
     "e2e: Run every spec file, or on a pull request the ones its change selects is not gated by an output of the scope step",
     "e2e-browsers: the scope step has an if, an env or continue-on-error",
     "e2e-browsers: the steps before the scope step are not exactly the unconditional checkout of the full history, setup-node, pnpm and pnpm install --frozen-lockfile",
+    "e2e-browsers: Run the spec files of this browser, or on a pull request the ones its change selects does not receive the whole output of the scope step",
     "image: the steps before the scope step are not exactly the unconditional checkout of the full history, setup-node, pnpm and pnpm install --frozen-lockfile",
   ]);
 });
@@ -1450,10 +1562,11 @@ test("the commits to compare reach the script through the environment of each de
   );
   expect(browserRun?.env).toEqual({
     CI_SCOPE_BROWSER: `\${{ matrix.browser }}`,
+    CI_SCOPE_WHOLE: `\${{ steps.scope.outputs.whole }}`,
   });
 });
 
-test("no run script of ci.yml interpolates an expression other than the matrix browser, and the scope outputs appear only as == 'true' gates and as the JSON the report step checks", () => {
+test("no run script of ci.yml interpolates an expression other than the matrix browser, and the scope outputs appear only as == 'true' gates, as CI_SCOPE_WHOLE and as the JSON the report step checks", () => {
   const expression = /\$\{\{.*?\}\}/gs;
   const interpolated = Object.values(ciWorkflow.jobs).flatMap(({ steps }) =>
     steps.flatMap(({ run = "" }) => run.match(expression) ?? []),
@@ -1463,7 +1576,7 @@ test("no run script of ci.yml interpolates an expression other than the matrix b
     ciWorkflowText.match(/steps\.scope\.outputs[^\n]*/g) ?? [];
   expect(usesOfTheOutputs.length).toBeGreaterThan(20);
   const allowed =
-    /^steps\.scope\.outputs(?:\.[a-z0-9-]+ == 'true'(?: \}\})?|\) \}\})$/;
+    /^steps\.scope\.outputs(?:\.[a-z0-9-]+ == 'true'(?: \}\})?|\.whole \}\}|\) \}\})$/;
   expect(usesOfTheOutputs.filter((use) => !allowed.test(use))).toEqual([]);
   expect(ciWorkflowText).not.toMatch(
     /github\.(?:head_ref|event\.pull_request\.(?:title|body|head\.ref|head\.label))/,
@@ -1472,7 +1585,11 @@ test("no run script of ci.yml interpolates an expression other than the matrix b
     for (const { env = {} } of steps) {
       for (const [name, value] of Object.entries(env)) {
         if (String(value).includes("steps.scope.outputs")) {
-          expect(name).toBe("CI_SCOPE_OUTPUTS");
+          expect(name).toBe(
+            String(value).includes("outputs.whole")
+              ? "CI_SCOPE_WHOLE"
+              : "CI_SCOPE_OUTPUTS",
+          );
         }
       }
     }
@@ -1495,7 +1612,7 @@ test("every trigger of ci.yml other than pull_request, and a merge group, sets e
       ),
     );
     expect(decisions.map(({ output }) => output).join(""), event).toBe(
-      "tests=true\ndocs=true\nbuild=true\ne2e=true\ncaptures=true\ne2e-browsers=true\nimage=true\n",
+      "tests=true\ndocs=true\nwhole=true\nbuild=true\ne2e=true\ncaptures=true\nwhole=true\ne2e-browsers=true\nwhole=true\nimage=true\n",
     );
   }
 });
@@ -1535,6 +1652,37 @@ test("every spec and source the table names exists, and every glob of the rules 
       glob,
     ).toBe(true);
   }
+});
+
+const specsOnlyBroaderRunsNeed = [
+  "app-icons",
+  "auth-mark",
+  "captures",
+  "sign-in-refusals",
+].map((name) => `apps/web/e2e/${name}.spec.ts`);
+
+function unclassifiedSpecs(specs: readonly string[]): string[] {
+  const classified = new Set([
+    ...Object.values(webScreens).flatMap((screen) => screen.specs),
+    ...specsOfEveryScreen,
+    ...specsOnlyBroaderRunsNeed,
+  ]);
+  return specs.filter((spec) => !classified.has(spec));
+}
+
+test("every spec file is mapped to a screen in webScreens of scripts/preflight-rules.ts, runs for every screen, or is listed here as one that no mapped screen needs", () => {
+  expect(unclassifiedSpecs(specsOfThisRepository)).toEqual([]);
+  const added = "apps/web/e2e/mobile/brand-new.spec.ts";
+  expect(unclassifiedSpecs([...specsOfThisRepository, added])).toEqual([added]);
+  const mapped = [
+    ...Object.values(webScreens).flatMap(({ specs }) => specs),
+    ...specsOfEveryScreen,
+  ];
+  expect(
+    specsOnlyBroaderRunsNeed.filter(
+      (spec) => !specsOfThisRepository.includes(spec) || mapped.includes(spec),
+    ),
+  ).toEqual([]);
 });
 
 const screensThatRunEverySpec = [
@@ -1654,37 +1802,6 @@ test("the rules name the Playwright projects and their spec files as playwright.
           : `--project=${project}`,
       )
       .join(" ")}`,
-const specsOnlyBroaderRunsNeed = [
-  "app-icons",
-  "auth-mark",
-  "captures",
-  "sign-in-refusals",
-].map((name) => `apps/web/e2e/${name}.spec.ts`);
-
-function unclassifiedSpecs(specs: readonly string[]): string[] {
-  const classified = new Set([
-    ...Object.values(webScreens).flatMap((screen) => screen.specs),
-    ...specsOfEveryScreen,
-    ...specsOnlyBroaderRunsNeed,
-  ]);
-  return specs.filter((spec) => !classified.has(spec));
-}
-
-test("every spec file is mapped to a screen in webScreens of scripts/preflight-rules.ts, runs for every screen, or is listed here as one that no mapped screen needs", () => {
-  expect(unclassifiedSpecs(specsOfThisRepository)).toEqual([]);
-  const added = "apps/web/e2e/mobile/brand-new.spec.ts";
-  expect(unclassifiedSpecs([...specsOfThisRepository, added])).toEqual([added]);
-  const mapped = [
-    ...Object.values(webScreens).flatMap(({ specs }) => specs),
-    ...specsOfEveryScreen,
-  ];
-  expect(
-    specsOnlyBroaderRunsNeed.filter(
-      (spec) => !specsOfThisRepository.includes(spec) || mapped.includes(spec),
-    ),
-  ).toEqual([]);
-});
-
   );
   expect(webPackage.scripts.captures).toBe(
     "playwright test --project=captures",
@@ -1718,7 +1835,10 @@ test("the command line parser of the installed Playwright reads the scoped comma
   const { directory, base, head } = pullRequest([
     edit("apps/web/src/screens/notifications.tsx"),
   ]);
-  const env = eventEnvironment({ base, head });
+  const env = {
+    ...eventEnvironment({ base, head }),
+    CI_SCOPE_WHOLE: "false",
+  };
   const [chromium, onFirefox] = await Promise.all([
     launchedBy("e2e", env, directory),
     launchedBy("e2e-browsers", env, directory),
