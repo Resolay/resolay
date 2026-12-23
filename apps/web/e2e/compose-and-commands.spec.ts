@@ -405,7 +405,7 @@ test("C opens New task in the project the page shows with the title focused, a b
   ).toBeVisible();
 });
 
-test("a refused creation keeps everything typed and says why at the field, a second click while it is sent creates one task, closing keeps the draft until Discard, and signing out forgets it", async ({
+test("a refused creation keeps everything typed and says why at the field, a second click or Enter while it is sent creates one task, closing keeps the draft until Discard, and signing out forgets it", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -468,6 +468,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await create.click();
   await intercepted;
   await create.click({ force: true });
+  await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
   releaseWrite();

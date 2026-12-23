@@ -36,6 +36,7 @@ test("invalid activity search fields overwrite the original router search with u
     actor: undefined,
     kind: undefined,
   });
+  expect(activitySearchOf({ kind: "nope,status" }).kind).toBe("status");
 });
 
 describe("activity sentences", () => {

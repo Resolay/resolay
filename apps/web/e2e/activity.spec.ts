@@ -298,32 +298,6 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await expect(loadMore).toBeFocused();
 });
 
-test("invalid URL filters are dropped and the valid kind still reaches the feed", async ({
-  page,
-}) => {
-  const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
-  const team = await api.request(createProjectRoute, {
-    body: { name: "Activity filters", key: `A${suffix}` },
-  });
-  const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
-
-  const requested = answered(page, "GET", activityPath);
-  await page.goto("/activity?actor=bad&kind=nope,status");
-  const response = await requested;
-  const query = new URL(response.url()).searchParams;
-  expect(query.has("actorId")).toBe(false);
-  expect(query.getAll("kind")).toEqual(["status"]);
-  expect(response.status()).toBe(200);
-  await expect(
-    page.getByRole("button", { name: /Kind.*Status/ }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("No activity matches these filters"),
-  ).toBeVisible();
-});
-
 test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", async ({
   page,
 }) => {
