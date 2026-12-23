@@ -226,7 +226,7 @@ The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `ma
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
 ```
 
-An OAuth client can then ask the person again for **Full access**. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
+An OAuth client can then ask the person again for **Full access** unless a workspace admin has set its [maximum access](#maximum-access) to **Read only**. In that case, signing in again still grants only read access. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
 
 No answer carries a CORS header, so a web page on another site cannot call `/mcp`.
 

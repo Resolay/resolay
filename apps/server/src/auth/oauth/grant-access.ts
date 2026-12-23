@@ -86,7 +86,11 @@ export async function narrowGrants(tx: Transaction, condition: SQL) {
     .update(oauthGrant)
     .set({ scopes: grantScopesOf.read })
     .where(and(condition, writableGrant))
-    .returning({ id: oauthGrant.id, userId: oauthGrant.userId });
+    .returning({
+      id: oauthGrant.id,
+      userId: oauthGrant.userId,
+      live: sql<boolean>`${liveGrant}`,
+    });
   if (narrowed.length > 0) {
     const ids = sql.param(narrowed.map(({ id }) => id));
     await tx
@@ -98,22 +102,27 @@ export async function narrowGrants(tx: Transaction, condition: SQL) {
         ),
       );
   }
+  const live = narrowed.filter((grant) => grant.live);
   return {
-    grantsNarrowed: narrowed.length,
-    people: new Set(narrowed.map(({ userId }) => userId)).size,
+    grantsNarrowed: live.length,
+    people: new Set(live.map(({ userId }) => userId)).size,
   };
 }
 
 export async function applyMaximumAccessChange(
   tx: Transaction,
-  target: { clientId: string; name: string; approvalId: string | null },
+  target: { clientId: string; name: string } & (
+    | { approvalId: null }
+    | { approvalId: string; disabled: boolean }
+  ),
   from: Access,
   to: Access,
   by: OAuthAdmin,
 ) {
+  const { clientId, name, approvalId } = target;
   const narrowed =
-    to === "read"
-      ? await narrowGrants(tx, eq(oauthGrant.clientId, target.clientId))
+    to === "read" && (approvalId === null || !target.disabled)
+      ? await narrowGrants(tx, eq(oauthGrant.clientId, clientId))
       : { grantsNarrowed: 0, people: 0 };
   await audit(tx, {
     action: "oauthClientAccessChange",
@@ -121,6 +130,12 @@ export async function applyMaximumAccessChange(
     actorId: by.userId,
     userId: by.userId,
     client: by.client,
-    detail: { ...target, maximumAccess: { from, to }, ...narrowed },
+    detail: {
+      clientId,
+      name,
+      approvalId,
+      maximumAccess: { from, to },
+      ...narrowed,
+    },
   });
 }

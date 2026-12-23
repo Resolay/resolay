@@ -362,7 +362,12 @@ export async function approveDocument(
     });
   }
   if (accessChanged) {
-    await saveApprovalMaximum(tx, { ...current, name }, next, admin);
+    await saveApprovalMaximum(
+      tx,
+      { ...current, name, disabledAt: null },
+      next,
+      admin,
+    );
   } else if (current.disabledAt !== null && next === "read") {
     const narrowed = await narrowGrants(tx, eq(oauthGrant.clientId, clientId));
     if (narrowed.grantsNarrowed > 0) {
@@ -400,7 +405,12 @@ async function saveApprovalMaximum(
     .where(eq(oauthClientApproval.id, current.id));
   await applyMaximumAccessChange(
     tx,
-    { clientId: current.clientId, name: current.name, approvalId: current.id },
+    {
+      clientId: current.clientId,
+      name: current.name,
+      approvalId: current.id,
+      disabled: current.disabledAt !== null,
+    },
     current.maximumAccess,
     maximumAccess,
     admin,

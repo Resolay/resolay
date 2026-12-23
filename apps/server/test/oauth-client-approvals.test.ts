@@ -19,6 +19,7 @@ import { issueCode, pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
 import { clientAllowed, registrationOpen } from "../src/auth/oauth/policy.ts";
 import { sha256 } from "../src/auth/secrets.ts";
 import { database } from "../src/db/client.ts";
+import { callerOfBearer } from "../src/http/caller.ts";
 import {
   appFor,
   type Credentials,
@@ -1221,6 +1222,108 @@ test("an explicit maximum on approval narrows existing grants, and reapproval ke
         people: 0,
       },
     },
+  ]);
+});
+
+test.each(["while disabled", "on re-approval"])(
+  "a read limit set %s narrows writable grants only when the approval is enabled again",
+  async (when) => {
+    const workspace = await setUpWorkspace();
+    const { app, admin, pool } = workspace;
+    const doc = await document(workspace);
+    doc.serve([cb1]);
+    const { id } = await approve(workspace, doc.clientId);
+    expect((await disable(workspace, id)).status).toBe(200);
+    doc.serve([cb1]);
+    const pair = await signedIn(app, admin, doc.clientId);
+    expect(pair.scope).toBe("read write");
+
+    if (when === "while disabled") {
+      const saved = await send(app, "PATCH", `${approvals}/${id}`, {
+        as: admin,
+        body: { maximumAccess: "read" },
+      });
+      expect(saved.status).toBe(200);
+      expect(OAuthClientApproval.parse(saved.body)).toMatchObject({
+        disabled: true,
+        maximumAccess: "read",
+        connections: { writable: { grants: 1, people: 1 } },
+      });
+      const audit = await pool.query(
+        "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange'",
+      );
+      expect(audit.rows).toMatchObject([
+        {
+          detail: {
+            approvalId: id,
+            maximumAccess: { from: "full", to: "read" },
+            grantsNarrowed: 0,
+            people: 0,
+          },
+        },
+      ]);
+    }
+    const caller = await callerOfBearer(
+      database(pool),
+      `Bearer ${pair.access_token}`,
+      "/mcp",
+      "mcp",
+    );
+    expect(caller?.scopes).toEqual(
+      new Set(["read", "tasks:write", "comments:write"]),
+    );
+
+    doc.serve([cb1]);
+    const { preview } = await fetched(workspace, doc.clientId);
+    const reapproved = await send(app, "POST", approvals, {
+      as: admin,
+      body:
+        when === "while disabled"
+          ? { preview }
+          : { preview, maximumAccess: "read" },
+    });
+    expect(reapproved.status).toBe(200);
+    expect(OAuthClientApproval.parse(reapproved.body)).toMatchObject({
+      disabled: false,
+      maximumAccess: "read",
+      connections: { grants: 1, people: 1, writable: { grants: 0, people: 0 } },
+    });
+    expect((await use(app, pair.access_token)).status).toBe(401);
+    expect(
+      issued(await refresh(app, doc.clientId, pair.refresh_token)).scope,
+    ).toBe("read");
+  },
+);
+
+test("lowering an approval narrows expired grants but counts only live grants and their people", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const member = await addUser(workspace, "member");
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  const { id } = await approve(workspace, doc.clientId);
+  doc.serve([cb1]);
+  await approvedCode(app, member.credentials, doc.clientId);
+  await pool.query(
+    "UPDATE oauth_code SET expires_at = now() - interval '1 minute'",
+  );
+  await signedIn(app, admin, doc.clientId);
+
+  const lowered = await send(app, "PATCH", `${approvals}/${id}`, {
+    as: admin,
+    body: { maximumAccess: "read" },
+  });
+  expect(lowered.status).toBe(200);
+  const grants = await pool.query(
+    "SELECT scopes FROM oauth_grant WHERE client_id = $1",
+    [doc.clientId],
+  );
+  expect(grants.rows).toEqual([{ scopes: ["read"] }, { scopes: ["read"] }]);
+  const audit = await pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange'",
+  );
+  expect(audit.rows).toMatchObject([
+    { detail: { approvalId: id, grantsNarrowed: 1, people: 1 } },
   ]);
 });
 
