@@ -58,15 +58,26 @@ jobs:
           node-version-file: .nvmrc
       - run: npm install --global pnpm@12.26.0
       - run: pnpm install --frozen-lockfile
-      - id: build
-        run: pnpm build
+      - run: pnpm build
       - name: Install Chromium and its system libraries
         if: runner.environment == 'github-hosted'
         run: pnpm --filter @resolay/web exec playwright install --with-deps chromium
       - name: Install Chromium and its system libraries without root
         if: runner.environment != 'github-hosted'
         run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium
-      - run: pnpm e2e
+      - name: Run the Chromium tests next to the authentik checklist and the captures
+        id: e2e
+        run: |
+          failed=
+          pnpm e2e --grep-invert authentik-checklist.spec.ts --output test-results/chromium &
+          chromium=$!
+          export RESOLAY_E2E_PORT=4320
+          pnpm e2e --grep authentik-checklist.spec.ts --output test-results/authentik-checklist || failed="$failed authentik-checklist"
+          pnpm --filter @resolay/web captures --output test-results/captures || failed="$failed captures"
+          wait "$chromium" || failed="$failed chromium"
+          [ -z "$failed" ] || { echo "::error::Failed:$failed"; exit 1; }
+        env:
+          RESOLAY_CAPTURES_DIR: ${{ runner.temp }}/web-captures
       - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
         id: failure-files
         if: failure()
@@ -79,14 +90,8 @@ jobs:
           name: e2e-failures
           path: apps/web/test-results
           retention-days: 14
-      - name: Screenshot the web acceptance screens into a folder of this run, also when pnpm e2e failed
-        id: captures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @resolay/web captures
-        env:
-          RESOLAY_CAPTURES_DIR: ${{ runner.temp }}/web-captures
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.captures.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
         with:
           name: web-captures
           path: |

@@ -233,7 +233,7 @@ Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the scr
 
 ### The CI run
 
-`apps/web/e2e/authentik-checklist.spec.ts` runs the script in the `e2e` job against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
+`apps/web/e2e/authentik-checklist.spec.ts` runs the script in the `e2e` job, in parallel with the other Chromium tests, against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
 
 ## Upgrade test
 

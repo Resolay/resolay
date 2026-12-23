@@ -150,7 +150,10 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: ["pnpm e2e"],
+    ciCommands: [
+      "pnpm e2e --grep-invert authentik-checklist.spec.ts --output test-results/chromium &",
+      'pnpm e2e --grep authentik-checklist.spec.ts --output test-results/authentik-checklist || failed="$failed authentik-checklist"',
+    ],
     local: [["pnpm", "e2e"]],
     inputs: [
       migrationFiles,
@@ -162,7 +165,9 @@ export const checks: Record<CheckId, Check> = {
   },
   captures: {
     cost: "heavy",
-    ciCommands: ["pnpm --filter @resolay/web captures"],
+    ciCommands: [
+      'pnpm --filter @resolay/web captures --output test-results/captures || failed="$failed captures"',
+    ],
     local: [[...pnpmIn("@resolay/web"), "captures"]],
     inputs: [migrationFiles, browserSetup],
     needs: builtApp,
@@ -253,6 +258,14 @@ const browserInstalls = [
   `scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium \${{ matrix.browser }}`,
 ];
 
+const parallelE2e = [
+  "failed=",
+  "chromium=$!",
+  "export RESOLAY_E2E_PORT=4320",
+  'wait "$chromium" || failed="$failed chromium"',
+  '[ -z "$failed" ] || { echo "::error::Failed:$failed"; exit 1; }',
+];
+
 const failureUploadScreening = [
   "if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi",
   "node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results",
@@ -293,6 +306,7 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...runnerSetup,
   ...browserInstalls,
+  ...parallelE2e,
   ...failureUploadScreening,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
