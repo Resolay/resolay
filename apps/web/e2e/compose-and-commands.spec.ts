@@ -465,8 +465,9 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   });
   const create = dialog.getByRole("button", { name: "Create task" });
   await expect(create).toBeEnabled();
-  await create.click();
+  await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
   await intercepted;
+  await expect(create).toBeDisabled();
   await create.click({ force: true });
   await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
   await page.keyboard.press("Escape");
