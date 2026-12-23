@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverEntry } from "./instance.ts";
 import {
-  postgresServerVariable,
+  postgresServerIn,
   startInstanceDatabase,
+  stoppedIfItFails,
 } from "./instance-database.ts";
 
 export function claimPort(wanted: number): Promise<number> {
@@ -23,7 +24,7 @@ export function claimPort(wanted: number): Promise<number> {
 }
 
 async function startPostgres() {
-  const server = process.env[postgresServerVariable];
+  const server = postgresServerIn(process.env);
   if (server !== undefined) return startInstanceDatabase(server);
   const { default: EmbeddedPostgres } = await import("embedded-postgres");
   const port = await claimPort(0);
@@ -134,6 +135,13 @@ export async function startInstance(
   options: InstanceOptions,
 ): Promise<Instance> {
   const postgres = await startPostgres();
+  return stoppedIfItFails(postgres, () => startOn(postgres, options));
+}
+
+async function startOn(
+  postgres: Awaited<ReturnType<typeof startPostgres>>,
+  options: InstanceOptions,
+): Promise<Instance> {
   const secretKey = randomBytes(32).toString("base64");
   const attempts = options.port === "any" ? 3 : 1;
   let failure: unknown;
@@ -157,6 +165,5 @@ export async function startInstance(
       await stopProcess(server.process);
     }
   }
-  await postgres.stop();
   throw failure;
 }

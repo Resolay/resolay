@@ -144,9 +144,15 @@ jobs:
       RESOLAY_E2E_RUNNER_SHM: 2g
     steps:
       - uses: actions/checkout@v7
-      - name: A failing test makes the run exit with the runner's exit code, keeps its logs and leaves nothing on the host
-        run: scripts/e2e-compose-proof.sh failing "$RUNNER_TEMP/e2e-compose/failing"
-      - name: SIGINT ends the run with exit code 130, keeps its logs and leaves nothing on the host
+      - name: Under bash 3.2 and a docker that does nothing, the script ends with exit code 0, and with 130 after SIGINT and its cleanup
+        run: scripts/e2e-compose-proof.sh bash-3.2 "$RUNNER_TEMP/e2e-compose/bash-3.2"
+      - name: A failed image build makes the run exit with a code other than 0, keeps the build log and leaves nothing on the host
+        if: ${{ !cancelled() }}
+        run: scripts/e2e-compose-proof.sh build-failure "$RUNNER_TEMP/e2e-compose/build-failure"
+      - name: Two runs at once keep their own projects and output, one fails a test with exit code 1, the other receives SIGTERM and exits with 143, and both leave nothing on the host
+        if: ${{ !cancelled() }}
+        run: scripts/e2e-compose-proof.sh concurrent "$RUNNER_TEMP/e2e-compose/concurrent"
+      - name: A run without this job's limits has the default limits of the stack, and SIGINT to its process group, sent again during the cleanup, ends it with exit code 130, its logs kept and nothing left on the host
         if: ${{ !cancelled() }}
         run: scripts/e2e-compose-proof.sh interrupted "$RUNNER_TEMP/e2e-compose/interrupted"
       - name: The full suite passes in containers that have exactly this job's CPU, memory and PID limits and their own PID namespace, then leaves nothing on the host

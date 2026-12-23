@@ -243,7 +243,9 @@ export const checks: Record<CheckId, Check> = {
   "e2e-compose": {
     cost: "ci-only",
     ciCommands: [
-      'scripts/e2e-compose-proof.sh failing "$RUNNER_TEMP/e2e-compose/failing"',
+      'scripts/e2e-compose-proof.sh bash-3.2 "$RUNNER_TEMP/e2e-compose/bash-3.2"',
+      'scripts/e2e-compose-proof.sh build-failure "$RUNNER_TEMP/e2e-compose/build-failure"',
+      'scripts/e2e-compose-proof.sh concurrent "$RUNNER_TEMP/e2e-compose/concurrent"',
       'scripts/e2e-compose-proof.sh interrupted "$RUNNER_TEMP/e2e-compose/interrupted"',
       'scripts/e2e-compose-proof.sh full "$RUNNER_TEMP/e2e-compose/full"',
       'scripts/e2e-compose-proof.sh screened "$RUNNER_TEMP/e2e-compose"',

@@ -1,7 +1,21 @@
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 
-export const postgresServerVariable = "RESOLAY_E2E_POSTGRES_URL";
+export function postgresServerIn(env: NodeJS.ProcessEnv): string | undefined {
+  return env.RESOLAY_E2E_POSTGRES_URL || undefined;
+}
+
+export async function stoppedIfItFails<Started>(
+  database: { stop: () => Promise<unknown> },
+  start: () => Promise<Started>,
+): Promise<Started> {
+  try {
+    return await start();
+  } catch (failure) {
+    await database.stop().catch((stopFailure) => console.error(stopFailure));
+    throw failure;
+  }
+}
 
 export type InstanceDatabase = {
   name: string;

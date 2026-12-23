@@ -270,7 +270,7 @@ The order is: seed, stop the server, this insert, dump, restore, start the new s
 
 ## Web end-to-end tests in Docker Compose
 
-`scripts/e2e-compose.sh` runs the Playwright tests of `apps/web/e2e` in containers. You need Docker Engine with Compose v2 and a checkout of this repository. You need no Node.js, pnpm, browser or Postgres on the host.
+`scripts/e2e-compose.sh` runs the Playwright tests of `apps/web/e2e` in containers. You need Docker Engine with Compose v2, bash 3.2 or later, and a checkout of this repository. The `/bin/bash` of macOS works. You need no Node.js, pnpm, browser or Postgres on the host.
 
 ```sh
 pnpm e2e:compose
@@ -326,7 +326,9 @@ A trace of a test that signs in through the form holds the passphrase it typed. 
 
 When the run ends, also after a failed build, Ctrl+C or `SIGTERM`, the script saves the files, then removes the two containers, the project's network, the volume with the database files, and the run's image. Then it lists the containers, volumes and networks that carry the project's label and the run's image. If any is left, it prints them and exits with a code other than 0. Docker's build cache and the `postgres:18` image stay, so the next run starts faster.
 
-The cleanup takes up to about 30 seconds and ignores a second Ctrl+C. If the script is killed outright, remove the run by the project name in the first line of its output:
+The cleanup takes up to about 30 seconds. The script ignores `SIGINT` and `SIGTERM` during the cleanup. A second Ctrl+C in a terminal also reaches the Docker command that the cleanup is running and can cancel it, so the script runs each step of the cleanup up to three times, until the files are saved and nothing of the run is left. After a Ctrl+C during the image build, `build.log` can lack its last lines.
+
+If the script is killed outright, or Ctrl+C cancels one step three times, remove the run by the project name in the first line of its output:
 
 ```sh
 docker compose --project-name resolay-e2e-0123456789ab --file docker/compose.e2e.yaml down --volumes --remove-orphans
@@ -351,10 +353,12 @@ Runs on one Docker host share nothing but the build cache: each has its own proj
 
 ### The CI run
 
-The `e2e (compose)` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `scripts/e2e-compose-proof.sh` on a GitHub-hosted runner, with limits that differ from the defaults. It checks three runs:
+The `e2e (compose)` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `scripts/e2e-compose-proof.sh` on a GitHub-hosted runner, with limits that differ from the defaults. It starts each run in a process group of its own and checks these runs:
 
-- A run of one test that always fails exits with 1, saves its files, and leaves nothing.
-- A run that receives `SIGINT` while the tests run exits with 130, saves its files, and leaves nothing.
+- Under bash 3.2 and a `docker` command that does nothing, the script exits with 0 when it gets no arguments, and with 130 after `SIGINT` and its cleanup.
+- A run whose image build fails exits with a code other than 0, saves `build.log`, and leaves nothing.
+- Two runs at once have different projects and their own output directories. One runs a test that always fails and exits with 1. The other receives `SIGTERM` while the full suite runs and exits with 143. Both save their files and leave nothing.
+- A run without the job's limits has the default limits that `docker compose config` reads from `docker/compose.e2e.yaml`. Its process group receives `SIGINT` while the tests run, as from Ctrl+C in a terminal, and again during the cleanup. The run exits with 130, saves its files, and leaves nothing.
 - A run of the full suite passes. While it runs, `docker inspect` shows the job's limits on both containers, no host namespace, no privileged mode, no added capability and no bind mount. Inside `runner`, PID 1 is Docker's init, the processes of the host are not visible, no Postgres runs, and the cgroup files `cpu.max`, `memory.max` and `pids.max` hold the job's limits.
 
-The job uploads the three output directories without `web-dist` as the artifact `e2e-compose`, kept for 14 days. Before that it runs the same check for key material as the `e2e` job, and leaves out a `test-results` folder that fails it.
+The job uploads the output directories without `web-dist` as the artifact `e2e-compose`, kept for 14 days. Before that it runs the same check for key material as the `e2e` job, and leaves out a `test-results` folder that fails it.

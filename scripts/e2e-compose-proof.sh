@@ -2,15 +2,15 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-  echo "usage: $0 <full|failing|interrupted|screened> <output directory>" >&2
+  echo "usage: $0 <bash-3.2|build-failure|concurrent|interrupted|full|screened> <output directory>" >&2
   exit 2
 fi
 
 scripts=$(cd "$(dirname "$0")" && pwd)
+stack=$scripts/../docker/compose.e2e.yaml
 proof=$1
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
-export RESOLAY_E2E_OUTPUT_DIR=$output
 mismatches=0
 
 mismatch() {
@@ -35,12 +35,13 @@ other_than() {
 }
 
 saved() {
-  local kept
+  local directory=$1 kept
+  shift
   for kept in "$@"; do
-    if [ -s "$output/$kept" ]; then
-      echo "ok: $kept is saved in $output"
+    if [ -s "$directory/$kept" ]; then
+      echo "ok: $kept is saved in $directory"
     else
-      mismatch "$kept is missing or empty in $output"
+      mismatch "$kept is missing or empty in $directory"
     fi
   done
 }
@@ -51,28 +52,35 @@ docker_objects() {
   docker network ls --format 'network {{.Name}}' | sort
 }
 
-project() {
-  cat "$output/project"
+project_in() {
+  cat "$1/project"
 }
 
 start_run() {
-  rm -f "$output/project"
-  objects_before=$(docker_objects)
-  env --default-signal=INT,TERM "$scripts/e2e-compose.sh" "$@" &
+  local directory=$1
+  shift
+  mkdir -p "$directory"
+  rm -f "$directory/project"
+  RESOLAY_E2E_OUTPUT_DIR=$directory setsid env --default-signal=INT,TERM "$scripts/e2e-compose.sh" "$@" &
   run=$!
 }
 
-run_exits_with() {
-  local status=0
-  wait "$run" || status=$?
-  same "the exit code of scripts/e2e-compose.sh" "$status" "$1"
+has_ended() {
+  local state
+  state=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut --characters=1 || true)
+  [ -z "$state" ] || [ "$state" = Z ]
+}
+
+run_ends() {
+  ended_with=0
+  wait "$1" || ended_with=$?
 }
 
 runner_is_running() {
-  local waited=0
-  until [ -f "$output/project" ] &&
-    [ "$(docker inspect --format '{{.State.Running}}' "$(project)-runner" 2>/dev/null)" = true ]; do
-    if ! kill -0 "$run" 2>/dev/null; then
+  local directory=$1 pid=$2 waited=0
+  until [ -f "$directory/project" ] &&
+    [ "$(docker inspect --format '{{.State.Running}}' "$(project_in "$directory")-runner" 2>/dev/null)" = true ]; do
+    if has_ended "$pid"; then
       mismatch "scripts/e2e-compose.sh ended before its runner started"
       return 1
     fi
@@ -118,10 +126,11 @@ observe_container() {
 }
 
 observe_limits_and_namespaces() {
-  runner_is_running || return 1
+  local directory=$1 pid=$2
+  runner_is_running "$directory" "$pid" || return 1
   local postgres runner seen
-  postgres=$(project)-postgres-1
-  runner=$(project)-runner
+  postgres=$(project_in "$directory")-postgres-1
+  runner=$(project_in "$directory")-runner
   observe_container "$postgres" "$RESOLAY_E2E_POSTGRES_CPUS" "$RESOLAY_E2E_POSTGRES_MEMORY" \
     "$RESOLAY_E2E_POSTGRES_PIDS" "volume /var/lib/postgresql;"
   observe_container "$runner" "$RESOLAY_E2E_RUNNER_CPUS" "$RESOLAY_E2E_RUNNER_MEMORY" \
@@ -131,86 +140,201 @@ observe_limits_and_namespaces() {
   same "PID 1 in $runner" "$(inside "$runner" 'cat /proc/1/comm')" docker-init
   other_than "the PID namespace of $runner" "$(inside "$runner" 'readlink /proc/self/ns/pid')" \
     "$(readlink /proc/self/ns/pid)"
-  seen=$(inside "$runner" 'cat /proc/[0-9]*/comm' | sort | uniq --count | awk '{ printf "%s x%s, ", $2, $1 }')
-  echo "processes that $runner sees: $seen"
+  seen=$(inside "$runner" 'cat /proc/[0-9]*/comm' || true)
+  echo "processes that $runner sees: $(sort <<<"$seen" | uniq --count | awk '{ printf "%s x%s, ", $2, $1 }')"
   echo "processes on the host: $(ps -e --no-headers | wc --lines)"
   other_than "the number of dockerd processes on the host" "$(pgrep --count --exact dockerd)" 0
-  same "the number of dockerd, containerd, systemd and postgres processes that $runner sees" \
-    "$(inside "$runner" 'cat /proc/[0-9]*/comm' | grep --count --extended-regexp '^(dockerd|containerd|systemd|postgres)$')" 0
+  same "the number of docker-init processes in the list that $runner sees" \
+    "$(grep --count --line-regexp docker-init <<<"$seen")" 1
+  same "the number of dockerd, containerd, systemd and postgres processes in that list" \
+    "$(grep --count --extended-regexp '^(dockerd|containerd|systemd|postgres)$' <<<"$seen")" 0
 }
 
-nothing_is_left() {
+default_of() {
+  jq --raw-output ".services.$1.$2" <<<"$defaults"
+}
+
+expect_the_defaults_of_the_stack() {
+  local defaults
+  defaults=$(docker compose --file "$stack" config --format json || true)
+  RESOLAY_E2E_POSTGRES_CPUS=$(default_of postgres cpus)
+  RESOLAY_E2E_POSTGRES_MEMORY=$(default_of postgres mem_limit)
+  RESOLAY_E2E_POSTGRES_PIDS=$(default_of postgres pids_limit)
+  RESOLAY_E2E_RUNNER_CPUS=$(default_of runner cpus)
+  RESOLAY_E2E_RUNNER_MEMORY=$(default_of runner mem_limit)
+  RESOLAY_E2E_RUNNER_PIDS=$(default_of runner pids_limit)
+  RESOLAY_E2E_RUNNER_SHM=$(default_of runner shm_size)
+  echo "defaults that docker compose config reads from docker/compose.e2e.yaml:" \
+    "postgres cpus $RESOLAY_E2E_POSTGRES_CPUS, mem_limit $RESOLAY_E2E_POSTGRES_MEMORY, pids_limit $RESOLAY_E2E_POSTGRES_PIDS;" \
+    "runner cpus $RESOLAY_E2E_RUNNER_CPUS, mem_limit $RESOLAY_E2E_RUNNER_MEMORY, pids_limit $RESOLAY_E2E_RUNNER_PIDS," \
+    "shm_size $RESOLAY_E2E_RUNNER_SHM"
+}
+
+nothing_is_left_of() {
   local name filter
-  name=$(project)
+  name=$(project_in "$1")
   filter=(--filter "label=com.docker.compose.project=$name")
   same "docker ps --all for $name" "$(docker ps --all "${filter[@]}" --format '{{.Names}}')" ""
   same "docker volume ls for $name" "$(docker volume ls "${filter[@]}" --format '{{.Name}}')" ""
   same "docker network ls for $name" "$(docker network ls "${filter[@]}" --format '{{.Name}}')" ""
   same "docker image ls for resolay-e2e-runner:${name#resolay-e2e-}" \
     "$(docker image ls "resolay-e2e-runner:${name#resolay-e2e-}" --format '{{.Repository}}:{{.Tag}}')" ""
+}
+
+host_is_as_before() {
   same "the difference in the host's containers, volumes and networks from before the run" \
     "$(diff <(echo "$objects_before") <(docker_objects) || true)" ""
+}
+
+under_bash_3_2() {
+  local repository stub=$output/docker interrupted=resolay-e2e-bash-3-2-$$ status=0 waited=0
+  repository=$(cd "$scripts/.." && pwd)
+  local in_bash_3_2=(--volume "$repository:/repo:ro" --volume "$stub:/usr/local/bin/docker:ro"
+    --env RESOLAY_E2E_OUTPUT_DIR=/output)
+  printf '%s\n' '#!/bin/sh' 'echo "stub docker $*" >&2' \
+    'case "$*" in *"run --no-TTY"*) sleep "${STUB_RUN_SECONDS:-0}" ;; esac' > "$stub"
+  chmod +x "$stub"
+  mkdir -p "$output/plain" "$output/interrupted"
+  same "the version of bash in the bash:3.2 image" \
+    "$(docker run --rm bash:3.2 bash -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')" 3.2
+  docker run --rm "${in_bash_3_2[@]}" --volume "$output/plain:/output" \
+    bash:3.2 bash /repo/scripts/e2e-compose.sh || status=$?
+  same "the exit code of scripts/e2e-compose.sh under bash 3.2, without arguments and with a docker that does nothing" \
+    "$status" 0
+  saved "$output/plain" project build.log postgres.log runner.log
+  docker run --detach --name "$interrupted" "${in_bash_3_2[@]}" --volume "$output/interrupted:/output" \
+    --env STUB_RUN_SECONDS=600 bash:3.2 bash /repo/scripts/e2e-compose.sh inbox >/dev/null
+  until [ "$(docker logs "$interrupted" 2>&1 | grep --count 'run --no-TTY')" != 0 ] || [ "$waited" -ge 60 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo "sending SIGINT to scripts/e2e-compose.sh under bash 3.2 while its docker compose run sleeps"
+  docker kill --signal INT "$interrupted" >/dev/null
+  same "the exit code of scripts/e2e-compose.sh under bash 3.2 after SIGINT" "$(docker wait "$interrupted")" 130
+  docker logs "$interrupted" 2>&1 | sed 's/^/bash 3.2: /'
+  same "the number of docker compose down calls of its cleanup" \
+    "$(docker logs "$interrupted" 2>&1 | grep --count ' down --volumes ')" 1
+  saved "$output/interrupted" project build.log postgres.log runner.log
+  docker rm "$interrupted" >/dev/null
+}
+
+build_that_fails() {
+  BUILDX_BUILDER=no-such-builder DOCKER_DEFAULT_PLATFORM=linux/no-such-architecture start_run "$output"
+  run_ends "$run"
+  other_than "the exit code of scripts/e2e-compose.sh after a failed build" "$ended_with" 0
+  saved "$output" build.log
+  same "whether a run whose runner never started has a runner-exit-code file" \
+    "$([ -e "$output/runner-exit-code" ] && echo yes || echo no)" no
+  nothing_is_left_of "$output"
+}
+
+interrupted_twice_under_the_default_limits() {
+  unset RESOLAY_E2E_POSTGRES_CPUS RESOLAY_E2E_POSTGRES_MEMORY RESOLAY_E2E_POSTGRES_PIDS
+  unset RESOLAY_E2E_RUNNER_CPUS RESOLAY_E2E_RUNNER_MEMORY RESOLAY_E2E_RUNNER_PIDS RESOLAY_E2E_RUNNER_SHM
+  start_run "$output"
+  expect_the_defaults_of_the_stack || true
+  observe_limits_and_namespaces "$output" "$run" || true
+  echo "sending SIGINT to the process group of scripts/e2e-compose.sh, as Ctrl+C in a terminal does"
+  kill -INT -- "-$run" || true
+  until has_ended "$run" || ! docker inspect "$(project_in "$output")-runner" >/dev/null 2>&1; do
+    sleep 0.2
+  done
+  same "whether scripts/e2e-compose.sh is still cleaning up once it has removed its runner" \
+    "$(has_ended "$run" && echo no || echo yes)" yes
+  echo "sending SIGINT to the process group again"
+  kill -INT -- "-$run" || true
+  run_ends "$run"
+  same "the exit code of scripts/e2e-compose.sh" "$ended_with" 130
+  saved "$output" build.log postgres.log runner.log runner-exit-code
+  nothing_is_left_of "$output"
+}
+
+both_have_containers() {
+  local waited=0
+  until [ -f "$1/project" ] && [ -f "$2/project" ] &&
+    [ -n "$(docker ps --quiet --filter "label=com.docker.compose.project=$(project_in "$1")")" ] &&
+    [ -n "$(docker ps --quiet --filter "label=com.docker.compose.project=$(project_in "$2")")" ]; do
+    if has_ended "$3" || has_ended "$4" || [ "$waited" -ge 1800 ]; then
+      mismatch "the two runs had no containers at the same time, after $waited seconds"
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo "ok: $(project_in "$1") and $(project_in "$2") have running containers at the same time"
+}
+
+two_runs_at_once() {
+  local failing terminated
+  start_run "$output/terminated"
+  terminated=$run
+  runner_is_running "$output/terminated" "$terminated" || true
+  start_run "$output/failing" --project=exit-code-probe exit-code.probe
+  failing=$run
+  both_have_containers "$output/failing" "$output/terminated" "$failing" "$terminated" || true
+  run_ends "$failing"
+  same "the exit code of the scripts/e2e-compose.sh that runs the failing test" "$ended_with" 1
+  same "whether the other scripts/e2e-compose.sh still runs the full suite" \
+    "$(has_ended "$terminated" && echo no || echo yes)" yes
+  echo "sending SIGTERM to the scripts/e2e-compose.sh that runs the full suite"
+  kill -TERM "$terminated" || true
+  run_ends "$terminated"
+  same "the exit code of the scripts/e2e-compose.sh that received SIGTERM" "$ended_with" 143
+  other_than "the project of the second run" "$(project_in "$output/terminated")" "$(project_in "$output/failing")"
+  same "the runner's exit code of the failing test" "$(cat "$output/failing/runner-exit-code")" 1
+  same "the number of log lines that count one failed test" \
+    "$(grep --count ' 1 failed$' "$output/failing/runner.log" || true)" 1
+  saved "$output/failing" build.log postgres.log runner.log test-results/.last-run.json
+  saved "$output/terminated" build.log postgres.log runner.log runner-exit-code
+  nothing_is_left_of "$output/failing"
+  nothing_is_left_of "$output/terminated"
 }
 
 full_suite_under_limits() {
   : "${RESOLAY_E2E_POSTGRES_CPUS:?} ${RESOLAY_E2E_POSTGRES_MEMORY:?} ${RESOLAY_E2E_POSTGRES_PIDS:?}"
   : "${RESOLAY_E2E_RUNNER_CPUS:?} ${RESOLAY_E2E_RUNNER_MEMORY:?} ${RESOLAY_E2E_RUNNER_PIDS:?} ${RESOLAY_E2E_RUNNER_SHM:?}"
-  start_run
-  observe_limits_and_namespaces || true
-  run_exits_with 0
+  start_run "$output"
+  observe_limits_and_namespaces "$output" "$run" || true
+  run_ends "$run"
+  same "the exit code of scripts/e2e-compose.sh" "$ended_with" 0
   same "the runner's exit code" "$(cat "$output/runner-exit-code")" 0
-  saved build.log postgres.log runner.log
-  nothing_is_left
-}
-
-failing_test() {
-  start_run --project=exit-code-probe exit-code.probe
-  run_exits_with 1
-  same "the runner's exit code" "$(cat "$output/runner-exit-code")" 1
-  same "the number of log lines that count one failed test" \
-    "$(grep --count ' 1 failed$' "$output/runner.log" || true)" 1
-  saved build.log postgres.log runner.log test-results/.last-run.json
-  nothing_is_left
-}
-
-interrupted_run() {
-  start_run
-  runner_is_running || true
-  echo "sending SIGINT to scripts/e2e-compose.sh"
-  kill -INT "$run" || true
-  run_exits_with 130
-  saved build.log postgres.log runner.log runner-exit-code
-  nothing_is_left
+  saved "$output" build.log postgres.log runner.log
+  nothing_is_left_of "$output"
 }
 
 screened_for_upload() {
   local key_material=(node "$scripts/../apps/web/scripts/failure-artifacts.ts")
   local built results
-  for built in "$output"/*/web-dist; do
+  while read -r built; do
     key_material+=(--public "$built")
-  done
+  done < <(find "$output" -type d -name web-dist)
   find "$output" -name error-context.md -delete
-  for results in "$output"/*/test-results; do
+  while read -r results; do
     if ! "${key_material[@]}" "$results"; then
       echo "leaving $results out of the upload"
       rm -rf "$results"
     fi
-  done
+  done < <(find "$output" -type d -name test-results)
   "${key_material[@]}" "$output"
-  rm -rf "$output"/*/web-dist
+  find "$output" -depth -type d -name web-dist -exec rm -rf {} +
 }
 
 proven() {
+  local objects_before
+  objects_before=$(docker_objects)
   case $proof in
+    bash-3.2) under_bash_3_2 ;;
+    build-failure) build_that_fails ;;
+    interrupted) interrupted_twice_under_the_default_limits ;;
+    concurrent) two_runs_at_once ;;
     full) full_suite_under_limits ;;
-    failing) failing_test ;;
-    interrupted) interrupted_run ;;
     screened) screened_for_upload ;;
     *)
       echo "unknown proof $proof" >&2
       return 2
       ;;
   esac
+  [ "$proof" = screened ] || host_is_as_before
   [ "$mismatches" -eq 0 ]
 }
 
