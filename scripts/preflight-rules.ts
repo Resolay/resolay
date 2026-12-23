@@ -151,7 +151,9 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: ["pnpm e2e"],
+    ciCommands: [
+      'RESOLAY_E2E_PORT=$((4318 + $1)) pnpm e2e --shard="$1/2" --output "test-results/shard-$1" 2>&1 | sed -u "s|^|[shard $1] |"',
+    ],
     local: [["pnpm", "e2e"]],
     inputs: [migrationFiles, browserSetup, failureArtifacts],
     needs: builtApp,
@@ -254,6 +256,18 @@ const browserInstalls = [
   `scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium \${{ matrix.browser }}`,
 ];
 
+const shardedE2e = [
+  "set -o pipefail",
+  "run_shard() {",
+  "}",
+  "run_shard 1 & first=$!",
+  "run_shard 2 & second=$!",
+  "failed=",
+  'wait "$first" || failed="$failed 1"',
+  'wait "$second" || failed="$failed 2"',
+  '[ -z "$failed" ] || { echo "::error::Failed shards:$failed"; exit 1; }',
+];
+
 const failureUploadScreening = [
   "if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi",
   "node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results",
@@ -294,6 +308,7 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...runnerSetup,
   ...browserInstalls,
+  ...shardedE2e,
   ...failureUploadScreening,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
