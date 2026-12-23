@@ -11,7 +11,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
-import { agentApi, signedInApi } from "./api.ts";
+import { agentApi, answered, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import {
   cellsOf,
@@ -421,7 +421,10 @@ test("an agent's custom headers are kept, replaced and removed on its page, whic
   await headers.getByRole("button", { name: "Replace headers" }).click();
   await headers.getByLabel("Name").fill("X-Abandoned");
   await headers.getByRole("button", { name: "Keep current headers" }).click();
+  const refetched = answered(page, "GET", /\/webhook$/);
   await webhook.getByRole("button", { name: "Save" }).click();
+  await refetched;
+  await expect(webhook.getByRole("button", { name: "Save" })).toBeEnabled();
   await expect(stored.getByRole("listitem")).toHaveText(["Authorization"]);
 
   await headers.getByRole("button", { name: "Replace headers" }).click();
