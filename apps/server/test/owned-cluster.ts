@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -19,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import EmbeddedPostgres from "embedded-postgres";
 import {
@@ -404,6 +405,70 @@ function serversAreStopped(
     });
 }
 
+type DirectoryUser = { stat: ProcessStat; command: string[] };
+
+type Usage = { readable: true; users: DirectoryUser[] } | { readable: false };
+
+function isWithin(path: string, directories: string[]): boolean {
+  return directories.some(
+    (directory) => path === directory || path.startsWith(`${directory}/`),
+  );
+}
+
+function namesAny(argument: string, directories: string[]): boolean {
+  return [argument, argument.replace(/^(?:--pgdata=|-D)/, "")].some((path) =>
+    isWithin(path, directories),
+  );
+}
+
+function asGivenAndResolved(directories: string[]): string[] {
+  return directories.flatMap((directory) => [
+    directory,
+    join(realpathSync(dirname(directory)), basename(directory)),
+  ]);
+}
+
+function usersOf(given: string[], uid: number, view: ProcessView): Usage {
+  let directories: string[];
+  let ids: number[];
+  try {
+    directories = asGivenAndResolved(given);
+    ids = view.ids();
+  } catch {
+    return { readable: false };
+  }
+  const users: DirectoryUser[] = [];
+  for (const pid of ids) {
+    try {
+      const stat = view.stat(pid);
+      if (stat === undefined || stat.state === "Z" || view.owner(pid) !== uid) {
+        continue;
+      }
+      const command = view.cmdline(pid);
+      if (
+        command.some((argument) => namesAny(argument, directories)) ||
+        isWithin(view.cwd(pid), directories) ||
+        view
+          .environ(pid)
+          .some(
+            (entry) =>
+              entry.startsWith("PGDATA=") &&
+              isWithin(entry.slice("PGDATA=".length), directories),
+          )
+      ) {
+        users.push({ stat, command });
+      }
+    } catch (error) {
+      if (!isMissing(error)) return { readable: false };
+    }
+  }
+  return { readable: true, users };
+}
+
+function isUnused(usage: Usage): boolean {
+  return usage.readable && usage.users.length === 0;
+}
+
 export type Reclaim = "reclaimed" | "left" | "not abandoned";
 
 function abandoned(
@@ -462,7 +527,8 @@ export function reclaim(
           join(record.directory, dataFolder),
           observer.uid,
           view,
-        ));
+        ) &&
+        isUnused(usersOf([record.directory, claimed], observer.uid, view)));
     if (!stopped) {
       if (!existsSync(record.directory)) renameSync(claimed, record.directory);
       return "left";
@@ -537,29 +603,29 @@ function exits(child: ChildProcess, signal: NodeJS.Signals): boolean {
 }
 
 function initdbIsStopped(
+  users: DirectoryUser[],
   dataDirectory: string,
   view: ProcessView,
   patienceMs: number,
 ): boolean {
-  if (process.platform !== "linux") return false;
+  const pgdata = `--pgdata=${dataDirectory}`;
   const isInitdbOfThisProcess = (pid: number) =>
     view.stat(pid)?.parent === process.pid &&
-    view.cmdline(pid).includes(`--pgdata=${dataDirectory}`);
-  return view.ids().every((pid) => {
-    const startTime = whenPresent(() =>
-      isInitdbOfThisProcess(pid) ? view.stat(pid)?.startTime : undefined,
-    );
-    return (
-      startTime === undefined ||
+    view.cmdline(pid).includes(pgdata);
+  return users
+    .filter(
+      ({ stat, command }) =>
+        stat.parent === process.pid && command.includes(pgdata),
+    )
+    .every(({ stat }) =>
       stops(
-        { pid, startTime },
+        stat,
         "SIGTERM",
-        () => isInitdbOfThisProcess(pid),
+        () => isInitdbOfThisProcess(stat.pid),
         view,
         patienceMs,
-      )
+      ),
     );
-  });
 }
 
 export function releaseClusterDirectory(
@@ -567,9 +633,21 @@ export function releaseClusterDirectory(
   view: ProcessView = systemView,
   patienceMs = stopWaitMs,
 ): boolean {
-  if (!initdbIsStopped(join(directory, dataFolder), view, patienceMs)) {
+  const uid = process.getuid?.();
+  if (uid === undefined) return false;
+  let usage = usersOf([directory], uid, view);
+  if (
+    !usage.readable ||
+    !initdbIsStopped(usage.users, join(directory, dataFolder), view, patienceMs)
+  ) {
     return false;
   }
+  const settles = () => {
+    usage = usersOf([directory], uid, view);
+    return !usage.readable || isUnused(usage);
+  };
+  if (!isUnused(usage)) waitsUntil(settles, patienceMs);
+  if (!isUnused(usage)) return false;
   rmSync(directory, { recursive: true, force: true });
   return true;
 }
@@ -666,7 +744,7 @@ async function start({
     }
     if (!remove()) {
       throw new Error(
-        `The ${purpose} cluster in ${directory} did not stop. The next start reclaims it.`,
+        `Kept the ${purpose} cluster in ${directory}, since a process still uses it or could not be read. The next start reclaims it once nothing uses it.`,
       );
     }
   };
