@@ -432,6 +432,18 @@ test("an agent's custom headers are kept, replaced and removed on its page, whic
   await expect(stored.getByRole("listitem")).toHaveText(["Authorization"]);
 
   await headers.getByRole("button", { name: "Replace headers" }).click();
+  await headers.getByLabel("Value").fill(newValue);
+  const url = "http://127.0.0.1:9/moved";
+  await api.request(setAgentWebhookRoute, {
+    params: { id: agent.id },
+    body: { url, customHeaders: [{ name: "Authorization", value: oldValue }] },
+  });
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await expect(webhook.getByLabel("Webhook URL")).toHaveValue(url);
+  await expect(headers.getByLabel("Value")).toHaveCount(0);
+
+  await headers.getByRole("button", { name: "Replace headers" }).click();
   await headers.getByLabel("Name").fill("X-Gateway-Key");
   await headers.getByLabel("Value").fill(newValue);
   await webhook.getByRole("button", { name: "Save" }).click();

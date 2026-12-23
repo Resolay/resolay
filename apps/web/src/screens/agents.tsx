@@ -9,6 +9,7 @@ import {
   type SetAgentWebhook,
   setAgentWebhookRoute,
   type WebhookCustomHeadersInput,
+  type WebhookSubscription,
 } from "@resolay/schema";
 import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -378,18 +379,9 @@ function Tokens({ agent }: { agent: Agent }) {
 function Webhook({ agent }: { agent: Agent }) {
   const { data: webhook } = useSuspenseQuery(agentWebhookQuery(agent.id));
   const webhookKey = agentWebhookQuery(agent.id).queryKey;
-  const [draft, setDraft] = useState<{
-    webhookId: string | undefined;
-    headers: WebhookCustomHeadersInput | undefined;
-  }>();
-  const replacement =
-    draft?.webhookId === webhook?.id ? draft?.headers : undefined;
-  const setReplacement = (headers: WebhookCustomHeadersInput | undefined) =>
-    setDraft({ webhookId: webhook?.id, headers });
   const set = useInvalidatingWrite([webhookKey], (body: SetAgentWebhook) =>
     api.request(setAgentWebhookRoute, { params: { id: agent.id }, body }),
   );
-  const errors = fieldErrors(set.error);
   const remove = useInvalidatingWrite([webhookKey], () =>
     api.request(deleteAgentWebhookRoute, { params: { id: agent.id } }),
   );
@@ -415,8 +407,30 @@ function Webhook({ agent }: { agent: Agent }) {
       {set.data !== undefined && "secret" in set.data ? (
         <ShownOnce label="Signing secret" value={set.data.secret} />
       ) : null}
+      <WebhookForm
+        key={`${webhook?.id}:${webhook?.url}`}
+        webhook={webhook}
+        set={set}
+        remove={remove}
+      />
+    </Section>
+  );
+}
+
+function WebhookForm({
+  webhook,
+  set,
+  remove,
+}: {
+  webhook: WebhookSubscription | null;
+  set: ReturnType<typeof useInvalidatingWrite<SetAgentWebhook, unknown>>;
+  remove: ReturnType<typeof useInvalidatingWrite<unknown, unknown>>;
+}) {
+  const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
+  const errors = fieldErrors(set.error);
+  return (
+    <>
       <form
-        key={webhook?.url ?? ""}
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
@@ -462,9 +476,8 @@ function Webhook({ agent }: { agent: Agent }) {
           )}
         </div>
       </form>
-      <ErrorAlert
-        error={errors.size === 0 ? (set.error ?? remove.error) : null}
-      />
-    </Section>
+      {errors.size === 0 ? <ErrorAlert error={set.error} /> : null}
+      <ErrorAlert error={remove.error} />
+    </>
   );
 }
