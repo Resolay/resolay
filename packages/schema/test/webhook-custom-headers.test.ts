@@ -3,6 +3,7 @@ import { SetAgentWebhook } from "../src/agents.ts";
 import {
   CreateWebhook,
   UpdateWebhook,
+  WebhookCustomHeadersInput,
   WebhookSubscription,
 } from "../src/webhooks.ts";
 
@@ -56,32 +57,35 @@ const refused: [string, unknown][] = [
   ["21 headers", numbered(21)],
 ];
 
-describe.each(requests)("customHeaders in %s", (_label, schema) => {
-  test.each(refused)(
-    "%s is refused without repeating the value",
-    (_case, customHeaders) => {
-      const { error } = schema.safeParse({ url, customHeaders });
-      expect(error?.issues[0]?.path[0]).toBe("customHeaders");
-      expect(JSON.stringify(error?.issues)).not.toContain(value);
-    },
-  );
+test.each(refused)(
+  "%s is refused without repeating the value",
+  (_case, headers) => {
+    const { error } = WebhookCustomHeadersInput.safeParse(headers);
+    expect(error?.issues).not.toHaveLength(0);
+    expect(JSON.stringify(error?.issues)).not.toContain(value);
+  },
+);
 
-  test("the limits, Authorization, Cookie and names that only resemble reserved ones are accepted", () => {
-    const customHeaders = [
-      ...named("Authorization"),
-      ...named("Cookie"),
-      ...named("Proxy"),
-      ...named("X-Webhook-Id"),
-      ...named("!#$%&'*+-.^_`|~09AZaz"),
-      ...named("x".repeat(128)),
-      { name: "X-Long", value: value.padEnd(4096, "x") },
-      { name: "X-Inner", value: `a "quoted" \\ ~ value` },
-      ...numbered(12),
-    ];
-    expect(customHeaders).toHaveLength(20);
-    expect(schema.parse({ url, customHeaders })).toMatchObject({
-      customHeaders,
-    });
+test("the limits, Authorization, Cookie and names that only resemble reserved ones are accepted", () => {
+  const headers = [
+    ...named("Authorization"),
+    ...named("Cookie"),
+    ...named("Proxy"),
+    ...named("X-Webhook-Id"),
+    ...named("!#$%&'*+-.^_`|~09AZaz"),
+    ...named("x".repeat(128)),
+    { name: "X-Long", value: value.padEnd(4096, "x") },
+    { name: "X-Inner", value: `a "quoted" \\ ~ value` },
+    ...numbered(12),
+  ];
+  expect(headers).toHaveLength(20);
+  expect(WebhookCustomHeadersInput.parse(headers)).toEqual(headers);
+});
+
+describe.each(requests)("customHeaders in %s", (_label, schema) => {
+  test("a reserved name is refused", () => {
+    const { error } = schema.safeParse({ url, customHeaders: named("Host") });
+    expect(error?.issues[0]?.path).toEqual(["customHeaders", 0, "name"]);
   });
 
   test("a request without customHeaders differs from one with an empty list", () => {

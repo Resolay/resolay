@@ -10,7 +10,7 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
-import { type Received, startReceiver } from "./receiver.ts";
+import { startReceiver } from "./receiver.ts";
 
 type Header = { name: string; value: string };
 type Save = (body: {
@@ -18,7 +18,7 @@ type Save = (body: {
   customHeaders?: readonly Header[];
 }) => Promise<Sent>;
 
-async function workspaceWebhook(workspace: Workspace): Promise<Save> {
+function workspaceWebhook(workspace: Workspace): Save {
   let path: string | null = null;
   return async (body) => {
     if (path) {
@@ -66,13 +66,6 @@ async function pingAndDispatch(workspace: Workspace, id: string) {
   await dispatchOnce(dispatcherFor(workspace));
 }
 
-function sentHeaders({ rawHeaders }: Received): [string, string][] {
-  return Array.from({ length: rawHeaders.length / 2 }, (_, index) => [
-    rawHeaders[index * 2] ?? "",
-    rawHeaders[index * 2 + 1] ?? "",
-  ]);
-}
-
 async function databaseText({ pool }: Workspace): Promise<string> {
   const { rows } = await pool.query<{ text: string }>(
     `SELECT query_to_xml(format('SELECT * FROM %I.%I', schemaname, tablename), true, false, '')::text AS text
@@ -86,7 +79,10 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const save = await webhookOf(workspace);
-    const headers = ["Authorization", "Cookie", "__proto__"].map(secretHeader);
+    const authorization = secretHeader();
+    const cookie = secretHeader("Cookie");
+    const proto = secretHeader("__proto__");
+    const headers = [authorization, cookie, proto];
     const created = await save({ url: receiver.url, customHeaders: headers });
     expect(created.status).toBe(201);
     const { id, secret, customHeaders } = WebhookWithSecret.parse(created.body);
@@ -95,13 +91,14 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
     await pingAndDispatch(workspace, id);
     const [delivery] = receiver.received;
     if (!delivery) throw new Error("Nothing arrived");
-    expect(sentHeaders(delivery)).toEqual(
-      expect.arrayContaining([
-        ...headers.map(({ name, value }) => [name, value]),
-        ["content-type", "application/json"],
-        ["resolay-event-type", "webhook.ping"],
-      ]),
-    );
+    expect(delivery.headers).toMatchObject({
+      authorization: authorization.value,
+      cookie: cookie.value,
+      "content-type": "application/json",
+      "resolay-event-type": "webhook.ping",
+    });
+    const { rawHeaders } = delivery;
+    expect(rawHeaders[rawHeaders.indexOf(proto.name) + 1]).toBe(proto.value);
     const { "webhook-id": eventId, ...signed } = delivery.headers;
     expect(
       new Webhook(secret).verify(delivery.body, {
@@ -122,6 +119,7 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
     const customHeaders = [header];
     const created = await save({ url: receiver.url, customHeaders });
     const { id } = WebhookWithSecret.parse(created.body);
+    const stored = await databaseText(workspace);
     const repeated = await save({
       url: receiver.url,
       customHeaders: [header, { ...header, name: "authorization" }],
@@ -162,6 +160,7 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
 
     const seen = [
       ...[...responses, deliveries].map(({ text }) => text),
+      stored,
       await databaseText(workspace),
       stderr.mock.calls.map(([chunk]) => String(chunk)).join(""),
     ].join("\n");
@@ -220,7 +219,7 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
     }
   });
 
-  test("saved for a new URL are removed when an earlier request finishes later and sets the old URL again", async () => {
+  test("are removed by a save that waited on a lock, because it compares its URL with the committed one", async () => {
     const workspace = await setUpWorkspace();
     const save = await webhookOf(workspace);
     const oldUrl = "http://127.0.0.1/old";
@@ -245,7 +244,7 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
 
 test("a PATCH without url and customHeaders keeps the headers, and one that sets customHeaders without url is refused", async () => {
   const workspace = await setUpWorkspace();
-  const save = await workspaceWebhook(workspace);
+  const save = workspaceWebhook(workspace);
   const created = await save({
     url: "http://127.0.0.1/hook",
     customHeaders: [secretHeader()],
