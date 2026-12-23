@@ -49,6 +49,8 @@ const pnpmIn = (workspacePackage: string) => [
 ];
 
 const browserRun = (browser: string) => [
+  "node",
+  "scripts/clean-run.ts",
   ...pnpmIn("@resolay/web"),
   "exec",
   "playwright",
@@ -161,10 +163,15 @@ export const checks: Record<CheckId, Check> = {
   "e2e-browsers": {
     cost: "heavy",
     ciCommands: [
-      `pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
+      `node scripts/clean-run.ts pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
     ],
     local: [browserRun("firefox"), browserRun("webkit")],
-    inputs: [migrationFiles, browserSetup, failureArtifacts],
+    inputs: [
+      migrationFiles,
+      browserSetup,
+      failureArtifacts,
+      "scripts/clean-run.ts",
+    ],
     needs: builtApp,
   },
   "authentik-checklist": {
