@@ -227,7 +227,9 @@ async function connectedTeam() {
   const project = await createProject(workspace, workspace.admin, "ENG");
   const mia = await person(workspace, "mia");
   await setMember(workspace, "ENG", mia.id);
-  const grant = await oauthToken(workspace, mia.id);
+  const grant = await oauthToken(workspace, mia.id, {
+    clientName: "Release helper",
+  });
   return { workspace, project, mia, grant };
 }
 
@@ -239,10 +241,14 @@ async function callTool(
 ) {
   const response = await postMcp(app, "/mcp", as, toolCall(name, args));
   const { result } = (await response.json()) as {
-    result: { isError?: boolean; structuredContent: unknown };
+    result: { isError?: boolean; content: unknown; structuredContent: unknown };
   };
   expect(result.isError, JSON.stringify(result)).toBeFalsy();
-  return result.structuredContent;
+  return result;
+}
+
+function taskOf({ structuredContent }: { structuredContent: unknown }) {
+  return TaskWriteResult.parse(structuredContent).task;
 }
 
 async function storedConnections({ pool }: Workspace, after: number) {
@@ -253,12 +259,15 @@ async function storedConnections({ pool }: Workspace, after: number) {
   return rows;
 }
 
-function connectionOf({ grantId, clientId }: OAuthToken, approvedBy: string) {
-  return { grantId, approvedBy, clientId, clientName: "Test client" };
+function connectionOf(
+  { grantId, clientId, clientName }: OAuthToken,
+  approvedBy: string,
+) {
+  return { grantId, approvedBy, clientId, clientName };
 }
 
 describe("the app connection stored with an event", () => {
-  test("every write with a person's grant stores its connection: a task created and changed over /mcp, a comment, a change of Project, and an idempotent request", async () => {
+  test("every write with a person's grant stores its connection: a task created and changed over /mcp, a comment, a change of Project, and an idempotent request, whose replay under another grant stores nothing", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const outcome = result(
       await outcomes(workspace, workspace.admin).create({
@@ -268,7 +277,7 @@ describe("the app connection stored with an event", () => {
       201,
     );
     const start = await lastSeq(workspace);
-    const { task } = TaskWriteResult.parse(
+    const task = taskOf(
       await callTool(workspace, grant, "save_task", {
         projectId: project.id,
         title: "Parse",
@@ -286,13 +295,18 @@ describe("the app connection stored with an event", () => {
       id: task.id,
       outcomeId: outcome.id,
     });
-    const idempotent = await send(workspace.app, "POST", "/api/v1/tasks", {
-      as: grant,
-      mcpEndpoint: "/mcp",
-      headers: { "Idempotency-Key": "once" },
-      body: { projectId: project.id, title: "Once" },
-    });
-    expect(idempotent.status).toBe(201);
+    const createOnce = (as: Credentials) =>
+      send(workspace.app, "POST", "/api/v1/tasks", {
+        as,
+        mcpEndpoint: "/mcp",
+        headers: { "Idempotency-Key": "once" },
+        body: { projectId: project.id, title: "Once" },
+      });
+    const first = await createOnce(grant);
+    expect(first.status).toBe(201);
+    const replay = await createOnce(await oauthToken(workspace, mia.id));
+    expect(replay.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(replay.body).toEqual(first.body);
     const connection = connectionOf(grant, mia.id);
     expect(await storedConnections(workspace, start)).toEqual([
       { type: "task.created", connection },
@@ -303,32 +317,38 @@ describe("the app connection stored with an event", () => {
     ]);
   });
 
-  test("requests at the same time each store their own connection", async () => {
+  test("requests at the same time, two of them with grants of one person, each store their own connection", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const noa = await person(workspace, "noa");
     await setMember(workspace, "ENG", noa.id);
+    const second = await oauthToken(workspace, mia.id);
     const other = await oauthToken(workspace, noa.id);
     const start = await lastSeq(workspace);
-    await Promise.all(
-      [grant, other, workspace.admin, grant, other, workspace.admin].map((as) =>
+    const senders = [
+      { as: grant, connection: connectionOf(grant, mia.id) },
+      { as: second, connection: connectionOf(second, mia.id) },
+      { as: other, connection: connectionOf(other, noa.id) },
+      { as: workspace.admin, connection: null },
+    ].flatMap((sender) => [sender, sender]);
+    const answers = await Promise.all(
+      senders.map(({ as }, index) =>
         send(workspace.app, "POST", "/api/v1/tasks", {
           as,
           mcpEndpoint: "/mcp",
-          body: { projectId: project.id, title: "Parse" },
+          body: { projectId: project.id, title: `Task ${index}` },
         }),
       ),
     );
+    expect(answers.map(({ status }) => status)).toEqual(Array(8).fill(201));
     const { rows } = await workspace.pool.query(
-      "SELECT DISTINCT actor_id, connection FROM event WHERE seq > $1",
+      "SELECT data->'object'->>'title' AS title, connection FROM event WHERE seq > $1 ORDER BY title",
       [start],
     );
-    expect(rows).toHaveLength(3);
     expect(rows).toEqual(
-      expect.arrayContaining([
-        { actor_id: mia.id, connection: connectionOf(grant, mia.id) },
-        { actor_id: noa.id, connection: connectionOf(other, noa.id) },
-        { actor_id: await adminId(workspace), connection: null },
-      ]),
+      senders.map(({ connection }, index) => ({
+        title: `Task ${index}`,
+        connection,
+      })),
     );
   });
 
@@ -377,15 +397,15 @@ describe("the app connection stored with an event", () => {
 });
 
 describe("GET /connection-events", () => {
-  test("an admin pages through the events of one task, newest first, and still reads the approver and the app after the connection and its app are deleted", async () => {
+  test("an admin pages through the events of one task, newest first, and still reads the approver and the app after the connection expires and after its app is deleted", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const create = async (title: string) =>
-      TaskWriteResult.parse(
+      taskOf(
         await callTool(workspace, grant, "save_task", {
           projectId: project.id,
           title,
         }),
-      ).task;
+      );
     const task = await create("Parse");
     await create("Another task");
     await callTool(workspace, grant, "save_comment", {
@@ -393,6 +413,10 @@ describe("GET /connection-events", () => {
       body: "Done",
     });
     await commentOn(workspace, mia.credentials, task.id, "By hand");
+    await workspace.pool.query(
+      "INSERT INTO oauth_refresh_token (hash, grant_id, expires_at) VALUES ('\\x01', $1, now() + interval '1 day')",
+      [grant.grantId],
+    );
     const list = async (query: string) => {
       const sent = await send(
         workspace.app,
@@ -420,13 +444,16 @@ describe("GET /connection-events", () => {
       await list(`taskId=${task.id}&limit=1&cursor=${newest.nextCursor}`),
     ).toMatchObject({ data: [{ type: "task.created" }], nextCursor: null });
 
-    await workspace.pool.query("DELETE FROM oauth_client");
     const ended = { ...connectionOf(grant, mia.id), active: false };
-    expect((await list("")).data.map(({ connection }) => connection)).toEqual([
-      ended,
-      ended,
-      ended,
-    ]);
+    for (const end of [
+      "UPDATE oauth_refresh_token SET expires_at = now()",
+      "DELETE FROM oauth_client",
+    ]) {
+      await workspace.pool.query(end);
+      expect((await list("")).data.map(({ connection }) => connection)).toEqual(
+        [ended, ended, ended],
+      );
+    }
   });
 
   test("the connection stays out of the tool answer, the events, the webhook, the task's history and the notification", async () => {
@@ -442,7 +469,7 @@ describe("GET /connection-events", () => {
       title: "Parse",
       assigneeId: await adminId(workspace),
     });
-    const { task } = TaskWriteResult.parse(answer);
+    const task = taskOf(answer);
     await dispatchOnce(dispatcherFor(workspace));
     const [delivery] = await receiver.waitFor(1);
     const read = async (path: string) =>
@@ -458,6 +485,7 @@ describe("GET /connection-events", () => {
       expect(text).toContain(task.id);
       expect(text).not.toContain(grant.grantId);
       expect(text).not.toContain(grant.clientId);
+      expect(text).not.toContain(grant.clientName);
     }
   });
 });

@@ -558,7 +558,7 @@ export const ConnectionEvent = z
     occurredAt: envelopeFields.occurredAt,
     actor: envelopeFields.actor,
     subject: envelopeFields.subject,
-    taskId: envelopeFields.taskId,
+    taskId: z.union([TaskId, z.null()]),
     connection: z.object({
       grantId: z.uuid(),
       approvedBy: ActorId.openapi({
@@ -569,7 +569,8 @@ export const ConnectionEvent = z
           "The app's registered client ID or the URL of its metadata document.",
       }),
       clientName: z.string().openapi({
-        description: "The name the app gave when the change was made.",
+        description:
+          "The app's name that Resolay had on file when the change was made.",
       }),
       active: z.boolean().openapi({
         description: "False once the connection has ended.",

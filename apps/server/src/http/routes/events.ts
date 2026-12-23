@@ -5,6 +5,7 @@ import {
   listEventsRoute,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, isNotNull, min, sql } from "drizzle-orm";
+import { liveGrant } from "../../auth/oauth/clients.ts";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
 import { event, eventLogHead, oauthGrant } from "../../db/schema.ts";
 import { toEvent } from "../../events/log.ts";
@@ -105,7 +106,10 @@ export function registerEventRoutes(
       .from(event)
       .leftJoin(
         oauthGrant,
-        sql`${oauthGrant.id} = (${event.connection}->>'grantId')::uuid`,
+        and(
+          sql`${oauthGrant.id} = (${event.connection}->>'grantId')::uuid`,
+          liveGrant,
+        ),
       )
       .where(
         and(

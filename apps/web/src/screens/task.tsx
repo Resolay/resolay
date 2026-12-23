@@ -1023,7 +1023,9 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
   const { data: users } = useQuery({ ...usersQuery, enabled: open });
   const nameOf = (id: ActorId) =>
     users?.find((user) => user.id === id)?.displayName ?? names.actor(id);
-  const events = list.data?.pages.flatMap((page) => page.data);
+  const events = list.isError
+    ? undefined
+    : list.data?.pages.flatMap((page) => page.data);
   return (
     <details
       className="mt-3 rounded-lg border border-line px-3 py-2 text-[13px]"
@@ -1033,6 +1035,11 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
         App connections
       </summary>
       <ErrorAlert error={list.error} />
+      {list.isLoading && (
+        <p role="status" className="mt-2 text-ink-muted">
+          Loading…
+        </p>
+      )}
       {events?.length === 0 && (
         <p className="mt-2 text-ink-muted">
           No recorded change to this task came through an app connection.

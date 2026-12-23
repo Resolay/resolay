@@ -714,6 +714,9 @@ export const event = pgTable(
     index("event_task")
       .on(table.taskId, table.seq)
       .where(sql`${table.taskId} IS NOT NULL`),
+    index("event_connection")
+      .on(table.seq)
+      .where(sql`${table.connection} IS NOT NULL`),
   ],
 );
 

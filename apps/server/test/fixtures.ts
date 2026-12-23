@@ -265,6 +265,7 @@ export type OAuthToken = Credentials & {
   kind: "token";
   grantId: string;
   clientId: string;
+  clientName: string;
 };
 
 export async function oauthToken(
@@ -274,10 +275,12 @@ export async function oauthToken(
     resource = "/mcp",
     access = resource === "/mcp" ? "full" : "read",
     clientId = randomBytes(16).toString("hex"),
+    clientName = "Test client",
   }: {
     resource?: McpEndpoint;
     access?: Access;
     clientId?: string;
+    clientName?: string;
   } = {},
 ): Promise<OAuthToken> {
   const db = database(pool);
@@ -285,7 +288,7 @@ export async function oauthToken(
     .insert(oauthClient)
     .values({
       id: clientId,
-      name: "Test client",
+      name: clientName,
       redirectUris: ["http://127.0.0.1/callback"],
       authMethod: "none",
       registration: "dynamic",
@@ -311,7 +314,7 @@ export async function oauthToken(
     scopes: tokenScopesOf[access],
     expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
   });
-  return { kind: "token", secret, grantId: grant.id, clientId };
+  return { kind: "token", secret, grantId: grant.id, clientId, clientName };
 }
 
 export async function longestAuthorizationRequest({

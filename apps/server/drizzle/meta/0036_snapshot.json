@@ -1,5 +1,5 @@
 {
-  "id": "7aebb457-681c-4603-b4b2-05d1398fb4c5",
+  "id": "f7454e83-19cd-4fb5-a1c5-ba5818af7425",
   "prevId": "a1932cd0-2258-4e57-8f71-8db0a73b2b4b",
   "version": "7",
   "dialect": "postgresql",
@@ -1671,6 +1671,22 @@
           ],
           "isUnique": false,
           "where": "\"event\".\"task_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "event_connection": {
+          "name": "event_connection",
+          "columns": [
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"event\".\"connection\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -10557,15 +10557,12 @@
             ]
           },
           "taskId": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskId"
               },
               {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "null"
               }
             ]
           },
@@ -10592,7 +10589,7 @@
               },
               "clientName": {
                 "type": "string",
-                "description": "The name the app gave when the change was made."
+                "description": "The app's name that Resolay had on file when the change was made."
               },
               "active": {
                 "type": "boolean",

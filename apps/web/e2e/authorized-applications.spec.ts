@@ -358,7 +358,7 @@ test("a client name that looks like markup shows as its literal text in the row,
   await expect(dialog.locator("b")).toHaveCount(0);
 });
 
-test("a workspace admin opens App connections on a task to see the app, its client ID and who approved it, also after deactivating that person ended the connection, and a member does not see the list", async ({
+test("a workspace admin opens App connections on a task to see the app, its client ID and who approved it, also after deactivating that person ended the connection, a failed refresh shows its error and no entries, and a member does not see the list", async ({
   browser,
   page,
 }) => {
@@ -411,4 +411,14 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   await expect(entry).toContainText(`Test client, approved by ${name} (ended)`);
   await expect(entry).toContainText(client.clientId);
   await expect(entry).toContainText(grant.id);
+
+  await asAdmin.route("**/api/v1/connection-events*", (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await asAdmin
+    .getByRole("textbox", { name: "Comment", exact: true })
+    .fill("Refresh the list");
+  await asAdmin.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(list.getByRole("alert")).toBeVisible();
+  await expect(entry).toHaveCount(0);
 });
