@@ -140,8 +140,6 @@ test("the command menu opens from its button by pointer and by keyboard and with
   await expect(menu.getByRole("group", { name: "Navigate" })).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(combobox).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(combobox).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();

@@ -345,6 +345,63 @@ test("signing in takes only keys: Tab reaches Email, the address is typed, Tab r
   await keys.expectOn("/my-tasks/assigned", "My tasks");
 });
 
+test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each, the opened page's link is marked current, and focus stays on it", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const nav = keys.screen.getByRole("navigation", { name: "Main" });
+  const pages = [
+    {
+      link: nav.getByRole("link", { name: /^Inbox/ }),
+      url: "/inbox",
+      heading: "Inbox",
+    },
+    {
+      link: nav.getByRole("link", { name: "My tasks", exact: true }),
+      url: "/my-tasks/assigned",
+      heading: "My tasks",
+    },
+    {
+      link: nav.getByRole("link", { name: world.project.name, exact: true }),
+      url: `/teams/${world.project.key}`,
+      heading: world.project.name,
+    },
+  ];
+  for (const { link, url, heading } of pages) {
+    await keys.tabTo(link);
+    await keys.press("Enter");
+    await keys.expectOn(url, heading);
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await keys.expectFocusOn(link);
+  }
+});
+
+test("Tab reaches the My tasks tabs from the top of the page, Enter opens Created, Subscribed and Activity in turn, Shift+Tab goes back to Assigned, and focus stays on each opened tab", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const tabs = keys.screen.getByRole("navigation", { name: "My tasks" });
+  const open = async (label: string, url: string) => {
+    const tab = tabs.getByRole("link", { name: label, exact: true });
+    await keys.press("Enter");
+    await keys.expectAt(url);
+    await expect(tab).toHaveAttribute("aria-current", "page");
+    await keys.expectFocusOn(tab);
+  };
+  for (const [label, url] of [
+    ["Created", "/my-tasks/created"],
+    ["Subscribed", "/my-tasks/subscribed"],
+    ["Activity", "/my-tasks/activity"],
+  ] as const) {
+    await keys.tabTo(tabs.getByRole("link", { name: label, exact: true }));
+    await open(label, url);
+  }
+  await keys.tabBackTo(
+    tabs.getByRole("link", { name: "Assigned", exact: true }),
+  );
+  await open("Assigned", "/my-tasks/assigned");
+});
+
 test("J and K and the arrow keys move between rows on My tasks and on a project list, Enter opens the focused row, and Back returns focus to it", async ({
   openByKeyboard,
 }) => {
@@ -384,6 +441,32 @@ test("J and K and the arrow keys move between rows on My tasks and on a project 
   await moveOpenAndComeBack(`/teams/${world.project.key}`, world.project.name);
 });
 
+test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Shift+Tab cycle inside it, Escape closes it onto its trigger, and Enter on a page closes it and opens that page", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({
+    size: "narrow",
+    at: "/my-tasks/assigned",
+  });
+  const trigger = keys.screen.getByRole("button", { name: "Open navigation" });
+  await keys.tabTo(trigger);
+  await keys.press("Enter");
+  const drawer = keys.screen.getByRole("dialog", { name: workspaceName });
+  await expect(drawer.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await keys.expectTabOrder({ kind: "dialog", name: workspaceName });
+  await keys.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await keys.expectFocusOn(trigger);
+
+  await keys.press("Enter");
+  const inbox = drawer.getByRole("link", { name: /^Inbox/ });
+  await keys.tabTo(inbox);
+  await keys.press("Enter");
+  await expect(drawer).toHaveCount(0);
+  await keys.expectOn("/inbox", "Inbox");
+  await expect(trigger).not.toBeFocused();
+});
+
 test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to team, Enter opens the dialog, and Escape returns focus to Task actions", async ({
   openByKeyboard,
 }) => {
@@ -410,6 +493,59 @@ test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to 
   await keys.press("Escape");
   await expect(dialog).toBeHidden();
   await keys.expectFocusOn(trigger);
+});
+
+test("below 1024 pixels Tab reaches the Properties and Relay trail toggles, each toggle identifies its region, Enter opens it, and Space closes it", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({
+    size: "narrow",
+    at: `/tasks/${world.tasks.imagePipeline}`,
+  });
+  const toggle = keys.screen.getByRole("button", { name: "Properties" });
+  const properties = keys.screen.getByRole("region", {
+    name: "Properties",
+    includeHidden: true,
+  });
+  const trailToggle = keys.screen.getByRole("button", { name: "Relay trail" });
+  const trail = keys.screen.getByRole("region", {
+    name: "Relay trail",
+    includeHidden: true,
+  });
+  for (const [disclosure, region] of [
+    [toggle, properties],
+    [trailToggle, trail],
+  ] as const) {
+    const controls = await disclosure.getAttribute("aria-controls");
+    expect(controls).toEqual(expect.stringMatching(/^\S+$/));
+    await expect.poll(() => region.getAttribute("id")).toBe(controls);
+  }
+
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await keys.tabTo(toggle);
+  await keys.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await keys.expectFocusOn(toggle);
+  await keys.tabTo(properties.getByRole("button", { name: /^Status: / }));
+  await keys.tabBackTo(toggle);
+  await keys.press("Space");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(properties).toBeHidden();
+  await keys.expectFocusOn(toggle);
+
+  const entry = trail.getByRole("listitem", { includeHidden: true }).first();
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(entry).toBeAttached();
+  await expect(entry).toBeHidden();
+  await keys.tabThrough([trailToggle]);
+  await keys.press("Enter");
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(entry).toBeVisible();
+  await keys.expectFocusOn(trailToggle);
+  await keys.press("Space");
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(entry).toBeHidden();
+  await keys.expectFocusOn(trailToggle);
 });
 
 test("Tab from the comment link popover to Comment closes it, and Escape keeps focus on Comment", async ({
@@ -520,6 +656,38 @@ test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it on
   await keys.press("Escape");
   await expect(composer).toHaveCount(0);
   await keys.expectFocusOn(row);
+});
+
+test("Ctrl+K and Meta+K open the command menu with the search focused, Tab and Shift+Tab stay inside it, Escape returns focus to the row, typing filters it, the arrows move the active command, and Enter runs it and focuses the new page's heading", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const row = await keys.focusFirstRow();
+
+  const menu = keys.screen.getByRole("dialog", { name: "Command menu" });
+  const search = menu.getByRole("combobox");
+  await keys.press("Control+k");
+  await keys.expectFocusOn(search);
+  await keys.expectTabOrder({ kind: "dialog", name: "Command menu" });
+  await keys.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await keys.expectFocusOn(row);
+
+  await keys.press("Meta+k");
+  await keys.expectFocusOn(search);
+  await keys.type("go to");
+  const active = menu.getByRole("option", { selected: true });
+  await expect(active).toHaveText("Go to Inbox");
+  await keys.press("ArrowDown");
+  await expect(active).toHaveText("Go to My tasks");
+  await keys.press("ArrowUp");
+  await expect(active).toHaveText("Go to Inbox");
+  await keys.press("Enter");
+  await keys.expectAt("/inbox");
+  await expect(menu).toHaveCount(0);
+  await keys.expectFocusOn(
+    keys.screen.getByRole("heading", { name: "Inbox", level: 1 }),
+  );
 });
 
 test("a command or New task that opens a page focuses that page's heading, whether it was opened from its shell button, which keeps focus when Escape dismisses it, or by Ctrl+K or C with nothing focused", async ({
