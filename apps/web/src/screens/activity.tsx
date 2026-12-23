@@ -37,7 +37,7 @@ import {
 import { StatusDot } from "../ui/status-dot.tsx";
 import { shownTime } from "../ui/when.tsx";
 
-const taskLinkId = (entryId: string) => `activity-task-${entryId}`;
+const activityTaskLinkId = (entryId: string) => `activity-task-${entryId}`;
 
 export function ActivityScreen({ search }: { search: ActivitySearch }) {
   const { data: me } = useSuspenseQuery(meQuery);
@@ -60,7 +60,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
     const firstAdded = entries[request.index];
     if (!firstAdded) return;
     focusAfterLoad.current = null;
-    document.getElementById(taskLinkId(firstAdded.id))?.focus();
+    document.getElementById(activityTaskLinkId(firstAdded.id))?.focus();
   }, [entries, key]);
 
   const changeFilters = (next: ActivitySearch) => {
@@ -330,7 +330,7 @@ function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
           </time>
         </div>
         <Link
-          id={taskLinkId(entry.id)}
+          id={activityTaskLinkId(entry.id)}
           to="/tasks/$identifier"
           params={params}
           title={`${task.identifier} ${task.title}`}
