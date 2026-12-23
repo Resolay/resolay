@@ -1,4 +1,12 @@
-import { existsSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   afterEach,
   beforeEach,
@@ -20,6 +28,7 @@ import {
   type ProcessTable,
   signalProcess,
   signalStarted,
+  systemProcessTable,
 } from "./process-signals.ts";
 
 const user = 1000;
@@ -97,9 +106,13 @@ function processTable(
 
 function sandboxOn(table: ProcessTable, started: Listed[] = []) {
   let remove: (() => Promise<void>) | undefined;
-  const box = createSandbox((it) => {
-    remove = it;
-  }, table);
+  const box = createSandbox(
+    (it) => {
+      remove = it;
+    },
+    table,
+    null,
+  );
   onTestFinished(() => rmSync(box.root, { recursive: true, force: true }));
   for (const it of started) box.startedHere.set(it.pid, it.startTime);
   return {
@@ -314,3 +327,42 @@ describe("signalling one process", () => {
     expect(sent.map(({ pid }) => pid).sort()).toEqual([5000, 5001, 5002]);
   });
 });
+
+describe.skipIf(process.platform !== "linux")(
+  "reading the process table",
+  () => {
+    function proc() {
+      const directory = mkdtempSync(join(tmpdir(), "resolay-proc-"));
+      onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+      mkdirSync(join(directory, "5000"));
+      return { directory, table: systemProcessTable(directory) };
+    }
+
+    test("takes a process without a stat or cmdline as exited", () => {
+      const { table } = proc();
+      expect(table.ids()).toEqual([5000]);
+      expect(table.entry(5000)).toBeUndefined();
+      expect(table.command(5000)).toEqual([]);
+    });
+
+    test("fails when a stat or cmdline exists and cannot be read", () => {
+      const { directory, table } = proc();
+      mkdirSync(join(directory, "5000", "stat"));
+      mkdirSync(join(directory, "5000", "cmdline"));
+      expect(() => table.entry(5000)).toThrow("EISDIR");
+      expect(() => table.command(5000)).toThrow("EISDIR");
+    });
+
+    test("fails when a stat has no start time", () => {
+      const { directory, table } = proc();
+      writeFileSync(join(directory, "5000", "stat"), "5000 (node) S 1");
+      expect(() => table.entry(5000)).toThrow("has no start time");
+    });
+
+    test("fails when the processes cannot be listed", () => {
+      const { directory } = proc();
+      const table = systemProcessTable(join(directory, "missing"));
+      expect(() => table.ids()).toThrow("ENOENT");
+    });
+  },
+);

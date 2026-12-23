@@ -11,6 +11,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type ProcessView,
+  procView,
+  whyHeldByAnyProcess,
+} from "./owned-cluster.ts";
+import {
   noteDescendants,
   type Outcome,
   type ProcessEntry,
@@ -28,6 +33,7 @@ export type Sandbox = {
   temp: string;
   startedMarker: string;
   startedHere: Map<number, string>;
+  trackingFailures: Set<string>;
   remove: () => Promise<void>;
 };
 
@@ -106,9 +112,28 @@ export function killRunnerAndChildren(
   );
 }
 
+async function whyStillInUse(
+  box: Sandbox,
+  view: ProcessView | null,
+  patienceMs: number,
+): Promise<string | undefined> {
+  if (box.trackingFailures.size > 0) {
+    return `the processes it started could not be tracked (${[...box.trackingFailures].join("; ")})`;
+  }
+  if (view === null) return undefined;
+  let because: string | undefined;
+  await until(() => {
+    because = whyHeldByAnyProcess(box.root, view);
+    return because === undefined;
+  }, patienceMs);
+  return because;
+}
+
 export function createSandbox(
   removedAfterTheTest: (remove: () => Promise<void>) => void,
   processes: ProcessTable = systemProcessTable(),
+  view: ProcessView | null = procView,
+  patienceMs = 10_000,
 ): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "resolay-cleanup-sandbox-"));
   const box: Sandbox = {
@@ -117,6 +142,7 @@ export function createSandbox(
     temp: join(root, "tmp"),
     startedMarker: join(root, "started"),
     startedHere: new Map(),
+    trackingFailures: new Set(),
     remove: async () => {
       try {
         await stopEverythingStarted(box);
@@ -126,12 +152,26 @@ export function createSandbox(
           { cause: error },
         );
       }
+      const because = await whyStillInUse(box, view, patienceMs);
+      if (because !== undefined) {
+        throw new Error(
+          `Kept ${root}, since it may still be in use: ${because}.`,
+        );
+      }
       rmSync(root, { recursive: true, force: true });
     },
   };
   removedAfterTheTest(box.remove);
   mkdirSync(box.temp);
   return box;
+}
+
+function track(box: Sandbox, note: () => void) {
+  try {
+    note();
+  } catch (error) {
+    box.trackingFailures.add(String(error));
+  }
 }
 
 export function startRunner(
@@ -152,18 +192,19 @@ export function startRunner(
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const started =
-    runner.pid === undefined ? undefined : box.processes.entry(runner.pid);
-  if (started !== undefined && started.parent === box.processes.self) {
-    box.startedHere.set(started.pid, started.startTime);
-  }
+  track(box, () => {
+    const started =
+      runner.pid === undefined ? undefined : box.processes.entry(runner.pid);
+    if (started !== undefined && started.parent === box.processes.self) {
+      box.startedHere.set(started.pid, started.startTime);
+    }
+  });
   for (const stream of [runner.stdout, runner.stderr]) {
     stream?.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
   }
-  const noting = setInterval(
-    () => noteDescendants(box.startedHere, box.processes),
-    100,
-  );
+  const noteStarted = () =>
+    track(box, () => noteDescendants(box.startedHere, box.processes));
+  const noting = setInterval(noteStarted, 100);
   let ended = false;
   return {
     process: runner,
@@ -172,7 +213,7 @@ export function startRunner(
     ended: once(runner, "close").then(([exitCode, signal]) => {
       ended = true;
       clearInterval(noting);
-      noteDescendants(box.startedHere, box.processes);
+      noteStarted();
       return { exitCode, signal };
     }),
   };
