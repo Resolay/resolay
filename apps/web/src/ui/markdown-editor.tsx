@@ -705,7 +705,13 @@ export function MarkdownEditor({
               onClick={() => {
                 const editor = view.current;
                 if (editor) {
-                  editor.dispatch(toggleSelectionMark(editor.state, mark));
+                  editor.dispatch(
+                    toggleSelectionMark(
+                      editor.state,
+                      mark,
+                      bar.active.includes(name),
+                    ),
+                  );
                   editor.focus();
                 }
               }}

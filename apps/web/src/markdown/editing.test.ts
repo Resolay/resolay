@@ -161,15 +161,30 @@ test.each([
   expect(instance.markdown).toBe(expected);
 });
 
-test("toggling bold on a partly bold selection bolds all of it, and toggling again clears it", () => {
+test("a partly bold selection counts as not bold, an unpressed Bold makes all of it bold, and a pressed Bold clears it", () => {
   const { state } = editor("**bold** plain", 1, 11);
   expect(isSelectionMarked(state, marks.strong)).toBe(false);
-  const bold = state.apply(toggleSelectionMark(state, marks.strong));
+  const bold = state.apply(toggleSelectionMark(state, marks.strong, false));
   expect(serializeMarkdown(bold.doc)).toBe("**bold plain**");
   expect(isSelectionMarked(bold, marks.strong)).toBe(true);
-  const cleared = bold.apply(toggleSelectionMark(bold, marks.strong));
+  const cleared = bold.apply(toggleSelectionMark(bold, marks.strong, true));
   expect(serializeMarkdown(cleared.doc)).toBe("bold plain");
 });
+
+test.each([
+  { selection: "moved to plain text", from: 6, to: 11, pressed: true },
+  { selection: "moved to bold text", from: 1, to: 5, pressed: false },
+  { selection: "collapsed in bold text", from: 3, to: 3, pressed: false },
+  { selection: "collapsed in plain text", from: 8, to: 8, pressed: true },
+])(
+  "with the selection $selection, a Bold button whose pressed state is $pressed changes nothing",
+  ({ from, to, pressed }) => {
+    const { state } = editor("**bold** plain", from, to);
+    const tr = toggleSelectionMark(state, marks.strong, pressed);
+    expect(tr.docChanged).toBe(false);
+    expect(serializeMarkdown(tr.doc)).toBe("**bold** plain");
+  },
+);
 
 test("Enter twice at the end of a quote places new text outside", () => {
   const instance = editor("> quote", 7);

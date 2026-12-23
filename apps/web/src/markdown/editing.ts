@@ -319,9 +319,10 @@ export function isSelectionMarked(
 export function toggleSelectionMark(
   state: EditorState,
   mark: MarkType,
+  pressed: boolean,
 ): Transaction {
   const { from, to } = state.selection;
-  return isSelectionMarked(state, mark)
+  return pressed
     ? state.tr.removeMark(from, to, mark)
     : state.tr.addMark(from, to, mark.create());
 }
