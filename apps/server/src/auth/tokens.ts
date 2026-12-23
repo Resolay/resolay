@@ -26,6 +26,7 @@ import { one, type Queryable, type Transaction } from "../db/client.ts";
 import {
   actor,
   apiToken,
+  type EventConnection,
   type OAuthClientSource,
   oauthClient,
   oauthGrant,
@@ -67,7 +68,7 @@ export type TokenBearer = { id: string; actorId: string; scopes: Scope[] } & (
   | { kind: "agent" }
   | {
       kind: "oauth";
-      grantId: string;
+      connection: EventConnection;
       endpoint: McpEndpoint;
       redirectUri: string | null;
       policy: StoredPolicy;
@@ -325,6 +326,7 @@ export async function bearerOfToken(
         scopes: apiToken.scopes,
         grant: {
           id: oauthGrant.id,
+          approvedBy: oauthGrant.userId,
           endpoint: oauthGrant.resource,
           clientId: oauthGrant.clientId,
           redirectUri: oauthGrant.redirectUri,
@@ -357,6 +359,7 @@ export async function bearerOfToken(
   const [client] = await db
     .select({
       id: oauthClient.id,
+      name: oauthClient.name,
       registration: oauthClient.registration,
       disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
     })
@@ -372,7 +375,12 @@ export async function bearerOfToken(
     actorId: current.actorId,
     scopes: current.scopes.filter((scope) => granted.includes(scope)),
     kind: "oauth",
-    grantId: current.grant.id,
+    connection: {
+      grantId: current.grant.id,
+      approvedBy: current.grant.approvedBy,
+      clientId: client.id,
+      clientName: client.name,
+    },
     endpoint: current.grant.endpoint,
     redirectUri: current.grant.redirectUri,
     policy,
@@ -390,7 +398,7 @@ export async function markBearerUsed(
       .set({ lastUsedAt: sql`now()` })
       .where(
         and(
-          eq(oauthGrant.id, bearer.grantId),
+          eq(oauthGrant.id, bearer.connection.grantId),
           notUsedLately(oauthGrant.lastUsedAt),
         ),
       );

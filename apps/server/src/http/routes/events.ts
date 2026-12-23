@@ -1,8 +1,12 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { listEventsRoute } from "@resolay/schema";
-import { and, asc, gt, min } from "drizzle-orm";
+import {
+  ConnectionEvent,
+  listConnectionEventsRoute,
+  listEventsRoute,
+} from "@resolay/schema";
+import { and, asc, desc, eq, gt, isNotNull, min, sql } from "drizzle-orm";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
-import { event, eventLogHead } from "../../db/schema.ts";
+import { event, eventLogHead, oauthGrant } from "../../db/schema.ts";
 import { toEvent } from "../../events/log.ts";
 import {
   shownTo,
@@ -11,7 +15,8 @@ import {
 } from "../../events/matching.ts";
 import { viewerOf } from "../../events/viewer.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
 export function prunedPast(
@@ -76,6 +81,51 @@ export function registerEventRoutes(
         data: page.data,
         lastSeq,
       },
+      200,
+    );
+  });
+
+  app.openapi(listConnectionEventsRoute, async (c) => {
+    const auth = authorizeHuman(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { taskId, cursor, limit } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await db
+      .select({
+        id: event.id,
+        type: event.type,
+        occurredAt: event.occurredAt,
+        actor: { id: event.actorId, kind: event.actorKind },
+        subject: { type: event.subjectType, id: event.subjectId },
+        taskId: event.taskId,
+        connection: event.connection,
+        active: isNotNull(oauthGrant.id),
+      })
+      .from(event)
+      .leftJoin(
+        oauthGrant,
+        sql`${oauthGrant.id} = (${event.connection}->>'grantId')::uuid`,
+      )
+      .where(
+        and(
+          isNotNull(event.connection),
+          taskId === undefined ? undefined : eq(event.taskId, taskId),
+          start.after === null
+            ? undefined
+            : sql`${event.seq} < (SELECT seq FROM ${event} WHERE id = ${start.after})`,
+        ),
+      )
+      .orderBy(desc(event.seq))
+      .limit(limit + 1);
+    return c.json(
+      pageOf(rows, limit, ({ active, ...row }) =>
+        ConnectionEvent.parse({
+          ...row,
+          occurredAt: row.occurredAt.toISOString(),
+          connection: { ...row.connection, active },
+        }),
+      ),
       200,
     );
   });

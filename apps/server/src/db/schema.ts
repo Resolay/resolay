@@ -66,6 +66,13 @@ import {
 
 export type NotificationRecipient = { userId: ActorId; type: NotificationType };
 
+export type EventConnection = {
+  grantId: string;
+  approvedBy: string;
+  clientId: string;
+  clientName: string;
+};
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
 });
@@ -700,6 +707,7 @@ export const event = pgTable(
       .notNull()
       .default([])
       .$type<NotificationRecipient[]>(),
+    connection: jsonb().$type<EventConnection>(),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),

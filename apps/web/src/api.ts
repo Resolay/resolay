@@ -27,6 +27,7 @@ import {
   listAgentTokensRoute,
   listAuditEntriesRoute,
   listAuditEntryTypesRoute,
+  listConnectionEventsRoute,
   listDeliveriesRoute,
   listIdentitiesRoute,
   listIdentityProviderPresetsRoute,
@@ -618,6 +619,22 @@ export function auditEntriesQuery(
     queryFn: ({ signal, pageParam }) =>
       api.request(listAuditEntriesRoute, {
         query: { ...query, cursor: pageParam },
+        signal,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+}
+
+export function connectionEventsQuery({
+  id,
+  identifier,
+}: Pick<Task, "id" | "identifier">) {
+  return infiniteQueryOptions({
+    queryKey: ["tasks", identifier, "connection-events"],
+    queryFn: ({ signal, pageParam }) =>
+      api.request(listConnectionEventsRoute, {
+        query: { taskId: id, cursor: pageParam },
         signal,
       }),
     initialPageParam: undefined as string | undefined,

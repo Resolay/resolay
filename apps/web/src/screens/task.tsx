@@ -18,6 +18,7 @@ import {
 import { isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  useInfiniteQuery,
   useMutation,
   useQueries,
   useQuery,
@@ -31,6 +32,7 @@ import {
   actorsQuery,
   api,
   captureSession,
+  connectionEventsQuery,
   discardRefusedOutcome,
   invalidateOutcomeProgress,
   labelsQuery,
@@ -45,6 +47,7 @@ import {
   taskQuery,
   taskSubscribersQuery,
   timelineQuery,
+  usersQuery,
 } from "../api.ts";
 import { describeChange, type Names } from "../changes.ts";
 import { textOf } from "../forms.ts";
@@ -243,6 +246,7 @@ function TaskDetailView({
   task: TaskDetail;
   project: Project;
 }) {
+  const { data: me } = useSuspenseQuery(meQuery);
   const names = useNames(task);
   const mentions = useMentionSource(project);
   useComposeProject(project.id);
@@ -260,6 +264,7 @@ function TaskDetailView({
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
         <Activity identifier={task.identifier} names={names} />
+        {me.role === "admin" && <AppConnections task={task} names={names} />}
         <CommentForm
           key={task.id}
           identifier={task.identifier}
@@ -1006,6 +1011,63 @@ function Activity({ identifier, names }: { identifier: string; names: Names }) {
         ))}
       </ol>
     </section>
+  );
+}
+
+function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
+  const [open, setOpen] = useState(false);
+  const list = useInfiniteQuery({
+    ...connectionEventsQuery(task),
+    enabled: open,
+  });
+  const { data: users } = useQuery({ ...usersQuery, enabled: open });
+  const nameOf = (id: ActorId) =>
+    users?.find((user) => user.id === id)?.displayName ?? names.actor(id);
+  const events = list.data?.pages.flatMap((page) => page.data);
+  return (
+    <details
+      className="mt-3 rounded-lg border border-line px-3 py-2 text-[13px]"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer text-ink-muted">
+        App connections
+      </summary>
+      <ErrorAlert error={list.error} />
+      {events?.length === 0 && (
+        <p className="mt-2 text-ink-muted">
+          No recorded change to this task came through an app connection.
+        </p>
+      )}
+      <ol aria-label="App connections" className="mt-2 grid gap-3">
+        {events?.map(({ id, type, occurredAt, actor, connection }) => (
+          <li key={id} className="wrap-anywhere">
+            <p>
+              <span className="font-medium">{nameOf(actor.id)}</span>{" "}
+              <code className="font-mono text-xs">{type}</code>{" "}
+              <When at={occurredAt} />
+            </p>
+            <p>
+              {connection.clientName}, approved by{" "}
+              {nameOf(connection.approvedBy)}
+              {!connection.active && " (ended)"}
+            </p>
+            <p className="text-ink-muted text-xs">
+              Client <code className="font-mono">{connection.clientId}</code>,
+              connection <code className="font-mono">{connection.grantId}</code>
+            </p>
+          </li>
+        ))}
+      </ol>
+      {list.hasNextPage && (
+        <Button
+          className="mt-3"
+          disabled={list.isFetching}
+          onClick={() => void list.fetchNextPage()}
+        >
+          Load more
+        </Button>
+      )}
+    </details>
   );
 }
 

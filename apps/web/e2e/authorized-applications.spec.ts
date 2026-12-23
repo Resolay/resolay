@@ -1,10 +1,12 @@
 import {
+  createTaskRoute,
   listOAuthGrantsRoute,
   type OAuthGrant,
   revokeOAuthGrantRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
-import { serverUrl } from "./instance.ts";
+import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { callMcp, refreshWith, testClient } from "./mcp-client.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -354,4 +356,59 @@ test("a client name that looks like markup shows as its literal text in the row,
     await dialog.getByText(revokeTextOf(grant), { exact: true }).textContent(),
   ).toBe(revokeTextOf(grant));
   await expect(dialog.locator("b")).toHaveCount(0);
+});
+
+test("a workspace admin opens App connections on a task to see the app, its client ID and who approved it, also after deactivating that person ended the connection, and a member does not see the list", async ({
+  browser,
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await signedInReader(page);
+  const client = await testClient("Test client");
+  const tokens = await client.connect(page).finally(client.close);
+  const { task } = await reader.api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Parse the fixtures" },
+  });
+  const saved = await callMcp(
+    new URL("/mcp", serverUrl).href,
+    `Bearer ${tokens.access_token}`,
+    {
+      name: "save_comment",
+      arguments: { taskId: task.id, body: "Written by the app" },
+    },
+  );
+  expect(saved.status).toBe(200);
+  const [grant] = await grantsOf(reader);
+  if (grant === undefined) throw new Error("The grant is listed");
+  const appConnections = (on: Page) =>
+    on.getByRole("group").filter({ hasText: "App connections" });
+  const openTask = async (on: Page) => {
+    await on.goto(`/tasks/${task.identifier}`);
+    await expect(on.getByText("Written by the app")).toBeVisible();
+  };
+  await openTask(page);
+  await expect(appConnections(page)).toHaveCount(0);
+  await api.request(updateUserRoute, {
+    params: { id: reader.user.id },
+    body: { deactivated: true },
+  });
+
+  const asAdmin = await (await browser.newContext()).newPage();
+  await signIn(asAdmin, admin);
+  let loads = 0;
+  asAdmin.on("request", (request) => {
+    if (request.url().includes("/connection-events")) loads += 1;
+  });
+  await openTask(asAdmin);
+  const list = appConnections(asAdmin);
+  await expect(list).toBeVisible();
+  expect(loads).toBe(0);
+  await list.getByText("App connections").click();
+  const entry = list.getByRole("listitem");
+  await expect(entry).toHaveCount(1);
+  const name = reader.user.displayName;
+  await expect(entry).toContainText(`${name} comment.created`);
+  await expect(entry).toContainText(`Test client, approved by ${name} (ended)`);
+  await expect(entry).toContainText(client.clientId);
+  await expect(entry).toContainText(grant.id);
 });

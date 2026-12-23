@@ -26,7 +26,9 @@ import {
 } from "../auth/tokens.ts";
 import { findAgent } from "../db/agents.ts";
 import type { Database, Queryable } from "../db/client.ts";
+import type { EventConnection } from "../db/schema.ts";
 import { findUser } from "../db/users.ts";
+import { requestConnection } from "../events/log.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
 import {
@@ -44,7 +46,7 @@ export type Caller = {
   credential:
     | { kind: "session"; sessionId: string }
     | { kind: "token" }
-    | { kind: "oauth"; grantId: string; endpoint: McpEndpoint };
+    | { kind: "oauth"; connection: EventConnection; endpoint: McpEndpoint };
 };
 
 const mcpScopes = new Set<Scope>(["read", "tasks:write", "comments:write"]);
@@ -63,7 +65,11 @@ const findActorOf: Record<
 
 function credentialOf(bearer: TokenBearer): Caller["credential"] {
   return bearer.kind === "oauth"
-    ? { kind: "oauth", grantId: bearer.grantId, endpoint: bearer.endpoint }
+    ? {
+        kind: "oauth",
+        connection: bearer.connection,
+        endpoint: bearer.endpoint,
+      }
     : { kind: "token" };
 }
 
@@ -163,7 +169,11 @@ export function resolveCaller(
     }
     c.set("caller", caller);
     c.set("credentialsRefused", presented === "refused");
-    return next();
+    const credential = caller?.credential;
+    return requestConnection.run(
+      credential?.kind === "oauth" ? credential.connection : null,
+      next,
+    );
   };
 }
 

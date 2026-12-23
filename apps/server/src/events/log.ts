@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   ActorId,
   type ActorKind,
@@ -23,6 +24,7 @@ import {
 import { withContexts } from "../db/context.ts";
 import {
   actor,
+  type EventConnection,
   event,
   eventLogHead,
   type NotificationRecipient,
@@ -42,6 +44,9 @@ import {
 } from "./involvement.ts";
 
 export const eventsChannel = "resolay_events";
+
+export const requestConnection =
+  new AsyncLocalStorage<EventConnection | null>();
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
@@ -213,6 +218,7 @@ async function appendEvents(
       notifiesChannel: notifiesChannel(newEvent),
       notifiedActorIds: notified[index],
       notifications: notifications[index],
+      connection: requestConnection.getStore(),
     })),
   );
   await notifyEvents(tx);

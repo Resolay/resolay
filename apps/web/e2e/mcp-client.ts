@@ -8,16 +8,10 @@ import type { Page } from "./test.ts";
 
 const fromOneAddress = { [forwardedFor]: ownAddress() };
 
-const callWhoami = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 1,
-  method: "tools/call",
-  params: { name: "whoami", arguments: {} },
-});
-
 export function callMcp(
   url: string,
   authorization?: string,
+  tool: { name: string; arguments: object } = { name: "whoami", arguments: {} },
 ): Promise<Response> {
   return fetch(url, {
     method: "POST",
@@ -27,7 +21,12 @@ export function callMcp(
       "content-type": "application/json",
       ...(authorization === undefined ? {} : { authorization }),
     },
-    body: callWhoami,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: tool,
+    }),
   });
 }
 

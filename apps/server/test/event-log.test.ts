@@ -1,19 +1,37 @@
 import { randomUUID } from "node:crypto";
-import { EventsPage } from "@resolay/schema";
+import {
+  ConnectionEvent,
+  EventsPage,
+  page,
+  TaskWriteResult,
+} from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
+import { dispatchOnce } from "../src/events/dispatcher.ts";
 import {
   newEvent,
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
-import { send } from "./client.ts";
+import { runAdminCommand } from "./admin-run.ts";
+import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
+  addAgentCreatedBy,
   addUser,
+  adminId,
+  agentToken,
+  createProject,
+  type OAuthToken,
+  oauthToken,
   personalToken,
+  setMember,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { postMcp, toolCall } from "./mcp-client.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
+import { startReceiver } from "./receiver.ts";
+import { commentOn, lastSeq, newTask, person } from "./task-fixtures.ts";
 
 async function appendPings(workspace: Workspace, count: number) {
   const db = database(workspace.pool);
@@ -201,5 +219,245 @@ describe("GET /events", () => {
       as: token,
     });
     expect(sent.status).toBe(403);
+  });
+});
+
+async function connectedTeam() {
+  const workspace = await setUpWorkspace();
+  const project = await createProject(workspace, workspace.admin, "ENG");
+  const mia = await person(workspace, "mia");
+  await setMember(workspace, "ENG", mia.id);
+  const grant = await oauthToken(workspace, mia.id);
+  return { workspace, project, mia, grant };
+}
+
+async function callTool(
+  { app }: Workspace,
+  as: Credentials,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const response = await postMcp(app, "/mcp", as, toolCall(name, args));
+  const { result } = (await response.json()) as {
+    result: { isError?: boolean; structuredContent: unknown };
+  };
+  expect(result.isError, JSON.stringify(result)).toBeFalsy();
+  return result.structuredContent;
+}
+
+async function storedConnections({ pool }: Workspace, after: number) {
+  const { rows } = await pool.query<{ type: string; connection: unknown }>(
+    "SELECT type, connection FROM event WHERE seq > $1 ORDER BY seq",
+    [after],
+  );
+  return rows;
+}
+
+function connectionOf({ grantId, clientId }: OAuthToken, approvedBy: string) {
+  return { grantId, approvedBy, clientId, clientName: "Test client" };
+}
+
+describe("the app connection stored with an event", () => {
+  test("every write with a person's grant stores its connection: a task created and changed over /mcp, a comment, a change of Project, and an idempotent request", async () => {
+    const { workspace, project, mia, grant } = await connectedTeam();
+    const outcome = result(
+      await outcomes(workspace, workspace.admin).create({
+        name: "Delivery",
+        leadTeamId: project.id,
+      }),
+      201,
+    );
+    const start = await lastSeq(workspace);
+    const { task } = TaskWriteResult.parse(
+      await callTool(workspace, grant, "save_task", {
+        projectId: project.id,
+        title: "Parse",
+      }),
+    );
+    await callTool(workspace, grant, "save_task", {
+      id: task.id,
+      title: "Parse the file",
+    });
+    await callTool(workspace, grant, "save_comment", {
+      taskId: task.id,
+      body: "Done",
+    });
+    await callTool(workspace, grant, "save_task", {
+      id: task.id,
+      outcomeId: outcome.id,
+    });
+    const idempotent = await send(workspace.app, "POST", "/api/v1/tasks", {
+      as: grant,
+      mcpEndpoint: "/mcp",
+      headers: { "Idempotency-Key": "once" },
+      body: { projectId: project.id, title: "Once" },
+    });
+    expect(idempotent.status).toBe(201);
+    const connection = connectionOf(grant, mia.id);
+    expect(await storedConnections(workspace, start)).toEqual([
+      { type: "task.created", connection },
+      { type: "task.updated", connection },
+      { type: "comment.created", connection },
+      { type: "task.updated", connection },
+      { type: "task.created", connection },
+    ]);
+  });
+
+  test("requests at the same time each store their own connection", async () => {
+    const { workspace, project, mia, grant } = await connectedTeam();
+    const noa = await person(workspace, "noa");
+    await setMember(workspace, "ENG", noa.id);
+    const other = await oauthToken(workspace, noa.id);
+    const start = await lastSeq(workspace);
+    await Promise.all(
+      [grant, other, workspace.admin, grant, other, workspace.admin].map((as) =>
+        send(workspace.app, "POST", "/api/v1/tasks", {
+          as,
+          mcpEndpoint: "/mcp",
+          body: { projectId: project.id, title: "Parse" },
+        }),
+      ),
+    );
+    const { rows } = await workspace.pool.query(
+      "SELECT DISTINCT actor_id, connection FROM event WHERE seq > $1",
+      [start],
+    );
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { actor_id: mia.id, connection: connectionOf(grant, mia.id) },
+        { actor_id: noa.id, connection: connectionOf(other, noa.id) },
+        { actor_id: await adminId(workspace), connection: null },
+      ]),
+    );
+  });
+
+  test("a write without a grant stores no connection, also after one with a grant: the server CLI, the worker, a session, a personal key and an agent", async () => {
+    const { workspace, project, mia, grant } = await connectedTeam();
+    const coder = await addAgentCreatedBy(workspace, mia, "coder");
+    await setMember(workspace, "ENG", coder.id);
+    const receiver = await startReceiver();
+    receiver.respondWith([{ status: 410 }]);
+    await send(workspace.app, "POST", "/api/v1/webhooks", {
+      as: workspace.admin,
+      body: { url: receiver.url, filter: { types: ["task.created"] } },
+    });
+    const start = await lastSeq(workspace);
+    const save = (as: Credentials) =>
+      callTool(workspace, as, "save_task", {
+        projectId: project.id,
+        title: "Parse",
+      });
+    await save(grant);
+    await runAdminCommand(workspace.url, [
+      "create",
+      "--email",
+      "ops@example.com",
+      "--handle",
+      "ops",
+    ]);
+    await dispatchOnce(dispatcherFor(workspace));
+    await newTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Parse",
+    });
+    await save(
+      await personalToken(workspace, mia.credentials, ["read", "tasks:write"]),
+    );
+    await save(await agentToken(workspace, coder));
+    expect(await storedConnections(workspace, start)).toEqual([
+      { type: "task.created", connection: connectionOf(grant, mia.id) },
+      { type: "actor.created", connection: null },
+      { type: "webhook.disabled", connection: null },
+      { type: "task.created", connection: null },
+      { type: "task.created", connection: null },
+      { type: "task.created", connection: null },
+    ]);
+  });
+});
+
+describe("GET /connection-events", () => {
+  test("an admin pages through the events of one task, newest first, and still reads the approver and the app after the connection and its app are deleted", async () => {
+    const { workspace, project, mia, grant } = await connectedTeam();
+    const create = async (title: string) =>
+      TaskWriteResult.parse(
+        await callTool(workspace, grant, "save_task", {
+          projectId: project.id,
+          title,
+        }),
+      ).task;
+    const task = await create("Parse");
+    await create("Another task");
+    await callTool(workspace, grant, "save_comment", {
+      taskId: task.id,
+      body: "Done",
+    });
+    await commentOn(workspace, mia.credentials, task.id, "By hand");
+    const list = async (query: string) => {
+      const sent = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/connection-events?${query}`,
+        { as: workspace.admin },
+      );
+      expect(sent.status, sent.text).toBe(200);
+      return page(ConnectionEvent).parse(sent.body);
+    };
+    const newest = await list(`taskId=${task.id}&limit=1`);
+    expect(newest).toMatchObject({
+      data: [
+        {
+          type: "comment.created",
+          actor: { id: mia.id, kind: "human" },
+          subject: { type: "comment" },
+          taskId: task.id,
+          connection: { ...connectionOf(grant, mia.id), active: true },
+        },
+      ],
+      nextCursor: expect.any(String),
+    });
+    expect(
+      await list(`taskId=${task.id}&limit=1&cursor=${newest.nextCursor}`),
+    ).toMatchObject({ data: [{ type: "task.created" }], nextCursor: null });
+
+    await workspace.pool.query("DELETE FROM oauth_client");
+    const ended = { ...connectionOf(grant, mia.id), active: false };
+    expect((await list("")).data.map(({ connection }) => connection)).toEqual([
+      ended,
+      ended,
+      ended,
+    ]);
+  });
+
+  test("the connection stays out of the tool answer, the events, the webhook, the task's history and the notification", async () => {
+    const { workspace, project, grant } = await connectedTeam();
+    const { app, admin } = workspace;
+    const receiver = await startReceiver();
+    await send(app, "POST", "/api/v1/webhooks", {
+      as: admin,
+      body: { url: receiver.url, filter: { types: ["task.created"] } },
+    });
+    const answer = await callTool(workspace, grant, "save_task", {
+      projectId: project.id,
+      title: "Parse",
+      assigneeId: await adminId(workspace),
+    });
+    const { task } = TaskWriteResult.parse(answer);
+    await dispatchOnce(dispatcherFor(workspace));
+    const [delivery] = await receiver.waitFor(1);
+    const read = async (path: string) =>
+      (await send(app, "GET", `/api/v1/${path}`, { as: admin })).text;
+    const shown = [
+      JSON.stringify(answer),
+      delivery?.body.toString(),
+      await read("events?types=task.created"),
+      await read(`tasks/${task.id}/timeline`),
+      await read("notifications"),
+    ];
+    for (const text of shown) {
+      expect(text).toContain(task.id);
+      expect(text).not.toContain(grant.grantId);
+      expect(text).not.toContain(grant.clientId);
+    }
   });
 });

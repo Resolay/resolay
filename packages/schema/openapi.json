@@ -10511,6 +10511,114 @@
           "data"
         ]
       },
+      "ConnectionEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "type": {
+            "type": "string",
+            "example": "task.updated"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "connection": {
+            "type": "object",
+            "properties": {
+              "grantId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "approvedBy": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "description": "The person who approved the connection."
+                  }
+                ]
+              },
+              "clientId": {
+                "type": "string",
+                "description": "The app's registered client ID or the URL of its metadata document."
+              },
+              "clientName": {
+                "type": "string",
+                "description": "The name the app gave when the change was made."
+              },
+              "active": {
+                "type": "boolean",
+                "description": "False once the connection has ended."
+              }
+            },
+            "required": [
+              "grantId",
+              "approvedBy",
+              "clientId",
+              "clientName",
+              "active"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "connection"
+        ],
+        "description": "An event written through an app connection that a person approved in the browser."
+      },
       "CreateWebhook": {
         "type": "object",
         "properties": {
@@ -23891,6 +23999,120 @@
           },
           "410": {
             "description": "Retention already pruned events after `after`. The problem's `oldestSeq` is the oldest event kept.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/connection-events": {
+      "get": {
+        "operationId": "listConnectionEvents",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskId"
+                },
+                {
+                  "description": "Keeps the events of this task."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the events of this task.",
+            "name": "taskId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The kept events written through app connections, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ConnectionEvent"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
