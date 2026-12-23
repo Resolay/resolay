@@ -162,23 +162,22 @@ export function readScope(
       ),
     };
   }
-  const parents = git("rev-list", "--parents", "-n", "1", "HEAD")
-    .stdout.trim()
-    .split(" ")
-    .slice(1);
+  const commitAndParents = git("rev-list", "--parents", "-n", "1", "HEAD");
+  if (commitAndParents.status !== 0) {
+    return {
+      compared,
+      scope: everyJob(
+        `git rev-list could not read HEAD and its parents: ${commitAndParents.stderr.trim()}`,
+      ),
+    };
+  }
+  const parents = commitAndParents.stdout.trim().split(" ").slice(1);
   if (parents.length !== 2) {
     return {
       compared,
       scope: everyJob(
         `HEAD has ${plural(parents.length, "parent")} in this clone, and the merge commit of a pull request has 2`,
       ),
-    };
-  }
-  const missing = ["HEAD^1", "HEAD^2"].filter((parent) => !resolves(parent));
-  if (missing.length > 0) {
-    return {
-      compared,
-      scope: everyJob(`this clone lacks ${missing.join(" and ")}`),
     };
   }
   return { compared, scope: scopeOfDiff("HEAD^1", "HEAD") };

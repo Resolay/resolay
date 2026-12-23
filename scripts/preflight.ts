@@ -646,7 +646,15 @@ export type Context = {
   stopping: boolean;
 };
 
-const graceToCleanUpMs = new WeakMap<ChildProcess, number>();
+type CleanUp = {
+  who: string;
+  graceMs: number;
+  leftWhenKilled: (output: string) => string;
+};
+
+type CleaningUp = CleanUp & { output: () => string; stopped?: Promise<void> };
+
+const childrenThatCleanUp = new WeakMap<ChildProcess, CleaningUp>();
 
 type Exit = {
   code: number | null;
@@ -660,7 +668,7 @@ function runCommand(
   cwd: string,
   context: Context,
   env = context.env,
-  cleanUpGraceMs = 0,
+  cleanUp?: CleanUp,
 ): Promise<Exit> {
   if (context.stopping) return new Promise<Exit>(() => {});
   const [command = "", ...args] = argv;
@@ -678,9 +686,11 @@ function runCommand(
       stdio: ["ignore", "pipe", "pipe"],
     });
     context.children.add(child);
-    graceToCleanUpMs.set(child, cleanUpGraceMs);
     let started = false;
     let output = "";
+    if (cleanUp !== undefined) {
+      childrenThatCleanUp.set(child, { ...cleanUp, output: () => output });
+    }
     const take = (chunk: string) => {
       output += chunk;
       if (context.verbose) context.echo(chunk);
@@ -1000,10 +1010,26 @@ const composeUnavailable = "docker compose is not available";
 
 const composeUnavailableExitCode = 2;
 const composeCleanUpGraceMs = 120_000;
+const composeRun = "The Compose run";
+
+function leftByKilledComposeRun(output: string): string {
+  const [, project, run] =
+    /^e2e compose: project (resolay-e2e-(\w+)),/m.exec(output) ?? [];
+  if (project === undefined) {
+    return `${composeRun} was killed before it named its Compose project, so it started no container.\n`;
+  }
+  return [
+    `${composeRun} was killed before it finished cleaning up. Remove what project ${project} left:`,
+    `  docker compose --project-name ${project} --file docker/compose.e2e.yaml down --volumes --remove-orphans`,
+    `  docker image rm resolay-e2e-runner:${run}`,
+    "",
+  ].join("\n");
+}
 
 export async function checkE2eInCompose(
   context: Context,
   argv: readonly string[],
+  cleanUpGraceMs = composeCleanUpGraceMs,
 ): Promise<CheckRun> {
   if (!existsSync(join(context.root, e2eComposeScript))) {
     return {
@@ -1024,13 +1050,11 @@ export async function checkE2eInCompose(
       reason: composeUnavailable,
     };
   }
-  const exit = await runCommand(
-    argv,
-    context.root,
-    context,
-    context.env,
-    composeCleanUpGraceMs,
-  );
+  const exit = await runCommand(argv, context.root, context, context.env, {
+    who: composeRun,
+    graceMs: cleanUpGraceMs,
+    leftWhenKilled: leftByKilledComposeRun,
+  });
   const run = runOf(argv, exit);
   if (exit.code === composeUnavailableExitCode) {
     return {
@@ -1216,6 +1240,28 @@ export async function stopChildren(
   await untilEmpty(outlasting, graceMs);
 }
 
+function stopAfterItsCleanUp(
+  child: ChildProcess,
+  killedGroupWaitMs: number,
+  context: Context,
+): Promise<void> {
+  const cleaningUp = childrenThatCleanUp.get(child);
+  const { pid } = child;
+  if (cleaningUp === undefined || pid === undefined) return Promise.resolve();
+  cleaningUp.stopped ??= (async () => {
+    context.echo(
+      `${cleaningUp.who} is cleaning up. Preflight waits up to ${duration(cleaningUp.graceMs)} for it, also when it is interrupted again.\n`,
+    );
+    child.kill("SIGTERM");
+    await untilEmpty([pid], cleaningUp.graceMs);
+    if (!signalGroup(pid, 0)) return;
+    signalGroup(pid, "SIGKILL");
+    await untilEmpty([pid], killedGroupWaitMs);
+    context.echo(cleaningUp.leftWhenKilled(cleaningUp.output()));
+  })();
+  return cleaningUp.stopped;
+}
+
 export async function stopRun(
   context: Context,
   signal: NodeJS.Signals,
@@ -1223,15 +1269,15 @@ export async function stopRun(
 ): Promise<void> {
   const again = context.stopping;
   context.stopping = true;
-  const longestGraceMs = Math.max(
-    graceMs,
-    ...[...context.children].map((child) => graceToCleanUpMs.get(child) ?? 0),
-  );
-  await stopChildren(
-    context.children,
-    again ? "SIGKILL" : signal,
-    longestGraceMs,
-  );
+  const children = [...context.children];
+  await Promise.all([
+    stopChildren(
+      new Set(children.filter((child) => !childrenThatCleanUp.has(child))),
+      again ? "SIGKILL" : signal,
+      graceMs,
+    ),
+    ...children.map((child) => stopAfterItsCleanUp(child, graceMs, context)),
+  ]);
   rmSync(context.scratch, { recursive: true, force: true });
 }
 

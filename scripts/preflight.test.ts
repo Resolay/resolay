@@ -637,12 +637,25 @@ test("a change to what decides the CI scope selects every heavy and CI-only chec
     "agent-e2e",
     "agent-outage",
   ];
-  for (const path of [
-    "scripts/ci-scope.ts",
-    "scripts/preflight.ts",
-    "scripts/preflight-rules.ts",
-    ".github/workflows/ci.yml",
-  ]) {
+  const scopeStepReads: string[] = [];
+  const read = (file: string) => {
+    if (scopeStepReads.includes(file)) return;
+    scopeStepReads.push(file);
+    for (const [, imported] of readFileSync(join(root, file), "utf8").matchAll(
+      /from "\.\/([\w.-]+\.ts)"/g,
+    )) {
+      read(`scripts/${imported}`);
+    }
+  };
+  read("scripts/ci-scope.ts");
+  expect(scopeStepReads).toEqual(
+    expect.arrayContaining([
+      "scripts/preflight.ts",
+      "scripts/preflight-rules.ts",
+      "scripts/api-check.ts",
+    ]),
+  );
+  for (const path of [...scopeStepReads, ".github/workflows/ci.yml"]) {
     expect(selectedIn(modified(path)), path).toEqual(
       expect.arrayContaining(skippable),
     );
@@ -994,7 +1007,7 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).toMatch(/^ {2}e2e +heavy +apps\/web\/e2e\/inbox\.spec\.ts$/m);
   expect(stdout).toContain(
-    String.raw`runs scripts/e2e-compose.sh '(^|/)e2e/inbox\.spec\.ts$'`,
+    String.raw`runs bash scripts/e2e-compose.sh '(^|/)e2e/inbox\.spec\.ts$'`,
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
@@ -1686,10 +1699,22 @@ type StubCall = {
 };
 
 const composeWorks = "";
-const composeFails = "process.exit(1);";
+const composeFails = "exit 1";
 const everyTestPasses = "";
 const outputDirectoryLine =
   "e2e compose: project resolay-e2e-0123456789ab, output in /somewhere/e2e-compose-output/resolay-e2e-0123456789ab";
+
+function onHostPath(command: string): string {
+  const found = (process.env.PATH ?? "")
+    .split(":")
+    .map((directory) => join(directory, command))
+    .find((file) => existsSync(file));
+  if (found === undefined) throw new Error(`${command} is not on PATH`);
+  return found;
+}
+
+const unitSeparator = "\x1f";
+const notExecutable = 0o644;
 
 function composeFixture({
   docker = composeWorks,
@@ -1702,37 +1727,69 @@ function composeFixture({
 } = {}) {
   const repository = workspaceFixture({ "apps/web": "@resolay/web" });
   const bin = temporaryDirectory("resolay-preflight-bin-");
-  const record = join(bin, "calls.jsonl");
-  const stub = (file: string, command: StubCall["command"], body: string) => {
+  const record = join(bin, "calls.tsv");
+  const bash = onHostPath("bash");
+  symlinkSync(bash, join(bin, "bash"));
+  symlinkSync(onHostPath("sleep"), join(bin, "sleep"));
+  const stub = (
+    file: string,
+    command: StubCall["command"],
+    body: string,
+    mode: number,
+  ) => {
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(
       file,
-      `#!${process.execPath}
-const composeEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("RESOLAY_E2E_")));
-require("node:fs").appendFileSync(${JSON.stringify(record)}, JSON.stringify({ command: ${JSON.stringify(command)}, argv: process.argv.slice(2), cwd: process.cwd(), composeEnvironment }) + "\\n");
-${body}
-`,
-      { mode: 0o755 },
+      [
+        `#!${bash}`,
+        "unit=$'\\x1f'",
+        "arguments=",
+        'for argument in "$@"; do arguments+="$argument$unit"; done',
+        "environment=",
+        'for name in $(compgen -v RESOLAY_E2E_); do eval "value=\\$$name"; environment+="$name=$value$unit"; done',
+        `printf '%s\\t%s\\t%s\\t%s\\n' ${command} "$PWD" "$arguments" "$environment" >> '${record}'`,
+        body,
+        "",
+      ].join("\n"),
+      { mode },
     );
   };
-  stub(join(bin, "pnpm"), "pnpm", "");
-  if (docker !== "not installed") stub(join(bin, "docker"), "docker", docker);
+  stub(join(bin, "pnpm"), "pnpm", "", 0o755);
+  if (docker !== "not installed") {
+    stub(join(bin, "docker"), "docker", docker, 0o755);
+  }
+  const scriptFile = join(repository, "scripts/e2e-compose.sh");
   if (script !== "not in the repository") {
-    stub(join(repository, "scripts/e2e-compose.sh"), "e2e-compose", script);
+    stub(scriptFile, "e2e-compose", script, notExecutable);
   }
   const context: Context = {
     ...checkContext(),
     root: repository,
     env: { PATH: bin, ...environment },
   };
+  const units = (joined: string) => joined.split(unitSeparator).slice(0, -1);
   const calls = (): StubCall[] =>
     existsSync(record)
       ? readFileSync(record, "utf8")
           .split("\n")
           .filter((line) => line !== "")
-          .map((line) => JSON.parse(line))
+          .map((line) => {
+            const [command, cwd = "", argv = "", environment = ""] =
+              line.split("\t");
+            return {
+              command: command as StubCall["command"],
+              argv: units(argv),
+              cwd,
+              composeEnvironment: Object.fromEntries(
+                units(environment).map((pair) => {
+                  const equals = pair.indexOf("=");
+                  return [pair.slice(0, equals), pair.slice(equals + 1)];
+                }),
+              ),
+            };
+          })
       : [];
-  return { repository: realpathSync(repository), context, calls };
+  return { repository: realpathSync(repository), scriptFile, context, calls };
 }
 
 const checksThatStartABrowser: CheckId[] = ["e2e", "captures", "e2e-browsers"];
@@ -1764,8 +1821,9 @@ async function heavyRun(
   };
 }
 
-test("--heavy runs the whole e2e suite once through scripts/e2e-compose.sh from the repository root, with no Playwright argument and no pnpm call on the host, and exit 0 passes", async () => {
+test("--heavy runs the whole e2e suite once through scripts/e2e-compose.sh from the repository root, also when the script has no executable bit, with no Playwright argument and no pnpm call on the host, and exit 0 passes", async () => {
   const fixture = composeFixture();
+  expect(statSync(fixture.scriptFile).mode & 0o111).toBe(0);
   expect([...onlyE2eIsHeavy.checks.keys()]).toEqual([
     "lint",
     "typecheck",
@@ -1806,12 +1864,12 @@ test("a narrowed e2e run gives scripts/e2e-compose.sh the spec filter as its onl
 
 test("a failed test in the Compose run fails the e2e check with exit code 1, names the script's output directory, and is not run again", async () => {
   const fixture = composeFixture({
-    script: `console.log(${JSON.stringify(outputDirectoryLine)}); console.log("1 failed"); process.exit(1);`,
+    script: `echo '${outputDirectoryLine}'\necho '1 failed'\nexit 1`,
   });
   const run = await heavyRun(fixture);
   expect(run.e2e).toMatchObject({
     status: "failed",
-    reason: `scripts/e2e-compose.sh exited with code 1; ${outputDirectoryLine}`,
+    reason: `bash scripts/e2e-compose.sh exited with code 1; ${outputDirectoryLine}`,
   });
   expect(run.exitCode).toBe(1);
   expect(run.scriptCalls).toHaveLength(1);
@@ -1819,12 +1877,12 @@ test("a failed test in the Compose run fails the e2e check with exit code 1, nam
 });
 
 test("exit code 2 of scripts/e2e-compose.sh is reported as not run, never as passed or failed, and nothing runs on the host instead", async () => {
-  const fixture = composeFixture({ script: "process.exit(2);" });
+  const fixture = composeFixture({ script: "exit 2" });
   const run = await heavyRun(fixture);
   expect(run.e2e).toMatchObject({
     status: "not run: unavailable",
     reason:
-      "docker compose is not available: scripts/e2e-compose.sh exited with code 2",
+      "docker compose is not available: bash scripts/e2e-compose.sh exited with code 2",
   });
   expect(run.exitCode).toBe(3);
   expect(run.scriptCalls).toHaveLength(1);
@@ -1904,37 +1962,116 @@ test("a change set that preflight cannot read still selects e2e under --heavy an
   expect(run.hostPnpmCalls).toEqual([]);
 });
 
-test("an interrupted Compose run keeps the time its script needs to remove its containers, longer than the grace period of the other checks", {
-  timeout: 30_000,
-}, async () => {
-  const removed = join(temporaryDirectory("resolay-preflight-removed-"), "ok");
+const graceOfOtherChecksMs = 100;
+const runsUntilStopped = "echo started\nwhile :; do sleep 0.05; done";
+
+async function stoppedComposeRun(
+  script: string,
+  signals: NodeJS.Signals[],
+  cleanUpGraceMs: number,
+) {
+  const marks = temporaryDirectory("resolay-preflight-marks-");
+  const printed: string[] = [];
   let reported = () => {};
   const started = new Promise<void>((done) => {
     reported = done;
   });
-  const fixture = composeFixture({
-    script: `process.on("SIGINT", () => setTimeout(() => {
-  require("node:fs").writeFileSync(${JSON.stringify(removed)}, "");
-  process.exit(130);
-}, 1500));
-console.log("started");
-setInterval(() => {}, 1000);`,
-  });
+  const fixture = composeFixture({ script, environment: { MARKS: marks } });
   const context: Context = {
     ...fixture.context,
     verbose: true,
     echo: (text) => {
+      printed.push(text);
       if (text.includes("started")) reported();
     },
   };
-  const run = checkE2eInCompose(context, ["scripts/e2e-compose.sh"]);
+  const run = checkE2eInCompose(
+    context,
+    ["bash", "scripts/e2e-compose.sh"],
+    cleanUpGraceMs,
+  );
   await started;
-  await stopRun(context, "SIGINT", 300);
-  expect(await run).toMatchObject({
+  await Promise.all(
+    signals.map((signal) => stopRun(context, signal, graceOfOtherChecksMs)),
+  );
+  return {
+    run: await run,
+    printed: printed.join(""),
+    marked: (name: string) => existsSync(join(marks, name)),
+  };
+}
+
+test("a second and a third signal while the Compose run cleans up do not kill it, so it finishes removing its containers, and preflight says once that it waits", {
+  timeout: 30_000,
+}, async () => {
+  const stopped = await stoppedComposeRun(
+    `trap 'sleep 0.7; : > "$MARKS/removed"; exit 143' TERM\n${runsUntilStopped}`,
+    ["SIGINT", "SIGINT", "SIGTERM"],
+    10_000,
+  );
+  expect(stopped.run).toMatchObject({
     outcome: "failed",
-    reason: expect.stringContaining("exited with code 130"),
+    reason: expect.stringContaining("exited with code 143"),
   });
-  expect(existsSync(removed)).toBe(true);
+  expect(stopped.marked("removed")).toBe(true);
+  expect(
+    stopped.printed.split(
+      "The Compose run is cleaning up. Preflight waits up to 10.0s for it, also when it is interrupted again.\n",
+    ),
+  ).toHaveLength(2);
+  expect(stopped.printed).not.toContain("was killed");
+});
+
+test("a Compose run that outlasts its cleanup grace is killed, and preflight names its project and the two commands that remove what it left", {
+  timeout: 30_000,
+}, async () => {
+  const stopped = await stoppedComposeRun(
+    `trap '' TERM\necho '${outputDirectoryLine}'\n${runsUntilStopped}`,
+    ["SIGINT"],
+    300,
+  );
+  expect(stopped.run).toMatchObject({
+    outcome: "failed",
+    reason: expect.stringContaining("was stopped by SIGKILL"),
+  });
+  expect(stopped.printed).toContain(
+    [
+      "The Compose run was killed before it finished cleaning up. Remove what project resolay-e2e-0123456789ab left:",
+      "  docker compose --project-name resolay-e2e-0123456789ab --file docker/compose.e2e.yaml down --volumes --remove-orphans",
+      "  docker image rm resolay-e2e-runner:0123456789ab",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("SIGHUP reaches the Compose run as SIGTERM", {
+  timeout: 30_000,
+}, async () => {
+  const stopped = await stoppedComposeRun(
+    `trap ': > "$MARKS/term"; exit 143' TERM\ntrap ': > "$MARKS/hup"; exit 129' HUP\n${runsUntilStopped}`,
+    ["SIGHUP"],
+    10_000,
+  );
+  expect(stopped.marked("term")).toBe(true);
+  expect(stopped.marked("hup")).toBe(false);
+});
+
+test("only the Compose script receives the stop signal, so a process it started keeps running until the script's own trap stops it", {
+  timeout: 30_000,
+}, async () => {
+  const stopped = await stoppedComposeRun(
+    [
+      `( trap ': > "$MARKS/step-signalled"' TERM INT HUP; while :; do sleep 0.05; done ) &`,
+      "step=$!",
+      `trap 'sleep 0.4; kill -KILL "$step"; : > "$MARKS/removed"; exit 143' TERM`,
+      "echo started",
+      "wait",
+    ].join("\n"),
+    ["SIGTERM", "SIGINT"],
+    10_000,
+  );
+  expect(stopped.marked("removed")).toBe(true);
+  expect(stopped.marked("step-signalled")).toBe(false);
 });
 
 function preflightTemporaryDirectories(): string[] {

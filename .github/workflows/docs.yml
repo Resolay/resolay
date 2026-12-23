@@ -10,6 +10,8 @@ on:
       - ".github/workflows/docs.yml"
       - "scripts/deploy-docs.sh"
       - "package.json"
+      - "apps/*/package.json"
+      - "packages/*/package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".nvmrc"

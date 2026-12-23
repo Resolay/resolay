@@ -378,6 +378,22 @@ test("a clone of depth 1 lacks the merge commit's parents and runs every heavy j
   expect(ciRuns(clone, ciEnvironment(sha))).toEqual(everyJob);
 });
 
+test("a merge commit whose second parent is not in the clone runs every heavy job and names the missing parent", () => {
+  const { directory, sha } = pullRequest([edit("docs/guide/x.md")]);
+  const clone = cloneAtDepth(directory, 1);
+  git(clone, "fetch", "--quiet", "--depth=1", "origin", "main");
+  const base = git(directory, "rev-parse", "main");
+  writeFileSync(join(clone, ".git/shallow"), `${base}\n`);
+  expect(git(clone, "rev-parse", "HEAD^1^{commit}")).toBe(base);
+  const secondParent = git(directory, "rev-parse", "feature");
+  const { scope } = readScope(clone, undefined, ciEnvironment(sha));
+  expect(runsOf(scope)).toEqual(everyJob);
+  expect(scope.e2e.reason).toMatch(
+    /^git rev-list could not read HEAD and its parents: /,
+  );
+  expect(scope.e2e.reason).toContain(secondParent);
+});
+
 test("a clone of depth 2, as the e2e jobs check out, holds both parents and is scoped", () => {
   const { directory, sha } = pullRequest([edit("docs/guide/x.md")]);
   const clone = cloneAtDepth(directory, 2);
@@ -597,12 +613,21 @@ function scopeProblems(workflow: Workflow): string[] {
     if (scope.if !== undefined || scope["continue-on-error"] !== undefined) {
       problems.push(`${job}: the scope step has an if or continue-on-error`);
     }
-    if (
-      !steps
-        .slice(0, scopeAt)
-        .some(({ run }) => run === "pnpm install --frozen-lockfile")
-    ) {
+    const earlier = steps.slice(0, scopeAt);
+    if (!earlier.some(({ run }) => run === "pnpm install --frozen-lockfile")) {
       problems.push(`${job}: the scope step runs before pnpm install`);
+    }
+    for (const step of earlier) {
+      const setsUpTheScopeStep =
+        step.uses?.startsWith("actions/checkout@") ||
+        step.uses?.startsWith("actions/setup-node@") ||
+        step.run?.startsWith("npm install --global pnpm@") ||
+        step.run === "pnpm install --frozen-lockfile";
+      if (!setsUpTheScopeStep) {
+        problems.push(
+          `${job}: ${step.name ?? step.run ?? step.uses} runs before the scope step decides`,
+        );
+      }
     }
     const later = steps.slice(scopeAt + 1);
     for (const step of later.slice(0, -1)) {
@@ -631,6 +656,19 @@ function scopeProblems(workflow: Workflow): string[] {
 
 test("in each heavy job of ci.yml, every step after the scope step runs only when the scope says so, and the last step reports an out-of-scope decision", () => {
   expect(scopeProblems(ciWorkflow)).toEqual([]);
+});
+
+test("the gate check reports a heavy step placed before the scope step", () => {
+  const changed = structuredClone(ciWorkflow);
+  const steps = changed.jobs.image?.steps ?? [];
+  steps.splice(
+    steps.findIndex(({ id }) => id === "scope"),
+    0,
+    { run: "scripts/compose-smoke.sh" },
+  );
+  expect(scopeProblems(changed)).toEqual([
+    "image: scripts/compose-smoke.sh runs before the scope step decides",
+  ]);
 });
 
 test("the gate check reports an ungated step, a gate joined with ||, and a scope step that may fail quietly", () => {

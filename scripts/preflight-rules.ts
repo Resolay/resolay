@@ -53,6 +53,7 @@ const ciScopeDecision = [
   "scripts/ci-scope.ts",
   "scripts/preflight.ts",
   "scripts/preflight-rules.ts",
+  "scripts/api-check.ts",
   ".github/workflows/ci.yml",
 ];
 const agentRuns = [
@@ -146,7 +147,7 @@ export const checks: Record<CheckId, Check> = {
   e2e: {
     cost: "heavy",
     ciCommands: ["pnpm e2e"],
-    local: [[e2eComposeScript]],
+    local: [["bash", e2eComposeScript]],
     inputs: [
       migrationFiles,
       browserSetup,

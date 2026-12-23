@@ -66,10 +66,17 @@ test("main and version tag pushes deploy the build artifact in a queued fixed gr
 test("a pull request builds the docs only when a file the docs build reads changes, and a newer push to it cancels the older run", () => {
   const pullRequestPaths: string[] = workflow.on.pull_request.paths;
   const docsBuildInputs = [
-    ...execFileSync("git", ["ls-files", "-z", "docs"], {
-      cwd: root,
-      encoding: "utf8",
-    })
+    ...execFileSync(
+      "git",
+      [
+        "ls-files",
+        "-z",
+        "docs",
+        "apps/*/package.json",
+        "packages/*/package.json",
+      ],
+      { cwd: root, encoding: "utf8" },
+    )
       .split("\0")
       .filter((path) => path !== ""),
     ".github/workflows/docs.yml",
@@ -82,6 +89,8 @@ test("a pull request builds the docs only when a file the docs build reads chang
     "tsconfig.base.json",
   ];
   expect(docsBuildInputs).toContain("docs/.vitepress/config.ts");
+  expect(docsBuildInputs).toContain("apps/web/package.json");
+  expect(docsBuildInputs).toContain("packages/schema/package.json");
   expect(
     docsBuildInputs.filter(
       (path) =>

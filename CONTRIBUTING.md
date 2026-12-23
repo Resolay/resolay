@@ -66,7 +66,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 While you plan a change, run `pnpm preflight --plan <file>...` to list the checks those files need. Before you push, run `pnpm preflight`. It runs the fast checks that the changes on your branch need, uncommitted files included, and names the heavy and CI-only checks it did not run. Add `--heavy` to run the heavy checks too.
 
-`--heavy` runs the web end-to-end tests in Docker Compose through `scripts/e2e-compose.sh`, which needs Docker Engine with Compose v2. Preflight never runs them on the host, and it reports them as not run when the script or Compose is missing. Each run uses its own Compose project, so runs started at the same time share no container. The Firefox and WebKit runs and the captures run in CI only.
+`--heavy` runs the web end-to-end tests in Docker Compose through `scripts/e2e-compose.sh`, which needs Docker Engine with Compose v2. Preflight never runs them on the host, and it reports them as not run when the script or Compose is missing. Each run uses its own Compose project, so runs started at the same time share no container. When you interrupt preflight, it waits for the Compose run to remove its containers, also when you interrupt it again, and kills the run only when that takes too long. The Firefox and WebKit runs and the captures run in CI only.
 
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run.
 
