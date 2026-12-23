@@ -19,7 +19,8 @@ import {
 } from "../../db/workspace.ts";
 import { audit } from "../audit.ts";
 import type { ClientInfo } from "../sessions.ts";
-import { liveGrant } from "./clients.ts";
+import type { Access } from "./access.ts";
+import { liveGrant } from "./grant-access.ts";
 import { isRegisteredRedirectUri } from "./redirect-uri.ts";
 
 export type StoredPolicy = WorkspaceSettings["oauthClientPolicy"];
@@ -49,6 +50,24 @@ export function clientAllowed(
   );
 }
 
+type MaximumClient = PolicyClient & { id: string; maximumAccess: Access };
+type MaximumApproval = Approval & { clientId: string; maximumAccess: Access };
+
+export function clientMaximum(
+  client: MaximumClient,
+  approval: MaximumApproval | null,
+): Access {
+  if (client.registration === "admin") return client.maximumAccess;
+  if (
+    client.registration === "document" &&
+    approval?.disabledAt === null &&
+    approval.clientId === client.id
+  ) {
+    return approval.maximumAccess;
+  }
+  return "full";
+}
+
 export async function readApproval(
   db: Queryable,
   clientId: string,
@@ -57,6 +76,8 @@ export async function readApproval(
   const query = db
     .select({
       id: oauthClientApproval.id,
+      clientId: oauthClientApproval.clientId,
+      maximumAccess: oauthClientApproval.maximumAccess,
       name: oauthClientApproval.name,
       redirectUris: oauthClientApproval.redirectUris,
       approvedAt: sql<string>`${oauthClientApproval.approvedAt}::text`,
@@ -71,17 +92,19 @@ export async function readApproval(
   return row ?? null;
 }
 
-export async function clientAllowedInTransaction(
+export async function allowedClientMaximum(
   tx: Queryable,
-  client: PolicyClient & { id: string },
+  client: MaximumClient,
   redirectUri: string | null,
   policy: StoredPolicy,
-): Promise<boolean> {
+): Promise<Access | null> {
   const approval =
-    policy === "registeredOnly" && client.registration === "document"
+    client.registration === "document"
       ? await readApproval(tx, client.id, { lock: "share" })
       : null;
-  return clientAllowed(client, redirectUri, policy, approval);
+  return clientAllowed(client, redirectUri, policy, approval)
+    ? clientMaximum(client, approval)
+    : null;
 }
 
 export async function readOAuthClientPolicy(

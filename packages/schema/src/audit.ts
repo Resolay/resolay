@@ -48,6 +48,8 @@ export const auditEntryTypes = {
     "An admin approved an OAuth client's metadata document, or approved it again, for MCP sign-in.",
   oauthClientDocumentDisable:
     "An admin disabled the approval of an OAuth client's metadata document, which ended every connection made with it.",
+  oauthClientAccessChange:
+    "An admin changed the maximum access of an OAuth client or of an approved metadata document.",
   oauthClientRegister: "An admin registered an OAuth client for MCP sign-in.",
   oauthClientDisable:
     "An admin disabled an OAuth client, which ended every connection made with it.",

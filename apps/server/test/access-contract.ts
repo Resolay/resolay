@@ -632,17 +632,21 @@ export const validBodies = {
     name: "Test client",
     redirectUris: ["https://client.example.test/callback"],
     tokenEndpointAuthMethod: "none",
+    maximumAccess: "full",
   },
   getAdminOAuthClient: undefined,
-  updateAdminOAuthClient: { disabled: true },
+  updateAdminOAuthClient: { maximumAccess: "read" },
   rotateAdminOAuthClientSecret: undefined,
   listOAuthClientApprovals: undefined,
   getOAuthClientApproval: undefined,
-  disableOAuthClientApproval: { disabled: true },
+  disableOAuthClientApproval: { maximumAccess: "read" },
   previewOAuthClientApproval: {
     clientId: "https://client.example.test/client.json",
   },
-  approveOAuthClientDocument: { preview: "sealed-preview" },
+  approveOAuthClientDocument: {
+    preview: "sealed-preview",
+    maximumAccess: "read",
+  },
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,
   createWebhook: { url: "https://services.example.test/resolay" },
@@ -1427,7 +1431,12 @@ function requestFixtures(
     resetUserTotp: { params: { id: r.userToPromote.id } },
     getAuthPolicy: {},
     updateAuthPolicy: { body: validBodies.updateAuthPolicy },
-    approveOAuthClientDocument: { body: { preview: document.preview } },
+    approveOAuthClientDocument: {
+      body: {
+        ...validBodies.approveOAuthClientDocument,
+        preview: document.preview,
+      },
+    },
     disableOAuthClientApproval: {
       params: { id: approvalToDisable.id },
       body: validBodies.disableOAuthClientApproval,

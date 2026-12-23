@@ -23,15 +23,9 @@ import {
   sql,
 } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../db/client.ts";
-import {
-  actor,
-  apiToken,
-  type OAuthClientSource,
-  oauthClient,
-  oauthGrant,
-} from "../db/schema.ts";
-import { tokenScopesOf } from "./oauth/access.ts";
-import { readOAuthClientPolicy, type StoredPolicy } from "./oauth/policy.ts";
+import { actor, apiToken, oauthClient, oauthGrant } from "../db/schema.ts";
+import { capAccess, tokenScopesOf } from "./oauth/access.ts";
+import { allowedClientMaximum, readOAuthClientPolicy } from "./oauth/policy.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
 export const personalTokenPrefix = "rsp_";
@@ -69,13 +63,6 @@ export type TokenBearer = { id: string; actorId: string; scopes: Scope[] } & (
       kind: "oauth";
       grantId: string;
       endpoint: McpEndpoint;
-      redirectUri: string | null;
-      policy: StoredPolicy;
-      client: {
-        id: string;
-        registration: OAuthClientSource;
-        disabled: boolean;
-      };
     }
 );
 
@@ -358,6 +345,7 @@ export async function bearerOfToken(
     .select({
       id: oauthClient.id,
       registration: oauthClient.registration,
+      maximumAccess: oauthClient.maximumAccess,
       disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
     })
     .from(oauthClient)
@@ -366,7 +354,15 @@ export async function bearerOfToken(
   if (!client) return null;
   const [current] = await token();
   if (!current?.grant) return null;
-  const granted = tokenScopesOf[accessOf(current.grant.scopes)];
+  const maximum = await allowedClientMaximum(
+    db,
+    client,
+    current.grant.redirectUri,
+    policy,
+  );
+  if (maximum === null) return null;
+  const granted =
+    tokenScopesOf[capAccess(accessOf(current.grant.scopes), maximum)];
   return {
     id: current.id,
     actorId: current.actorId,
@@ -374,9 +370,6 @@ export async function bearerOfToken(
     kind: "oauth",
     grantId: current.grant.id,
     endpoint: current.grant.endpoint,
-    redirectUri: current.grant.redirectUri,
-    policy,
-    client,
   };
 }
 

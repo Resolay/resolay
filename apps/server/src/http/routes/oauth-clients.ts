@@ -17,6 +17,7 @@ import {
 import type { Context } from "hono";
 import {
   approveDocument,
+  changeApprovalMaximum,
   disableApproval,
   findOAuthClientApproval,
   listOAuthClientApprovals,
@@ -24,6 +25,7 @@ import {
 } from "../../auth/oauth/approvals.ts";
 import { signedInAs } from "../../auth/oauth/authorization.ts";
 import {
+  changeAdminClientMaximum,
   disableAdminClient,
   enableAdminClient,
   findAdminClient,
@@ -129,10 +131,15 @@ export function registerOAuthClientRoutes(
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    const { disabled } = c.req.valid("json");
+    const change = c.req.valid("json");
     const by = { userId: auth.user.id, client: clientInfo(c) };
-    const update = disabled ? disableAdminClient : enableAdminClient;
-    const client = await db.transaction((tx) => update(tx, id, by));
+    const client = await db.transaction((tx) => {
+      if ("maximumAccess" in change)
+        return changeAdminClientMaximum(tx, id, change.maximumAccess, by);
+      return change.disabled
+        ? disableAdminClient(tx, id, by)
+        : enableAdminClient(tx, id, by);
+    });
     return client ? c.json(client, 200) : problem(c, "not-found");
   });
 
@@ -204,10 +211,10 @@ function registerApprovalRoutes(
   app.openapi(approveOAuthClientDocumentRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const { preview } = c.req.valid("json");
+    const input = c.req.valid("json");
     const by = previewAdmin(c, auth.user.id);
     const result = await db.transaction((tx) =>
-      approveDocument(tx, preview, by, dependencies),
+      approveDocument(tx, input, by, dependencies),
     );
     if ("invalid" in result)
       return invalidApprovalField(c, "preview", result.invalid);
@@ -244,7 +251,12 @@ function registerApprovalRoutes(
     if ("denied" in auth) return auth.denied;
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const { id } = c.req.valid("param");
-    const approval = await db.transaction((tx) => disableApproval(tx, id, by));
+    const change = c.req.valid("json");
+    const approval = await db.transaction((tx) =>
+      "maximumAccess" in change
+        ? changeApprovalMaximum(tx, id, change.maximumAccess, by)
+        : disableApproval(tx, id, by),
+    );
     return approval ? c.json(approval, 200) : problem(c, "not-found");
   });
 }

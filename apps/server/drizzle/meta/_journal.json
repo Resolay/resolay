@@ -253,6 +253,13 @@
       "when": 1797822805569,
       "tag": "0035_activity_order",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798040715113,
+      "tag": "0036_oauth_client_maximum_access",
+      "breakpoints": true
     }
   ]
 }

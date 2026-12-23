@@ -26,6 +26,10 @@ export function within(asked: Access, held: Access): boolean {
   return asked === "read" || held === "full";
 }
 
+export function capAccess(access: Access, maximum: Access): Access {
+  return within(access, maximum) ? access : maximum;
+}
+
 export function accessOn(endpoint: McpEndpoint, asked: Access): Access {
   return endpoint === "/mcp/readonly" ? "read" : asked;
 }
