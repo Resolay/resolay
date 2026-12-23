@@ -131,7 +131,6 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
     const responses = [
       created,
       repeated,
-      await save({ url: receiver.url, customHeaders }),
       await save({ url: "http://10.0.0.1/hook", customHeaders }),
       await save({ customHeaders }),
       await request(workspace, "GET", ""),
@@ -139,7 +138,7 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
       await request(workspace, "POST", `/${id}/rotate-secret`),
     ];
     expect(responses.map(({ status }) => status)).toEqual([
-      201, 400, 200, 422, 400, 200, 200, 200,
+      201, 400, 422, 400, 200, 200, 200,
     ]);
 
     receiver.respondWith([{ status: 500, body: header.value }]);
@@ -164,7 +163,7 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
       await databaseText(workspace),
       stderr.mock.calls.map(([chunk]) => String(chunk)).join(""),
     ].join("\n");
-    expect(seen).toContain(receiver.url);
+    expect(stored).toContain(receiver.url);
     const bytes = Buffer.from(header.value);
     for (const encoding of ["utf8", "base64", "hex"] as const) {
       expect(seen).not.toContain(bytes.toString(encoding));

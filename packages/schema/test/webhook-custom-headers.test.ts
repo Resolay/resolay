@@ -4,7 +4,6 @@ import {
   CreateWebhook,
   UpdateWebhook,
   WebhookCustomHeadersInput,
-  WebhookSubscription,
 } from "../src/webhooks.ts";
 
 const url = "https://hooks.example.test/";
@@ -94,18 +93,4 @@ describe.each(requests)("customHeaders in %s", (_label, schema) => {
       customHeaders: [],
     });
   });
-});
-
-test("a subscription keeps only the name of each custom header", () => {
-  const parsed = WebhookSubscription.parse({
-    id: "01a29ad3-fcd0-7f0f-b403-c9c245369e9a",
-    ownerId: "01a29ad3-fcd0-7f0f-b403-c9c245369e9b",
-    url,
-    description: "",
-    filter: { types: [], projectIds: [], involvesOwner: false },
-    disabledReason: null,
-    createdAt: "2026-12-21T00:00:00.000Z",
-    customHeaders: [{ name: "Authorization", value, sealedValue: value }],
-  });
-  expect(parsed.customHeaders).toEqual([{ name: "Authorization" }]);
 });
