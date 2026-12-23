@@ -521,6 +521,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
   [
     "a file that two screens render selects the specs of both",
     [edit("apps/web/src/screens/chat-channels.tsx")],
+        "task-outcome-field",
     {
       e2e: sorted(
         "chat-channels",
@@ -531,6 +532,51 @@ test.concurrent.each<[string, Edit[], Expected]>([
         "relay",
         "settings",
         "shell",
+  [
+    "the project screen runs the spec that links tasks to a project",
+    [edit("apps/web/src/screens/outcome.tsx")],
+    {
+      e2e: sorted(
+        "project-visibility",
+        "projects",
+        "task-outcome-field",
+        ...everyScreen,
+      ),
+      firefox: "not selected",
+      captures: true,
+      image: true,
+      docs: false,
+      tests: theWebAndScriptsProjects,
+    },
+  ],
+  [
+    "the team screen runs the spec that opens New task from it",
+    [edit("apps/web/src/screens/team.tsx")],
+    {
+      e2e: sorted(
+        "accent",
+        "compose-and-commands",
+        "identifiers",
+        "relay",
+        "settings",
+        "shell",
+        "statuses",
+        "task-detail",
+        "task-key-column",
+        "task-outcome-field",
+        "task-views",
+        "team-create",
+        "team-urls",
+        "two-factor",
+        ...everyScreen,
+      ),
+      firefox: "not selected",
+      captures: true,
+      image: true,
+      docs: false,
+      tests: theWebAndScriptsProjects,
+    },
+  ],
         "statuses",
         "team-create",
         "team-urls",
@@ -1608,6 +1654,37 @@ test("the rules name the Playwright projects and their spec files as playwright.
           : `--project=${project}`,
       )
       .join(" ")}`,
+const specsOnlyBroaderRunsNeed = [
+  "app-icons",
+  "auth-mark",
+  "captures",
+  "sign-in-refusals",
+].map((name) => `apps/web/e2e/${name}.spec.ts`);
+
+function unclassifiedSpecs(specs: readonly string[]): string[] {
+  const classified = new Set([
+    ...Object.values(webScreens).flatMap((screen) => screen.specs),
+    ...specsOfEveryScreen,
+    ...specsOnlyBroaderRunsNeed,
+  ]);
+  return specs.filter((spec) => !classified.has(spec));
+}
+
+test("every spec file is mapped to a screen in webScreens of scripts/preflight-rules.ts, runs for every screen, or is listed here as one that no mapped screen needs", () => {
+  expect(unclassifiedSpecs(specsOfThisRepository)).toEqual([]);
+  const added = "apps/web/e2e/mobile/brand-new.spec.ts";
+  expect(unclassifiedSpecs([...specsOfThisRepository, added])).toEqual([added]);
+  const mapped = [
+    ...Object.values(webScreens).flatMap(({ specs }) => specs),
+    ...specsOfEveryScreen,
+  ];
+  expect(
+    specsOnlyBroaderRunsNeed.filter(
+      (spec) => !specsOfThisRepository.includes(spec) || mapped.includes(spec),
+    ),
+  ).toEqual([]);
+});
+
   );
   expect(webPackage.scripts.captures).toBe(
     "playwright test --project=captures",

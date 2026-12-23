@@ -451,7 +451,7 @@ export const webScreens: Record<string, WebScreen> = {
   },
   outcome: {
     sources: webSources("screens/outcome.tsx"),
-    specs: specFiles("project-visibility", "projects"),
+    specs: specFiles("project-visibility", "projects", "task-outcome-field"),
   },
   "security-and-access": {
     sources: webSources(
@@ -500,6 +500,7 @@ export const webScreens: Record<string, WebScreen> = {
       "relay",
       "shell",
       "task-detail",
+      "task-outcome-field",
       "task-views",
     ),
   },
@@ -515,6 +516,7 @@ export const webScreens: Record<string, WebScreen> = {
       "statuses",
       "task-detail",
       "task-key-column",
+      "task-outcome-field",
       "task-views",
       "team-create",
       "team-urls",
