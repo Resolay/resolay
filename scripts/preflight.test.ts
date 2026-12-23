@@ -26,7 +26,6 @@ import {
   type CheckRun,
   type Context,
   checkApi,
-  checkCaptures,
   checkGeneratedFile,
   checkMigrations,
   checkRunner,
@@ -210,19 +209,22 @@ test("a change to the MCP or CLI package selects the browser checks and the buil
     "packages/cli/src/main.ts",
   ]) {
     expect(selectedIn(modified(path)), path).toEqual(
-      expect.arrayContaining(["build", "e2e", "captures", "e2e-browsers"]),
+      expect.arrayContaining(["build", "e2e", "e2e-browsers"]),
     );
   }
 });
 
-test("the authentik checklist scripts select e2e, because the checklist spec imports and runs them", () => {
+test("the authentik checklist scripts and spec select their own heavy check and not e2e, because pnpm e2e does not run them", () => {
   for (const path of [
     "scripts/authentik-checklist.ts",
     "scripts/authentik-checklist-login.ts",
+    "apps/web/e2e/authentik-checklist.spec.ts",
   ]) {
-    expect(selectedIn(modified(path)), path).toEqual(
-      expect.arrayContaining(["build", "e2e"]),
+    const selected = selectedIn(modified(path));
+    expect(selected, path).toEqual(
+      expect.arrayContaining(["build", "authentik-checklist"]),
     );
+    expect(selected, path).not.toContain("e2e");
   }
   expect(selectedIn(modified("scripts/push-latency.ts"))).not.toContain("e2e");
 });
@@ -290,15 +292,15 @@ test("a file that a check runs or reads selects that check", () => {
     );
   }
   expect(selectedBy("apps/server/drizzle/meta/_journal.json")).toEqual(
-    expect.arrayContaining([
-      "migrations",
-      "e2e",
-      "captures",
-      "e2e-browsers",
-      "image",
-    ]),
+    expect.arrayContaining(["migrations", "e2e", "e2e-browsers", "image"]),
   );
   expect(selectedBy("apps/web/scripts/failure-artifacts.ts")).toContain("e2e");
+  for (const path of [
+    "scripts/install-browsers-without-root.sh",
+    "apps/web/scripts/failure-artifacts.ts",
+  ]) {
+    expect(selectedBy(path), path).toContain("authentik-checklist");
+  }
   expect(selectedBy("scripts/formal-checks.ts")).toContain("formal");
   expect(selectedBy("scripts/compose-smoke.sh")).toContain("compose-smoke");
   expect(selectedBy("scripts/upgrade-seed.ts")).toContain("image");
@@ -514,12 +516,15 @@ type Workflow = {
   jobs: Record<string, { steps?: { run?: string }[] }>;
 };
 
-const workflows: Workflow[] = ["ci.yml", "formal.yml", "docs.yml"].map(
-  (name) => {
-    const file = `.github/workflows/${name}`;
-    return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
-  },
-);
+const workflows: Workflow[] = [
+  "ci.yml",
+  "formal.yml",
+  "docs.yml",
+  "authentik-checklist.yml",
+].map((name) => {
+  const file = `.github/workflows/${name}`;
+  return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
+});
 
 function runLinesOf({ jobs }: Workflow): string[] {
   return Object.values(jobs).flatMap(({ steps = [] }) =>
@@ -546,7 +551,7 @@ function uncoveredCiLines(of: readonly Workflow[]): string[] {
   );
 }
 
-test("every line of every run step of ci.yml, formal.yml, and docs.yml is a check's command or named as left to CI", () => {
+test("every line of every run step of ci.yml, formal.yml, docs.yml, and authentik-checklist.yml is a check's command or named as left to CI", () => {
   expect(uncoveredCiLines(workflows)).toEqual([]);
 });
 
@@ -854,7 +859,7 @@ test("a heavy check that did not run gives exit code 3, and --heavy runs it", as
   });
   expect(fast.exitCode).toBe(3);
   expect(fast.summary).toBe(
-    "Incomplete: 4 of 7 selected checks did not run: build, e2e, captures, e2e-browsers. The other 3 passed.",
+    "Incomplete: 3 of 6 selected checks did not run: build, e2e, e2e-browsers. The other 3 passed.",
   );
   const heavy = await runStubs([helper], ["--heavy"]);
   expect(heavy.ran).toEqual([
@@ -863,7 +868,6 @@ test("a heavy check that did not run gives exit code 3, and --heavy runs it", as
     "tests",
     "build",
     "e2e",
-    "captures",
     "e2e-browsers",
   ]);
   expect(heavy.exitCode).toBe(0);
@@ -965,7 +969,7 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
-    "Planned 12 checks: 4 fast, 4 heavy, 4 CI only. Nothing ran.",
+    "Planned 11 checks: 4 fast, 3 heavy, 4 CI only. Nothing ran.",
   );
 });
 
@@ -1142,7 +1146,7 @@ test("a check whose pnpm --filter names no workspace package, also inside a root
     "packages/mcp": "@resolay/mcp",
     "packages/cli": "@resolay/cli",
   });
-  const browserChecks: CheckId[] = ["build", "e2e", "captures", "e2e-browsers"];
+  const browserChecks: CheckId[] = ["build", "e2e", "e2e-browsers"];
   const selection = plan(modified("apps/web/src/main.tsx"), formalPaths);
   const runner = checkRunner(
     selection,
@@ -1224,7 +1228,6 @@ function checkContext(): Context {
     echo: () => {},
     children: new Set(),
     stopping: false,
-    removedWhenStopped: new Set([scratch]),
   };
 }
 
@@ -1671,75 +1674,6 @@ setInterval(() => {}, 1000);`,
   expect(gone(grandchild)).toBe(true);
   expect(existsSync(context.scratch)).toBe(false);
   await first;
-});
-
-test("the captures check gives the screenshots a new folder outside the repository, names it in its result, and keeps it", async () => {
-  const context = checkContext();
-  const printed: string[] = [];
-  const results = await runChecks(
-    plan(modified("apps/web/src/main.tsx"), formalPaths),
-    options("--only", "captures"),
-    async (id) =>
-      id === "captures"
-        ? checkCaptures(context, [
-            [
-              process.execPath,
-              "--eval",
-              `const { writeFileSync } = process.getBuiltinModule("node:fs");
-writeFileSync(process.env.RESOLAY_CAPTURES_DIR + "/index.html", "<!doctype html>");`,
-            ],
-          ])
-        : { outcome: "passed", output: "" },
-    (text) => printed.push(text),
-  );
-  const captures = results.find(({ id }) => id === "captures");
-  const [, folder = ""] =
-    captures?.reason?.match(/the screenshots are in (.+)$/) ?? [];
-  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
-  expect(captures?.status).toBe("passed");
-  expect(captures?.reason).toBe(`the screenshots are in ${folder}`);
-  expect(folder.startsWith(join(tmpdir(), "resolay-preflight-captures-"))).toBe(
-    true,
-  );
-  expect(folder.startsWith(context.scratch)).toBe(false);
-  expect(readFileSync(join(folder, "index.html"), "utf8")).toBe(
-    "<!doctype html>",
-  );
-  expect(printed.join("")).toContain(
-    `captures: the screenshots are in ${folder}\n`,
-  );
-  expect(renderTable(results)).toContain(`the screenshots are in ${folder}`);
-});
-
-test("an interrupted run removes the screenshot folder of its captures check", {
-  timeout: 30_000,
-}, async () => {
-  let reported = (_folder: string) => {};
-  const folderNamed = new Promise<string>((done) => {
-    reported = done;
-  });
-  const context: Context = {
-    ...checkContext(),
-    verbose: true,
-    echo: (text) => {
-      const [folder] = text.match(/\S*resolay-preflight-captures-\w+/) ?? [];
-      if (folder !== undefined) reported(folder);
-    },
-  };
-  const captured = checkCaptures(context, [
-    [
-      process.execPath,
-      "--eval",
-      "console.log(process.env.RESOLAY_CAPTURES_DIR); setInterval(() => {}, 1000);",
-    ],
-  ]);
-  const folder = await folderNamed;
-  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
-  expect(existsSync(folder)).toBe(true);
-  await stopRun(context, "SIGINT", 300);
-  await captured;
-  expect(existsSync(folder)).toBe(false);
-  expect(existsSync(context.scratch)).toBe(false);
 });
 
 function preflightTemporaryDirectories(): string[] {

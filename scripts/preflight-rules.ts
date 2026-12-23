@@ -13,8 +13,8 @@ export const checkOrder = [
   "docs",
   "build",
   "e2e",
-  "captures",
   "e2e-browsers",
+  "authentik-checklist",
   "formal",
   "image",
   "compose-smoke",
@@ -61,6 +61,7 @@ const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
 const browserSetup = "scripts/install-browsers-without-root.sh";
 const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
+const checklistSpec = "apps/web/e2e/authentik-checklist.spec.ts";
 const agentRuns = [
   ...productSources,
   migrationFiles,
@@ -152,19 +153,7 @@ export const checks: Record<CheckId, Check> = {
     cost: "heavy",
     ciCommands: ["pnpm e2e"],
     local: [["pnpm", "e2e"]],
-    inputs: [
-      migrationFiles,
-      browserSetup,
-      failureArtifacts,
-      "scripts/authentik-checklist*.ts",
-    ],
-    needs: builtApp,
-  },
-  captures: {
-    cost: "heavy",
-    ciCommands: ["pnpm --filter @resolay/web captures"],
-    local: [[...pnpmIn("@resolay/web"), "captures"]],
-    inputs: [migrationFiles, browserSetup],
+    inputs: [migrationFiles, browserSetup, failureArtifacts],
     needs: builtApp,
   },
   "e2e-browsers": {
@@ -174,6 +163,18 @@ export const checks: Record<CheckId, Check> = {
     ],
     local: [browserRun("firefox"), browserRun("webkit")],
     inputs: [migrationFiles, browserSetup, failureArtifacts],
+    needs: builtApp,
+  },
+  "authentik-checklist": {
+    cost: "heavy",
+    ciCommands: ["pnpm --filter @resolay/web authentik-checklist"],
+    local: [[...pnpmIn("@resolay/web"), "authentik-checklist"]],
+    inputs: [
+      browserSetup,
+      failureArtifacts,
+      "scripts/authentik-checklist*.ts",
+      "apps/server/test/fake-*.ts",
+    ],
     needs: builtApp,
   },
   formal: {
@@ -327,7 +328,7 @@ const generatedFiles: CheckId[] = [
   "mcp-tools",
   "api-check",
 ];
-const browserChecks: CheckId[] = ["e2e", "captures", "e2e-browsers"];
+const browserChecks: CheckId[] = ["e2e", "e2e-browsers"];
 const ciOnlyChecks: CheckId[] = [
   "image",
   "compose-smoke",
@@ -421,7 +422,12 @@ export const areas: Area[] = [
     checks: ["tests", ...browserChecks],
     tests: { projects: ["@resolay/web"], related: true },
   },
-  { paths: ["apps/web/e2e/**"], checks: browserChecks },
+  {
+    paths: ["apps/web/e2e/**"],
+    except: [checklistSpec],
+    checks: browserChecks,
+  },
+  { paths: [checklistSpec], checks: ["authentik-checklist"] },
   {
     paths: [
       "apps/web/public/**",
