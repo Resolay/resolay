@@ -298,7 +298,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await expect(loadMore).toBeFocused();
 });
 
-test("invalid URL filters are dropped and the valid kind still reaches the feed", async ({
+test("invalid URL filters are dropped, and the valid kind still reaches the feed", async ({
   page,
 }) => {
   const { api } = await workspace();
