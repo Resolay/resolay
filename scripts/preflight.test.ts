@@ -295,6 +295,12 @@ test("a file that a check runs or reads selects that check", () => {
     expect.arrayContaining(["migrations", "e2e", "e2e-browsers", "image"]),
   );
   expect(selectedBy("apps/web/scripts/failure-artifacts.ts")).toContain("e2e");
+  for (const path of [
+    "scripts/install-browsers-without-root.sh",
+    "apps/web/scripts/failure-artifacts.ts",
+  ]) {
+    expect(selectedBy(path), path).toContain("authentik-checklist");
+  }
   expect(selectedBy("scripts/formal-checks.ts")).toContain("formal");
   expect(selectedBy("scripts/compose-smoke.sh")).toContain("compose-smoke");
   expect(selectedBy("scripts/upgrade-seed.ts")).toContain("image");

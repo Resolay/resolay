@@ -169,7 +169,12 @@ export const checks: Record<CheckId, Check> = {
     cost: "heavy",
     ciCommands: ["pnpm --filter @resolay/web authentik-checklist"],
     local: [[...pnpmIn("@resolay/web"), "authentik-checklist"]],
-    inputs: ["scripts/authentik-checklist*.ts", "apps/server/test/fake-*.ts"],
+    inputs: [
+      browserSetup,
+      failureArtifacts,
+      "scripts/authentik-checklist*.ts",
+      "apps/server/test/fake-*.ts",
+    ],
     needs: builtApp,
   },
   formal: {
