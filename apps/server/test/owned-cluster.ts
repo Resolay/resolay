@@ -405,9 +405,54 @@ function serversAreStopped(
     });
 }
 
-type DirectoryUser = { stat: ProcessStat; command: string[] };
+type Holder = {
+  pid: number;
+  program?: string;
+  reason: string;
+  running?: { stat: ProcessStat; command: string[] };
+};
 
-type Usage = { readable: true; users: DirectoryUser[] } | { readable: false };
+type Usage =
+  | { listed: true; holders: Holder[] }
+  | { listed: false; reason: string };
+
+type Attempt<Value> =
+  | { read: Value }
+  | { vanished: true }
+  | { refused: string }
+  | { failed: string };
+
+const postgresPrograms = new Set([
+  "postgres",
+  "initdb",
+  "pg_ctl",
+  "postmaster",
+]);
+
+function errorCode(error: unknown): string {
+  return (error as NodeJS.ErrnoException | null)?.code ?? String(error);
+}
+
+function attempt<Value>(read: () => Value): Attempt<Value> {
+  try {
+    return { read: read() };
+  } catch (error) {
+    if (isMissing(error)) return { vanished: true };
+    const code = errorCode(error);
+    return code === "EACCES" || code === "EPERM"
+      ? { refused: code }
+      : { failed: code };
+  }
+}
+
+function unreadable(
+  pid: number,
+  field: string,
+  outcome: { refused: string } | { failed: string },
+): Holder {
+  const code = "refused" in outcome ? outcome.refused : outcome.failed;
+  return { pid, reason: `its ${field} could not be read (${code})` };
+}
 
 function isWithin(path: string, directories: string[]): boolean {
   return directories.some(
@@ -428,48 +473,108 @@ function asGivenAndResolved(directories: string[]): string[] {
   ]);
 }
 
-function usersOf(given: string[], uid: number, view: ProcessView): Usage {
+function holderOf(
+  pid: number,
+  directories: string[],
+  uid: number,
+  view: ProcessView,
+): Holder | undefined {
+  const stat = attempt(() => view.stat(pid));
+  if ("vanished" in stat) return undefined;
+  if (!("read" in stat)) return unreadable(pid, "stat", stat);
+  if (stat.read === undefined || stat.read.state === "Z") return undefined;
+  const owner = attempt(() => view.owner(pid));
+  if ("vanished" in owner) return undefined;
+  if (!("read" in owner)) return unreadable(pid, "owner", owner);
+  if (owner.read !== uid) return undefined;
+  const command = attempt(() => view.cmdline(pid));
+  if ("vanished" in command) return undefined;
+  if (!("read" in command)) return unreadable(pid, "cmdline", command);
+  const program = basename(command.read[0] ?? "");
+  const running = { stat: stat.read, command: command.read };
+  const holder = (reason: string): Holder => ({
+    pid,
+    program,
+    reason,
+    running,
+  });
+  if (command.read.some((argument) => namesAny(argument, directories))) {
+    return holder("names the directory in its arguments");
+  }
+  const cwd = attempt(() => view.cwd(pid));
+  const environ = attempt(() => view.environ(pid));
+  if ("vanished" in cwd || "vanished" in environ) return undefined;
+  if ("read" in cwd && isWithin(cwd.read, directories)) {
+    return holder("works in the directory");
+  }
+  if (
+    "read" in environ &&
+    environ.read.some(
+      (entry) =>
+        entry.startsWith("PGDATA=") &&
+        isWithin(entry.slice("PGDATA=".length), directories),
+    )
+  ) {
+    return holder("has the directory as PGDATA");
+  }
+  for (const [field, outcome] of [
+    ["cwd", cwd],
+    ["environ", environ],
+  ] as const) {
+    if ("failed" in outcome) {
+      return holder(`its ${field} could not be read (${outcome.failed})`);
+    }
+    if ("refused" in outcome && postgresPrograms.has(program)) {
+      return holder(
+        `its ${field} could not be read (${outcome.refused}) and it is a PostgreSQL program`,
+      );
+    }
+  }
+  return undefined;
+}
+
+function holdersOf(given: string[], uid: number, view: ProcessView): Usage {
   let directories: string[];
   let ids: number[];
   try {
     directories = asGivenAndResolved(given);
+  } catch (error) {
+    return {
+      listed: false,
+      reason: `the directory's path could not be resolved (${errorCode(error)})`,
+    };
+  }
+  try {
     ids = view.ids();
-  } catch {
-    return { readable: false };
+  } catch (error) {
+    return {
+      listed: false,
+      reason: `the processes could not be listed (${errorCode(error)})`,
+    };
   }
-  const users: DirectoryUser[] = [];
-  for (const pid of ids) {
-    try {
-      const stat = view.stat(pid);
-      if (stat === undefined || stat.state === "Z" || view.owner(pid) !== uid) {
-        continue;
-      }
-      const command = view.cmdline(pid);
-      if (
-        command.some((argument) => namesAny(argument, directories)) ||
-        isWithin(view.cwd(pid), directories) ||
-        view
-          .environ(pid)
-          .some(
-            (entry) =>
-              entry.startsWith("PGDATA=") &&
-              isWithin(entry.slice("PGDATA=".length), directories),
-          )
-      ) {
-        users.push({ stat, command });
-      }
-    } catch (error) {
-      if (!isMissing(error)) return { readable: false };
-    }
-  }
-  return { readable: true, users };
+  return {
+    listed: true,
+    holders: ids.flatMap((pid) => holderOf(pid, directories, uid, view) ?? []),
+  };
 }
 
 function isUnused(usage: Usage): boolean {
-  return usage.readable && usage.users.length === 0;
+  return usage.listed && usage.holders.length === 0;
 }
 
-export type Reclaim = "reclaimed" | "left" | "not abandoned";
+function whyHeld(usage: Usage): string {
+  return usage.listed
+    ? usage.holders
+        .map(({ pid, program, reason }) =>
+          [pid, program, reason].filter((part) => part !== undefined).join(" "),
+        )
+        .join("; ")
+    : usage.reason;
+}
+
+export type Reclaim =
+  | { outcome: "reclaimed" | "not abandoned" }
+  | { outcome: "left"; because: string };
 
 function abandoned(
   root: string,
@@ -509,29 +614,22 @@ export function reclaim(
   view: ProcessView = systemView,
 ): Reclaim {
   const record = abandoned(root, name, observer, view);
-  if (record === undefined) return "not abandoned";
+  if (record === undefined) return { outcome: "not abandoned" };
   const found = join(root, name);
   try {
     const claimed = claimOf(record, observer);
     renameSync(found, claimed);
     if (!isDeepStrictEqual(readOwnerRecord(claimed, observer), record)) {
       renameSync(claimed, found);
-      return "not abandoned";
+      return { outcome: "not abandoned" };
     }
-    const ranUnderThisBoot = record.bootId === observer.bootId;
-    const stopped =
-      !ranUnderThisBoot ||
-      (serversAreStopped(claimed, observer.uid, view) &&
-        postmasterIsStopped(
-          join(claimed, dataFolder),
-          join(record.directory, dataFolder),
-          observer.uid,
-          view,
-        ) &&
-        isUnused(usersOf([record.directory, claimed], observer.uid, view)));
-    if (!stopped) {
+    const because =
+      record.bootId === observer.bootId
+        ? whyStillRunning(record, claimed, observer.uid, view)
+        : undefined;
+    if (because !== undefined) {
       if (!existsSync(record.directory)) renameSync(claimed, record.directory);
-      return "left";
+      return { outcome: "left", because };
     }
     for (const child of readdirSync(claimed)) {
       if (child === ownerFile) continue;
@@ -539,10 +637,38 @@ export function reclaim(
     }
     rmSync(join(claimed, ownerFile));
     rmdirSync(claimed);
-    return "reclaimed";
+    return { outcome: "reclaimed" };
   } catch (error) {
-    return isMissing(error) ? "not abandoned" : "left";
+    return isMissing(error)
+      ? { outcome: "not abandoned" }
+      : {
+          outcome: "left",
+          because: `the reclaim failed (${errorCode(error)})`,
+        };
   }
+}
+
+function whyStillRunning(
+  record: OwnerRecord,
+  claimed: string,
+  uid: number,
+  view: ProcessView,
+): string | undefined {
+  if (!serversAreStopped(claimed, uid, view)) {
+    return "a recorded server was not confirmed stopped";
+  }
+  if (
+    !postmasterIsStopped(
+      join(claimed, dataFolder),
+      join(record.directory, dataFolder),
+      uid,
+      view,
+    )
+  ) {
+    return "the postmaster that postmaster.pid names was not confirmed stopped";
+  }
+  const usage = holdersOf([record.directory, claimed], uid, view);
+  return isUnused(usage) ? undefined : whyHeld(usage);
 }
 
 export function reclaimAbandonedClusters(): void {
@@ -552,12 +678,19 @@ export function reclaimAbandonedClusters(): void {
     const root = temporaryRoot();
     const outcomes = readdirSync(root)
       .filter((name) => name.startsWith(directoryPrefix))
-      .map((name) => reclaim(root, name, observer));
-    const reclaimed = outcomes.filter((it) => it === "reclaimed").length;
-    const left = outcomes.filter((it) => it === "left").length;
-    if (reclaimed + left > 0) {
+      .map((name) => ({ name, ...reclaim(root, name, observer) }));
+    const reclaimed = outcomes.filter(
+      ({ outcome }) => outcome === "reclaimed",
+    ).length;
+    const left = outcomes.flatMap((it) =>
+      it.outcome === "left" ? [`${it.name}: ${it.because}`] : [],
+    );
+    if (reclaimed + left.length > 0) {
       console.warn(
-        `Abandoned test clusters in ${root}: removed ${reclaimed}, left ${left} in place.`,
+        [
+          `Abandoned test clusters in ${root}: removed ${reclaimed}, left ${left.length} in place.`,
+          ...left.map((line) => `  left ${line}`),
+        ].join("\n"),
       );
     }
   } catch (error) {
@@ -565,9 +698,9 @@ export function reclaimAbandonedClusters(): void {
   }
 }
 
-type Release = () => boolean;
+type AtExit = () => boolean;
 
-const releasesAtExit = new Set<Release>();
+const releasesAtExit = new Set<AtExit>();
 
 process.on("exit", () => {
   for (const release of [...releasesAtExit].reverse()) {
@@ -577,7 +710,7 @@ process.on("exit", () => {
   }
 });
 
-function releasedAtExit(release: Release): Release {
+function releasedAtExit(release: AtExit): AtExit {
   const releaseUntilDone = () => {
     if (!releasesAtExit.has(releaseUntilDone)) return true;
     if (!release()) return false;
@@ -603,7 +736,7 @@ function exits(child: ChildProcess, signal: NodeJS.Signals): boolean {
 }
 
 function initdbIsStopped(
-  users: DirectoryUser[],
+  holders: Holder[],
   dataDirectory: string,
   view: ProcessView,
   patienceMs: number,
@@ -612,12 +745,15 @@ function initdbIsStopped(
   const isInitdbOfThisProcess = (pid: number) =>
     view.stat(pid)?.parent === process.pid &&
     view.cmdline(pid).includes(pgdata);
-  return users
-    .filter(
-      ({ stat, command }) =>
-        stat.parent === process.pid && command.includes(pgdata),
+  return holders
+    .flatMap(({ running }) =>
+      running !== undefined &&
+      running.stat.parent === process.pid &&
+      running.command.includes(pgdata)
+        ? [running.stat]
+        : [],
     )
-    .every(({ stat }) =>
+    .every((stat) =>
       stops(
         stat,
         "SIGTERM",
@@ -628,28 +764,37 @@ function initdbIsStopped(
     );
 }
 
+export type Release = { released: true } | { released: false; because: string };
+
 export function releaseClusterDirectory(
   directory: string,
   view: ProcessView = systemView,
   patienceMs = stopWaitMs,
-): boolean {
+): Release {
   const uid = process.getuid?.();
-  if (uid === undefined) return false;
-  let usage = usersOf([directory], uid, view);
+  if (uid === undefined) {
+    return { released: false, because: "this process has no user ID" };
+  }
+  let usage = holdersOf([directory], uid, view);
+  if (!usage.listed) return { released: false, because: whyHeld(usage) };
   if (
-    !usage.readable ||
-    !initdbIsStopped(usage.users, join(directory, dataFolder), view, patienceMs)
+    !initdbIsStopped(
+      usage.holders,
+      join(directory, dataFolder),
+      view,
+      patienceMs,
+    )
   ) {
-    return false;
+    return { released: false, because: "its initdb did not stop" };
   }
   const settles = () => {
-    usage = usersOf([directory], uid, view);
-    return !usage.readable || isUnused(usage);
+    usage = holdersOf([directory], uid, view);
+    return !usage.listed || isUnused(usage);
   };
   if (!isUnused(usage)) waitsUntil(settles, patienceMs);
-  if (!isUnused(usage)) return false;
+  if (!isUnused(usage)) return { released: false, because: whyHeld(usage) };
   rmSync(directory, { recursive: true, force: true });
-  return true;
+  return { released: true };
 }
 
 export function recordServer(
@@ -718,10 +863,16 @@ async function start({
   const postmaster = (): ChildProcess | undefined =>
     // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
     postgres?.["process"];
+  let keptBecause = "";
   const remove = releasedAtExit(() => {
     const running = postmaster();
-    if (running !== undefined && !exits(running, "SIGINT")) return false;
-    return releaseClusterDirectory(directory);
+    if (running !== undefined && !exits(running, "SIGINT")) {
+      keptBecause = "its postmaster did not exit";
+      return false;
+    }
+    const release = releaseClusterDirectory(directory);
+    if (!release.released) keptBecause = release.because;
+    return release.released;
   });
   const stop = async () => {
     const running = postmaster();
@@ -730,7 +881,7 @@ async function start({
     }
     if (!remove()) {
       throw new Error(
-        `Kept the ${purpose} cluster in ${directory}, since a process still uses it or could not be read. The next start reclaims it once nothing uses it.`,
+        `Kept the ${purpose} cluster in ${directory}: ${keptBecause}. The next start reclaims it once nothing uses it.`,
       );
     }
   };

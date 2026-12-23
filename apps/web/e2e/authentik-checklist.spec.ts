@@ -154,7 +154,12 @@ async function startWorld(login: {
   try {
     return await worldStartedWith(login, started, stop);
   } catch (error) {
-    await stop();
+    await stop().catch((stopFailure: unknown) => {
+      throw new AggregateError(
+        [error, stopFailure],
+        "the world of the test did not start, and what had started did not stop",
+      );
+    });
     throw error;
   }
 }
@@ -350,18 +355,24 @@ function variablesOf(
 
 const runningScripts = new Set<ChildProcess>();
 const scriptInterruptWaitMs = 30_000;
+const scriptKillWaitMs = 10_000;
 
-async function interruptRunningScripts() {
+async function signalAndAwaitClose(
+  signal: NodeJS.Signals,
+  waitMs: number,
+): Promise<void> {
   await Promise.all(
     [...runningScripts].map((child) => {
       const closed = new Promise((resolve) => child.once("close", resolve));
-      child.kill("SIGINT");
-      return Promise.race([
-        closed,
-        pause(scriptInterruptWaitMs, undefined, { ref: false }),
-      ]);
+      child.kill(signal);
+      return Promise.race([closed, pause(waitMs, undefined, { ref: false })]);
     }),
   );
+}
+
+async function stopRunningScripts() {
+  await signalAndAwaitClose("SIGINT", scriptInterruptWaitMs);
+  await signalAndAwaitClose("SIGKILL", scriptKillWaitMs);
 }
 
 function runScript(
@@ -539,7 +550,7 @@ test.describe("the Authentik checklist script", () => {
     const kept = `Kept the test's directories (${directories.join(", ") || "none"})`;
     const stopping = world;
     world = undefined;
-    await interruptRunningScripts();
+    await stopRunningScripts();
     await stopping?.stop().catch((error: unknown) => {
       throw new Error(`${kept}, since the world of the test did not stop.`, {
         cause: error,

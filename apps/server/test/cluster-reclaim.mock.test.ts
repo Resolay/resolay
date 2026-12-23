@@ -52,7 +52,16 @@ function failing(code: string): () => never {
   };
 }
 
+type Delivered = Exclude<ReturnType<ProcessView["signal"]>, "gone">;
+
 function fakeProcesses(...running: FakeProcess[]) {
+  return fakeProcessesWhereSignalsAre("sent", ...running);
+}
+
+function fakeProcessesWhereSignalsAre(
+  delivered: Delivered,
+  ...running: FakeProcess[]
+) {
   const table = new Map(running.map((it) => [it.pid, it]));
   const sent: Sent[] = [];
   const found = (pid: number): FakeProcess => {
@@ -80,8 +89,8 @@ function fakeProcesses(...running: FakeProcess[]) {
     exe: (pid) => found(pid).exe ?? "/usr/bin/sleep",
     signal: (target, signal) => {
       sent.push({ pid: target.pid, signal });
-      table.delete(target.pid);
-      return "sent";
+      if (delivered === "sent") table.delete(target.pid);
+      return delivered;
     },
   };
   return { view, sent };
@@ -99,6 +108,29 @@ function temporaryRootThroughALink() {
   symlinkSync(real, root);
   onTestFinished(() => rmSync(root, { force: true }));
   return { root, real };
+}
+
+const hostProcessesNotStartedByThisCode: FakeProcess[] = [
+  {
+    pid: 1500,
+    cmdline: () => ["/usr/lib/systemd/systemd", "--user"],
+    environ: failing("EACCES"),
+  },
+  {
+    pid: 1501,
+    cmdline: () => ["(sd-pam)"],
+    cwd: failing("EPERM"),
+    environ: failing("EACCES"),
+  },
+  {
+    pid: 1502,
+    cmdline: () => ["/usr/bin/ssh-agent", "-D", "-a", "/run/user/agent.sock"],
+    environ: failing("EACCES"),
+  },
+];
+
+function refusedEnvironOf(pid: number, command: string[]): FakeProcess {
+  return { pid, cmdline: () => command, environ: failing("EACCES") };
 }
 
 function unreadableProcessOfAnotherUser(pid: number): FakeProcess {
@@ -143,13 +175,179 @@ function expectLeft(
   directory: string,
   view: ProcessView,
   sent: Sent[],
+  because = "",
 ) {
   const contents = contentsOf(directory);
-  expect(reclaim(root, name, observer, view)).toBe("left");
+  expect(reclaim(root, name, observer, view)).toEqual({
+    outcome: "left",
+    because: expect.stringContaining(because),
+  });
   expect(readdirSync(root)).toEqual([name]);
   expect(contentsOf(directory)).toEqual(contents);
   expect(sent).toEqual([]);
 }
+
+function expectReclaimed(root: string, view: ProcessView) {
+  expect(reclaim(root, name, observer, view)).toEqual({
+    outcome: "reclaimed",
+  });
+  expect(readdirSync(root)).toEqual([]);
+}
+
+function clusterOfThisRun() {
+  const root = temporaryRoot();
+  const directory = join(root, name);
+  mkdirSync(join(directory, "data"), { recursive: true });
+  writeFileSync(join(directory, "data", "PG_VERSION"), "18\n");
+  return directory;
+}
+
+function expectKept(directory: string, view: ProcessView, because = "") {
+  const contents = contentsOf(directory);
+  expect(releaseClusterDirectory(directory, view, 0)).toEqual({
+    released: false,
+    because: expect.stringContaining(because),
+  });
+  expect(contentsOf(directory)).toEqual(contents);
+}
+
+function expectReleased(directory: string, view: ProcessView) {
+  expect(releaseClusterDirectory(directory, view, 0)).toEqual({
+    released: true,
+  });
+  expect(existsSync(directory)).toBe(false);
+}
+
+describe("by the refused-read rule, a process of this user whose cwd or environ the kernel refuses to show (EACCES, EPERM) was not started by this code", () => {
+  test("so a reclaim removes the directory of an exited owner on a host with systemd --user, sd-pam and ssh-agent", () => {
+    const root = temporaryRoot();
+    abandonedCluster(root);
+    const { view, sent } = fakeProcesses(...hostProcessesNotStartedByThisCode);
+    expectReclaimed(root, view);
+    expect(sent).toEqual([]);
+  });
+
+  test("so a release removes the directory on a host with systemd --user, sd-pam and ssh-agent", () => {
+    const directory = clusterOfThisRun();
+    const { view, sent } = fakeProcesses(...hostProcessesNotStartedByThisCode);
+    expectReleased(directory, view);
+    expect(sent).toEqual([]);
+  });
+
+  test("unless its arguments name the directory, which a reclaim then leaves and a release keeps", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const user = refusedEnvironOf(2010, [
+      "initdb",
+      `--pgdata=${join(directory, "data")}`,
+    ]);
+    const { view, sent } = fakeProcesses(
+      ...hostProcessesNotStartedByThisCode,
+      user,
+    );
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2010 initdb names the directory in its arguments",
+    );
+    const ours = clusterOfThisRun();
+    expectKept(
+      ours,
+      fakeProcesses(
+        ...hostProcessesNotStartedByThisCode,
+        refusedEnvironOf(4010, ["initdb", `--pgdata=${join(ours, "data")}`]),
+      ).view,
+      "4010 initdb names the directory in its arguments",
+    );
+  });
+
+  test.for(["postgres", "initdb", "pg_ctl", "postmaster"])(
+    "unless it is %s, which a reclaim then leaves and a release keeps",
+    (program) => {
+      const command = [`/opt/postgres/bin/${program}`, "--single"];
+      const root = temporaryRoot();
+      const directory = abandonedCluster(root);
+      const { view, sent } = fakeProcesses(
+        ...hostProcessesNotStartedByThisCode,
+        refusedEnvironOf(2011, command),
+      );
+      const because = `${program} its environ could not be read (EACCES) and it is a PostgreSQL program`;
+      expectLeft(root, directory, view, sent, `2011 ${because}`);
+      expectKept(
+        clusterOfThisRun(),
+        fakeProcesses(
+          ...hostProcessesNotStartedByThisCode,
+          refusedEnvironOf(4011, command),
+        ).view,
+        `4011 ${because}`,
+      );
+    },
+  );
+});
+
+describe("a signal that cannot be verified or is refused leaves and keeps the directory", () => {
+  test.for<Delivered>(["unverified", "refused"])(
+    "when a reclaim's signal to the postmaster that postmaster.pid names is %s",
+    (delivered) => {
+      const root = temporaryRoot();
+      const directory = abandonedCluster(root);
+      const data = join(directory, "data");
+      writeFileSync(join(data, "postmaster.pid"), `2002\n${data}\n`);
+      const { view, sent } = fakeProcessesWhereSignalsAre(delivered, {
+        pid: 2002,
+        exe: postgresBinary,
+        cmdline: () => [postgresBinary, "-D", data, "-p", "5432"],
+      });
+      const contents = contentsOf(directory);
+      expect(reclaim(root, name, observer, view)).toEqual({
+        outcome: "left",
+        because:
+          "the postmaster that postmaster.pid names was not confirmed stopped",
+      });
+      expect(contentsOf(directory)).toEqual(contents);
+      expect(sent).toEqual([{ pid: 2002, signal: "SIGINT" }]);
+    },
+  );
+
+  test.for<Delivered>(["unverified", "refused"])(
+    "when a reclaim's signal to a recorded server is %s",
+    (delivered) => {
+      const root = temporaryRoot();
+      const directory = abandonedCluster(root);
+      const command = ["/usr/local/bin/node", "/srv/resolay/main.js", "serve"];
+      const server: FakeProcess = {
+        pid: 3001,
+        startTime: "7000",
+        cmdline: () => command,
+      };
+      recordServer(directory, server.pid, command, fakeProcesses(server).view);
+      const { view, sent } = fakeProcessesWhereSignalsAre(delivered, server);
+      const contents = contentsOf(directory);
+      expect(reclaim(root, name, observer, view)).toEqual({
+        outcome: "left",
+        because: "a recorded server was not confirmed stopped",
+      });
+      expect(contentsOf(directory)).toEqual(contents);
+      expect(sent).toEqual([{ pid: 3001, signal: "SIGTERM" }]);
+    },
+  );
+
+  test.for<Delivered>(["unverified", "refused"])(
+    "when a release's signal to its own initdb is %s",
+    (delivered) => {
+      const directory = clusterOfThisRun();
+      const { view, sent } = fakeProcessesWhereSignalsAre(delivered, {
+        pid: 4012,
+        parent: process.pid,
+        cmdline: () => ["initdb", `--pgdata=${join(directory, "data")}`],
+      });
+      expectKept(directory, view, "its initdb did not stop");
+      expect(sent).toEqual([{ pid: 4012, signal: "SIGTERM" }]);
+    },
+  );
+});
 
 describe("a reclaim leaves the directory of an exited owner in place, and signals nothing", () => {
   test.for<[string, (data: string) => string[]]>([
@@ -185,7 +383,13 @@ describe("a reclaim leaves the directory of an exited owner in place, and signal
         "--username=resolay",
       ],
     });
-    expectLeft(root, directory, view, sent);
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2000 initdb names the directory in its arguments",
+    );
   });
 
   test("while a child of initdb has the data directory only as PGDATA", () => {
@@ -203,7 +407,13 @@ describe("a reclaim leaves the directory of an exited owner in place, and signal
       ],
       environ: () => ["PATH=/usr/bin", `PGDATA=${join(directory, "data")}`],
     });
-    expectLeft(root, directory, view, sent);
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2001 postgres has the directory as PGDATA",
+    );
   });
 
   test("while a child of initdb has only its working directory in the data directory", () => {
@@ -215,7 +425,13 @@ describe("a reclaim leaves the directory of an exited owner in place, and signal
       cmdline: () => [postgresBinary, "--single", "-F", "template1"],
       cwd: () => join(directory, "data"),
     });
-    expectLeft(root, directory, view, sent);
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2001 postgres works in the directory",
+    );
   });
 
   test("while its postmaster runs and has not yet written postmaster.pid", () => {
@@ -260,10 +476,9 @@ describe("a reclaim leaves the directory of an exited owner in place, and signal
 
   test.for<[keyof FakeProcess & ("cmdline" | "cwd" | "environ"), string]>([
     ["cmdline", "EACCES"],
-    ["cwd", "EACCES"],
-    ["environ", "EACCES"],
+    ["cmdline", "EIO"],
     ["environ", "EIO"],
-    ["cwd", "EPERM"],
+    ["cwd", "EIO"],
   ])(
     "while the %s of a process of this user cannot be read (%s)",
     ([field, code]) => {
@@ -273,17 +488,18 @@ describe("a reclaim leaves the directory of an exited owner in place, and signal
         pid: 2004,
         [field]: failing(code),
       });
-      expectLeft(root, directory, view, sent);
+      expectLeft(
+        root,
+        directory,
+        view,
+        sent,
+        `its ${field} could not be read (${code})`,
+      );
     },
   );
 });
 
 describe("a reclaim removes the directory of an exited owner", () => {
-  function expectReclaimed(root: string, view: ProcessView) {
-    expect(reclaim(root, name, observer, view)).toBe("reclaimed");
-    expect(readdirSync(root)).toEqual([]);
-  }
-
   test("when no process refers to it", () => {
     const root = temporaryRoot();
     abandonedCluster(root);
@@ -367,9 +583,8 @@ describe("a server that the owner recorded when it started", () => {
       startTime: "7000",
       cmdline: () => [...startedAs],
     });
-    expect(reclaim(root, name, observer, view)).toBe("reclaimed");
+    expectReclaimed(root, view);
     expect(sent).toEqual([{ pid: server, signal: "SIGTERM" }]);
-    expect(readdirSync(root)).toEqual([]);
   });
 
   test("gets no signal when a later process has its process ID", () => {
@@ -379,7 +594,7 @@ describe("a server that the owner recorded when it started", () => {
       startTime: "7001",
       cmdline: () => [...startedAs],
     });
-    expect(reclaim(root, name, observer, view)).toBe("reclaimed");
+    expectReclaimed(root, view);
     expect(sent).toEqual([]);
   });
 
@@ -411,14 +626,6 @@ describe("a server that the owner recorded when it started", () => {
 });
 
 describe("releasing a cluster directory at the end of a run", () => {
-  function clusterOfThisRun() {
-    const root = temporaryRoot();
-    const directory = join(root, name);
-    mkdirSync(join(directory, "data"), { recursive: true });
-    writeFileSync(join(directory, "data", "PG_VERSION"), "18\n");
-    return directory;
-  }
-
   test.for<[string, (data: string) => FakeProcess]>([
     [
       "its postmaster runs before the library has its process",
@@ -444,17 +651,19 @@ describe("releasing a cluster directory at the end of a run", () => {
       (data) => ({ pid: 4002, parent: 1, cwd: () => data }),
     ],
     [
-      "a process of this user cannot be read",
-      () => ({ pid: 4003, environ: failing("EACCES") }),
+      "the cmdline of a process of this user cannot be read (EACCES)",
+      () => ({ pid: 4003, cmdline: failing("EACCES") }),
+    ],
+    [
+      "the environ of a process of this user cannot be read (EIO)",
+      () => ({ pid: 4003, environ: failing("EIO") }),
     ],
   ])(
     "keeps it, reports it not released and signals nothing, while %s",
     ([, user]) => {
       const directory = clusterOfThisRun();
-      const contents = contentsOf(directory);
       const { view, sent } = fakeProcesses(user(join(directory, "data")));
-      expect(releaseClusterDirectory(directory, view, 0)).toBe(false);
-      expect(contentsOf(directory)).toEqual(contents);
+      expectKept(directory, view);
       expect(sent).toEqual([]);
     },
   );
@@ -467,16 +676,14 @@ describe("releasing a cluster directory at the end of a run", () => {
       pid: 4006,
       cwd: () => join(real, name, "data"),
     });
-    expect(releaseClusterDirectory(directory, view, 0)).toBe(false);
-    expect(existsSync(join(directory, "data"))).toBe(true);
+    expectKept(directory, view, "4006 sleep works in the directory");
     expect(sent).toEqual([]);
   });
 
   test("removes it when the only unreadable process belongs to another user, as the /proc entry of a non-dumpable process of this user does", () => {
     const directory = clusterOfThisRun();
     const { view } = fakeProcesses(unreadableProcessOfAnotherUser(4007));
-    expect(releaseClusterDirectory(directory, view, 0)).toBe(true);
-    expect(existsSync(directory)).toBe(false);
+    expectReleased(directory, view);
   });
 
   test("stops its own initdb with SIGTERM and then removes it", () => {
@@ -486,16 +693,14 @@ describe("releasing a cluster directory at the end of a run", () => {
       parent: process.pid,
       cmdline: () => ["initdb", `--pgdata=${join(directory, "data")}`],
     });
-    expect(releaseClusterDirectory(directory, view, 0)).toBe(true);
-    expect(existsSync(directory)).toBe(false);
+    expectReleased(directory, view);
     expect(sent).toEqual([{ pid: 4004, signal: "SIGTERM" }]);
   });
 
   test("removes it when no process uses it", () => {
     const directory = clusterOfThisRun();
     const { view, sent } = fakeProcesses({ pid: 4005 });
-    expect(releaseClusterDirectory(directory, view, 0)).toBe(true);
-    expect(existsSync(directory)).toBe(false);
+    expectReleased(directory, view);
     expect(sent).toEqual([]);
   });
 });
