@@ -24,7 +24,6 @@ import {
   type Cost,
   checkOrder,
   checks,
-  e2eComposeScript,
   globPattern,
   isCrossCutting,
   type Plan,
@@ -46,8 +45,7 @@ change is unknown and every check is selected; name another base with
 
 Options:
   --plan          print the plan and run nothing
-  --heavy         also run the heavy checks; e2e runs in Docker Compose
-                  through scripts/e2e-compose.sh, never on this host
+  --heavy         also run the heavy checks
   --only a,b      run only these checks, heavy ones included
   --skip a,b      do not run these checks
   --base <ref>    compare with <ref> instead of origin/main
@@ -644,17 +642,8 @@ export type Context = {
   echo: (text: string) => void;
   children: Set<ChildProcess>;
   stopping: boolean;
+  removedWhenStopped: Set<string>;
 };
-
-type CleanUp = {
-  who: string;
-  graceMs: number;
-  leftWhenKilled: (output: string) => string;
-};
-
-type CleaningUp = CleanUp & { output: () => string; stopped?: Promise<void> };
-
-const childrenThatCleanUp = new WeakMap<ChildProcess, CleaningUp>();
 
 type Exit = {
   code: number | null;
@@ -668,7 +657,6 @@ function runCommand(
   cwd: string,
   context: Context,
   env = context.env,
-  cleanUp?: CleanUp,
 ): Promise<Exit> {
   if (context.stopping) return new Promise<Exit>(() => {});
   const [command = "", ...args] = argv;
@@ -688,9 +676,6 @@ function runCommand(
     context.children.add(child);
     let started = false;
     let output = "";
-    if (cleanUp !== undefined) {
-      childrenThatCleanUp.set(child, { ...cleanUp, output: () => output });
-    }
     const take = (chunk: string) => {
       output += chunk;
       if (context.verbose) context.echo(chunk);
@@ -1006,67 +991,21 @@ export async function checkApi(context: Context): Promise<CheckRun> {
   return runCommands(checks["api-check"].local, context);
 }
 
-const composeUnavailable = "docker compose is not available";
-
-const composeUnavailableExitCode = 2;
-const composeCleanUpGraceMs = 120_000;
-const composeRun = "The Compose run";
-
-function leftByKilledComposeRun(output: string): string {
-  const [, project, run] =
-    /^e2e compose: project (resolay-e2e-(\w+)),/m.exec(output) ?? [];
-  if (project === undefined) {
-    return `${composeRun} was killed before it named its Compose project, so it started no container.\n`;
-  }
-  return [
-    `${composeRun} was killed before it finished cleaning up. Remove what project ${project} left:`,
-    `  docker compose --project-name ${project} --file docker/compose.e2e.yaml down --volumes --remove-orphans`,
-    `  docker image rm resolay-e2e-runner:${run}`,
-    "",
-  ].join("\n");
-}
-
-export async function checkE2eInCompose(
+export async function checkCaptures(
   context: Context,
-  argv: readonly string[],
-  cleanUpGraceMs = composeCleanUpGraceMs,
+  commands = checks.captures.local,
 ): Promise<CheckRun> {
-  if (!existsSync(join(context.root, e2eComposeScript))) {
-    return {
-      outcome: "unavailable",
-      output: "",
-      reason: `${e2eComposeScript} is missing`,
-    };
-  }
-  const compose = await runCommand(
-    ["docker", "compose", "version"],
-    context.root,
-    context,
-  );
-  if (compose.code !== 0) {
-    return {
-      outcome: "unavailable",
-      output: compose.output,
-      reason: composeUnavailable,
-    };
-  }
-  const exit = await runCommand(argv, context.root, context, context.env, {
-    who: composeRun,
-    graceMs: cleanUpGraceMs,
-    leftWhenKilled: leftByKilledComposeRun,
+  const folder = mkdtempSync(join(tmpdir(), "resolay-preflight-captures-"));
+  context.removedWhenStopped.add(folder);
+  const run = await runCommands(commands, context, {
+    ...context.env,
+    RESOLAY_CAPTURES_DIR: folder,
   });
-  const run = runOf(argv, exit);
-  if (exit.code === composeUnavailableExitCode) {
-    return {
-      ...run,
-      outcome: "unavailable",
-      reason: `${composeUnavailable}: ${run.reason}`,
-    };
-  }
-  const [outputDirectoryLine] = lines(exit.output);
-  return run.outcome === "failed" && outputDirectoryLine !== undefined
-    ? { ...run, reason: `${run.reason}; ${outputDirectoryLine}` }
-    : run;
+  const where = `the screenshots are in ${folder}`;
+  return {
+    ...run,
+    reason: run.reason === undefined ? where : `${run.reason}; ${where}`,
+  };
 }
 
 function subdirectories(directory: string): string[] {
@@ -1174,8 +1113,10 @@ export function checkRunner(
   exists: (path: string) => boolean,
 ): RunCheck {
   return async (id) => {
-    const commands = commandsFor(id, selection, exists);
-    const missing = missingFilterPackages(context.root, commands);
+    const missing = missingFilterPackages(
+      context.root,
+      commandsFor(id, selection, exists),
+    );
     if (missing.length > 0) {
       return {
         outcome: "unavailable",
@@ -1188,7 +1129,8 @@ export function checkRunner(
     }
     if (id === "migrations") return checkMigrations(context);
     if (id === "api-check") return checkApi(context);
-    if (id === "e2e") return checkE2eInCompose(context, commands[0] ?? []);
+    if (id === "captures") return checkCaptures(context);
+    const commands = commandsFor(id, selection, exists);
     const run = await runCommands(commands, context);
     const onlyRelated = commands.length === 1 && commands[0]?.[3] === "related";
     return run.outcome === "passed" &&
@@ -1240,28 +1182,6 @@ export async function stopChildren(
   await untilEmpty(outlasting, graceMs);
 }
 
-function stopAfterItsCleanUp(
-  child: ChildProcess,
-  killedGroupWaitMs: number,
-  context: Context,
-): Promise<void> {
-  const cleaningUp = childrenThatCleanUp.get(child);
-  const { pid } = child;
-  if (cleaningUp === undefined || pid === undefined) return Promise.resolve();
-  cleaningUp.stopped ??= (async () => {
-    context.echo(
-      `${cleaningUp.who} is cleaning up. Preflight waits up to ${duration(cleaningUp.graceMs)} for it, also when it is interrupted again.\n`,
-    );
-    child.kill("SIGTERM");
-    await untilEmpty([pid], cleaningUp.graceMs);
-    if (!signalGroup(pid, 0)) return;
-    signalGroup(pid, "SIGKILL");
-    await untilEmpty([pid], killedGroupWaitMs);
-    context.echo(cleaningUp.leftWhenKilled(cleaningUp.output()));
-  })();
-  return cleaningUp.stopped;
-}
-
 export async function stopRun(
   context: Context,
   signal: NodeJS.Signals,
@@ -1269,16 +1189,10 @@ export async function stopRun(
 ): Promise<void> {
   const again = context.stopping;
   context.stopping = true;
-  const children = [...context.children];
-  await Promise.all([
-    stopChildren(
-      new Set(children.filter((child) => !childrenThatCleanUp.has(child))),
-      again ? "SIGKILL" : signal,
-      graceMs,
-    ),
-    ...children.map((child) => stopAfterItsCleanUp(child, graceMs, context)),
-  ]);
-  rmSync(context.scratch, { recursive: true, force: true });
+  await stopChildren(context.children, again ? "SIGKILL" : signal, graceMs);
+  for (const folder of context.removedWhenStopped) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 const stopGraceMs = 5000;
@@ -1349,6 +1263,7 @@ async function main(): Promise<void> {
     echo,
     children: new Set(),
     stopping: false,
+    removedWhenStopped: new Set([scratch]),
   };
   for (const [signal, code] of Object.entries(signalExitCodes)) {
     process.on(signal, async () => {

@@ -36,6 +36,11 @@ export type Check = {
 
 export const vitestOptions = ["--maxWorkers=3"];
 
+const builtApp = {
+  check: "build",
+  because: "the browser tests serve the built app",
+} as const;
+
 const pnpmIn = (workspacePackage: string) => [
   "pnpm",
   "--filter",
@@ -43,7 +48,14 @@ const pnpmIn = (workspacePackage: string) => [
   "--fail-if-no-match",
 ];
 
-export const e2eComposeScript = "scripts/e2e-compose.sh";
+const browserRun = (browser: string) => [
+  ...pnpmIn("@resolay/web"),
+  "exec",
+  "playwright",
+  "test",
+  "--project",
+  browser,
+];
 
 const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
@@ -147,36 +159,36 @@ export const checks: Record<CheckId, Check> = {
   e2e: {
     cost: "heavy",
     ciCommands: ["pnpm e2e"],
-    local: [["bash", e2eComposeScript]],
+    local: [["pnpm", "e2e"]],
     inputs: [
       migrationFiles,
       browserSetup,
       failureArtifacts,
       "scripts/authentik-checklist*.ts",
-      e2eComposeScript,
-      "docker/compose.e2e.yaml",
-      "docker/e2e.Dockerfile",
       ...ciScopeDecision,
     ],
+    needs: builtApp,
   },
   captures: {
-    cost: "ci-only",
+    cost: "heavy",
     ciCommands: ["pnpm --filter @resolay/web captures"],
-    local: [],
+    local: [[...pnpmIn("@resolay/web"), "captures"]],
     inputs: [migrationFiles, browserSetup, ...ciScopeDecision],
+    needs: builtApp,
   },
   "e2e-browsers": {
-    cost: "ci-only",
+    cost: "heavy",
     ciCommands: [
       `pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
     ],
-    local: [],
+    local: [browserRun("firefox"), browserRun("webkit")],
     inputs: [
       migrationFiles,
       browserSetup,
       failureArtifacts,
       ...ciScopeDecision,
     ],
+    needs: builtApp,
   },
   formal: {
     cost: "heavy",

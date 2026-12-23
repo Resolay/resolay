@@ -26,7 +26,7 @@ import {
   type CheckRun,
   type Context,
   checkApi,
-  checkE2eInCompose,
+  checkCaptures,
   checkGeneratedFile,
   checkMigrations,
   checkRunner,
@@ -61,7 +61,6 @@ import {
   globPattern,
   matchesWorkflowPaths,
   plan,
-  planForUnknownChange,
   readFormalPaths,
 } from "./preflight-rules.ts";
 
@@ -206,15 +205,14 @@ test("every product source path selects the CI-only image, compose smoke, and ag
   }
 });
 
-test("a change to the MCP or CLI package selects the browser checks, and no host build, because the e2e image builds the app", () => {
+test("a change to the MCP or CLI package selects the browser checks and the build they need", () => {
   for (const path of [
     "packages/mcp/src/tools.ts",
     "packages/cli/src/main.ts",
   ]) {
     expect(selectedIn(modified(path)), path).toEqual(
-      expect.arrayContaining(["e2e", "captures", "e2e-browsers"]),
+      expect.arrayContaining(["build", "e2e", "captures", "e2e-browsers"]),
     );
-    expect(selectedIn(modified(path)), path).not.toContain("build");
   }
 });
 
@@ -224,7 +222,7 @@ test("the authentik checklist scripts select e2e, because the checklist spec imp
     "scripts/authentik-checklist-login.ts",
   ]) {
     expect(selectedIn(modified(path)), path).toEqual(
-      expect.arrayContaining(["e2e"]),
+      expect.arrayContaining(["build", "e2e"]),
     );
   }
   expect(selectedIn(modified("scripts/push-latency.ts"))).not.toContain("e2e");
@@ -908,11 +906,19 @@ test("a heavy check that did not run gives exit code 3, and --heavy runs it", as
   });
   expect(fast.exitCode).toBe(3);
   expect(fast.summary).toBe(
-    "Incomplete: 3 of 6 selected checks did not run: e2e, captures, e2e-browsers. The other 3 passed.",
+    "Incomplete: 4 of 7 selected checks did not run: build, e2e, captures, e2e-browsers. The other 3 passed.",
   );
   const heavy = await runStubs([helper], ["--heavy"]);
-  expect(heavy.ran).toEqual(["lint", "typecheck", "tests", "e2e"]);
-  expect(heavy.status("e2e")?.status).toBe("passed");
+  expect(heavy.ran).toEqual([
+    "lint",
+    "typecheck",
+    "tests",
+    "build",
+    "e2e",
+    "captures",
+    "e2e-browsers",
+  ]);
+  expect(heavy.exitCode).toBe(0);
 });
 
 test("a CI-only check never runs, even with --heavy or --only, and says CI runs it", async () => {
@@ -1007,11 +1013,11 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).toMatch(/^ {2}e2e +heavy +apps\/web\/e2e\/inbox\.spec\.ts$/m);
   expect(stdout).toContain(
-    String.raw`runs bash scripts/e2e-compose.sh '(^|/)e2e/inbox\.spec\.ts$'`,
+    String.raw`runs pnpm e2e '(^|/)e2e/inbox\.spec\.ts$'`,
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
-    "Planned 11 checks: 4 fast, 1 heavy, 6 CI only. Nothing ran.",
+    "Planned 12 checks: 4 fast, 4 heavy, 4 CI only. Nothing ran.",
   );
 });
 
@@ -1127,6 +1133,23 @@ test("a change that selects every test runs CI's test command", () => {
   ]);
 });
 
+test("the browser matrix runs CI's playwright command once per browser", () => {
+  const selection = plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths);
+  expect(commandsFor("e2e-browsers", selection, () => true)).toEqual(
+    ["firefox", "webkit"].map((browser) => [
+      "pnpm",
+      "--filter",
+      "@resolay/web",
+      "--fail-if-no-match",
+      "exec",
+      "playwright",
+      "test",
+      "--project",
+      browser,
+    ]),
+  );
+});
+
 test("every pnpm --filter command that preflight runs fails when the filter matches no package", () => {
   const filtered = checkOrder
     .flatMap((id) => checks[id].local)
@@ -1171,21 +1194,31 @@ test("a check whose pnpm --filter names no workspace package, also inside a root
     "packages/mcp": "@resolay/mcp",
     "packages/cli": "@resolay/cli",
   });
-  const selection = plan(modified("package.json"), formalPaths);
+  const browserChecks: CheckId[] = ["build", "e2e", "captures", "e2e-browsers"];
+  const selection = plan(modified("apps/web/src/main.tsx"), formalPaths);
+  const runner = checkRunner(
+    selection,
+    { ...checkContext(), root: renamedWeb },
+    () => true,
+  );
+  expect(await runner("e2e")).toMatchObject({ outcome: "unavailable" });
   const results = await runChecks(
     selection,
-    options("--only", "build"),
-    checkRunner(selection, { ...checkContext(), root: renamedWeb }, () => true),
+    options("--only", browserChecks.join(",")),
+    runner,
     () => {},
   );
-  expect(results.filter(({ id }) => id === "build")).toEqual([
-    expect.objectContaining({
-      status: "not run: unavailable",
-      reason: expect.stringContaining(
-        "no package in pnpm-workspace.yaml is named @resolay/web,",
-      ),
-    }),
-  ]);
+  expect(results.filter(({ id }) => browserChecks.includes(id))).toEqual(
+    browserChecks.map((id) =>
+      expect.objectContaining({
+        id,
+        status: "not run: unavailable",
+        reason: expect.stringContaining(
+          "no package in pnpm-workspace.yaml is named @resolay/web,",
+        ),
+      }),
+    ),
+  );
   expect(missingFilterPackages(renamedWeb, [["pnpm", "build"]])).toEqual([
     "@resolay/web",
   ]);
@@ -1243,6 +1276,7 @@ function checkContext(): Context {
     echo: () => {},
     children: new Set(),
     stopping: false,
+    removedWhenStopped: new Set([scratch]),
   };
 }
 
@@ -1691,387 +1725,73 @@ setInterval(() => {}, 1000);`,
   await first;
 });
 
-type StubCall = {
-  command: "docker" | "pnpm" | "e2e-compose";
-  argv: string[];
-  cwd: string;
-  composeEnvironment: Record<string, string>;
-};
-
-const composeWorks = "";
-const composeFails = "exit 1";
-const everyTestPasses = "";
-const outputDirectoryLine =
-  "e2e compose: project resolay-e2e-0123456789ab, output in /somewhere/e2e-compose-output/resolay-e2e-0123456789ab";
-
-function onHostPath(command: string): string {
-  const found = (process.env.PATH ?? "")
-    .split(":")
-    .map((directory) => join(directory, command))
-    .find((file) => existsSync(file));
-  if (found === undefined) throw new Error(`${command} is not on PATH`);
-  return found;
-}
-
-const unitSeparator = "\x1f";
-const notExecutable = 0o644;
-
-function composeFixture({
-  docker = composeWorks,
-  script = everyTestPasses,
-  environment = {},
-}: {
-  docker?: string | "not installed";
-  script?: string | "not in the repository";
-  environment?: Record<string, string>;
-} = {}) {
-  const repository = workspaceFixture({ "apps/web": "@resolay/web" });
-  const bin = temporaryDirectory("resolay-preflight-bin-");
-  const record = join(bin, "calls.tsv");
-  const bash = onHostPath("bash");
-  symlinkSync(bash, join(bin, "bash"));
-  symlinkSync(onHostPath("sleep"), join(bin, "sleep"));
-  const stub = (
-    file: string,
-    command: StubCall["command"],
-    body: string,
-    mode: number,
-  ) => {
-    mkdirSync(join(file, ".."), { recursive: true });
-    writeFileSync(
-      file,
-      [
-        `#!${bash}`,
-        "unit=$'\\x1f'",
-        "arguments=",
-        'for argument in "$@"; do arguments+="$argument$unit"; done',
-        "environment=",
-        'for name in $(compgen -v RESOLAY_E2E_); do eval "value=\\$$name"; environment+="$name=$value$unit"; done',
-        `printf '%s\\t%s\\t%s\\t%s\\n' ${command} "$PWD" "$arguments" "$environment" >> '${record}'`,
-        body,
-        "",
-      ].join("\n"),
-      { mode },
-    );
-  };
-  stub(join(bin, "pnpm"), "pnpm", "", 0o755);
-  if (docker !== "not installed") {
-    stub(join(bin, "docker"), "docker", docker, 0o755);
-  }
-  const scriptFile = join(repository, "scripts/e2e-compose.sh");
-  if (script !== "not in the repository") {
-    stub(scriptFile, "e2e-compose", script, notExecutable);
-  }
-  const context: Context = {
-    ...checkContext(),
-    root: repository,
-    env: { PATH: bin, ...environment },
-  };
-  const units = (joined: string) => joined.split(unitSeparator).slice(0, -1);
-  const calls = (): StubCall[] =>
-    existsSync(record)
-      ? readFileSync(record, "utf8")
-          .split("\n")
-          .filter((line) => line !== "")
-          .map((line) => {
-            const [command, cwd = "", argv = "", environment = ""] =
-              line.split("\t");
-            return {
-              command: command as StubCall["command"],
-              argv: units(argv),
-              cwd,
-              composeEnvironment: Object.fromEntries(
-                units(environment).map((pair) => {
-                  const equals = pair.indexOf("=");
-                  return [pair.slice(0, equals), pair.slice(equals + 1)];
-                }),
-              ),
-            };
-          })
-      : [];
-  return { repository: realpathSync(repository), scriptFile, context, calls };
-}
-
-const checksThatStartABrowser: CheckId[] = ["e2e", "captures", "e2e-browsers"];
-const onlyE2eIsHeavy = plan(
-  modified("scripts/authentik-checklist.ts"),
-  formalPaths,
-);
-
-async function heavyRun(
-  { context, calls }: ReturnType<typeof composeFixture>,
-  selection = onlyE2eIsHeavy,
-) {
-  const browserCheck = checkRunner(selection, context, () => true);
-  const results = await runChecks(
-    selection,
-    options("--heavy"),
-    async (id) =>
-      checksThatStartABrowser.includes(id)
-        ? browserCheck(id)
-        : { outcome: "passed", output: "" },
-    () => {},
-  );
-  return {
-    results,
-    e2e: results.find(({ id }) => id === "e2e"),
-    exitCode: exitCodeOf(results),
-    scriptCalls: calls().filter(({ command }) => command === "e2e-compose"),
-    hostPnpmCalls: calls().filter(({ command }) => command === "pnpm"),
-  };
-}
-
-test("--heavy runs the whole e2e suite once through scripts/e2e-compose.sh from the repository root, also when the script has no executable bit, with no Playwright argument and no pnpm call on the host, and exit 0 passes", async () => {
-  const fixture = composeFixture();
-  expect(statSync(fixture.scriptFile).mode & 0o111).toBe(0);
-  expect([...onlyE2eIsHeavy.checks.keys()]).toEqual([
-    "lint",
-    "typecheck",
-    "tests",
-    "e2e",
-  ]);
-  const run = await heavyRun(fixture);
-  expect(fixture.calls()).toEqual([
-    {
-      command: "docker",
-      argv: ["compose", "version"],
-      cwd: fixture.repository,
-      composeEnvironment: {},
-    },
-    {
-      command: "e2e-compose",
-      argv: [],
-      cwd: fixture.repository,
-      composeEnvironment: {},
-    },
-  ]);
-  expect(run.e2e?.status).toBe("passed");
-  expect(run.exitCode).toBe(0);
-});
-
-test("a narrowed e2e run gives scripts/e2e-compose.sh the spec filter as its only Playwright argument", async () => {
-  const fixture = composeFixture();
-  const run = await heavyRun(
-    fixture,
-    plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths),
-  );
-  expect(run.scriptCalls.map(({ argv }) => argv)).toEqual([
-    [String.raw`(^|/)e2e/inbox\.spec\.ts$`],
-  ]);
-  expect(run.e2e?.status).toBe("passed");
-  expect(run.hostPnpmCalls).toEqual([]);
-});
-
-test("a failed test in the Compose run fails the e2e check with exit code 1, names the script's output directory, and is not run again", async () => {
-  const fixture = composeFixture({
-    script: `echo '${outputDirectoryLine}'\necho '1 failed'\nexit 1`,
-  });
-  const run = await heavyRun(fixture);
-  expect(run.e2e).toMatchObject({
-    status: "failed",
-    reason: `bash scripts/e2e-compose.sh exited with code 1; ${outputDirectoryLine}`,
-  });
-  expect(run.exitCode).toBe(1);
-  expect(run.scriptCalls).toHaveLength(1);
-  expect(run.hostPnpmCalls).toEqual([]);
-});
-
-test("exit code 2 of scripts/e2e-compose.sh is reported as not run, never as passed or failed, and nothing runs on the host instead", async () => {
-  const fixture = composeFixture({ script: "exit 2" });
-  const run = await heavyRun(fixture);
-  expect(run.e2e).toMatchObject({
-    status: "not run: unavailable",
-    reason:
-      "docker compose is not available: bash scripts/e2e-compose.sh exited with code 2",
-  });
-  expect(run.exitCode).toBe(3);
-  expect(run.scriptCalls).toHaveLength(1);
-  expect(run.hostPnpmCalls).toEqual([]);
-});
-
-test.each([
-  ["docker is not installed", "not installed"],
-  ["docker compose version fails", composeFails],
-])(
-  "when %s, the e2e check is not run, and neither the script nor anything on the host runs",
-  async (_, docker) => {
-    const fixture = composeFixture({ docker });
-    const run = await heavyRun(fixture);
-    expect(run.e2e).toMatchObject({
-      status: "not run: unavailable",
-      reason: "docker compose is not available",
-    });
-    expect(run.exitCode).toBe(3);
-    expect(run.scriptCalls).toEqual([]);
-    expect(run.hostPnpmCalls).toEqual([]);
-  },
-);
-
-test("without scripts/e2e-compose.sh in the repository, the e2e check is not run and names the missing script, and nothing runs on the host", async () => {
-  const fixture = composeFixture({ script: "not in the repository" });
-  const run = await heavyRun(fixture);
-  expect(run.e2e).toMatchObject({
-    status: "not run: unavailable",
-    reason: "scripts/e2e-compose.sh is missing",
-  });
-  expect(run.exitCode).toBe(3);
-  expect(fixture.calls()).toEqual([]);
-});
-
-test("captures and the Firefox and WebKit runs never run on the host, even with --heavy, so a run that selects them exits 3", async () => {
-  const fixture = composeFixture();
-  const run = await heavyRun(
-    fixture,
-    plan(modified("apps/server/test/receiver.ts"), formalPaths),
-  );
-  expect(
-    run.results
-      .filter(({ id }) => checksThatStartABrowser.includes(id))
-      .map(({ id, status, reason }) => ({ id, status, reason })),
-  ).toEqual([
-    { id: "e2e", status: "passed" },
-    { id: "captures", status: "not run: CI only", reason: "CI runs it" },
-    { id: "e2e-browsers", status: "not run: CI only", reason: "CI runs it" },
-  ]);
-  expect(run.exitCode).toBe(3);
-  expect(fixture.calls().map(({ command }) => command)).toEqual([
-    "docker",
-    "e2e-compose",
-  ]);
-});
-
-test("the RESOLAY_E2E_ variables of preflight's environment reach scripts/e2e-compose.sh unchanged, and preflight adds none", async () => {
-  const environment = {
-    RESOLAY_E2E_OUTPUT_DIR: "/somewhere/else",
-    RESOLAY_E2E_RUNNER_CPUS: "3",
-  };
-  const run = await heavyRun(composeFixture({ environment }));
-  expect(
-    run.scriptCalls.map(({ composeEnvironment }) => composeEnvironment),
-  ).toEqual([environment]);
-});
-
-test("a change set that preflight cannot read still selects e2e under --heavy and runs it once through Compose, never on the host", async () => {
-  const fixture = composeFixture();
-  const run = await heavyRun(
-    fixture,
-    planForUnknownChange("no commit to compare with"),
-  );
-  expect(run.e2e?.status).toBe("passed");
-  expect(run.scriptCalls.map(({ argv }) => argv)).toEqual([[]]);
-  expect(run.hostPnpmCalls).toEqual([]);
-});
-
-const graceOfOtherChecksMs = 100;
-const runsUntilStopped = "echo started\nwhile :; do sleep 0.05; done";
-
-async function stoppedComposeRun(
-  script: string,
-  signals: NodeJS.Signals[],
-  cleanUpGraceMs: number,
-) {
-  const marks = temporaryDirectory("resolay-preflight-marks-");
+test("the captures check gives the screenshots a new folder outside the repository, names it in its result, and keeps it", async () => {
+  const context = checkContext();
   const printed: string[] = [];
-  let reported = () => {};
-  const started = new Promise<void>((done) => {
+  const results = await runChecks(
+    plan(modified("apps/web/src/main.tsx"), formalPaths),
+    options("--only", "captures"),
+    async (id) =>
+      id === "captures"
+        ? checkCaptures(context, [
+            [
+              process.execPath,
+              "--eval",
+              `const { writeFileSync } = process.getBuiltinModule("node:fs");
+writeFileSync(process.env.RESOLAY_CAPTURES_DIR + "/index.html", "<!doctype html>");`,
+            ],
+          ])
+        : { outcome: "passed", output: "" },
+    (text) => printed.push(text),
+  );
+  const captures = results.find(({ id }) => id === "captures");
+  const [, folder = ""] =
+    captures?.reason?.match(/the screenshots are in (.+)$/) ?? [];
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  expect(captures?.status).toBe("passed");
+  expect(captures?.reason).toBe(`the screenshots are in ${folder}`);
+  expect(folder.startsWith(join(tmpdir(), "resolay-preflight-captures-"))).toBe(
+    true,
+  );
+  expect(folder.startsWith(context.scratch)).toBe(false);
+  expect(readFileSync(join(folder, "index.html"), "utf8")).toBe(
+    "<!doctype html>",
+  );
+  expect(printed.join("")).toContain(
+    `captures: the screenshots are in ${folder}\n`,
+  );
+  expect(renderTable(results)).toContain(`the screenshots are in ${folder}`);
+});
+
+test("an interrupted run removes the screenshot folder of its captures check", {
+  timeout: 30_000,
+}, async () => {
+  let reported = (_folder: string) => {};
+  const folderNamed = new Promise<string>((done) => {
     reported = done;
   });
-  const fixture = composeFixture({ script, environment: { MARKS: marks } });
   const context: Context = {
-    ...fixture.context,
+    ...checkContext(),
     verbose: true,
     echo: (text) => {
-      printed.push(text);
-      if (text.includes("started")) reported();
+      const [folder] = text.match(/\S*resolay-preflight-captures-\w+/) ?? [];
+      if (folder !== undefined) reported(folder);
     },
   };
-  const run = checkE2eInCompose(
-    context,
-    ["bash", "scripts/e2e-compose.sh"],
-    cleanUpGraceMs,
-  );
-  await started;
-  await Promise.all(
-    signals.map((signal) => stopRun(context, signal, graceOfOtherChecksMs)),
-  );
-  return {
-    run: await run,
-    printed: printed.join(""),
-    marked: (name: string) => existsSync(join(marks, name)),
-  };
-}
-
-test("a second and a third signal while the Compose run cleans up do not kill it, so it finishes removing its containers, and preflight says once that it waits", {
-  timeout: 30_000,
-}, async () => {
-  const stopped = await stoppedComposeRun(
-    `trap 'sleep 0.7; : > "$MARKS/removed"; exit 143' TERM\n${runsUntilStopped}`,
-    ["SIGINT", "SIGINT", "SIGTERM"],
-    10_000,
-  );
-  expect(stopped.run).toMatchObject({
-    outcome: "failed",
-    reason: expect.stringContaining("exited with code 143"),
-  });
-  expect(stopped.marked("removed")).toBe(true);
-  expect(
-    stopped.printed.split(
-      "The Compose run is cleaning up. Preflight waits up to 10.0s for it, also when it is interrupted again.\n",
-    ),
-  ).toHaveLength(2);
-  expect(stopped.printed).not.toContain("was killed");
-});
-
-test("a Compose run that outlasts its cleanup grace is killed, and preflight names its project and the two commands that remove what it left", {
-  timeout: 30_000,
-}, async () => {
-  const stopped = await stoppedComposeRun(
-    `trap '' TERM\necho '${outputDirectoryLine}'\n${runsUntilStopped}`,
-    ["SIGINT"],
-    300,
-  );
-  expect(stopped.run).toMatchObject({
-    outcome: "failed",
-    reason: expect.stringContaining("was stopped by SIGKILL"),
-  });
-  expect(stopped.printed).toContain(
+  const captured = checkCaptures(context, [
     [
-      "The Compose run was killed before it finished cleaning up. Remove what project resolay-e2e-0123456789ab left:",
-      "  docker compose --project-name resolay-e2e-0123456789ab --file docker/compose.e2e.yaml down --volumes --remove-orphans",
-      "  docker image rm resolay-e2e-runner:0123456789ab",
-      "",
-    ].join("\n"),
-  );
-});
-
-test("SIGHUP reaches the Compose run as SIGTERM", {
-  timeout: 30_000,
-}, async () => {
-  const stopped = await stoppedComposeRun(
-    `trap ': > "$MARKS/term"; exit 143' TERM\ntrap ': > "$MARKS/hup"; exit 129' HUP\n${runsUntilStopped}`,
-    ["SIGHUP"],
-    10_000,
-  );
-  expect(stopped.marked("term")).toBe(true);
-  expect(stopped.marked("hup")).toBe(false);
-});
-
-test("only the Compose script receives the stop signal, so a process it started keeps running until the script's own trap stops it", {
-  timeout: 30_000,
-}, async () => {
-  const stopped = await stoppedComposeRun(
-    [
-      `( trap ': > "$MARKS/step-signalled"' TERM INT HUP; while :; do sleep 0.05; done ) &`,
-      "step=$!",
-      `trap 'sleep 0.4; kill -KILL "$step"; : > "$MARKS/removed"; exit 143' TERM`,
-      "echo started",
-      "wait",
-    ].join("\n"),
-    ["SIGTERM", "SIGINT"],
-    10_000,
-  );
-  expect(stopped.marked("removed")).toBe(true);
-  expect(stopped.marked("step-signalled")).toBe(false);
+      process.execPath,
+      "--eval",
+      "console.log(process.env.RESOLAY_CAPTURES_DIR); setInterval(() => {}, 1000);",
+    ],
+  ]);
+  const folder = await folderNamed;
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  expect(existsSync(folder)).toBe(true);
+  await stopRun(context, "SIGINT", 300);
+  await captured;
+  expect(existsSync(folder)).toBe(false);
+  expect(existsSync(context.scratch)).toBe(false);
 });
 
 function preflightTemporaryDirectories(): string[] {

@@ -455,7 +455,7 @@ test("a file name with a line break cannot add an output line, because every pri
   expect(readFileSync(output, "utf8")).toBe(
     [
       "e2e=true",
-      `e2e-reason=${named} selects e2e, captures`,
+      `e2e-reason=${named} selects build, e2e, captures`,
       "e2e-browsers=true",
       `e2e-browsers-reason=${named} selects e2e-browsers`,
       "image=true",
@@ -466,7 +466,7 @@ test("a file name with a line break cannot add an output line, because every pri
   expect(result.stdout).toBe(
     [
       "Change: HEAD^1 HEAD, the pull request's merge commit against its base.",
-      `e2e: runs, because ${named} selects e2e, captures`,
+      `e2e: runs, because ${named} selects build, e2e, captures`,
       `e2e-browsers: runs, because ${named} selects e2e-browsers`,
       `image: runs, because ${named} selects image, compose-smoke, agent-e2e, agent-outage`,
       "",
