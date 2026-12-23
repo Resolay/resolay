@@ -5,6 +5,7 @@ docs/.vitepress/cache/
 test-results/
 playwright-report/
 apps/web/captures/
+e2e-compose-output/
 .env
 .claude/settings.local.json
 .claude/worktrees/

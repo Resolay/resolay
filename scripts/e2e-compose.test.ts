@@ -137,6 +137,34 @@ test("the runner has an init as PID 1, a /dev/shm of its own size, and the addre
   );
 });
 
+test("TESTING.md lists every variable that the stack and its script read, each with its default", () => {
+  const stackDefaults = Object.fromEntries(
+    [
+      ...repositoryFile("docker/compose.e2e.yaml").matchAll(
+        /\$\{(RESOLAY_E2E_\w+):-([^}]+)\}/g,
+      ),
+    ].map(([, name, value]) => [name, value]),
+  );
+  delete stackDefaults.RESOLAY_E2E_RUNNER_IMAGE;
+  const documented = Object.fromEntries(
+    repositoryFile("TESTING.md")
+      .split("\n")
+      .filter((line) => line.startsWith("| `RESOLAY_E2E_"))
+      .map((line) => line.split("|").map((cell) => cell.trim()))
+      .map(([, name = "", value = ""]) => [
+        name.replaceAll("`", ""),
+        value.replaceAll("`", ""),
+      ]),
+  );
+  expect(documented).toEqual({
+    ...stackDefaults,
+    RESOLAY_E2E_OUTPUT_DIR: "e2e-compose-output/<project>",
+  });
+  expect(repositoryFile("scripts/e2e-compose.sh")).toMatch(
+    /RESOLAY_E2E_OUTPUT_DIR:=\$repo\/e2e-compose-output\/\$project\}/,
+  );
+});
+
 test("the runner image ends as a user other than root and starts the web end-to-end suite", () => {
   const dockerfile = repositoryFile("docker/e2e.Dockerfile");
   const users = [...dockerfile.matchAll(/^USER (\S+)$/gm)].map(

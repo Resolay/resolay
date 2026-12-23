@@ -67,5 +67,10 @@ export default defineConfig({
       testMatch: onEveryBrowser,
       dependencies: ["workspace setup"],
     },
+    {
+      name: "exit-code-probe",
+      testMatch: /exit-code\.probe\.ts$/,
+      default: false,
+    },
   ],
 });

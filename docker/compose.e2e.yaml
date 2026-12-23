@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: resolay
+      POSTGRES_PASSWORD: resolay
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=builtin --builtin-locale=C.UTF-8
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD
+        - pg_isready
+        - --host=127.0.0.1
+        - --username=resolay
+        - --dbname=postgres
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    cpus: "${RESOLAY_E2E_POSTGRES_CPUS:-1}"
+    mem_limit: "${RESOLAY_E2E_POSTGRES_MEMORY:-1g}"
+    pids_limit: "${RESOLAY_E2E_POSTGRES_PIDS:-256}"
+  runner:
+    image: ${RESOLAY_E2E_RUNNER_IMAGE:-resolay-e2e-runner:local}
+    build:
+      context: ..
+      dockerfile: docker/e2e.Dockerfile
+    environment:
+      CI: "true"
+      RESOLAY_E2E_POSTGRES_URL: postgres://resolay:resolay@postgres:5432/postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    init: true
+    shm_size: "${RESOLAY_E2E_RUNNER_SHM:-1g}"
+    cpus: "${RESOLAY_E2E_RUNNER_CPUS:-2}"
+    mem_limit: "${RESOLAY_E2E_RUNNER_MEMORY:-4g}"
+    pids_limit: "${RESOLAY_E2E_RUNNER_PIDS:-1024}"
+volumes:
+  data: {}

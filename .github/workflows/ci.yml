@@ -130,6 +130,45 @@ jobs:
           path: apps/web/test-results
           retention-days: 14
 
+  e2e-compose:
+    name: e2e (compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      RESOLAY_E2E_POSTGRES_CPUS: "1.5"
+      RESOLAY_E2E_POSTGRES_MEMORY: 2g
+      RESOLAY_E2E_POSTGRES_PIDS: "384"
+      RESOLAY_E2E_RUNNER_CPUS: "3"
+      RESOLAY_E2E_RUNNER_MEMORY: 6g
+      RESOLAY_E2E_RUNNER_PIDS: "2048"
+      RESOLAY_E2E_RUNNER_SHM: 2g
+    steps:
+      - uses: actions/checkout@v7
+      - name: A failing test makes the run exit with the runner's exit code, keeps its logs and leaves nothing on the host
+        run: scripts/e2e-compose-proof.sh failing "$RUNNER_TEMP/e2e-compose/failing"
+      - name: SIGINT ends the run with exit code 130, keeps its logs and leaves nothing on the host
+        if: ${{ !cancelled() }}
+        run: scripts/e2e-compose-proof.sh interrupted "$RUNNER_TEMP/e2e-compose/interrupted"
+      - name: The full suite passes in containers that have exactly this job's CPU, memory and PID limits and their own PID namespace, then leaves nothing on the host
+        if: ${{ !cancelled() }}
+        run: scripts/e2e-compose-proof.sh full "$RUNNER_TEMP/e2e-compose/full"
+      - uses: actions/setup-node@v7
+        if: ${{ !cancelled() }}
+        with:
+          node-version-file: .nvmrc
+      - name: Delete the error-context.md page snapshots, then check that the saved output holds no key material
+        id: screened
+        if: ${{ !cancelled() }}
+        run: scripts/e2e-compose-proof.sh screened "$RUNNER_TEMP/e2e-compose"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.screened.outcome == 'success' }}
+        with:
+          name: e2e-compose
+          path: ${{ runner.temp }}/e2e-compose
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
   image:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     permissions:

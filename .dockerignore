@@ -4,5 +4,6 @@
 .git
 .github
 .env
+e2e-compose-output
 **/*.dump
 **/resolay-[0-9]*T[0-9]*Z-*

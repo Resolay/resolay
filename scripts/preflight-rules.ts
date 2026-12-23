@@ -20,6 +20,7 @@ export const checkOrder = [
   "compose-smoke",
   "agent-e2e",
   "agent-outage",
+  "e2e-compose",
 ] as const;
 
 export type CheckId = (typeof checkOrder)[number];
@@ -239,6 +240,26 @@ export const checks: Record<CheckId, Check> = {
     local: [],
     inputs: agentRuns,
   },
+  "e2e-compose": {
+    cost: "ci-only",
+    ciCommands: [
+      'scripts/e2e-compose-proof.sh failing "$RUNNER_TEMP/e2e-compose/failing"',
+      'scripts/e2e-compose-proof.sh interrupted "$RUNNER_TEMP/e2e-compose/interrupted"',
+      'scripts/e2e-compose-proof.sh full "$RUNNER_TEMP/e2e-compose/full"',
+      'scripts/e2e-compose-proof.sh screened "$RUNNER_TEMP/e2e-compose"',
+    ],
+    local: [],
+    inputs: [
+      ...productSources,
+      migrationFiles,
+      "scripts/e2e-compose*.sh",
+      "scripts/authentik-checklist*.ts",
+      "docker/compose.e2e.yaml",
+      "docker/e2e.Dockerfile",
+      ".dockerignore",
+      failureArtifacts,
+    ],
+  },
 };
 
 const runnerSetup = [
@@ -333,6 +354,7 @@ const ciOnlyChecks: CheckId[] = [
   "compose-smoke",
   "agent-e2e",
   "agent-outage",
+  "e2e-compose",
 ];
 const markdownLinks = "scripts/markdown-links.test.ts";
 

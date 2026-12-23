@@ -965,7 +965,7 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
-    "Planned 12 checks: 4 fast, 4 heavy, 4 CI only. Nothing ran.",
+    "Planned 13 checks: 4 fast, 4 heavy, 5 CI only. Nothing ran.",
   );
 });
 
