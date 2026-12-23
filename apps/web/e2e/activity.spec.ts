@@ -282,6 +282,10 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(goToActivity(page)).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Open navigation" }),
+  ).toBeFocused();
 
   const actor = page.getByRole("button", { name: /^Actor/ });
   await actor.focus();
