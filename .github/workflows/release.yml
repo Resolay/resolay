@@ -41,8 +41,12 @@ jobs:
       contents: read
       packages: write
 
+  authentik-checklist:
+    needs: verify
+    uses: ./.github/workflows/authentik-checklist.yml
+
   publish:
-    needs: [verify, ci]
+    needs: [verify, ci, authentik-checklist]
     concurrency:
       group: release-publish
       cancel-in-progress: false

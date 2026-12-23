@@ -629,7 +629,6 @@ export type Context = {
   echo: (text: string) => void;
   children: Set<ChildProcess>;
   stopping: boolean;
-  removedWhenStopped: Set<string>;
 };
 
 type Exit = {
@@ -978,23 +977,6 @@ export async function checkApi(context: Context): Promise<CheckRun> {
   return runCommands(checks["api-check"].local, context);
 }
 
-export async function checkCaptures(
-  context: Context,
-  commands = checks.captures.local,
-): Promise<CheckRun> {
-  const folder = mkdtempSync(join(tmpdir(), "resolay-preflight-captures-"));
-  context.removedWhenStopped.add(folder);
-  const run = await runCommands(commands, context, {
-    ...context.env,
-    RESOLAY_CAPTURES_DIR: folder,
-  });
-  const where = `the screenshots are in ${folder}`;
-  return {
-    ...run,
-    reason: run.reason === undefined ? where : `${run.reason}; ${where}`,
-  };
-}
-
 function subdirectories(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name !== "node_modules")
@@ -1116,7 +1098,6 @@ export function checkRunner(
     }
     if (id === "migrations") return checkMigrations(context);
     if (id === "api-check") return checkApi(context);
-    if (id === "captures") return checkCaptures(context);
     const commands = commandsFor(id, selection, exists);
     const run = await runCommands(commands, context);
     const onlyRelated = commands.length === 1 && commands[0]?.[3] === "related";
@@ -1177,9 +1158,7 @@ export async function stopRun(
   const again = context.stopping;
   context.stopping = true;
   await stopChildren(context.children, signal, again ? 1000 : graceMs);
-  for (const folder of context.removedWhenStopped) {
-    rmSync(folder, { recursive: true, force: true });
-  }
+  rmSync(context.scratch, { recursive: true, force: true });
 }
 
 const stopGraceMs = 5000;
@@ -1250,7 +1229,6 @@ async function main(): Promise<void> {
     echo,
     children: new Set(),
     stopping: false,
-    removedWhenStopped: new Set([scratch]),
   };
   for (const [signal, code] of Object.entries(signalExitCodes)) {
     process.on(signal, async () => {
