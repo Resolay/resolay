@@ -13,7 +13,6 @@ export const checkOrder = [
   "docs",
   "build",
   "e2e",
-  "captures",
   "e2e-browsers",
   "formal",
   "image",
@@ -158,13 +157,6 @@ export const checks: Record<CheckId, Check> = {
       failureArtifacts,
       "scripts/authentik-checklist*.ts",
     ],
-    needs: builtApp,
-  },
-  captures: {
-    cost: "heavy",
-    ciCommands: ["pnpm --filter @resolay/web captures"],
-    local: [[...pnpmIn("@resolay/web"), "captures"]],
-    inputs: [migrationFiles, browserSetup],
     needs: builtApp,
   },
   "e2e-browsers": {
@@ -327,7 +319,7 @@ const generatedFiles: CheckId[] = [
   "mcp-tools",
   "api-check",
 ];
-const browserChecks: CheckId[] = ["e2e", "captures", "e2e-browsers"];
+const browserChecks: CheckId[] = ["e2e", "e2e-browsers"];
 const ciOnlyChecks: CheckId[] = [
   "image",
   "compose-smoke",
