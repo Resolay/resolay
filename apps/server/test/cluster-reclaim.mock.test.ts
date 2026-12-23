@@ -4,13 +4,15 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   type ClusterState,
   clusterOptions,
@@ -23,6 +25,11 @@ import {
   releaseClusterDirectory,
   stopPostmaster,
 } from "./owned-cluster.ts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync) };
+});
 
 const thisUser = process.getuid?.() ?? -1;
 const anotherUser = thisUser + 1;
@@ -39,6 +46,7 @@ const postgresBinary = "/opt/postgres/bin/postgres";
 
 type FakeProcess = {
   pid: number;
+  name?: string;
   uid?: number;
   parent?: number;
   startTime?: string;
@@ -85,6 +93,7 @@ function fakeProcessesWhereSignalsAre(
         ? undefined
         : {
             pid,
+            name: it.name ?? "sleep",
             state: it.state ?? "S",
             parent: it.parent ?? 1,
             startTime: it.startTime ?? "5000",
@@ -104,7 +113,9 @@ function fakeProcessesWhereSignalsAre(
       return delivered;
     },
   };
-  return { view, sent };
+  const start = (it: FakeProcess) => table.set(it.pid, it);
+  const exit = (pid: number) => table.delete(pid);
+  return { view, sent, start, exit };
 }
 
 function temporaryRoot(): string {
@@ -121,21 +132,32 @@ function temporaryRootThroughALink() {
   return { root, real };
 }
 
-const hostProcessesNotStartedByThisCode: FakeProcess[] = [
+const loginSessionProcesses: FakeProcess[] = [
   {
     pid: 1500,
+    name: "systemd",
     cmdline: () => ["/usr/lib/systemd/systemd", "--user"],
+    cwd: failing("EACCES"),
     environ: failing("EACCES"),
   },
   {
     pid: 1501,
+    name: "(sd-pam)",
     cmdline: () => ["(sd-pam)"],
     cwd: failing("EPERM"),
     environ: failing("EACCES"),
   },
   {
     pid: 1502,
+    name: "ssh-agent",
     cmdline: () => ["/usr/bin/ssh-agent", "-D", "-a", "/run/user/agent.sock"],
+    environ: failing("EACCES"),
+  },
+  {
+    pid: 1503,
+    name: "sshd-session",
+    cmdline: () => ["sshd-session: tester@pts/0"],
+    cwd: failing("EACCES"),
     environ: failing("EACCES"),
   },
 ];
@@ -153,7 +175,13 @@ function unreadableProcessOfAnotherUser(pid: number): FakeProcess {
   };
 }
 
-function abandonedCluster(root: string): string {
+const startOfTheExitedOwner = "4000";
+const beforeThisBoot = {
+  bootId: "00000000-0000-4000-8000-000000000000",
+  createdAtMs: 1,
+};
+
+function abandonedCluster(root: string, recorded: object = {}): string {
   const directory = join(root, name);
   mkdirSync(join(directory, "data"), { recursive: true });
   writeFileSync(join(directory, "data", "PG_VERSION"), "18\n");
@@ -162,9 +190,10 @@ function abandonedCluster(root: string): string {
     JSON.stringify({
       ...observer,
       pid: exitedOwner,
-      startTime: "4000",
+      startTime: startOfTheExitedOwner,
       directory,
       createdAtMs: Date.now(),
+      ...recorded,
     }),
   );
   return directory;
@@ -181,6 +210,12 @@ function claimedIn(root: string): string | undefined {
   return claimed === undefined ? undefined : join(root, claimed);
 }
 
+function movesOf(directory: string) {
+  return vi
+    .mocked(renameSync)
+    .mock.calls.filter(([from]) => from === directory);
+}
+
 function expectLeft(
   root: string,
   directory: string,
@@ -193,6 +228,7 @@ function expectLeft(
     outcome: "left",
     because: expect.stringContaining(because),
   });
+  expect(movesOf(directory)).toEqual([]);
   expect(readdirSync(root)).toEqual([name]);
   expect(contentsOf(directory)).toEqual(contents);
   expect(sent).toEqual([]);
@@ -280,33 +316,76 @@ function expectReleased(
   expect(existsSync(directory)).toBe(false);
 }
 
-describe("by the refused-read rule, a process of this user whose cwd or environ the kernel refuses to show (EACCES, EPERM) was not started by this code", () => {
-  test("so a reclaim removes the directory of an exited owner on a host with systemd --user, sd-pam and ssh-agent", () => {
+describe("a process of this user whose cwd or environ the kernel refuses to show (EACCES, EPERM)", () => {
+  test("does not stop a reclaim when it is systemd --user, sd-pam, ssh-agent or sshd-session", () => {
     const root = temporaryRoot();
     abandonedCluster(root);
-    const { view, sent } = fakeProcesses(...hostProcessesNotStartedByThisCode);
+    const { view, sent } = fakeProcesses(...loginSessionProcesses);
     expectReclaimed(root, view);
     expect(sent).toEqual([]);
   });
 
-  test("so a release removes the directory on a host with systemd --user, sd-pam and ssh-agent", () => {
+  test("does not stop the reclaim of a cluster of an earlier boot when it is systemd --user, sd-pam, ssh-agent or sshd-session", () => {
+    const root = temporaryRoot();
+    abandonedCluster(root, beforeThisBoot);
+    const { view, sent } = fakeProcesses(...loginSessionProcesses);
+    expectReclaimed(root, view);
+    expect(sent).toEqual([]);
+  });
+
+  test("does not stop a release when it is systemd --user, sd-pam, ssh-agent or sshd-session", () => {
     const directory = clusterOfThisRun();
-    const { view, sent } = fakeProcesses(...hostProcessesNotStartedByThisCode);
+    const { view, sent } = fakeProcesses(...loginSessionProcesses);
     expectReleased(directory, view);
     expect(sent).toEqual([]);
   });
 
-  test("unless its arguments name the directory, which a reclaim then leaves and a release keeps", () => {
+  test("does not stop a reclaim when it started before the owner of the cluster", () => {
+    const root = temporaryRoot();
+    abandonedCluster(root);
+    const { view, sent } = fakeProcesses({
+      ...refusedEnvironOf(1600, ["/opt/browser/browser", "--type=renderer"]),
+      startTime: "3999",
+    });
+    expectReclaimed(root, view);
+    expect(sent).toEqual([]);
+  });
+
+  test("does not stop a release when it started before this process", () => {
+    const { view } = fakeProcesses(
+      { pid: process.pid, startTime: "6000" },
+      {
+        ...refusedEnvironOf(1600, ["/opt/browser/browser", "--type=renderer"]),
+        startTime: "5999",
+      },
+    );
+    expectReleased(clusterOfThisRun(), view);
+  });
+
+  test("stops the reclaim of a cluster of an earlier boot, whose owner's start time does not compare with it", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root, beforeThisBoot);
+    const { view, sent } = fakeProcesses({
+      ...refusedEnvironOf(1600, ["/opt/browser/browser"]),
+      startTime: "3999",
+    });
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "1600 browser its environ could not be read (EACCES)",
+    );
+  });
+
+  test("stops a reclaim and a release when its arguments name the directory", () => {
     const root = temporaryRoot();
     const directory = abandonedCluster(root);
     const user = refusedEnvironOf(2010, [
       "initdb",
       `--pgdata=${join(directory, "data")}`,
     ]);
-    const { view, sent } = fakeProcesses(
-      ...hostProcessesNotStartedByThisCode,
-      user,
-    );
+    const { view, sent } = fakeProcesses(...loginSessionProcesses, user);
     expectLeft(
       root,
       directory,
@@ -318,7 +397,7 @@ describe("by the refused-read rule, a process of this user whose cwd or environ 
     expectKept(
       ours,
       fakeProcesses(
-        ...hostProcessesNotStartedByThisCode,
+        ...loginSessionProcesses,
         refusedEnvironOf(4010, ["initdb", `--pgdata=${join(ours, "data")}`]),
       ).view,
       "4010 initdb names the directory in its arguments",
@@ -326,50 +405,48 @@ describe("by the refused-read rule, a process of this user whose cwd or environ 
   });
 
   test.for<[string, FakeProcess, string]>([
-    ["postgres", refusedEnvironOf(0, [postgresBinary, "--single"]), "postgres"],
-    ["initdb", refusedEnvironOf(0, ["/opt/postgres/bin/initdb"]), "initdb"],
     [
-      "pg_ctl",
-      refusedEnvironOf(0, ["/opt/postgres/bin/pg_ctl", "stop"]),
-      "pg_ctl",
+      "postgres refuses its environ",
+      refusedEnvironOf(0, [postgresBinary, "--single"]),
+      "postgres its environ could not be read (EACCES)",
     ],
     [
-      "postmaster",
-      refusedEnvironOf(0, ["/opt/postgres/bin/postmaster"]),
-      "postmaster",
-    ],
-    [
-      "a retitled checkpointer",
-      refusedEnvironOf(0, ["postgres: checkpointer   "]),
-      "postgres: checkpointer",
-    ],
-    [
-      "a retitled backend",
+      "a retitled backend refuses its environ",
       refusedEnvironOf(0, ["postgres: resolay resolay 127.0.0.1(51234) idle"]),
-      "postgres: resolay resolay 127.0.0.1(51234) idle",
+      "postgres: resolay resolay 127.0.0.1(51234) idle its environ could not be read (EACCES)",
     ],
     [
-      "a process whose executable is postgres",
-      { ...refusedEnvironOf(0, ["worker"]), exe: postgresBinary },
-      "worker",
+      "another program refuses its environ",
+      refusedEnvironOf(0, ["/usr/bin/backup", "--all"]),
+      "backup its environ could not be read (EACCES)",
+    ],
+    [
+      "another program refuses its cwd",
+      {
+        pid: 0,
+        cmdline: () => ["/usr/bin/backup"],
+        cwd: failing("EPERM"),
+      },
+      "backup its cwd could not be read (EPERM)",
     ],
   ])(
-    "unless it is a PostgreSQL program (%s), which a reclaim then leaves and a release keeps",
-    ([, program, shown]) => {
-      const because = `${shown} its environ could not be read (EACCES) and it is a PostgreSQL program`;
+    "stops a reclaim and a release when it started after the owner and %s",
+    ([, program, because]) => {
       const root = temporaryRoot();
       const directory = abandonedCluster(root);
-      const { view, sent } = fakeProcesses(
-        ...hostProcessesNotStartedByThisCode,
-        { ...program, pid: 2011 },
-      );
+      const { view, sent } = fakeProcesses(...loginSessionProcesses, {
+        ...program,
+        pid: 2011,
+        startTime: startOfTheExitedOwner,
+      });
       expectLeft(root, directory, view, sent, `2011 ${because}`);
       expectKept(
         clusterOfThisRun(),
-        fakeProcesses(...hostProcessesNotStartedByThisCode, {
-          ...program,
-          pid: 4011,
-        }).view,
+        fakeProcesses(
+          { pid: process.pid, startTime: "4000" },
+          ...loginSessionProcesses,
+          { ...program, pid: 4011, startTime: "4000" },
+        ).view,
         `4011 ${because}`,
       );
     },
@@ -721,6 +798,7 @@ describe("a signal that cannot be verified or is refused leaves and keeps the di
           "the postmaster that postmaster.pid names was not confirmed stopped",
       });
       expect(contentsOf(directory)).toEqual(contents);
+      expect(movesOf(directory)).toEqual([]);
       expect(sent).toEqual([{ pid: 2002, signal: "SIGINT" }]);
     },
   );
@@ -744,6 +822,7 @@ describe("a signal that cannot be verified or is refused leaves and keeps the di
         because: "a recorded server was not confirmed stopped",
       });
       expect(contentsOf(directory)).toEqual(contents);
+      expect(movesOf(directory)).toEqual([]);
       expect(sent).toEqual([{ pid: 3001, signal: "SIGTERM" }]);
     },
   );
@@ -851,9 +930,10 @@ describe("a reclaim leaves the directory of an exited owner in place, and signal
     expectLeft(root, directory, view, sent);
   });
 
-  test("while a process of this user has its working directory in the claimed directory", () => {
+  test("and puts it back, when a process of this user works in it only once it is claimed", () => {
     const root = temporaryRoot();
     const directory = abandonedCluster(root);
+    const contents = contentsOf(directory);
     const { view, sent } = fakeProcesses({
       pid: 2003,
       cwd: () => {
@@ -861,7 +941,164 @@ describe("a reclaim leaves the directory of an exited owner in place, and signal
         return claimed === undefined ? "/" : join(claimed, "data");
       },
     });
-    expectLeft(root, directory, view, sent);
+    expect(reclaim(root, name, observer, view)).toEqual({
+      outcome: "left",
+      because: "2003 sleep works in the directory",
+    });
+    expect(movesOf(directory)).toHaveLength(1);
+    expect(readdirSync(root)).toEqual([name]);
+    expect(contentsOf(directory)).toEqual(contents);
+    expect(sent).toEqual([]);
+  });
+
+  test("when it belongs to an earlier boot but a process of this boot works in it, although no process ID it recorded is looked at", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root, beforeThisBoot);
+    const data = join(directory, "data");
+    writeFileSync(join(data, "postmaster.pid"), `2008\n${data}\n`);
+    const { view, sent } = fakeProcesses(
+      {
+        pid: 2008,
+        exe: postgresBinary,
+        cmdline: () => [postgresBinary, "-D", data, "-p", "5432"],
+      },
+      { pid: 2009, cwd: () => data },
+    );
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2008 postgres names the directory in its arguments; 2009 sleep works in the directory",
+    );
+  });
+
+  test("when it belongs to an earlier boot and the processes cannot be listed", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root, beforeThisBoot);
+    const { view, sent } = fakeProcesses();
+    expectLeft(
+      root,
+      directory,
+      { ...view, ids: failing("EACCES") },
+      sent,
+      "the processes could not be listed (EACCES)",
+    );
+  });
+
+  test("while a process works in it whose environ is missing", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const { view, sent } = fakeProcesses({
+      pid: 2012,
+      cwd: () => join(directory, "data"),
+      environ: failing("ENOENT"),
+    });
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2012 sleep works in the directory",
+    );
+  });
+
+  test("while a process has it as PGDATA whose cwd is missing", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const { view, sent } = fakeProcesses({
+      pid: 2012,
+      cwd: failing("ENOENT"),
+      environ: () => [`PGDATA=${join(directory, "data")}`],
+    });
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2012 sleep has the directory as PGDATA",
+    );
+  });
+
+  test.for(["cmdline", "cwd", "environ"] as const)(
+    "while a process still runs whose %s is missing",
+    (field) => {
+      const root = temporaryRoot();
+      const directory = abandonedCluster(root);
+      const { view, sent } = fakeProcesses({
+        pid: 2013,
+        [field]: failing("ENOENT"),
+      });
+      expectLeft(
+        root,
+        directory,
+        view,
+        sent,
+        `2013 it runs, but its ${field} is missing`,
+      );
+    },
+  );
+
+  test("while a child works in it whose parent started it after the processes were listed and then exited", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const fake = fakeProcesses({
+      pid: 2014,
+      cmdline: () => {
+        fake.start({ pid: 2015, cwd: () => join(directory, "data") });
+        fake.exit(2014);
+        return failing("ENOENT")();
+      },
+    });
+    expectLeft(
+      root,
+      directory,
+      fake.view,
+      fake.sent,
+      "2015 sleep works in the directory",
+    );
+  });
+
+  test("while a later process works in it that reuses the process ID of one that exited during the scan", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const fake = fakeProcesses({
+      pid: 2016,
+      cwd: () => {
+        fake.start({
+          pid: 2016,
+          startTime: "5001",
+          cwd: () => join(directory, "data"),
+        });
+        return failing("ENOENT")();
+      },
+    });
+    expectLeft(
+      root,
+      directory,
+      fake.view,
+      fake.sent,
+      "2016 sleep works in the directory",
+    );
+  });
+
+  test("while processes keep starting faster than they can be examined", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const fake = fakeProcesses();
+    let pid = 10_000;
+    const startsOne = () => {
+      pid += 1;
+      fake.start({ pid });
+      return fake.view.ids().slice(-1);
+    };
+    expectLeft(
+      root,
+      directory,
+      { ...fake.view, ids: startsOne },
+      fake.sent,
+      "processes kept starting while they were examined",
+    );
   });
 
   test("while a process of this user works in it under the real path of a temporary directory reached through a symbolic link", () => {
@@ -913,14 +1150,60 @@ describe("a reclaim removes the directory of an exited owner", () => {
     (field) => {
       const root = temporaryRoot();
       abandonedCluster(root);
-      const { view, sent } = fakeProcesses({
+      const fake = fakeProcesses({
         pid: 2000,
-        [field]: failing("ENOENT"),
+        [field]: () => {
+          fake.exit(2000);
+          return failing("ENOENT")();
+        },
       });
-      expectReclaimed(root, view);
-      expect(sent).toEqual([]);
+      expectReclaimed(root, fake.view);
+      expect(fake.sent).toEqual([]);
     },
   );
+
+  test("when a process that briefly lacks a cwd as it ends becomes a zombie", () => {
+    const root = temporaryRoot();
+    abandonedCluster(root);
+    const fake = fakeProcesses({
+      pid: 2000,
+      cwd: () => {
+        fake.start({ pid: 2000, state: "Z" });
+        return failing("ENOENT")();
+      },
+    });
+    expectReclaimed(root, fake.view);
+  });
+
+  test("of an earlier boot, signalling none of the process IDs it recorded", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root, beforeThisBoot);
+    writeFileSync(join(directory, "data", "postmaster.pid"), "2002\n");
+    const { view, sent } = fakeProcesses({ pid: 2002 });
+    expectReclaimed(root, view);
+    expect(sent).toEqual([]);
+  });
+
+  test("once, when another reclaim takes it while this one examines the processes", () => {
+    const root = temporaryRoot();
+    abandonedCluster(root);
+    const other = fakeProcesses();
+    let first = true;
+    const { view } = fakeProcesses({
+      pid: 2000,
+      cwd: () => {
+        if (first) {
+          first = false;
+          expectReclaimed(root, other.view);
+        }
+        return "/";
+      },
+    });
+    expect(reclaim(root, name, observer, view)).toEqual({
+      outcome: "not abandoned",
+    });
+    expect(readdirSync(root)).toEqual([]);
+  });
 
   test("when only a process of another user refers to it", () => {
     const root = temporaryRoot();
@@ -960,6 +1243,55 @@ describe("a reclaim removes the directory of an exited owner", () => {
   });
 });
 
+describe("a reclaim takes no directory whose owner record is malformed", () => {
+  test.for<[string, object]>([
+    ["an empty boot ID", { bootId: "" }],
+    ["a boot ID that is not a UUID", { bootId: "-".repeat(36) }],
+    ["an empty process ID namespace", { pidNamespace: "" }],
+    ["another kind of namespace", { pidNamespace: "mnt:[4026531836]" }],
+    ["a namespace without a number", { pidNamespace: "pid:[]" }],
+    ["an empty start time", { startTime: "" }],
+    ["a start time that is not a number", { startTime: "4e3" }],
+    ["a negative start time", { startTime: "-4000" }],
+    ["a creation time of zero", { createdAtMs: 0 }],
+    ["a negative creation time", { createdAtMs: -1 }],
+    ["no creation time", { createdAtMs: null }],
+    ["a relative directory", { directory: name }],
+    ["a process ID of zero", { pid: 0 }],
+  ])("with %s", ([, malformed]) => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root, {
+      ...beforeThisBoot,
+      ...malformed,
+    });
+    const contents = contentsOf(directory);
+    const { view, sent } = fakeProcesses();
+    expect(reclaim(root, name, observer, view)).toEqual({
+      outcome: "not abandoned",
+    });
+    expect(movesOf(directory)).toEqual([]);
+    expect(contentsOf(directory)).toEqual(contents);
+    expect(sent).toEqual([]);
+  });
+
+  test("with a creation time too large for a number", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const ownerFile = join(directory, "owner.json");
+    writeFileSync(
+      ownerFile,
+      readFileSync(ownerFile, "utf8").replace(
+        /"createdAtMs":\d+/,
+        '"createdAtMs":1e999',
+      ),
+    );
+    expect(reclaim(root, name, observer, fakeProcesses().view)).toEqual({
+      outcome: "not abandoned",
+    });
+    expect(existsSync(directory)).toBe(true);
+  });
+});
+
 describe("a server that the owner recorded when it started", () => {
   const startedAs = ["/usr/local/bin/node", "/srv/resolay/main.js", "serve"];
   const server = 3000;
@@ -996,6 +1328,20 @@ describe("a server that the owner recorded when it started", () => {
     });
     expectReclaimed(root, view);
     expect(sent).toEqual([]);
+  });
+
+  test("gets no signal, and the directory is left, when its recorded start time is malformed", () => {
+    const { root, directory } = recordedCluster();
+    writeFileSync(
+      join(directory, `process-${server}.json`),
+      JSON.stringify({ pid: server, startTime: "", command: startedAs }),
+    );
+    const { view, sent } = fakeProcesses({
+      pid: server,
+      startTime: "7000",
+      cmdline: () => [...startedAs],
+    });
+    expectLeft(root, directory, view, sent);
   });
 
   test("gets no signal, and the directory is left, when the process belongs to another user", () => {

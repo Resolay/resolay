@@ -26,6 +26,20 @@ export type ProcessTable = {
 
 const startTimeDigits = /^\d+$/;
 
+export function isMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ESRCH";
+}
+
+export function whenPresent<Result>(read: () => Result): Result | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
+  }
+}
+
 function isIdentity({ pid, startTime }: ProcessIdentity): boolean {
   return (
     Number.isSafeInteger(pid) &&
@@ -150,36 +164,35 @@ export function signalStarted(
   }));
 }
 
-function entryOf(pid: number): ProcessEntry | undefined {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const uid = statSync(`/proc/${pid}`).uid;
-    const nameEnd = stat.lastIndexOf(")");
-    const fields = stat.slice(nameEnd + 2).split(" ");
-    const state = fields[0];
-    const startTime = fields[19];
-    if (state === undefined || startTime === undefined) return undefined;
-    return {
-      pid: Number(stat.slice(0, stat.indexOf(" "))),
-      name: stat.slice(stat.indexOf("(") + 1, nameEnd),
-      state,
-      parent: Number(fields[1]),
-      startTime,
-      uid,
-    };
-  } catch {
-    return undefined;
+function entryOf(proc: string, pid: number): ProcessEntry | undefined {
+  const read = whenPresent(() => ({
+    stat: readFileSync(`${proc}/${pid}/stat`, "utf8"),
+    uid: statSync(`${proc}/${pid}`).uid,
+  }));
+  if (read === undefined) return undefined;
+  const { stat, uid } = read;
+  const nameEnd = stat.lastIndexOf(")");
+  const fields = stat.slice(nameEnd + 2).split(" ");
+  const state = fields[0];
+  const startTime = fields[19];
+  if (state === undefined || startTime === undefined) {
+    throw new Error(`${proc}/${pid}/stat has no start time`);
   }
+  return {
+    pid: Number(stat.slice(0, stat.indexOf(" "))),
+    name: stat.slice(stat.indexOf("(") + 1, nameEnd),
+    state,
+    parent: Number(fields[1]),
+    startTime,
+    uid,
+  };
 }
 
-function commandOf(pid: number): string[] {
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8")
-      .split("\0")
-      .slice(0, -1);
-  } catch {
-    return [];
-  }
+function commandOf(proc: string, pid: number): string[] {
+  const command = whenPresent(() =>
+    readFileSync(`${proc}/${pid}/cmdline`, "utf8"),
+  );
+  return command?.split("\0").slice(0, -1) ?? [];
 }
 
 const sendThroughPidfd = [
@@ -229,23 +242,19 @@ function sendIfStill(target: ProcessEntry, signal: NodeJS.Signals): Delivery {
   return "unverified";
 }
 
-export function systemProcessTable(): ProcessTable {
+export function systemProcessTable(proc = "/proc"): ProcessTable {
   const onLinux = process.platform === "linux";
   return {
     self: process.pid,
     uid: process.getuid?.() ?? -1,
-    ids: () => {
-      if (!onLinux) return [];
-      try {
-        return readdirSync("/proc")
-          .filter((name) => /^\d+$/.test(name))
-          .map(Number);
-      } catch {
-        return [];
-      }
-    },
-    entry: (pid) => (onLinux ? entryOf(pid) : undefined),
-    command: (pid) => (onLinux ? commandOf(pid) : []),
+    ids: () =>
+      onLinux
+        ? readdirSync(proc)
+            .filter((name) => /^\d+$/.test(name))
+            .map(Number)
+        : [],
+    entry: (pid) => (onLinux ? entryOf(proc, pid) : undefined),
+    command: (pid) => (onLinux ? commandOf(proc, pid) : []),
     sendIfStill,
   };
 }

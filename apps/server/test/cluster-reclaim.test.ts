@@ -126,7 +126,7 @@ function startReclaim(temp: string) {
 
 const anotherBoot = "00000000-0000-4000-8000-000000000000";
 const anotherNamespace = "pid:[1]";
-const beforeThisBoot = { bootId: anotherBoot, createdAtMs: 0 };
+const beforeThisBoot = { bootId: anotherBoot, createdAtMs: 1 };
 const name = "resolay-cluster-test-AbCdEf";
 const removedOne = "removed 1, left 0 in place";
 const leftOne = "removed 0, left 1 in place";
@@ -280,6 +280,17 @@ describe.skipIf(process.platform !== "linux")(
       clusterDirectory(join(temp, name), undefined);
       writeFileSync(join(temp, name, "owner.json"), '{"pid":');
       await expectLeftAlone(temp);
+    });
+
+    test("of an earlier boot while a running process names its data directory, and sends that process no signal", async () => {
+      const { temp } = sandbox();
+      clusterDirectory(join(temp, name), {
+        ...exitedProcess(),
+        ...beforeThisBoot,
+      });
+      const holder = running([...idle, "--", "-D", join(temp, name, "data")]);
+      expect(await expectLeftAlone(temp)).toContain(leftOne);
+      expect(await holder.gotNoSignal()).toBe(true);
     });
 
     test("whose owner record is a symbolic link", async () => {

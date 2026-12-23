@@ -4,7 +4,6 @@ import { once } from "node:events";
 import {
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   lstatSync,
   mkdtempSync,
@@ -20,27 +19,34 @@ import {
   writeFileSync,
 } from "node:fs";
 import { constants as systemConstants, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import EmbeddedPostgres from "embedded-postgres";
 import {
+  isMissing,
   type Outcome,
   signalProcess,
   systemProcessTable,
+  whenPresent,
 } from "./process-signals.ts";
 
 const directoryPrefix = "resolay-cluster-";
 const createdName = /^resolay-cluster-(?:test|e2e)-[A-Za-z0-9]{6}$/;
 const claimMark = ".reclaim-";
-const claimantInName =
-  /^\.reclaim-(\d+)-(\d+)-(\d+)-([0-9a-f-]{36})-[0-9a-f]{12}$/;
+const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const bootIdFormat = new RegExp(`^${uuid}$`);
+const claimantInName = new RegExp(
+  `^\\.reclaim-([1-9]\\d*)-([1-9]\\d*)-(\\d+)-(${uuid})-[0-9a-f]{12}$`,
+);
 const namespaceLink = /^pid:\[(\d+)\]$/;
+const startTimeFormat = /^[1-9]\d*$/;
 const ownerFile = "owner.json";
 const processFilePrefix = "process-";
 const dataFolder = "data";
 const largestRecordBytes = 4096;
 const stopWaitMs = 10_000;
 const stopPollMs = 25;
+const scanWaitMs = 500;
 
 type OwnedProcess = { pid: number; startTime: string };
 
@@ -62,22 +68,9 @@ function temporaryRoot(): string {
   return resolve(tmpdir());
 }
 
-function isMissing(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  return code === "ENOENT" || code === "ESRCH";
-}
-
-function whenPresent<Result>(read: () => Result): Result | undefined {
-  try {
-    return read();
-  } catch (error) {
-    if (isMissing(error)) return undefined;
-    throw error;
-  }
-}
-
 export type ProcessStat = {
   pid: number;
+  name: string;
   state: string;
   parent: number;
   startTime: string;
@@ -87,7 +80,8 @@ export type ProcessStat = {
 function processStat(pid: number | "self"): ProcessStat | undefined {
   const stat = whenPresent(() => readFileSync(`/proc/${pid}/stat`, "utf8"));
   if (stat === undefined) return undefined;
-  const afterCommand = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const nameEnd = stat.lastIndexOf(")");
+  const afterCommand = stat.slice(nameEnd + 2).split(" ");
   const state = afterCommand[0];
   const startTime = afterCommand[19];
   if (state === undefined || startTime === undefined) {
@@ -96,6 +90,7 @@ function processStat(pid: number | "self"): ProcessStat | undefined {
   const waitStatus = Number(afterCommand[49]);
   return {
     pid: Number(stat.slice(0, stat.indexOf(" "))),
+    name: stat.slice(stat.indexOf("(") + 1, nameEnd),
     state,
     parent: Number(afterCommand[1]),
     startTime,
@@ -149,7 +144,7 @@ function ownIdentity(): Observer | undefined {
     if (
       uid === undefined ||
       self?.pid !== process.pid ||
-      !/^[0-9a-f-]{36}$/.test(bootId) ||
+      !bootIdFormat.test(bootId) ||
       !namespaceLink.test(pidNamespace)
     ) {
       return undefined;
@@ -174,6 +169,22 @@ function bootedAtMs(): number {
 
 function isProcessId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isMatching(value: unknown, format: RegExp): value is string {
+  return typeof value === "string" && format.test(value);
+}
+
+function isClusterPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    isAbsolute(value) &&
+    createdName.test(basename(value))
+  );
+}
+
+function isTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
 type SmallFile =
@@ -239,11 +250,11 @@ function readOwnerRecord(
   if (
     uid !== observer.uid ||
     !isProcessId(pid) ||
-    typeof startTime !== "string" ||
-    typeof bootId !== "string" ||
-    typeof pidNamespace !== "string" ||
-    typeof createdAs !== "string" ||
-    typeof createdAtMs !== "number"
+    !isMatching(startTime, startTimeFormat) ||
+    !isMatching(bootId, bootIdFormat) ||
+    !isMatching(pidNamespace, namespaceLink) ||
+    !isClusterPath(createdAs) ||
+    !isTimestamp(createdAtMs)
   ) {
     return undefined;
   }
@@ -267,12 +278,15 @@ function candidateNamed(name: string): Candidate | undefined {
   if (mark === -1) return { created };
   const claimant = claimantInName.exec(name.slice(mark));
   if (claimant === null) return undefined;
-  const [, pid, startTime, namespace, bootId] = claimant;
-  if (startTime === undefined || bootId === undefined) return undefined;
+  const [, digits, startTime, namespace, bootId] = claimant;
+  const pid = Number(digits);
+  if (!isProcessId(pid) || startTime === undefined || bootId === undefined) {
+    return undefined;
+  }
   return {
     created,
     claimant: {
-      pid: Number(pid),
+      pid,
       startTime,
       pidNamespace: `pid:[${namespace}]`,
       bootId,
@@ -392,7 +406,7 @@ function serversAreStopped(
       );
       if (
         !isProcessId(pid) ||
-        typeof startTime !== "string" ||
+        !isMatching(startTime, startTimeFormat) ||
         !Array.isArray(command)
       ) {
         return false;
@@ -425,31 +439,31 @@ type Attempt<Value> =
   | { refused: string }
   | { failed: string };
 
-const postgresPrograms = new Set([
-  "postgres",
-  "initdb",
-  "pg_ctl",
-  "postmaster",
+type Examined =
+  | { found: "holder"; holder: Holder }
+  | { found: "unclear"; holder: Holder }
+  | { found: "clear"; startTime: string }
+  | { found: "exited"; startTime?: string };
+
+const loginSessionPrograms = new Set([
+  "systemd",
+  "(sd-pam)",
+  "sshd",
+  "sshd-session",
+  "ssh-agent",
 ]);
 
 const deletedMark = " (deleted)";
 
 const directoryVariables = ["PGDATA", "TMPDIR", "TMP", "TEMP"];
 
-function isPostgresProgram(
-  pid: number,
-  command: string[],
-  view: ProcessView,
+function isUnrelated(
+  { name, startTime }: ProcessStat,
+  ownerStartTime: string | undefined,
 ): boolean {
-  const argv0 = (command[0] ?? "").trim();
-  if (postgresPrograms.has(basename(argv0)) || argv0.startsWith("postgres:")) {
-    return true;
-  }
-  const exe = attempt(() => view.exe(pid));
-  return (
-    "read" in exe &&
-    postgresPrograms.has(basename(exe.read.replace(deletedMark, "")))
-  );
+  const startedBeforeTheOwner =
+    ownerStartTime !== undefined && Number(startTime) < Number(ownerStartTime);
+  return startedBeforeTheOwner || loginSessionPrograms.has(name);
 }
 
 function errorCode(error: unknown): string {
@@ -496,37 +510,55 @@ function asGivenAndResolved(directories: string[]): string[] {
   ]);
 }
 
-function holderOf(
+function hasExitedSince(was: OwnedProcess, view: ProcessView): boolean {
+  const running = attempt(() => isRunning(was, view));
+  return "vanished" in running || ("read" in running && !running.read);
+}
+
+function examine(
   pid: number,
   directories: string[],
   uid: number,
   view: ProcessView,
-): Holder | undefined {
-  const stat = attempt(() => view.stat(pid));
-  if ("vanished" in stat) return undefined;
-  if (!("read" in stat)) return unreadable(pid, "stat", stat);
-  if (stat.read === undefined || stat.read.state === "Z") return undefined;
+  ownerStartTime: string | undefined,
+): Examined {
+  const observed = attempt(() => view.stat(pid));
+  if ("vanished" in observed) return { found: "exited" };
+  if (!("read" in observed)) {
+    return { found: "holder", holder: unreadable(pid, "stat", observed) };
+  }
+  const stat = observed.read;
+  if (stat === undefined) return { found: "exited" };
+  const { startTime } = stat;
+  if (stat.state === "Z") return { found: "exited", startTime };
+  const missing = (field: string): Examined =>
+    hasExitedSince(stat, view)
+      ? { found: "exited", startTime }
+      : {
+          found: "unclear",
+          holder: { pid, reason: `it runs, but its ${field} is missing` },
+        };
   const owner = attempt(() => view.owner(pid));
-  if ("vanished" in owner) return undefined;
-  if (!("read" in owner)) return unreadable(pid, "owner", owner);
-  if (owner.read !== uid) return undefined;
+  if ("vanished" in owner) return missing("owner");
+  if (!("read" in owner)) {
+    return { found: "holder", holder: unreadable(pid, "owner", owner) };
+  }
+  if (owner.read !== uid) return { found: "clear", startTime };
   const command = attempt(() => view.cmdline(pid));
-  if ("vanished" in command) return undefined;
-  if (!("read" in command)) return unreadable(pid, "cmdline", command);
+  if ("vanished" in command) return missing("cmdline");
+  if (!("read" in command)) {
+    return { found: "holder", holder: unreadable(pid, "cmdline", command) };
+  }
   const program = basename((command.read[0] ?? "").trim());
-  const running = { stat: stat.read, command: command.read };
-  const holder = (reason: string): Holder => ({
-    pid,
-    program,
-    reason,
-    running,
+  const running = { stat, command: command.read };
+  const holder = (reason: string): Examined => ({
+    found: "holder",
+    holder: { pid, program, reason, running },
   });
   if (command.read.some((argument) => namesAny(argument, directories))) {
     return holder("names the directory in its arguments");
   }
   const cwd = attempt(() => view.cwd(pid));
-  const environ = attempt(() => view.environ(pid));
-  if ("vanished" in cwd || "vanished" in environ) return undefined;
   if ("read" in cwd) {
     const removed = cwd.read.endsWith(deletedMark);
     const path = removed ? cwd.read.slice(0, -deletedMark.length) : cwd.read;
@@ -538,6 +570,7 @@ function holderOf(
       );
     }
   }
+  const environ = attempt(() => view.environ(pid));
   if ("read" in environ) {
     const variable = directoryVariables.find((name) =>
       environ.read.some(
@@ -550,25 +583,31 @@ function holderOf(
       return holder(`has the directory as ${variable}`);
     }
   }
-  for (const [field, outcome] of [
+  const fields = [
     ["cwd", cwd],
     ["environ", environ],
-  ] as const) {
-    if ("failed" in outcome) {
-      return holder(`its ${field} could not be read (${outcome.failed})`);
-    }
-    if ("refused" in outcome && isPostgresProgram(pid, command.read, view)) {
-      return holder(
-        `its ${field} could not be read (${outcome.refused}) and it is a PostgreSQL program`,
-      );
+  ] as const;
+  for (const [field, outcome] of fields) {
+    if (
+      "failed" in outcome ||
+      ("refused" in outcome && !isUnrelated(stat, ownerStartTime))
+    ) {
+      return holder(unreadable(pid, field, outcome).reason);
     }
   }
-  return undefined;
+  const lacking = fields.find(([, outcome]) => "vanished" in outcome);
+  return lacking === undefined
+    ? { found: "clear", startTime }
+    : missing(lacking[0]);
 }
 
-function holdersOf(given: string[], uid: number, view: ProcessView): Usage {
+function holdersOf(
+  given: string[],
+  uid: number,
+  view: ProcessView,
+  ownerStartTime?: string,
+): Usage {
   let directories: string[];
-  let ids: number[];
   try {
     directories = asGivenAndResolved(given);
   } catch (error) {
@@ -577,18 +616,44 @@ function holdersOf(given: string[], uid: number, view: ProcessView): Usage {
       reason: `the directory's path could not be resolved (${errorCode(error)})`,
     };
   }
-  try {
-    ids = view.ids();
-  } catch (error) {
-    return {
-      listed: false,
-      reason: `the processes could not be listed (${errorCode(error)})`,
-    };
-  }
-  return {
-    listed: true,
-    holders: ids.flatMap((pid) => holderOf(pid, directories, uid, view) ?? []),
+  const examined = new Map<number, string>();
+  const isExamined = (pid: number) => {
+    const startTime = examined.get(pid);
+    return startTime !== undefined && view.stat(pid)?.startTime === startTime;
   };
+  const deadline = Date.now() + scanWaitMs;
+  while (true) {
+    let unexamined: number[];
+    try {
+      unexamined = view.ids().filter((pid) => !isExamined(pid));
+    } catch (error) {
+      return {
+        listed: false,
+        reason: `the processes could not be listed (${errorCode(error)})`,
+      };
+    }
+    if (unexamined.length === 0) return { listed: true, holders: [] };
+    const holders: Holder[] = [];
+    const unclear: Holder[] = [];
+    for (const pid of unexamined) {
+      const it = examine(pid, directories, uid, view, ownerStartTime);
+      if (it.found === "holder") holders.push(it.holder);
+      else if (it.found === "unclear") unclear.push(it.holder);
+      else if (it.startTime !== undefined) examined.set(pid, it.startTime);
+    }
+    if (holders.length > 0) {
+      return { listed: true, holders: [...holders, ...unclear] };
+    }
+    if (Date.now() >= deadline) {
+      return unclear.length > 0
+        ? { listed: true, holders: unclear }
+        : {
+            listed: false,
+            reason: "processes kept starting while they were examined",
+          };
+    }
+    if (unclear.length > 0) Atomics.wait(pauseCell, 0, 0, stopPollMs);
+  }
 }
 
 function isUnused(usage: Usage): boolean {
@@ -649,20 +714,29 @@ export function reclaim(
   const record = abandoned(root, name, observer, view);
   if (record === undefined) return { outcome: "not abandoned" };
   const found = join(root, name);
+  const isAbsent = () => whenPresent(() => lstatSync(found)) === undefined;
   try {
-    const claimed = claimOf(record, observer);
-    renameSync(found, claimed);
-    if (!isDeepStrictEqual(readOwnerRecord(claimed, observer), record)) {
-      renameSync(claimed, found);
+    const running = whyStillRunning(record, found, observer, view);
+    if (running !== undefined) {
+      return isAbsent()
+        ? { outcome: "not abandoned" }
+        : { outcome: "left", because: running };
+    }
+    if (!isDeepStrictEqual(abandoned(root, name, observer, view), record)) {
       return { outcome: "not abandoned" };
     }
-    const because =
-      record.bootId === observer.bootId
-        ? whyStillRunning(record, claimed, observer.uid, view)
-        : undefined;
-    if (because !== undefined) {
-      if (!existsSync(record.directory)) renameSync(claimed, record.directory);
-      return { outcome: "left", because };
+    const claimed = claimOf(record, observer);
+    renameSync(found, claimed);
+    const isSameCluster = isDeepStrictEqual(
+      readOwnerRecord(claimed, observer),
+      record,
+    );
+    const heldSince = whyInUse(record, [found, claimed], observer, view);
+    if (!isSameCluster || heldSince !== undefined) {
+      if (isAbsent()) renameSync(claimed, found);
+      return heldSince === undefined
+        ? { outcome: "not abandoned" }
+        : { outcome: "left", because: heldSince };
     }
     for (const child of readdirSync(claimed)) {
       if (child === ownerFile) continue;
@@ -683,24 +757,41 @@ export function reclaim(
 
 function whyStillRunning(
   record: OwnerRecord,
-  claimed: string,
-  uid: number,
+  found: string,
+  observer: Observer,
   view: ProcessView,
 ): string | undefined {
-  if (!serversAreStopped(claimed, uid, view)) {
-    return "a recorded server was not confirmed stopped";
+  const processIdsAreOfThisBoot = record.bootId === observer.bootId;
+  if (processIdsAreOfThisBoot) {
+    if (!serversAreStopped(found, observer.uid, view)) {
+      return "a recorded server was not confirmed stopped";
+    }
+    if (
+      !postmasterIsStopped(
+        join(found, dataFolder),
+        join(record.directory, dataFolder),
+        observer.uid,
+        view,
+      )
+    ) {
+      return "the postmaster that postmaster.pid names was not confirmed stopped";
+    }
   }
-  if (
-    !postmasterIsStopped(
-      join(claimed, dataFolder),
-      join(record.directory, dataFolder),
-      uid,
-      view,
-    )
-  ) {
-    return "the postmaster that postmaster.pid names was not confirmed stopped";
-  }
-  const usage = holdersOf([record.directory, claimed], uid, view);
+  return whyInUse(record, [found], observer, view);
+}
+
+function whyInUse(
+  record: OwnerRecord,
+  locations: string[],
+  observer: Observer,
+  view: ProcessView,
+): string | undefined {
+  const usage = holdersOf(
+    [...new Set([record.directory, ...locations])],
+    observer.uid,
+    view,
+    record.bootId === observer.bootId ? record.startTime : undefined,
+  );
   return isUnused(usage) ? undefined : whyHeld(usage);
 }
 
@@ -858,7 +949,7 @@ function endOf(
     : { exited: true, code: null, signal: signalNamed(signal) };
 }
 
-const procView = process.platform === "linux" ? systemView : null;
+export const procView = process.platform === "linux" ? systemView : null;
 
 export async function stopPostmaster(
   child: PostmasterChild | undefined,
@@ -948,30 +1039,37 @@ export function releaseClusterDirectory(
     return { released: false, because: unconfirmed };
   }
   if (view !== null) {
-    const uid = process.getuid?.();
-    if (uid === undefined) {
-      return { released: false, because: "this process has no user ID" };
-    }
-    const held = whyStillHeld(directory, uid, view, patienceMs);
+    const held = whyStillHeld(directory, view, patienceMs);
     if (held !== undefined) return { released: false, because: held };
   }
   rmSync(directory, { recursive: true, force: true });
   return { released: true };
 }
 
+export function whyHeldByAnyProcess(
+  directory: string,
+  view: ProcessView,
+): string | undefined {
+  const uid = process.getuid?.();
+  if (uid === undefined) return "this process has no user ID";
+  const self = attempt(() => view.stat(process.pid));
+  const startTime = "read" in self ? self.read?.startTime : undefined;
+  const usage = holdersOf([directory], uid, view, startTime);
+  return isUnused(usage) ? undefined : whyHeld(usage);
+}
+
 function whyStillHeld(
   directory: string,
-  uid: number,
   view: ProcessView,
   patienceMs: number,
 ): string | undefined {
-  let usage = holdersOf([directory], uid, view);
+  let because = whyHeldByAnyProcess(directory, view);
   const settles = () => {
-    usage = holdersOf([directory], uid, view);
-    return !usage.listed || isUnused(usage);
+    because = whyHeldByAnyProcess(directory, view);
+    return because === undefined;
   };
-  if (!isUnused(usage)) waitsUntil(settles, patienceMs);
-  return isUnused(usage) ? undefined : whyHeld(usage);
+  if (because !== undefined) waitsUntil(settles, patienceMs);
+  return because;
 }
 
 export function recordServer(
