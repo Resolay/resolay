@@ -292,7 +292,7 @@ test("the production build serves an installable app: a manifest with its icons,
   ).toBe(true);
 });
 
-test("the browser parses the manifest the sign-in page links to without errors", async ({
+test("the browser parses, without errors, the manifest the sign-in page links to", async ({
   page,
   browserName,
 }) => {
