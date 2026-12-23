@@ -31,14 +31,14 @@ test("a sign-in refused with 429 too-many-attempts shows the server's title", as
   await expect(page.getByText(tooManyAttempts.title)).toBeVisible();
 });
 
-test("a single sign-on refused with state-mismatch shows why on the sign-in page", async ({
-  page,
-}) => {
-  await page.goto("/sign-in?denied=state-mismatch");
-  await expect(page.getByRole("alert")).toHaveText(
-    ssoDenyDetail["state-mismatch"],
-  );
-});
+for (const reason of ["state-mismatch", "session-changed"] as const) {
+  test(`a single sign-on refused with ${reason} shows why on the sign-in page`, async ({
+    page,
+  }) => {
+    await page.goto(`/sign-in?denied=${reason}`);
+    await expect(page.getByRole("alert")).toHaveText(ssoDenyDetail[reason]);
+  });
+}
 
 test("a signed-in person who opens the sign-in page with a refusal reason stays there and sees why", async ({
   page,
