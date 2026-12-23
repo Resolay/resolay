@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { createSandbox } from "./cleanup-sandbox.ts";
+import { recordServer } from "./owned-cluster.ts";
 
 const reclaimScript = fileURLToPath(
   new URL("cleanup-run/reclaim.ts", import.meta.url),
@@ -72,6 +73,12 @@ function running(argumentsOfNode: string[]) {
 
 function sandbox() {
   return createSandbox(onTestFinished);
+}
+
+function nodeRunningAFileWithServe(root: string) {
+  const entry = join(root, "server.mjs");
+  writeFileSync(entry, "setInterval(() => {}, 1000);\n");
+  return running([entry, "serve"]);
 }
 
 function clusterDirectory(
@@ -153,6 +160,16 @@ describe.skipIf(process.platform !== "linux")(
       clusterDirectory(join(temp, name), exitedProcess());
       const server = running([...idle, "serve"]);
       serverRecord(join(temp, name), server);
+      const { summary } = await startReclaim(temp);
+      expect(await server.exited, summary).toEqual([null, "SIGTERM"]);
+      expect(readdirSync(temp)).toEqual([]);
+    });
+
+    test("and stops with SIGTERM a server run as `node <file> serve` that the cluster's own writer recorded", async () => {
+      const { root, temp } = sandbox();
+      clusterDirectory(join(temp, name), exitedProcess());
+      const server = nodeRunningAFileWithServe(root);
+      recordServer(join(temp, name), server.pid, server.command);
       const { summary } = await startReclaim(temp);
       expect(await server.exited, summary).toEqual([null, "SIGTERM"]);
       expect(readdirSync(temp)).toEqual([]);
@@ -356,6 +373,30 @@ describe.skipIf(process.platform !== "linux")(
       );
       expect(await expectLeftAlone(temp)).toContain(leftOne);
       expect(await bystander.gotNoSignal()).toBe(true);
+    });
+
+    test("whose exited owner left a process that names the data directory with --pgdata, and sends that process no signal", async () => {
+      const { temp } = sandbox();
+      clusterDirectory(join(temp, name), exitedProcess());
+      const namesPgdata = running([
+        ...idle,
+        "--",
+        `--pgdata=${join(temp, name, "data")}`,
+      ]);
+      expect(await expectLeftAlone(temp)).toContain(leftOne);
+      expect(await namesPgdata.gotNoSignal()).toBe(true);
+    });
+
+    test("whose server, run as `node <file> serve`, runs a command that differs in one argument from the one the cluster's own writer recorded, and sends that server no signal", async () => {
+      const { root, temp } = sandbox();
+      clusterDirectory(join(temp, name), exitedProcess());
+      const server = nodeRunningAFileWithServe(root);
+      recordServer(join(temp, name), server.pid, [
+        ...server.command.slice(0, -1),
+        "migrate",
+      ]);
+      expect(await expectLeftAlone(temp)).toContain(leftOne);
+      expect(await server.gotNoSignal()).toBe(true);
     });
 
     test("whose server record names a running process with another command, and sends that process no signal", async () => {
