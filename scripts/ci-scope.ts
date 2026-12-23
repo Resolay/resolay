@@ -262,7 +262,11 @@ type Exists = (path: string) => boolean;
 
 type VitestRun =
   | "every test"
-  | { projects: Project[]; pinnedOutsideThem: string[] };
+  | {
+      projects: Project[];
+      pinnedOutsideThem: string[];
+      pinnedButMissing: string[];
+    };
 
 export function vitestRun(
   { everything, projectTests }: Plan,
@@ -277,7 +281,13 @@ export function vitestRun(
     everything.length === 0 &&
     projects.length + pinnedOutsideThem.length > 0 &&
     pinnedOutsideThem.every((file) => projectOf(file) !== undefined);
-  return narrows ? { projects, pinnedOutsideThem } : "every test";
+  return narrows
+    ? {
+        projects,
+        pinnedOutsideThem,
+        pinnedButMissing: projectTests.pinned.filter((file) => !exists(file)),
+      }
+    : "every test";
 }
 
 const inProject = (project: string) => `--project=${project}`;
@@ -317,6 +327,11 @@ function testLines({ selection }: Decision, exists: Exists): string[] {
       ? []
       : [
           `  - ${plural(run.pinnedOutsideThem.length, "test file")} outside them: ${run.pinnedOutsideThem.map(code).join(", ")}`,
+        ]),
+    ...(run.pinnedButMissing.length === 0
+      ? []
+      : [
+          `  - not run, because the checkout does not hold ${plural(run.pinnedButMissing.length, "test file")} that the rules pin: ${run.pinnedButMissing.map(code).join(", ")}`,
         ]),
   ];
 }

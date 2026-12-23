@@ -136,6 +136,10 @@ const filesOfTheBase = [
   "pnpm-lock.yaml",
   "scripts/markdown-links.test.ts",
   "scripts/ci-scope.test.ts",
+  "scripts/docs-deploy.test.ts",
+  "scripts/preflight.test.ts",
+  "apps/server/test/configuration-docs.test.ts",
+  "LICENSE",
   "apps/web/scripts/team-labels.test.ts",
   ".github/workflows/ci.yml",
 ];
@@ -310,26 +314,19 @@ const wholeProjects = (...projects: string[]) => [
     "--maxWorkers=3",
   ],
 ];
-const scriptsTests = (...files: string[]) => [
+const pinnedIn = (project: string, ...files: string[]) => [
   [
     "pnpm",
     "exec",
     "vitest",
     "run",
-    "--project=scripts",
+    `--project=${project}`,
     ...files,
     "--maxWorkers=3",
   ],
 ];
-const theTestsOfTheSpecTable = scriptsTests("scripts/ci-scope.test.ts");
-const theWebProjectAndTheSpecTable = [
-  ...wholeProjects("@resolay/web"),
-  ...theTestsOfTheSpecTable,
-];
-const theSpecTableAndTheLinks = scriptsTests(
-  "scripts/ci-scope.test.ts",
-  "scripts/markdown-links.test.ts",
-);
+const theScriptsProject = wholeProjects("scripts");
+const theWebAndScriptsProjects = wholeProjects("@resolay/web", "scripts");
 
 type Specs = string[] | "every spec" | "not selected";
 
@@ -470,7 +467,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: theWebProjectAndTheSpecTable,
+      tests: theWebAndScriptsProjects,
     },
   ],
   [
@@ -498,7 +495,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: theWebProjectAndTheSpecTable,
+      tests: theWebAndScriptsProjects,
     },
   ],
   [
@@ -518,7 +515,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: theWebProjectAndTheSpecTable,
+      tests: theWebAndScriptsProjects,
     },
   ],
   [
@@ -543,11 +540,11 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: theWebProjectAndTheSpecTable,
+      tests: theWebAndScriptsProjects,
     },
   ],
   [
-    "one changed spec runs only that spec, without the captures and without Vitest",
+    "one changed spec runs only that spec, without the captures, and Vitest runs the scripts project",
     [edit("apps/web/e2e/members.spec.ts")],
     {
       e2e: ["members"],
@@ -555,7 +552,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: false,
       docs: false,
-      tests: theTestsOfTheSpecTable,
+      tests: theScriptsProject,
     },
   ],
   [
@@ -567,7 +564,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: false,
       docs: false,
-      tests: theTestsOfTheSpecTable,
+      tests: theScriptsProject,
     },
   ],
   [
@@ -579,7 +576,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: false,
       docs: false,
-      tests: theTestsOfTheSpecTable,
+      tests: theScriptsProject,
     },
   ],
   [
@@ -601,11 +598,11 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: theWebProjectAndTheSpecTable,
+      tests: theWebAndScriptsProjects,
     },
   ],
   [
-    "a Markdown page runs no browser job and no image job, and Vitest runs only the Markdown link test",
+    "a Markdown page runs no browser job and no image job, and Vitest runs only the scripts project, which holds the Markdown link test",
     [edit("docs/guide/x.md")],
     {
       e2e: "not selected",
@@ -613,7 +610,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: false,
       docs: true,
-      tests: scriptsTests("scripts/markdown-links.test.ts"),
+      tests: theScriptsProject,
     },
   ],
   [
@@ -625,7 +622,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: false,
       docs: false,
-      tests: theWebProjectAndTheSpecTable,
+      tests: theWebAndScriptsProjects,
     },
   ],
   [
@@ -637,7 +634,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: true,
-      tests: [...wholeProjects("@resolay/web"), ...theSpecTableAndTheLinks],
+      tests: theWebAndScriptsProjects,
     },
   ],
 ])("on a pull request, %s", async (_, edits, expected) => {
@@ -656,27 +653,27 @@ test.concurrent.each<[string, Edit[], Expected]>([
   [
     "a shared ui component",
     [edit("apps/web/src/ui/button.tsx")],
-    { ...wholeSuite, tests: theWebProjectAndTheSpecTable },
+    { ...wholeSuite, tests: theWebAndScriptsProjects },
   ],
   [
     "the app shell",
     [edit("apps/web/src/shell/app-shell.tsx")],
-    { ...wholeSuite, tests: theWebProjectAndTheSpecTable },
+    { ...wholeSuite, tests: theWebAndScriptsProjects },
   ],
   [
     "the router",
     [edit("apps/web/src/router.tsx")],
-    { ...wholeSuite, tests: theWebProjectAndTheSpecTable },
+    { ...wholeSuite, tests: theWebAndScriptsProjects },
   ],
   [
     "the API client that every screen imports",
     [edit("apps/web/src/api.ts")],
-    { ...wholeSuite, tests: theWebProjectAndTheSpecTable },
+    { ...wholeSuite, tests: theWebAndScriptsProjects },
   ],
   [
     "a web source file the table does not name",
     [edit("apps/web/src/screens/brand-new.tsx")],
-    { ...wholeSuite, tests: theWebProjectAndTheSpecTable },
+    { ...wholeSuite, tests: theWebAndScriptsProjects },
   ],
   [
     "a screen together with a shared file",
@@ -684,27 +681,27 @@ test.concurrent.each<[string, Edit[], Expected]>([
       edit("apps/web/src/screens/activity.tsx"),
       edit("apps/web/src/ui/button.tsx"),
     ],
-    { ...wholeSuite, tests: theWebProjectAndTheSpecTable },
+    { ...wholeSuite, tests: theWebAndScriptsProjects },
   ],
   [
     "a renamed spec",
     [rename("apps/web/e2e/members.spec.ts", "apps/web/e2e/people.spec.ts")],
-    { ...wholeSuite, image: false, tests: theSpecTableAndTheLinks },
+    { ...wholeSuite, image: false, tests: theScriptsProject },
   ],
   [
     "a deleted spec",
     [remove("apps/web/e2e/members.spec.ts")],
-    { ...wholeSuite, image: false, tests: theSpecTableAndTheLinks },
+    { ...wholeSuite, image: false, tests: theScriptsProject },
   ],
   [
     "the captures spec, which pnpm e2e does not run",
     [edit("apps/web/e2e/captures.spec.ts")],
-    { ...wholeSuite, image: false, tests: theTestsOfTheSpecTable },
+    { ...wholeSuite, image: false, tests: theScriptsProject },
   ],
   [
     "a new spec whose name puts it in the captures project",
     [edit("apps/web/e2e/admin/more-captures.spec.ts")],
-    { ...wholeSuite, image: false, tests: theTestsOfTheSpecTable },
+    { ...wholeSuite, image: false, tests: theScriptsProject },
   ],
   [
     "a server source file",
@@ -718,11 +715,45 @@ test.concurrent.each<[string, Edit[], Expected]>([
   },
 );
 
-test("on a pull request, a deleted screen file runs every spec, the web project, the spec table tests and the Markdown link test, which a missing file can break", async () => {
+test("a deleted file that selects no test when edited, such as LICENSE, runs the scripts project, whose tests read the layout of the repository, and no browser or image job", async () => {
+  const run = await ciRunOf([remove("LICENSE")]);
+  expectRun(run, {
+    e2e: "not selected",
+    firefox: "not selected",
+    captures: false,
+    image: false,
+    docs: false,
+    tests: theScriptsProject,
+  });
+  expect(run.summaries.check).toContain(
+    "- tests: runs tests, selected by `LICENSE`",
+  );
+});
+
+test("a pinned test of a project that does not run whole runs as a file of its project, after the whole projects", async () => {
+  const run = await ciRunOf([edit("docs/install/configuration.md")]);
+  expect(run.tests).toEqual([
+    ...theScriptsProject,
+    ...pinnedIn(
+      "@resolay/server",
+      "apps/server/test/configuration-docs.test.ts",
+    ),
+  ]);
+});
+
+test("the summary names a pinned test file that the checkout does not hold", async () => {
+  const run = await ciRunOf([edit("TESTING.md")]);
+  expect(run.tests).toEqual(theScriptsProject);
+  expect(run.summaries.check).toContain(
+    "  - not run, because the checkout does not hold 1 test file that the rules pin: `scripts/authentik-checklist-config.test.ts`",
+  );
+});
+
+test("on a pull request, a deleted screen file runs every spec and the web and scripts projects", async () => {
   const run = await ciRunOf([remove("apps/web/src/screens/activity.tsx")]);
   expectRun(run, {
     ...wholeSuite,
-    tests: [...wholeProjects("@resolay/web"), ...theSpecTableAndTheLinks],
+    tests: theWebAndScriptsProjects,
   });
 });
 
@@ -953,7 +984,7 @@ test("the decision of a job is printed and written to the step summary: the comm
     "- e2e-browsers: out of scope, because no changed path selects e2e-browsers",
   );
   expect(run.summaries.check).toContain(
-    "  - every test of 1 Vitest project: `@resolay/web`\n  - 1 test file outside them: `scripts/ci-scope.test.ts`",
+    "  - every test of 2 Vitest projects: `@resolay/web`, `scripts`",
   );
   expect(run.summaries.check).toContain(
     "- docs: out of scope, because no changed path selects docs",
@@ -1654,7 +1685,7 @@ const pathInTheRepository =
 const fileBesideTheCode =
   /new URL\(\s*["'](\.[^"']*)["']\s*,\s*import\.meta\.url/g;
 const listsFiles =
-  /ls-files|readdirSync|opendirSync|globSync|import\.meta\.glob|\bglob\(/;
+  /ls-files|\b(?:readdir|opendir|glob)(?:Sync)?\(|import\.meta\.glob/;
 
 const texts = new Map<string, string>();
 function textOf(file: string): string {
@@ -1665,6 +1696,8 @@ function textOf(file: string): string {
   return text;
 }
 
+const filesWithAnImportTheScanCannotFollow = new Set<string>();
+
 function importedBy(file: string): string[] {
   return [
     ...textOf(file).matchAll(
@@ -1672,10 +1705,21 @@ function importedBy(file: string): string[] {
     ),
   ].flatMap(([, specifier = ""]) => {
     if (specifier.startsWith(".")) {
-      const target = normalize(join(dirname(file), specifier));
-      return [target, `${target}.ts`, `${target}/index.ts`]
-        .filter((candidate) => tracked.has(candidate))
-        .slice(0, 1);
+      const target = normalize(
+        join(dirname(file), specifier.replace(/\?.*$/, "")),
+      );
+      const withoutJs = target.replace(/\.m?js$/, "");
+      const [resolved] = [
+        target,
+        ...["", ".ts", ".tsx", ".mts", "/index.ts", "/index.tsx"].map(
+          (ending) => `${withoutJs}${ending}`,
+        ),
+      ].filter((candidate) => tracked.has(candidate));
+      if (resolved === undefined) {
+        filesWithAnImportTheScanCannotFollow.add(file);
+        return [];
+      }
+      return [resolved];
     }
     const sources = Object.entries(sourcesOfPackage).find(
       ([name]) => specifier === name || specifier.startsWith(`${name}/`),
@@ -1700,69 +1744,91 @@ function namedIn(file: string): string[] {
   ];
 }
 
-function readsOf(test: string): { files: Set<string>; listsFiles: boolean } {
+type Listing = { contents?: string[]; names?: string[] };
+
+const everyPath = ["**"];
+const nothingInTheRepository: Listing = {};
+
+const whatAFileThatListsFilesReads: Record<string, Listing> = {
+  "apps/web/scripts/capture-folder.test.ts": nothingInTheRepository,
+  "apps/web/scripts/capture-folder.ts": nothingInTheRepository,
+  "apps/web/scripts/failure-artifacts.ts": nothingInTheRepository,
+  "apps/web/scripts/team-labels.test.ts": { contents: ["apps/web/src/**"] },
+  "scripts/check-comments.ts": { names: everyPath },
+  "scripts/ci-scope.test.ts": {
+    contents: ["apps/**", "packages/**", "scripts/**", ".github/**"],
+    names: everyPath,
+  },
+  "scripts/docs-deploy.test.ts": {
+    contents: ["docs/.vitepress/**", "docs/wrangler.jsonc", ".github/**"],
+    names: ["docs/**", "apps/*/package.json", "packages/*/package.json"],
+  },
+  "scripts/formal.ts": { contents: ["formal/**"] },
+  "scripts/markdown-links.test.ts": {
+    contents: ["**/*.md"],
+    names: everyPath,
+  },
+  "scripts/preflight-rules.ts": {
+    contents: [".github/workflows/formal.yml"],
+    names: ["apps/web/e2e/**"],
+  },
+  "scripts/preflight.test.ts": {
+    contents: [".github/**"],
+    names: everyPath,
+  },
+  "scripts/preflight.ts": { names: everyPath },
+  "scripts/set-version.ts": { contents: ["**/package.json"] },
+};
+
+function readsOf(test: string): { files: Set<string>; listedBy: string[] } {
   const files = new Set<string>();
+  const followed = new Set<string>();
   const waiting = [test];
-  let lists = false;
+  const listedBy: string[] = [];
   for (let file = waiting.pop(); file !== undefined; file = waiting.pop()) {
-    if (files.has(file)) continue;
+    if (followed.has(file)) continue;
+    followed.add(file);
     files.add(file);
     if (!typeScript.test(file)) continue;
     waiting.push(...importedBy(file));
-    if (!testCode.test(file) || file === tableOfRules) continue;
-    lists ||= listsFiles.test(textOf(file));
+    if (filesWithAnImportTheScanCannotFollow.has(file)) listedBy.push(file);
+    if (!testCode.test(file)) continue;
+    if (listsFiles.test(textOf(file))) listedBy.push(file);
+    if (file === tableOfRules) continue;
     for (const named of namedIn(file)) files.add(named);
   }
-  return { files, listsFiles: lists };
+  return { files, listedBy };
 }
 
-const whatTestsThatListFilesRead: Record<string, string[]> = {
-  "apps/web/scripts/capture-folder.test.ts": [],
-  "apps/web/scripts/failure-artifacts.test.ts": [],
-  "apps/web/scripts/team-labels.test.ts": ["apps/web/src/**"],
-  "scripts/check-comments.test.ts": [],
-  "scripts/ci-scope.test.ts": ["apps/**", "packages/**", "scripts/**"],
-  "scripts/docs-deploy.test.ts": [
-    "docs/**",
-    "apps/*/package.json",
-    "packages/*/package.json",
-  ],
-  "scripts/formal.test.ts": ["formal/**"],
-  "scripts/markdown-links.test.ts": ["**/*.md"],
-  "scripts/preflight.test.ts": [],
-  "scripts/set-version.test.ts": ["**/package.json"],
-};
-const pathsATestNamesWithoutReading: Record<string, string[]> = {
-  "scripts/ci-scope.test.ts": ["docs/guide/tasks.md", "docs/index.md"],
-  "scripts/docs-deploy.test.ts": ["docs/**/*.md", "apps/web/src/main.tsx"],
-  "scripts/preflight.test.ts": [
-    "apps/server/test/**",
-    "apps/web/e2e/**",
-    "apps/web/index.html",
-    "apps/web/scripts/**",
-    "apps/web/src/**",
-    "docs/guide/tasks.md",
-    "docs/index.md",
-  ],
-};
+const matching = (globs: readonly string[] = []) =>
+  trackedFiles.filter((path) =>
+    globs.some((glob) => globPattern(glob).test(path)),
+  );
 
 test("a change to any file that a test imports, names by its path or lists runs that test in CI: its whole Vitest project, or the test as a pinned file", () => {
   const formalPaths = readFormalPaths(root);
-  const runsForAChangeTo = new Map<string, ReturnType<typeof plan>>();
-  const planFor = (path: string) => {
-    const known = runsForAChangeTo.get(path);
-    if (known !== undefined) return known;
-    const selection = plan(
-      [{ path, kind: "modified" }],
-      formalPaths,
-      specsOfThisRepository,
+  const plans = new Map<string, ReturnType<typeof plan>>();
+  const runsFor = (
+    path: string,
+    kind: "modified" | "deleted",
+    test: string,
+    project: string,
+  ) => {
+    const key = `${kind} ${path}`;
+    const selection =
+      plans.get(key) ??
+      plan([{ path, kind }], formalPaths, specsOfThisRepository);
+    plans.set(key, selection);
+    return (
+      selection.everything.length > 0 ||
+      selection.projectTests.projects.some((each) => each === project) ||
+      selection.projectTests.pinned.includes(test)
     );
-    runsForAChangeTo.set(path, selection);
-    return selection;
   };
   const tests = trackedFiles.filter((path) => path.endsWith(".test.ts"));
   expect(tests.length).toBeGreaterThan(150);
   const problems = new Set<string>();
+  const filesThatList = new Set<string>();
   for (const each of tests) {
     const project = projectOf(each);
     if (project === undefined) {
@@ -1770,31 +1836,39 @@ test("a change to any file that a test imports, names by its path or lists runs 
       continue;
     }
     const reads = readsOf(each);
-    const listed = whatTestsThatListFilesRead[each];
-    if (reads.listsFiles && listed === undefined) {
-      problems.add(
-        `${each} lists files: name what it lists in whatTestsThatListFilesRead`,
-      );
-    }
-    const files = [
-      ...reads.files,
-      ...trackedFiles.filter((path) =>
-        (listed ?? []).some((glob) => globPattern(glob).test(path)),
-      ),
-    ];
-    const onlyNamed = pathsATestNamesWithoutReading[each] ?? [];
-    for (const file of files) {
-      if (onlyNamed.some((glob) => globPattern(glob).test(file))) continue;
-      const { everything, projectTests } = planFor(file);
-      const runs =
-        everything.length > 0 ||
-        projectTests.projects.includes(project) ||
-        projectTests.pinned.includes(each);
-      if (!runs) {
+    const contents = new Set(reads.files);
+    const names = new Set<string>();
+    for (const lister of reads.listedBy) {
+      filesThatList.add(lister);
+      const listing = whatAFileThatListsFilesReads[lister];
+      if (listing === undefined) {
         problems.add(
-          `${each} does not run for ${file.split("/").slice(0, 3).join("/")}`,
+          `${lister} lists files or imports a path the scan cannot follow: say what it reads in whatAFileThatListsFilesReads`,
         );
       }
+      for (const path of matching(listing?.contents)) contents.add(path);
+      for (const path of matching(listing?.names)) names.add(path);
+    }
+    const unmet = [
+      ...[...contents].flatMap((file) =>
+        (["modified", "deleted"] as const)
+          .filter((kind) => !runsFor(file, kind, each, project))
+          .map((kind) => `${kind} ${file}`),
+      ),
+      ...[...names]
+        .filter((file) => !runsFor(file, "deleted", each, project))
+        .map((file) => `deleted ${file}`),
+    ];
+    for (const change of unmet) {
+      const [kind, file = ""] = change.split(" ");
+      problems.add(
+        `${each} does not run for a ${kind} ${file.split("/").slice(0, 3).join("/")}`,
+      );
+    }
+  }
+  for (const declared of Object.keys(whatAFileThatListsFilesReads)) {
+    if (!filesThatList.has(declared)) {
+      problems.add(`${declared} is declared to list files and does not`);
     }
   }
   expect([...problems].sort()).toEqual([]);

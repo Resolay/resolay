@@ -180,6 +180,95 @@ test("every file under apps/web/e2e that is not a spec, such as api.ts, selects 
   ).toEqual([spec]);
 });
 
+const testsOfTheLayout = [
+  "scripts/ci-scope.test.ts",
+  "scripts/docs-deploy.test.ts",
+  "scripts/markdown-links.test.ts",
+  "scripts/preflight.test.ts",
+];
+
+test("a deleted or renamed path anywhere selects tests, with the tests that read the repository's layout and the whole scripts project, also a path that selects no test when edited", () => {
+  const gone: Change[][] = [
+    [{ path: "LICENSE", kind: "deleted" }],
+    [{ path: "apps/web/e2e/inbox.spec.ts", kind: "deleted" }],
+    [{ path: "apps/web/scripts/failure-artifacts.ts", kind: "deleted" }],
+    [{ path: "docs/guide/tasks.md", kind: "deleted" }],
+    [
+      { path: "apps/web/e2e/inbox.spec.ts", kind: "renamed" },
+      { path: "apps/web/e2e/mail.spec.ts", kind: "renamed" },
+    ],
+    [
+      { path: "LICENSE", kind: "renamed" },
+      { path: "LICENSE.txt", kind: "renamed" },
+    ],
+  ];
+  for (const changes of gone) {
+    const selection = plan(changes, formalPaths);
+    const named = changes.map(({ path }) => path).join(" -> ");
+    expect(selection.checks.has("tests"), named).toBe(true);
+    expect(selection.tests.related, named).toEqual(
+      expect.arrayContaining(testsOfTheLayout),
+    );
+    expect(selection.projectTests.pinned, named).toEqual(
+      expect.arrayContaining(testsOfTheLayout),
+    );
+    expect(selection.projectTests.projects, named).toContain("scripts");
+  }
+  for (const path of testsOfTheLayout) {
+    expect(existsSync(join(root, path)), path).toBe(true);
+  }
+  expect(selectedIn(modified("LICENSE"))).toEqual(["lint"]);
+});
+
+test("every change that selects tests runs the whole scripts project in CI, because its tests read the workflows and the layout of the repository", () => {
+  for (const path of [
+    "apps/web/src/screens/activity.tsx",
+    "apps/web/src/inbox.test.ts",
+    "apps/web/e2e/inbox.spec.ts",
+    "apps/web/public/icon.svg",
+    "apps/server/src/routes/tasks.ts",
+    "apps/server/test/tasks.test.ts",
+    "apps/server/drizzle/0001.sql",
+    "packages/sdk/src/client.ts",
+    "packages/cli/src/main.ts",
+    "docs/guide/tasks.md",
+    "docs/.vitepress/config.ts",
+    "docker/Dockerfile",
+    ".github/workflows/docs.yml",
+    "formal/model.ts",
+    "README.md",
+  ]) {
+    const selection = plan(modified(path), formalPaths);
+    expect(selection.checks.has("tests"), path).toBe(true);
+    expect(selection.projectTests.projects, path).toContain("scripts");
+  }
+});
+
+test("a test file in a folder that the web build copies into the image, such as public, still selects the image checks", () => {
+  const ciOnly = ["image", "compose-smoke", "agent-e2e", "agent-outage"];
+  for (const path of [
+    "apps/web/public/fixtures/sample.test.ts",
+    "apps/web/public/e2e/inbox.spec.ts",
+    "apps/web/sample.test.ts",
+    "packages/cli/src/main.test.ts",
+    "apps/server/src/routes/tasks.test.ts",
+    "apps/server/drizzle/0001.test.ts",
+    "docker/entry.test.ts",
+  ]) {
+    expect(selectedIn(modified(path)), path).toEqual(
+      expect.arrayContaining(ciOnly),
+    );
+  }
+  const viteConfig = readFileSync(
+    join(root, "apps/web/vite.config.ts"),
+    "utf8",
+  );
+  expect(
+    viteConfig.slice(viteConfig.indexOf("export default defineConfig")),
+  ).not.toMatch(/publicDir|copyPublicDir/);
+  expect(existsSync(join(root, "apps/web/public"))).toBe(true);
+});
+
 test("a Playwright spec or a unit test never selects the image, compose smoke, and agent checks, because the image build neither compiles nor ships it, and a product file beside it still does", () => {
   const ciOnly = ["image", "compose-smoke", "agent-e2e", "agent-outage"];
   for (const path of [
@@ -1209,6 +1298,9 @@ test("tests run whole projects once and the related files outside those projects
       "apps/web/scripts/team-labels.test.ts",
       "scripts/check-comments.ts",
       "scripts/ci-scope.test.ts",
+      "scripts/docs-deploy.test.ts",
+      "scripts/markdown-links.test.ts",
+      "scripts/preflight.test.ts",
     ],
   ]);
 });

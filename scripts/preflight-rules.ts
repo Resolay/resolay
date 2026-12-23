@@ -336,7 +336,6 @@ export type TestRule = {
   projects: Project[];
   related?: true;
   pinned?: string[];
-  importedByTestsOf?: Project[];
 };
 
 export type Area = {
@@ -626,10 +625,7 @@ export const areas: Area[] = [
   {
     paths: ["apps/server/drizzle/**"],
     checks: ["migrations", "tests"],
-    tests: {
-      projects: ["@resolay/server"],
-      pinned: ["scripts/preflight.test.ts"],
-    },
+    tests: { projects: ["@resolay/server"] },
   },
   {
     paths: ["apps/server/drizzle.config.ts"],
@@ -690,7 +686,6 @@ export const areas: Area[] = [
         "@resolay/web",
       ],
       related: true,
-      importedByTestsOf: ["scripts"],
     },
   },
   {
@@ -704,17 +699,15 @@ export const areas: Area[] = [
         "@resolay/web",
       ],
       related: true,
-      importedByTestsOf: ["scripts"],
     },
   },
   {
     paths: ["packages/mcp/**"],
     checks: [...generatedFiles, "tests", ...browserChecks],
     tests: {
-      projects: ["@resolay/mcp", "@resolay/server"],
+      projects: ["@resolay/mcp", "@resolay/schema", "@resolay/server"],
       related: true,
       pinned: ["scripts/api-check.test.ts"],
-      importedByTestsOf: ["scripts"],
     },
   },
   {
@@ -723,7 +716,6 @@ export const areas: Area[] = [
     tests: {
       projects: ["@resolay/server"],
       related: true,
-      importedByTestsOf: ["scripts"],
       pinned: [
         "apps/server/test/resolay-cli.test.ts",
         "apps/server/test/mcp-http.test.ts",
@@ -894,8 +886,21 @@ export function projectOf(testFile: string): Project | undefined {
   );
 }
 
-const productOrItsTests = /^(?:apps|packages)\//;
-const filesTheImageNeverHolds = ["apps/web/e2e/**/*.spec.ts", "**/*.test.ts"];
+const projectOfTheLayoutTests: Project = "scripts";
+const testsOfTheLayout = [
+  testsOfTheSpecTable,
+  "scripts/docs-deploy.test.ts",
+  markdownLinks,
+  "scripts/preflight.test.ts",
+];
+const filesTheImageNeverHolds = [
+  "apps/web/e2e/**/*.spec.ts",
+  "apps/web/src/**/*.test.ts",
+  "apps/web/scripts/**/*.test.ts",
+  "apps/server/test/**/*.test.ts",
+  "packages/*/test/**/*.test.ts",
+  "scripts/**/*.test.ts",
+];
 
 type SpecSelection = { whole: string[] } | { specs: Map<string, string[]> };
 
@@ -1019,22 +1024,20 @@ export function plan(
         related.add(pinned);
         pinnedTests.add(pinned);
       }
-      for (const project of [
-        ...rule.projects,
-        ...(rule.importedByTestsOf ?? []),
-      ]) {
-        wholeProjects.add(project);
-      }
-      if (productOrItsTests.test(path)) pinnedTests.add(testsOfTheSpecTable);
-      if (kind === "deleted" || kind === "renamed") {
-        pinnedTests.add(markdownLinks);
-      }
+      for (const project of rule.projects) wholeProjects.add(project);
       const editedSource =
         rule.related &&
         narrowable.test(path) &&
         (kind === "modified" || (kind === "added" && !somethingDeleted));
       if (editedSource) related.add(path);
       else for (const project of rule.projects) projects.add(project);
+    }
+    if (kind === "deleted" || kind === "renamed") {
+      select("tests", path);
+      for (const test of testsOfTheLayout) {
+        related.add(test);
+        pinnedTests.add(test);
+      }
     }
     if (
       "unreadable" in formalPaths ||
@@ -1043,6 +1046,7 @@ export function plan(
       select("formal", path);
     }
   }
+  if (selected.has("tests")) wholeProjects.add(projectOfTheLayoutTests);
 
   const selectsABrowserCheck = (path: string) =>
     browserChecks.some((id) => selected.get(id)?.has(path));
