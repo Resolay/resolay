@@ -5,8 +5,11 @@ import { mkdtempSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import EmbeddedPostgres from "embedded-postgres";
 import { serverEntry } from "./instance.ts";
+import {
+  postgresServerVariable,
+  startInstanceDatabase,
+} from "./instance-database.ts";
 
 export function claimPort(wanted: number): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -20,6 +23,9 @@ export function claimPort(wanted: number): Promise<number> {
 }
 
 async function startPostgres() {
+  const server = process.env[postgresServerVariable];
+  if (server !== undefined) return startInstanceDatabase(server);
+  const { default: EmbeddedPostgres } = await import("embedded-postgres");
   const port = await claimPort(0);
   const cluster = new EmbeddedPostgres({
     databaseDir: mkdtempSync(join(tmpdir(), "resolay-e2e-")),

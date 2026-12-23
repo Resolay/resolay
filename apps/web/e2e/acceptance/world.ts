@@ -32,6 +32,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import pg from "pg";
 import { agentApi, signedInApi } from "../api.ts";
 import { admin, databaseUrlVariable, serverUrl } from "../instance.ts";
 import { testClient } from "../mcp-client.ts";
@@ -629,13 +630,7 @@ async function withDatabase<Result>(
   if (address === undefined) {
     throw new Error(`${databaseUrlVariable} is unset; global setup sets it`);
   }
-  const url = new URL(address);
-  const { default: EmbeddedPostgres } = await import("embedded-postgres");
-  const client = new EmbeddedPostgres({
-    user: decodeURIComponent(url.username),
-    password: decodeURIComponent(url.password),
-    port: Number(url.port),
-  }).getPgClient(url.pathname.slice(1), url.hostname);
+  const client = new pg.Client({ connectionString: address });
   await client.connect();
   try {
     return await use(client);
