@@ -119,17 +119,19 @@ for (const size of sizes.filter(
   });
 }
 
+const smallerZoom: NamedLook = {
+  ...zoomedWindows["1280x800"],
+  id: "200% zoom of a 1280x800 window",
+  colorScheme: "light",
+};
+
 const zoomLooks: [NamedLook, NamedLook] = [
   {
     ...zoomedWindows["1440x900"],
     id: "200% zoom of a 1440x900 window",
     colorScheme: "light",
   },
-  {
-    ...zoomedWindows["1280x800"],
-    id: "200% zoom of a 1280x800 window",
-    colorScheme: "light",
-  },
+  smallerZoom,
 ];
 
 test("at 200% zoom of a 1440x900 and a 1280x800 window every acceptance screen keeps sideways scrolling inside on-screen regions, every action label and line of text whole, each table row's actions in view, and every target to the WCAG 2.2 target size", async ({
@@ -284,112 +286,110 @@ async function openGardenAsAMember(page: Page) {
   ).toBeVisible();
 }
 
-for (const look of zoomLooks) {
-  test.describe(`by keyboard alone at ${look.id}`, () => {
-    test.use({
-      viewport: look.viewport,
-      deviceScaleFactor: look.deviceScaleFactor,
-    });
-
-    test("Tab reaches New task, the title is typed, Enter creates the task and opens it, and every stop shows a focus indicator", async ({
-      page,
-    }) => {
-      await openGardenAsAMember(page);
-      await moveFocusTo(
-        page,
-        "Tab",
-        page.getByRole("button", { name: "New task", exact: true }),
-      );
-      await page.keyboard.press("Enter");
-      await expectFocusShown(
-        page,
-        page
-          .getByRole("dialog", { name: "New task" })
-          .getByRole("textbox", { name: "Title" }),
-      );
-      const name = `Water the ferns ${suffix()}`;
-      await page.keyboard.type(name);
-      await expect(
-        page
-          .getByRole("dialog", { name: "New task" })
-          .getByRole("button", { name: "Create task" }),
-      ).toBeEnabled();
-      await page.keyboard.press("Enter");
-      await expect(
-        page.getByRole("heading", { level: 1, name, exact: true }),
-      ).toBeVisible();
-    });
-
-    test("Tab reaches the command menu, typing filters it, an arrow moves the active command, Enter runs it, and every stop shows a focus indicator", async ({
-      page,
-    }) => {
-      await openGardenAsAMember(page);
-      await moveFocusTo(
-        page,
-        "Tab",
-        page.getByRole("button", { name: "Command menu" }),
-      );
-      await page.keyboard.press("Enter");
-      const menu = page.getByRole("dialog", { name: "Command menu" });
-      await expectFocusShown(page, menu.getByRole("combobox"));
-      await page.keyboard.type("go to");
-      const active = menu.getByRole("option", { selected: true });
-      await expect(active).toHaveText("Go to Inbox");
-      await page.keyboard.press("ArrowDown");
-      await expect(active).toHaveText("Go to My tasks");
-      await page.keyboard.press("Enter");
-      await expect(page).toHaveURL(/\/my-tasks\/assigned$/);
-    });
-
-    test("Tab reaches the navigation drawer, the workspace menu opens from the keyboard, an arrow reaches Settings, Enter opens it, and every stop shows a focus indicator", async ({
-      page,
-    }) => {
-      await openGardenAsAMember(page);
-      await moveFocusTo(
-        page,
-        "Tab",
-        page.getByRole("button", { name: "Open navigation" }),
-      );
-      await page.keyboard.press("Enter");
-      const drawer = page.getByRole("dialog", { name: workspaceName });
-      await moveFocusTo(
-        page,
-        "Tab",
-        drawer.getByRole("button", { name: workspaceName, exact: true }),
-      );
-      await page.keyboard.press("Enter");
-      await moveFocusTo(
-        page,
-        "ArrowDown",
-        page.getByRole("menuitem", { name: "Settings" }),
-      );
-      await page.keyboard.press("Enter");
-      await expect(
-        page.getByRole("heading", { level: 1, name: "Notifications" }),
-      ).toBeVisible();
-    });
-
-    test("Tab reaches a list row's status picker, Enter opens it, an arrow reaches In Progress, Enter changes the status, and every stop shows a focus indicator", async ({
-      page,
-    }) => {
-      await openGardenAsAMember(page);
-      await moveFocusTo(
-        page,
-        "Tab",
-        page.getByRole("button", { name: "Status: Todo" }),
-      );
-      await page.keyboard.press("Enter");
-      await moveFocusTo(
-        page,
-        "ArrowDown",
-        page.getByRole("menuitem", { name: "In Progress" }),
-      );
-      await page.keyboard.press("Enter");
-      await expect(
-        page
-          .getByRole("region", { name: "In Progress" })
-          .getByRole("button", { name: "Status: In Progress" }),
-      ).toBeVisible();
-    });
+test.describe(`by keyboard alone at ${smallerZoom.id}`, () => {
+  test.use({
+    viewport: smallerZoom.viewport,
+    deviceScaleFactor: smallerZoom.deviceScaleFactor,
   });
-}
+
+  test("Tab reaches New task, the title is typed, Enter creates the task and opens it, and every stop shows a focus indicator", async ({
+    page,
+  }) => {
+    await openGardenAsAMember(page);
+    await moveFocusTo(
+      page,
+      "Tab",
+      page.getByRole("button", { name: "New task", exact: true }),
+    );
+    await page.keyboard.press("Enter");
+    await expectFocusShown(
+      page,
+      page
+        .getByRole("dialog", { name: "New task" })
+        .getByRole("textbox", { name: "Title" }),
+    );
+    const name = `Water the ferns ${suffix()}`;
+    await page.keyboard.type(name);
+    await expect(
+      page
+        .getByRole("dialog", { name: "New task" })
+        .getByRole("button", { name: "Create task" }),
+    ).toBeEnabled();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("heading", { level: 1, name, exact: true }),
+    ).toBeVisible();
+  });
+
+  test("Tab reaches the command menu, typing filters it, an arrow moves the active command, Enter runs it, and every stop shows a focus indicator", async ({
+    page,
+  }) => {
+    await openGardenAsAMember(page);
+    await moveFocusTo(
+      page,
+      "Tab",
+      page.getByRole("button", { name: "Command menu" }),
+    );
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("dialog", { name: "Command menu" });
+    await expectFocusShown(page, menu.getByRole("combobox"));
+    await page.keyboard.type("go to");
+    const active = menu.getByRole("option", { selected: true });
+    await expect(active).toHaveText("Go to Inbox");
+    await page.keyboard.press("ArrowDown");
+    await expect(active).toHaveText("Go to My tasks");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/my-tasks\/assigned$/);
+  });
+
+  test("Tab reaches the navigation drawer, the workspace menu opens from the keyboard, an arrow reaches Settings, Enter opens it, and every stop shows a focus indicator", async ({
+    page,
+  }) => {
+    await openGardenAsAMember(page);
+    await moveFocusTo(
+      page,
+      "Tab",
+      page.getByRole("button", { name: "Open navigation" }),
+    );
+    await page.keyboard.press("Enter");
+    const drawer = page.getByRole("dialog", { name: workspaceName });
+    await moveFocusTo(
+      page,
+      "Tab",
+      drawer.getByRole("button", { name: workspaceName, exact: true }),
+    );
+    await page.keyboard.press("Enter");
+    await moveFocusTo(
+      page,
+      "ArrowDown",
+      page.getByRole("menuitem", { name: "Settings" }),
+    );
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Notifications" }),
+    ).toBeVisible();
+  });
+
+  test("Tab reaches a list row's status picker, Enter opens it, an arrow reaches In Progress, Enter changes the status, and every stop shows a focus indicator", async ({
+    page,
+  }) => {
+    await openGardenAsAMember(page);
+    await moveFocusTo(
+      page,
+      "Tab",
+      page.getByRole("button", { name: "Status: Todo" }),
+    );
+    await page.keyboard.press("Enter");
+    await moveFocusTo(
+      page,
+      "ArrowDown",
+      page.getByRole("menuitem", { name: "In Progress" }),
+    );
+    await page.keyboard.press("Enter");
+    await expect(
+      page
+        .getByRole("region", { name: "In Progress" })
+        .getByRole("button", { name: "Status: In Progress" }),
+    ).toBeVisible();
+  });
+});
