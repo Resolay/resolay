@@ -383,6 +383,9 @@ test("status changes refresh progress on the project, its board, its list and af
   await expect(row.getByRole("progressbar")).toHaveAttribute("value", "100");
   await row.getByRole("link").click();
   await page.getByRole("link", { name: /Measure progress/ }).click();
+  await expect(
+    page.getByRole("heading", { name: task.title, level: 1 }),
+  ).toBeVisible();
   await change("Done", "Backlog");
   await expect(
     page.getByRole("button", { name: "Status: Backlog" }),
