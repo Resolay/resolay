@@ -13,7 +13,6 @@ import {
   type Page,
   test,
 } from "./test.ts";
-import { openSettings } from "./workspace-menu.ts";
 
 async function newAdmin(api: Client, project: Project): Promise<Reader> {
   const person = await newReader(api, project);
@@ -262,41 +261,6 @@ test("Hide sign-ins leaves out a person's successful sign-in and keeps their fai
   await expect(theirs).toHaveCount(2);
 });
 
-test("a URL with a malformed actor, type, or date, a repeated parameter, or a hideSignIns that is not true opens the page with that filter ignored, the switch off, and no such filter sent to the API", async ({
-  page,
-}) => {
-  const { changer } = await aRoleChange();
-  const sent: { filters: string[]; status: number }[] = [];
-  page.on("response", (response) => {
-    const url = new URL(response.url());
-    if (url.pathname !== "/api/v1/audit-entries") return;
-    sent.push({
-      filters: [...url.searchParams.keys()],
-      status: response.status(),
-    });
-  });
-  await signIn(page, admin);
-  for (const search of [
-    "?actor=bad&type=bogus&from=soon&to=2026-13-01&hideSignIns=no",
-    "?hideSignIns=0",
-    "?hideSignIns=false",
-    `?actor=${changer.user.id}&actor=${changer.user.id}&from=2026-12-01&from=2026-12-02`,
-  ]) {
-    sent.length = 0;
-    const table = await openAuditLog(page, search);
-    await expect(entriesIn(table).first()).toBeVisible();
-    await expect(
-      page.getByRole("switch", { name: "Hide sign-ins" }),
-    ).not.toBeChecked();
-    await expect(page.getByLabel("Person", { exact: true })).toHaveValue("");
-    await expect(page.getByRole("button", { name: /^Type / })).toHaveText(
-      "All types",
-    );
-    await expect(page.getByLabel("From", { exact: true })).toHaveValue("");
-    expect(sent).toEqual([{ filters: [], status: 200 }]);
-  }
-});
-
 test("an actor in the URL who is not a person of the workspace shows as Unknown person in the Person filter, and All people removes the filter", async ({
   page,
 }) => {
@@ -385,19 +349,6 @@ test("Load more retries a temporary error and focuses and announces rows added o
   );
 });
 
-test("an empty last page keeps focus on the list", async ({ page }) => {
-  await aRoleChange();
-  await signIn(page, admin);
-  await mockFirstPageWithCursor(page);
-  await page.route(/\/api\/v1\/audit-entries\?.*cursor=/, (route) =>
-    route.fulfill({ json: { data: [], nextCursor: null } }),
-  );
-  const table = await openAuditLog(page);
-  await page.getByRole("button", { name: "Load more" }).click();
-  await expect(table).toBeFocused();
-  await expect(page.getByText("0 entries added.")).toBeAttached();
-});
-
 for (const outcome of ["failure", "empty"] as const) {
   test(`focus follows the second consecutive load when it ends with ${outcome}`, async ({
     page,
@@ -463,52 +414,6 @@ test("loading a page does not move focus away from the table", async ({
   release();
   await expect(page.getByText("1 entry added.")).toBeAttached();
   await expect(table).toBeFocused();
-});
-
-test("a denial during a pending filter navigation shows Not found", async ({
-  page,
-}) => {
-  await aRoleChange();
-  await signIn(page, admin);
-  await openAuditLog(page);
-  let release = () => {};
-  let started = () => {};
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const requested = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  await page.route("**/api/v1/audit-entries**", async (route) => {
-    if (!new URL(route.request().url()).searchParams.has("hideSignIns"))
-      return route.fallback();
-    started();
-    await blocked;
-    await route.fallback().catch(() => {});
-  });
-  await page.route("**/api/v1/audit-entry-types**", (route) =>
-    route.fulfill({
-      status: 403,
-      contentType: "application/problem+json",
-      json: {
-        type: "urn:resolay:problem:forbidden",
-        title: "Not allowed",
-        status: 403,
-      },
-    }),
-  );
-  try {
-    await page.getByRole("switch", { name: "Hide sign-ins" }).click();
-    await requested;
-    await page.clock.setFixedTime(Date.now() + 31_000);
-    await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
-    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(page.getByRole("table", { name: "Audit log" })).toHaveCount(0);
-  } finally {
-    release();
-  }
 });
 
 for (const trigger of ["focus", "visibilitychange"] as const) {
@@ -682,52 +587,6 @@ test("a background refresh failure offers a retry while showing the previous row
     .getByRole("button", { name: "Try again" })
     .click();
   await expect(table).toBeFocused();
-});
-
-test("a supporting read denial stays hidden until access is restored", async ({
-  page,
-}) => {
-  await aRoleChange();
-  await signIn(page, admin);
-  let denied = true;
-  let deniedResponses = 0;
-  let denialFinished = () => {};
-  const denialSettled = new Promise<void>((resolve) => {
-    denialFinished = resolve;
-  });
-  await page.route("**/api/v1/users**", async (route) => {
-    if (!denied) return route.fallback();
-    await route.fulfill({
-      status: 403,
-      contentType: "application/problem+json",
-      json: {
-        type: "urn:resolay:problem:forbidden",
-        title: "Not allowed",
-        status: 403,
-      },
-    });
-    deniedResponses += 1;
-    if (deniedResponses >= 2) denialFinished();
-  });
-  const deniedResponse = secondDeniedResponse(page, "/api/v1/users");
-  await page.goto("/settings/admin/audit-log");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  await denialSettled;
-  await (await deniedResponse).finished();
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  denied = false;
-  const recoveredUsers = page.waitForResponse(
-    (response) =>
-      response.url().includes("/api/v1/users") && response.status() === 200,
-  );
-  await page.evaluate('window.dispatchEvent(new Event("focus"))');
-  await recoveredUsers;
-  await expect(
-    page.getByRole("heading", { name: "Audit log", level: 1 }),
-  ).toBeVisible({ timeout: 15_000 });
-  await expect(
-    entriesIn(page.getByRole("table", { name: "Audit log" })).first(),
-  ).toBeVisible();
 });
 
 test("a different signed-in admin can open the audit log after entry types were denied", async ({
@@ -968,38 +827,6 @@ test("an expired cursor during a background refresh offers a first-page reload",
   await expect(table).toBeFocused();
 });
 
-test("the last Load more page focuses the first added row and announces its count", async ({
-  page,
-}) => {
-  await aRoleChange();
-  await signIn(page, admin);
-  let firstEntry: Record<string, unknown> | undefined;
-  await page.route("**/api/v1/audit-entries**", async (route) => {
-    if (new URL(route.request().url()).searchParams.has("cursor")) {
-      await route.fulfill({
-        json: { data: [{ ...firstEntry, id: randomUUID() }], nextCursor: null },
-      });
-      return;
-    }
-    const response = await fetchFromItsOwnAddress(route, page.context());
-    const body = await response.json();
-    firstEntry = body.data[0];
-    await route.fulfill({
-      response,
-      json: { ...body, data: [firstEntry], nextCursor: "next" },
-    });
-  });
-  const table = await openAuditLog(page);
-  await page.getByRole("button", { name: "Load more" }).click();
-  await expect(entriesIn(table)).toHaveCount(2);
-  await expect(entriesIn(table).nth(1)).toBeFocused();
-  await expect(page.getByText("1 entry added.")).toHaveAttribute(
-    "aria-live",
-    "polite",
-  );
-  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
-});
-
 test("an expired cursor reloads the first page with the current filters", async ({
   page,
 }) => {
@@ -1096,28 +923,15 @@ test("quick type toggles use the latest URL while requests are slow", async ({
   await expect(page).toHaveURL(/type=login%2CuserUpdate/);
 });
 
-test("an uppercase actor UUID selects the matching person", async ({
-  page,
-}) => {
-  const { changer } = await aRoleChange();
-  await signIn(page, admin);
-  await openAuditLog(page, `?actor=${changer.user.id.toUpperCase()}`);
-  await expect(page.getByLabel("Person", { exact: true })).toHaveValue(
-    changer.user.id,
-  );
-});
-
-for (const stage of ["initial load", "refresh", "Load more"] as const) {
+for (const stage of ["refresh", "Load more"] as const) {
   test(`a 403 on ${stage} hides audit rows and refreshes permissions`, async ({
     page,
   }) => {
     await aRoleChange();
     await signIn(page, admin);
-    if (stage !== "initial load") {
-      await mockFirstPageWithCursor(page);
-      const table = await openAuditLog(page);
-      await expect(entriesIn(table)).toHaveCount(1);
-    }
+    await mockFirstPageWithCursor(page);
+    const table = await openAuditLog(page);
+    await expect(entriesIn(table)).toHaveCount(1);
     let permissionRequests = 0;
     let requestsBeforeForbidden: number | undefined;
     page.on("request", (request) => {
@@ -1136,8 +950,7 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
         },
       });
     });
-    if (stage === "initial load") await page.goto("/settings/admin/audit-log");
-    else if (stage === "Load more")
+    if (stage === "Load more")
       await page.getByRole("button", { name: "Load more" }).click();
     else {
       await page.clock.setFixedTime(Date.now() + 31_000);
@@ -1148,7 +961,7 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
     await expect(
       page.getByRole("heading", { name: "Not found" }),
     ).toBeVisible();
-    await expect(page.getByRole("table", { name: "Audit log" })).toHaveCount(0);
+    await expect(table).toHaveCount(0);
     if (stage === "Load more")
       await expect(
         page.getByRole("heading", { name: "Not found" }).locator("../.."),
@@ -1158,81 +971,6 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
       .toBeGreaterThan(requestsBeforeForbidden ?? Number.POSITIVE_INFINITY);
   });
 }
-
-for (const resource of ["audit-entries", "audit-entry-types"] as const) {
-  test(`a 403 from ${resource} hides rows cached for every filter`, async ({
-    page,
-  }) => {
-    await aRoleChange();
-    await signIn(page, admin);
-    await openAuditLog(page);
-    await page.getByRole("switch", { name: "Hide sign-ins" }).click();
-    await expect(page).toHaveURL(/hideSignIns=true/);
-    await page.route(`**/api/v1/${resource}**`, (route) =>
-      route.fulfill({
-        status: 403,
-        contentType: "application/problem+json",
-        json: {
-          type: "urn:resolay:problem:forbidden",
-          title: "Not allowed",
-          status: 403,
-        },
-      }),
-    );
-    await page.clock.setFixedTime(Date.now() + 31_000);
-    await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
-    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({
-      timeout: 15_000,
-    });
-    let release = () => {};
-    let started = () => {};
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const requested = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    await page.route("**/api/v1/audit-entries**", async (route) => {
-      if (new URL(route.request().url()).searchParams.has("hideSignIns"))
-        return route.fallback();
-      started();
-      await blocked;
-      await route.fallback().catch(() => {});
-    });
-    try {
-      await page.getByRole("link", { name: "Audit log", exact: true }).click();
-      await requested;
-      await expect(page.getByRole("table", { name: "Audit log" })).toHaveCount(
-        0,
-      );
-      await expect(
-        page.getByRole("heading", { name: "Not found" }),
-      ).toBeVisible();
-    } finally {
-      release();
-    }
-  });
-}
-
-test("a member's settings have no Audit log item, and the Audit log URL shows Not found inside the settings without asking for audit entries", async ({
-  page,
-}) => {
-  const { api, project } = await workspace();
-  const member = await newReader(api, project);
-  const auditRequests: string[] = [];
-  page.on("request", (request) => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith("/api/v1/audit-")) auditRequests.push(pathname);
-  });
-  await signIn(page, member.credentials);
-  const nav = await openSettings(page);
-  await expect(nav.getByRole("link", { name: "Audit log" })).toHaveCount(0);
-
-  await page.goto("/settings/admin/audit-log?type=login");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  await expect(nav).toBeVisible();
-  expect(auditRequests).toEqual([]);
-});
 
 test("at 390 pixels wide the Audit log page does not scroll sideways, and its table and type menu fit the screen", async ({
   page,

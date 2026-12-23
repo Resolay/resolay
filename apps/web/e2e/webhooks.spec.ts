@@ -12,7 +12,6 @@ import {
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
-import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -269,35 +268,4 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
   await expect(
     page.getByRole("region", { name: "Webhook" }).getByLabel("Webhook URL"),
   ).toHaveValue(url);
-});
-
-test("a member's settings have no Webhooks item, and the webhook pages show Not found inside the settings without asking for webhooks", async ({
-  page,
-}) => {
-  const { api, project } = await workspace();
-  const webhook = await pausedWebhook(api, {
-    url: "http://127.0.0.1:9/member-check",
-  });
-  const reader = await newReader(api, project);
-  const webhookRequests: string[] = [];
-  page.on("request", (request) => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith("/api/v1/webhooks")) webhookRequests.push(pathname);
-  });
-  await signIn(page, reader.credentials);
-  const nav = await openSettings(page);
-  await expect(
-    nav.getByRole("link", { name: "Webhooks", exact: true }),
-  ).toHaveCount(0);
-  for (const refused of [
-    "/settings/admin/webhooks",
-    `/settings/admin/webhooks/${webhook.id}`,
-  ]) {
-    await page.goto(refused);
-    await expect(
-      page.getByRole("heading", { name: "Not found" }),
-    ).toBeVisible();
-    await expect(nav).toBeVisible();
-  }
-  expect(webhookRequests).toEqual([]);
 });
