@@ -10,6 +10,7 @@ import {
   replayWebhookRoute,
   rotateWebhookSecretRoute,
   updateWebhookRoute,
+  type WebhookCustomHeadersInput,
   WebhookDelivery,
   WebhookSubscription,
   type WebhookWithSecret,
@@ -63,13 +64,39 @@ function newSecret(): string {
   return `whsec_${randomBytes(32).toString("base64")}`;
 }
 
+function sealHeaders(
+  secretKey: SecretKey,
+  headers: WebhookCustomHeadersInput,
+): SubscriptionRow["customHeaders"] {
+  return headers.map(({ name, value }) => ({
+    name,
+    sealedValue: seal(secretKey, value).toString("base64"),
+  }));
+}
+
+export function destinationUpdate(
+  secretKey: SecretKey,
+  url: string,
+  customHeaders: WebhookCustomHeadersInput | undefined,
+) {
+  return {
+    url,
+    customHeaders: customHeaders
+      ? sealHeaders(secretKey, customHeaders)
+      : sql`CASE WHEN ${webhookSubscription.url} = ${url} THEN ${webhookSubscription.customHeaders} ELSE '[]' END`,
+  };
+}
+
 export async function insertSubscription(
   tx: Transaction,
   secretKey: SecretKey,
-  values: Pick<
+  {
+    customHeaders = [],
+    ...values
+  }: Pick<
     SubscriptionRow,
     "ownerId" | "ownerKind" | "url" | "description" | "filter"
-  >,
+  > & { customHeaders?: WebhookCustomHeadersInput | undefined },
 ): Promise<WebhookWithSecret> {
   const secret = newSecret();
   const row = one(
@@ -77,6 +104,7 @@ export async function insertSubscription(
       .insert(webhookSubscription)
       .values({
         ...values,
+        customHeaders: sealHeaders(secretKey, customHeaders),
         signingSecret: seal(secretKey, secret),
         fanoutSeq: await headSeq(tx),
         lastMatchedSeq: 0,
@@ -175,7 +203,8 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
-    if (change.url && !(await urlAllowed(egressAllow, change.url))) {
+    const { url, customHeaders, ...settings } = change;
+    if (url && !(await urlAllowed(egressAllow, url))) {
       return problem(c, "egress-blocked");
     }
     const [row] =
@@ -185,7 +214,10 @@ export function registerWebhookRoutes(
           )
         : await db
             .update(webhookSubscription)
-            .set(change)
+            .set({
+              ...settings,
+              ...(url && destinationUpdate(secretKey, url, customHeaders)),
+            })
             .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
             .returning();
     if (!row) return problem(c, "not-found");

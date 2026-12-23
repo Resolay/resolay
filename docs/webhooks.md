@@ -10,6 +10,25 @@ Every change appends events to one ordered log. Each event has a `seq` that is g
 - **Retries.** Webhook delivery is at least once. Resolay starts a local send-time budget before renewing its claim and checks it before DNS and connection setup and just before writing the request. It skips the send if either the monotonic clock or the wall clock shows that the budget has elapsed. This assumes at least one clock accounts for elapsed time against the database lease, including during a host suspend. A `2xx` within 15 seconds counts as delivered. Other failures retry after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, and 24 h, ±20%, honoring `Retry-After` on `429`, `502`, and `504`. After the tenth failure the subscription is disabled as `failing`. A `410` disables it as `gone`. Both append a `webhook.disabled` event. `PATCH` with `disabledReason: null` resumes from where it stopped.
 - **Receivers** must dedupe on `webhook-id`. An explicit replay can reset a delivery while the earlier sender still has time to write. The same ID can also arrive again when a crash or lost response prevents Resolay from recording success, when a sender pauses after the final check, or when a request is still in transit as another sender takes over. Verify the signature on the raw body, reject timestamps more than 5 minutes off, and answer `2xx` before processing.
 
+## Custom headers
+
+A webhook can send up to 20 secret headers with every delivery, such as the `Authorization` header that a gateway in front of the receiver asks for. Set them on the webhook's page, or with `customHeaders` when you create or update a webhook or set an [agent's webhook](agents.md):
+
+```json
+{
+  "url": "https://hooks.example.test/resolay",
+  "customHeaders": [
+    { "name": "Authorization", "value": "Bearer <gateway token>" }
+  ]
+}
+```
+
+- **Values are write-only.** Resolay encrypts them with `RESOLAY_SECRET_KEY`. Responses list only the names.
+- **A list replaces every stored header.** `[]` removes them all, and a request without `customHeaders` keeps them. `PATCH` needs `url` in the same request as `customHeaders`.
+- **A new URL removes the headers.** To move a webhook and keep them, send the new `url` and the full list in one request. URLs are compared as exact text, so even an added `/` at the end is a new URL. An attempt that is already in progress still goes to the old URL with the old headers.
+- **Limits.** A name has at most 128 characters and appears once, in any case. A value has 1 to 4,096 printable ASCII characters. Names that Resolay or the connection sets are refused, such as `Host`, `Content-Type`, and every name that starts with `proxy-`, `resolay-`, or `webhook-`.
+- **Not signed.** The signature does not cover custom headers. Verify `webhook-signature` also when a gateway checks a header.
+
 ## Task project links
 
 `task.created` and `task.updated` include `data.object.outcomeId`, the shared project's ID or `null`. When that field changes, `task.updated` includes its old value in `data.previous.outcomeId`. The event envelope's `projectId` still identifies the task's team and determines event visibility. When a move clears a link, the event goes to the destination team. Event reads and webhook deliveries replace a project ID with `null` when the reader or subscription owner cannot currently see that project.
