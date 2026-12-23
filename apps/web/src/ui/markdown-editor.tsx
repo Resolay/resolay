@@ -16,7 +16,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { editingPlugins } from "../markdown/editing.ts";
+import {
+  editingPlugins,
+  isSelectionMarked,
+  toggleSelectionMark,
+} from "../markdown/editing.ts";
 import {
   parseMarkdown,
   serializeMarkdown,
@@ -322,13 +326,7 @@ export function MarkdownEditor({
         Strikethrough: marks.strike,
         Code: marks.code,
       })
-        .filter(([, mark]) => {
-          let all = true;
-          doc.nodesBetween(selection.from, selection.to, (node) => {
-            if (node.isText && !mark.isInSet(node.marks)) all = false;
-          });
-          return all;
-        })
+        .filter(([, mark]) => isSelectionMarked(editor.state, mark))
         .map(([name]) => name);
       const visibleTop = Math.max(0, Math.min(window.innerHeight, start.top));
       const visibleBottom = Math.max(
@@ -707,11 +705,7 @@ export function MarkdownEditor({
               onClick={() => {
                 const editor = view.current;
                 if (editor) {
-                  const { from, to } = editor.state.selection;
-                  const tr = bar.active.includes(name)
-                    ? editor.state.tr.removeMark(from, to, mark)
-                    : editor.state.tr.addMark(from, to, mark.create());
-                  editor.dispatch(tr);
+                  editor.dispatch(toggleSelectionMark(editor.state, mark));
                   editor.focus();
                 }
               }}

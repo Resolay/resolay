@@ -305,6 +305,27 @@ const leaveCodeBlock: Command = (state, dispatch) => {
   return true;
 };
 
+export function isSelectionMarked(
+  { doc, selection }: EditorState,
+  mark: MarkType,
+): boolean {
+  let marked = true;
+  doc.nodesBetween(selection.from, selection.to, (node) => {
+    if (node.isText && !mark.isInSet(node.marks)) marked = false;
+  });
+  return marked;
+}
+
+export function toggleSelectionMark(
+  state: EditorState,
+  mark: MarkType,
+): Transaction {
+  const { from, to } = state.selection;
+  return isSelectionMarked(state, mark)
+    ? state.tr.removeMark(from, to, mark)
+    : state.tr.addMark(from, to, mark.create());
+}
+
 export function editingPlugins(
   onSubmit: Command | null,
   taskEnter = false,

@@ -7,7 +7,12 @@ import {
 import { CellSelection } from "prosemirror-tables";
 import type { EditorView } from "prosemirror-view";
 import { describe, expect, test, vi } from "vitest";
-import { editingPlugins, markdownShortcuts } from "./editing.ts";
+import {
+  editingPlugins,
+  isSelectionMarked,
+  markdownShortcuts,
+  toggleSelectionMark,
+} from "./editing.ts";
 import { parseMarkdown, serializeMarkdown, textLinksAgain } from "./format.ts";
 import {
   linkSelection,
@@ -154,6 +159,16 @@ test.each([
     if (action === "redo") instance.press("z", shifted);
   }
   expect(instance.markdown).toBe(expected);
+});
+
+test("toggling bold on a partly bold selection bolds all of it, and toggling again clears it", () => {
+  const { state } = editor("**bold** plain", 1, 11);
+  expect(isSelectionMarked(state, marks.strong)).toBe(false);
+  const bold = state.apply(toggleSelectionMark(state, marks.strong));
+  expect(serializeMarkdown(bold.doc)).toBe("**bold plain**");
+  expect(isSelectionMarked(bold, marks.strong)).toBe(true);
+  const cleared = bold.apply(toggleSelectionMark(bold, marks.strong));
+  expect(serializeMarkdown(cleared.doc)).toBe("bold plain");
 });
 
 test("Enter twice at the end of a quote places new text outside", () => {
@@ -357,9 +372,15 @@ test("a selection inside one link expands to that link and retains its attribute
   });
 });
 
-test("a selection spanning link and plain text does not expand or prefill", () => {
+test("a selection spanning link and plain text links exactly that selection without a prefill", () => {
   const doc = parseMarkdown('[task](/tasks/ENG-12 "Title") rest');
-  expect(linkSelection(doc, 2, 8)).toEqual({ from: 2, to: 8, existing: null });
+  const range = { from: 2, to: 8 };
+  expect(linkSelection(doc, 2, 8)).toEqual({ ...range, existing: null });
+  const state = EditorState.create({ doc });
+  const tr = linkTransaction(state, { doc, ...range }, "/new", null);
+  expect(tr && serializeMarkdown(tr.doc)).toBe(
+    '[t](/tasks/ENG-12 "Title")[ask re](/new)st',
+  );
 });
 
 test("a selection spanning a link and a mention keeps the entire selection", () => {
@@ -572,22 +593,31 @@ test.each([
   expect(textLinksAgain(label)).toBe(locked);
 });
 
-test("a tab in a destination is encoded and survives reload", () => {
-  const href = linkDestination("https://example.test/a\tb", "");
-  expect(href).toBe("https://example.test/a%09b");
-  const state = editor("label", 1, 6).state;
-  const tr = linkTransaction(
-    state,
-    { doc: state.doc, from: 1, to: 6 },
-    href,
-    null,
-  );
-  if (!tr) throw new Error("Missing transaction");
-  expect(
-    parseMarkdown(serializeMarkdown(state.apply(tr).doc)).firstChild?.firstChild
-      ?.marks[0]?.attrs.href,
-  ).toBe(href);
-});
+test.each([
+  ["https://example.test/a\tb", "https://example.test/a%09b"],
+  [
+    "https://example.test/a b(<c>\\d)",
+    "https://example.test/a%20b%28%3Cc%3E%5Cd%29",
+  ],
+])(
+  "the destination %j is encoded as %s and survives reload",
+  (typed, encoded) => {
+    const href = linkDestination(typed, "");
+    expect(href).toBe(encoded);
+    const state = editor("label", 1, 6).state;
+    const tr = linkTransaction(
+      state,
+      { doc: state.doc, from: 1, to: 6 },
+      href,
+      null,
+    );
+    if (!tr) throw new Error("Missing transaction");
+    expect(
+      parseMarkdown(serializeMarkdown(state.apply(tr).doc)).firstChild
+        ?.firstChild?.marks[0]?.attrs.href,
+    ).toBe(href);
+  },
+);
 
 test("an entity-shaped ampersand in a title survives changing the URL", () => {
   const doc = parseMarkdown(
