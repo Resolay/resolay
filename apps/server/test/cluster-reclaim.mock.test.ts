@@ -14,6 +14,7 @@ import { describe, expect, onTestFinished, test } from "vitest";
 import {
   type ClusterState,
   clusterOptions,
+  clusterRememberingEveryPostmaster,
   type Observer,
   type PostmasterChild,
   type ProcessView,
@@ -578,6 +579,51 @@ describe("stopping a cluster of this run", () => {
       }),
     );
   });
+
+  async function stoppedByTheLibraryItself(
+    directory: string,
+    ending: Exclude<PostmasterEnding, "never">,
+  ) {
+    const { library, state } = clusterRememberingEveryPostmaster(
+      clusterOptions(join(directory, "data"), 5432, [], () => {}),
+    );
+    const { postmaster, received } = fakePostmaster(4100, ending);
+    // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
+    library["process"] = Object.assign(postmaster, { on: postmaster.once });
+    await library.stop();
+    return { state, received };
+  }
+
+  const withAndWithoutProc: [string, () => ProcessView | null][] = [
+    ["with /proc", () => fakeProcesses().view],
+    ["without /proc", () => null],
+  ];
+
+  test.for(withAndWithoutProc)(
+    "keeps it, removing nothing, when the library's own stop, which its exit hook calls, sees its postmaster die by SIGKILL and clears its process field (%s)",
+    async ([, view]) => {
+      const directory = clusterOfThisRun();
+      const { state, received } = await stoppedByTheLibraryItself(directory, {
+        code: null,
+        signal: "SIGKILL",
+      });
+      expectKept(directory, view(), "its postmaster exited by SIGKILL", state);
+      expect(received).toEqual(["SIGINT"]);
+    },
+  );
+
+  test.for(withAndWithoutProc)(
+    "removes it when the library's own stop, which its exit hook calls, sees its postmaster exit with code 0 (%s)",
+    async ([, view]) => {
+      const directory = clusterOfThisRun();
+      const { state, received } = await stoppedByTheLibraryItself(directory, {
+        code: 0,
+        signal: null,
+      });
+      expectReleased(directory, view(), state);
+      expect(received).toEqual(["SIGINT"]);
+    },
+  );
 
   test("keeps it, signalling nothing, while initialise() has not settled, even when no process is seen", () => {
     const directory = clusterOfThisRun();

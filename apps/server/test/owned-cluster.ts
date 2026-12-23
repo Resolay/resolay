@@ -777,14 +777,33 @@ export function clusterOptions(
   };
 }
 
-function postmasterOf(cluster: EmbeddedPostgres): ChildProcess | undefined {
-  // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
-  return cluster["process"];
-}
-
 function forgetPostmasterOf(cluster: EmbeddedPostgres): void {
   // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
   cluster["process"] = undefined;
+}
+
+export function clusterRememberingEveryPostmaster(
+  options: ConstructorParameters<typeof EmbeddedPostgres>[0],
+) {
+  const library = new EmbeddedPostgres(options);
+  let seenByLibrary: ChildProcess | undefined;
+  let lastSpawned: PostmasterChild | undefined;
+  Object.defineProperty(library, "process", {
+    configurable: true,
+    get: () => seenByLibrary,
+    set: (child: ChildProcess | undefined) => {
+      seenByLibrary = child;
+      lastSpawned = child ?? lastSpawned;
+    },
+  });
+  const state: ClusterState = {
+    initialiseSettled: true,
+    failedToStart: false,
+    get postmaster() {
+      return lastSpawned;
+    },
+  };
+  return { library, state };
 }
 
 function hasExited(child: ChildProcess): boolean {
@@ -1018,16 +1037,10 @@ async function start({
   );
   let startLog: string[] | undefined = [];
   let library: EmbeddedPostgres | undefined;
-  let takenFromLibrary: PostmasterChild | undefined;
-  const state: ClusterState = {
+  let state: ClusterState = {
     initialiseSettled: true,
     failedToStart: false,
-    get postmaster() {
-      return (
-        takenFromLibrary ??
-        (library === undefined ? undefined : postmasterOf(library))
-      );
-    },
+    postmaster: undefined,
   };
   let keptBecause = "";
   const remove = releasedAtExit(() => {
@@ -1036,8 +1049,7 @@ async function start({
     return release.released;
   });
   const stop = async () => {
-    takenFromLibrary ??= state.postmaster;
-    await stopPostmaster(takenFromLibrary);
+    await stopPostmaster(state.postmaster);
     if (library !== undefined) forgetPostmasterOf(library);
     if (!remove()) {
       throw new Error(
@@ -1046,7 +1058,7 @@ async function start({
     }
   };
   try {
-    const cluster = new EmbeddedPostgres(
+    const tracked = clusterRememberingEveryPostmaster(
       clusterOptions(
         join(directory, dataFolder),
         port,
@@ -1054,7 +1066,9 @@ async function start({
         (message) => startLog?.push(String(message)),
       ),
     );
+    const cluster = tracked.library;
     library = cluster;
+    state = tracked.state;
     const owner = ownIdentity();
     if (owner !== undefined) {
       const record: OwnerRecord = {
