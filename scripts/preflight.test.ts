@@ -424,6 +424,17 @@ test("a captures spec runs the whole e2e suite, because pnpm e2e does not run th
   ).toBeUndefined();
 });
 
+test("a change to TESTING.md alone runs the tests that read its tables of variables", () => {
+  const { tests } = plan(modified("TESTING.md"), formalPaths);
+  expect(tests.projects).toEqual([]);
+  expect(tests.related).toEqual(
+    expect.arrayContaining([
+      "scripts/authentik-checklist-config.test.ts",
+      "scripts/e2e-compose.test.ts",
+    ]),
+  );
+});
+
 test("a change to the pinned MCP tool list runs the API check test that reads it", () => {
   expect(
     plan(modified("packages/mcp/tools.v0.4.0.json"), formalPaths).tests.related,

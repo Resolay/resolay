@@ -14,9 +14,16 @@ export RESOLAY_E2E_RUNNER_IMAGE=resolay-e2e-runner:$run
 compose=(docker compose --project-name "$project" --file "$repo/docker/compose.e2e.yaml")
 of_this_run=(--filter "label=com.docker.compose.project=$project")
 
-mkdir -p "${RESOLAY_E2E_OUTPUT_DIR:=$repo/e2e-compose-output/$project}"
+: "${RESOLAY_E2E_OUTPUT_DIR:=$repo/e2e-compose-output/$project}"
+if ! mkdir -p "$(dirname "$RESOLAY_E2E_OUTPUT_DIR")" || ! mkdir "$RESOLAY_E2E_OUTPUT_DIR"; then
+  echo "e2e compose: each run creates its own output directory, so $RESOLAY_E2E_OUTPUT_DIR must be a new path in a writable directory" >&2
+  exit 2
+fi
 output=$(cd "$RESOLAY_E2E_OUTPUT_DIR" && pwd)
 build_output=$output/build.pipe
+build_log_writer=
+build_log_status=0
+runner_requested=
 echo "$project" > "$output/project"
 echo "e2e compose: project $project, output in $output"
 
@@ -43,8 +50,41 @@ save_runner_exit_code() {
 }
 
 copy_from_runner() {
-  rm -rf "${output:?}/$2"
-  docker cp "$runner:/src/apps/web/$1" "$output/$2" >/dev/null 2>&1
+  rm -rf "${output:?}/$2" &&
+    copy_error=$(docker cp "$runner:/src/apps/web/$1" "$output/$2" 2>&1 >/dev/null)
+}
+
+runner_has_no() {
+  case $copy_error in
+    *"Could not find the file /src/apps/web/$1 in container"*) return 0 ;;
+  esac
+  return 1
+}
+
+not_saved() {
+  echo "e2e compose: $1 is missing or incomplete${2:+: $2}" >&2
+  [ "$status" -ne 0 ] || status=1
+}
+
+save_from_runner() {
+  local artifact copy_error=
+  if ! thrice docker inspect "$runner" >/dev/null 2>&1; then
+    for artifact in runner.log runner-exit-code test-results web-dist; do
+      not_saved "$artifact" "no container $runner"
+    done
+    return
+  fi
+  thrice docker stop -t 10 "$runner" >/dev/null
+  thrice save_runner_log || not_saved runner.log
+  thrice save_runner_exit_code || not_saved runner-exit-code
+  if ! thrice copy_from_runner test-results test-results; then
+    if runner_has_no test-results; then
+      echo "e2e compose: Playwright wrote no test-results"
+    else
+      not_saved test-results "$copy_error"
+    fi
+  fi
+  thrice copy_from_runner dist web-dist || not_saved web-dist "$copy_error"
 }
 
 left_of_this_run() {
@@ -73,16 +113,12 @@ save_and_remove() {
   local started
   started=$(jobs -p)
   [ -z "$started" ] || kill $started 2>/dev/null
+  [ -z "$build_log_writer" ] || wait "$build_log_writer" || build_log_status=$?
   wait
   rm -f "$build_output"
-  thrice save_postgres_log
-  if thrice docker inspect "$runner" >/dev/null 2>&1; then
-    thrice docker stop -t 10 "$runner" >/dev/null
-    thrice save_runner_log
-    thrice save_runner_exit_code
-    thrice copy_from_runner test-results test-results
-    thrice copy_from_runner dist web-dist
-  fi
+  [ "$build_log_status" -eq 0 ] || not_saved build.log
+  thrice save_postgres_log || not_saved postgres.log
+  [ -z "$runner_requested" ] || save_from_runner
   if ! thrice remove_this_run; then
     echo "e2e compose: still present after the cleanup:" >&2
     left_of_this_run 2>&1 | tee "$output/leftovers" >&2
@@ -95,16 +131,18 @@ trap save_and_remove EXIT
 trap 'trap "" INT TERM; exit 130' INT
 trap 'trap "" INT TERM; exit 143' TERM
 
-rm -f "$build_output"
 mkfifo "$build_output"
 "${compose[@]}" --progress plain build runner > "$build_output" 2>&1 &
 build=$!
 tee "$output/build.log" < "$build_output" &
+build_log_writer=$!
 built=0
 wait "$build" || built=$?
-wait
+wait "$build_log_writer" || build_log_status=$?
+build_log_writer=
 rm -f "$build_output"
 [ "$built" -eq 0 ] || exit "$built"
 
+runner_requested=yes
 "${compose[@]}" run --no-TTY --name "$runner" runner ${@+"$@"} &
 wait $!

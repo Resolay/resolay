@@ -59,8 +59,6 @@ project_in() {
 start_run() {
   local directory=$1
   shift
-  mkdir -p "$directory"
-  rm -f "$directory/project"
   RESOLAY_E2E_OUTPUT_DIR=$directory setsid env --default-signal=INT,TERM "$scripts/e2e-compose.sh" "$@" &
   run=$!
 }
@@ -190,7 +188,7 @@ under_bash_3_2() {
   local repository stub=$output/docker interrupted=resolay-e2e-bash-3-2-$$ status=0 waited=0
   repository=$(cd "$scripts/.." && pwd)
   local in_bash_3_2=(--volume "$repository:/repo:ro" --volume "$stub:/usr/local/bin/docker:ro"
-    --env RESOLAY_E2E_OUTPUT_DIR=/output)
+    --env RESOLAY_E2E_OUTPUT_DIR=/output/run)
   printf '%s\n' '#!/bin/sh' 'echo "stub docker $*" >&2' \
     'case "$*" in *"run --no-TTY"*) sleep "${STUB_RUN_SECONDS:-0}" ;; esac' > "$stub"
   chmod +x "$stub"
@@ -201,7 +199,7 @@ under_bash_3_2() {
     bash:3.2 bash /repo/scripts/e2e-compose.sh || status=$?
   same "the exit code of scripts/e2e-compose.sh under bash 3.2, without arguments and with a docker that does nothing" \
     "$status" 0
-  saved "$output/plain" project build.log postgres.log runner.log
+  saved "$output/plain/run" project build.log postgres.log runner.log
   docker run --detach --name "$interrupted" "${in_bash_3_2[@]}" --volume "$output/interrupted:/output" \
     --env STUB_RUN_SECONDS=600 bash:3.2 bash /repo/scripts/e2e-compose.sh inbox >/dev/null
   until [ "$(docker logs "$interrupted" 2>&1 | grep --count 'run --no-TTY')" != 0 ] || [ "$waited" -ge 60 ]; do
@@ -214,29 +212,31 @@ under_bash_3_2() {
   docker logs "$interrupted" 2>&1 | sed 's/^/bash 3.2: /'
   same "the number of docker compose down calls of its cleanup" \
     "$(docker logs "$interrupted" 2>&1 | grep --count ' down --volumes ')" 1
-  saved "$output/interrupted" project build.log postgres.log runner.log
+  saved "$output/interrupted/run" project build.log postgres.log runner.log
   docker rm "$interrupted" >/dev/null
 }
 
 build_that_fails() {
-  BUILDX_BUILDER=no-such-builder DOCKER_DEFAULT_PLATFORM=linux/no-such-architecture start_run "$output"
+  local directory=$output/run
+  BUILDX_BUILDER=no-such-builder DOCKER_DEFAULT_PLATFORM=linux/no-such-architecture start_run "$directory"
   run_ends "$run"
   other_than "the exit code of scripts/e2e-compose.sh after a failed build" "$ended_with" 0
-  saved "$output" build.log
-  same "whether a run whose runner never started has a runner-exit-code file" \
-    "$([ -e "$output/runner-exit-code" ] && echo yes || echo no)" no
-  nothing_is_left_of "$output"
+  saved "$directory" build.log
+  same "what a run whose runner never started saved from the runner" \
+    "$(cd "$directory" && ls -d runner.log runner-exit-code test-results web-dist 2>/dev/null || true)" ""
+  nothing_is_left_of "$directory"
 }
 
 interrupted_twice_under_the_default_limits() {
+  local directory=$output/run
   unset RESOLAY_E2E_POSTGRES_CPUS RESOLAY_E2E_POSTGRES_MEMORY RESOLAY_E2E_POSTGRES_PIDS
   unset RESOLAY_E2E_RUNNER_CPUS RESOLAY_E2E_RUNNER_MEMORY RESOLAY_E2E_RUNNER_PIDS RESOLAY_E2E_RUNNER_SHM
-  start_run "$output"
+  start_run "$directory"
   expect_the_defaults_of_the_stack || true
-  observe_limits_and_namespaces "$output" "$run" || true
+  observe_limits_and_namespaces "$directory" "$run" || true
   echo "sending SIGINT to the process group of scripts/e2e-compose.sh, as Ctrl+C in a terminal does"
   kill -INT -- "-$run" || true
-  until has_ended "$run" || ! docker inspect "$(project_in "$output")-runner" >/dev/null 2>&1; do
+  until has_ended "$run" || ! docker inspect "$(project_in "$directory")-runner" >/dev/null 2>&1; do
     sleep 0.2
   done
   same "whether scripts/e2e-compose.sh is still cleaning up once it has removed its runner" \
@@ -245,8 +245,8 @@ interrupted_twice_under_the_default_limits() {
   kill -INT -- "-$run" || true
   run_ends "$run"
   same "the exit code of scripts/e2e-compose.sh" "$ended_with" 130
-  saved "$output" build.log postgres.log runner.log runner-exit-code
-  nothing_is_left_of "$output"
+  saved "$directory" build.log postgres.log runner.log runner-exit-code web-dist/index.html
+  nothing_is_left_of "$directory"
 }
 
 both_have_containers() {
@@ -284,22 +284,23 @@ two_runs_at_once() {
   same "the runner's exit code of the failing test" "$(cat "$output/failing/runner-exit-code")" 1
   same "the number of log lines that count one failed test" \
     "$(grep --count ' 1 failed$' "$output/failing/runner.log" || true)" 1
-  saved "$output/failing" build.log postgres.log runner.log test-results/.last-run.json
-  saved "$output/terminated" build.log postgres.log runner.log runner-exit-code
+  saved "$output/failing" build.log postgres.log runner.log test-results/.last-run.json web-dist/index.html
+  saved "$output/terminated" build.log postgres.log runner.log runner-exit-code web-dist/index.html
   nothing_is_left_of "$output/failing"
   nothing_is_left_of "$output/terminated"
 }
 
 full_suite_under_limits() {
+  local directory=$output/run
   : "${RESOLAY_E2E_POSTGRES_CPUS:?} ${RESOLAY_E2E_POSTGRES_MEMORY:?} ${RESOLAY_E2E_POSTGRES_PIDS:?}"
   : "${RESOLAY_E2E_RUNNER_CPUS:?} ${RESOLAY_E2E_RUNNER_MEMORY:?} ${RESOLAY_E2E_RUNNER_PIDS:?} ${RESOLAY_E2E_RUNNER_SHM:?}"
-  start_run "$output"
-  observe_limits_and_namespaces "$output" "$run" || true
+  start_run "$directory"
+  observe_limits_and_namespaces "$directory" "$run" || true
   run_ends "$run"
   same "the exit code of scripts/e2e-compose.sh" "$ended_with" 0
-  same "the runner's exit code" "$(cat "$output/runner-exit-code")" 0
-  saved "$output" build.log postgres.log runner.log
-  nothing_is_left_of "$output"
+  same "the runner's exit code" "$(cat "$directory/runner-exit-code")" 0
+  saved "$directory" build.log postgres.log runner.log test-results/.last-run.json web-dist/index.html
+  nothing_is_left_of "$directory"
 }
 
 screened_for_upload() {

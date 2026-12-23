@@ -292,18 +292,20 @@ The stack publishes no port on the host. It does not use the host's PID, IPC or 
 
 ### Variables
 
-| Variable                      | Default                        | Meaning                                                                                   |
-| ----------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------- |
-| `RESOLAY_E2E_OUTPUT_DIR`      | `e2e-compose-output/<project>` | Where the run saves its files. The default is in the repository root, and Git ignores it. |
-| `RESOLAY_E2E_POSTGRES_CPUS`   | `1`                            | CPU limit of `postgres`. Fractions such as `1.5` work.                                    |
-| `RESOLAY_E2E_POSTGRES_MEMORY` | `1g`                           | Memory limit of `postgres`.                                                               |
-| `RESOLAY_E2E_POSTGRES_PIDS`   | `256`                          | Highest number of processes and threads in `postgres`.                                    |
-| `RESOLAY_E2E_RUNNER_CPUS`     | `2`                            | CPU limit of `runner`.                                                                    |
-| `RESOLAY_E2E_RUNNER_MEMORY`   | `4g`                           | Memory limit of `runner`. The memory that `/dev/shm` uses counts.                         |
-| `RESOLAY_E2E_RUNNER_PIDS`     | `1024`                         | Highest number of processes and threads in `runner`.                                      |
-| `RESOLAY_E2E_RUNNER_SHM`      | `1g`                           | Size of `/dev/shm` in `runner`, which Chromium uses.                                      |
+| Variable                      | Default                        | Meaning                                                                                                                |
+| ----------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `RESOLAY_E2E_OUTPUT_DIR`      | `e2e-compose-output/<project>` | Where the run saves its files. The path must not exist yet. The default is in the repository root, and Git ignores it. |
+| `RESOLAY_E2E_POSTGRES_CPUS`   | `1`                            | CPU limit of `postgres`. Fractions such as `1.5` work.                                                                 |
+| `RESOLAY_E2E_POSTGRES_MEMORY` | `1g`                           | Memory limit of `postgres`.                                                                                            |
+| `RESOLAY_E2E_POSTGRES_PIDS`   | `256`                          | Highest number of processes and threads in `postgres`.                                                                 |
+| `RESOLAY_E2E_RUNNER_CPUS`     | `2`                            | CPU limit of `runner`.                                                                                                 |
+| `RESOLAY_E2E_RUNNER_MEMORY`   | `4g`                           | Memory limit of `runner`. The memory that `/dev/shm` uses counts.                                                      |
+| `RESOLAY_E2E_RUNNER_PIDS`     | `1024`                         | Highest number of processes and threads in `runner`.                                                                   |
+| `RESOLAY_E2E_RUNNER_SHM`      | `1g`                           | Size of `/dev/shm` in `runner`, which Chromium uses.                                                                   |
 
 Docker refuses a CPU limit above the number of CPUs of the host.
+
+Each run creates its output directory itself, along with any missing parent directories. If `RESOLAY_E2E_OUTPUT_DIR` already exists, even as an empty directory, the script changes nothing in it and exits with 2 before it builds anything. Name a new directory for every run, or delete the old one first. When several runs start with the same path, one of them creates it and the others exit with 2.
 
 ### Output
 
@@ -319,6 +321,8 @@ Each run has its own Compose project, `resolay-e2e-<12 hexadecimal digits>`, and
 | `test-results/`    | Playwright's `test-results` folder, with the traces of the failed tests.                   |
 | `web-dist/`        | The built web app that the tests used, which holds nothing secret.                         |
 | `leftovers`        | What the cleanup could not remove. The file is missing after a complete cleanup.           |
+
+The script tries up to three times to save each file and folder. It names each one that is still missing or incomplete on stderr, and goes on with the cleanup. A run that would have exited with 0 then exits with 1. Any other exit code stays. Two cases count as complete: a failed image build has no files of `runner`, and a run in which Playwright wrote no `test-results`, as with `--list`, has no such folder.
 
 A trace of a test that signs in through the form holds the passphrase it typed. Before you share the files, check them with `node apps/web/scripts/failure-artifacts.ts --public <directory>/web-dist <directory>`. It needs Node.js at the version in `.nvmrc`.
 
@@ -337,13 +341,13 @@ docker image rm resolay-e2e-runner:0123456789ab
 
 ### Exit codes
 
-| Code  | Meaning                                                                                              |
-| ----- | ---------------------------------------------------------------------------------------------------- |
-| `0`   | Every test passed and the cleanup left nothing.                                                      |
-| `1`   | A test failed, which is Playwright's exit code, or every test passed and the cleanup left something. |
-| `2`   | `docker compose` is not available.                                                                   |
-| `130` | The script received `SIGINT`, as from Ctrl+C.                                                        |
-| `143` | The script received `SIGTERM`.                                                                       |
+| Code  | Meaning                                                                                                                           |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `0`   | Every test passed, the files are saved and the cleanup left nothing.                                                              |
+| `1`   | A test failed, which is Playwright's exit code, or every test passed but a file could not be saved or the cleanup left something. |
+| `2`   | `docker compose` is not available, or the output directory already exists or cannot be created.                                   |
+| `130` | The script received `SIGINT`, as from Ctrl+C.                                                                                     |
+| `143` | The script received `SIGTERM`.                                                                                                    |
 
 Any other code is the exit code of `runner`, or of the image build when that failed.
 
@@ -357,8 +361,8 @@ The `e2e (compose)` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml
 
 - Under bash 3.2 and a `docker` command that does nothing, the script exits with 0 when it gets no arguments, and with 130 after `SIGINT` and its cleanup.
 - A run whose image build fails exits with a code other than 0, saves `build.log`, and leaves nothing.
-- Two runs at once have different projects and their own output directories. One runs a test that always fails and exits with 1. The other receives `SIGTERM` while the full suite runs and exits with 143. Both save their files and leave nothing.
+- Two runs at once have different projects and their own output directories. One runs a test that always fails and exits with 1. The other receives `SIGTERM` while the full suite runs and exits with 143. Both save their files, the built web app included, and leave nothing.
 - A run without the job's limits has the default limits that `docker compose config` reads from `docker/compose.e2e.yaml`. Its process group receives `SIGINT` while the tests run, as from Ctrl+C in a terminal, and again during the cleanup. The run exits with 130, saves its files, and leaves nothing.
-- A run of the full suite passes. While it runs, `docker inspect` shows the job's limits on both containers, no host namespace, no privileged mode, no added capability and no bind mount. Inside `runner`, PID 1 is Docker's init, the processes of the host are not visible, no Postgres runs, and the cgroup files `cpu.max`, `memory.max` and `pids.max` hold the job's limits.
+- A run of the full suite passes. While it runs, `docker inspect` shows the job's limits on both containers, no host namespace, no privileged mode, no added capability and no bind mount. Inside `runner`, PID 1 is Docker's init, the processes of the host are not visible, no Postgres runs, and the cgroup files `cpu.max`, `memory.max` and `pids.max` hold the job's limits. It saves its files, `test-results` and the built web app included.
 
 The job uploads the output directories without `web-dist` as the artifact `e2e-compose`, kept for 14 days. Before that it runs the same check for key material as the `e2e` job, and leaves out a `test-results` folder that fails it.

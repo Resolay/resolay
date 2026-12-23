@@ -541,7 +541,10 @@ export const areas: Area[] = [
     checks: ["tests"],
     tests: {
       projects: [],
-      pinned: ["scripts/authentik-checklist-config.test.ts"],
+      pinned: [
+        "scripts/authentik-checklist-config.test.ts",
+        "scripts/e2e-compose.test.ts",
+      ],
     },
   },
   {
