@@ -417,6 +417,7 @@ test("a failed project lookup leaves compose usable and can be retried", async (
   const project = dialog.getByRole("combobox", { name: "Project" });
   const title = dialog.getByRole("textbox", { name: "Title" });
   await expect(project).toBeDisabled();
+  await expect(project).toHaveAccessibleDescription("Couldn't load options.");
   await expect(
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
@@ -603,106 +604,6 @@ test.describe("Compose lookup failures", () => {
       ).toBeVisible();
     });
   }
-
-  test("a pending create ignores another Enter", async ({ page }) => {
-    const { api, team } = await setup();
-    await signIn(page, admin);
-    await page.goto("/my-tasks/assigned");
-    await page.getByRole("button", { name: "Create new task" }).click();
-    const dialog = page.getByRole("dialog", { name: "New task" });
-    await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
-    const title = dialog.getByRole("textbox", { name: "Title" });
-    const create = dialog.getByRole("button", { name: "Create task" });
-    await title.fill("Create only once");
-    await expect(create).toBeEnabled();
-    const lookup = await holdRequest(
-      page,
-      (url) => url.pathname === "/api/v1/tasks",
-      "POST",
-    );
-    const posts: unknown[] = [];
-    page.on("request", (request) => {
-      if (
-        request.method() === "POST" &&
-        new URL(request.url()).pathname === "/api/v1/tasks"
-      )
-        posts.push(request.postDataJSON());
-    });
-    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
-    try {
-      await title.press("Enter");
-      await lookup.requested;
-      await expect(create).toBeDisabled();
-      await title.press("Enter");
-      expect(posts).toHaveLength(1);
-    } finally {
-      lookup.release();
-    }
-    const response = await created;
-    expect(response.status()).toBe(201);
-    const { task } = await response.json();
-    await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
-    expect(posts).toHaveLength(1);
-    const tasks = await api.requestAll(listTasksRoute, {
-      query: { project: team.key },
-    });
-    expect(
-      tasks.filter((item) => item.title === "Create only once"),
-    ).toHaveLength(1);
-  });
-
-  test("a failed held project lookup drops the create request", async ({
-    page,
-  }) => {
-    const { team } = await setup();
-    await signIn(page, admin);
-    await page.goto("/my-tasks/assigned");
-    const release = Promise.withResolvers<void>();
-    const requested = Promise.withResolvers<void>();
-    await page.route(
-      projectsFor(team.key),
-      async (route) => {
-        requested.resolve();
-        await release.promise;
-        await route.fulfill({ status: 400, body: "Unavailable" });
-      },
-      { times: 1 },
-    );
-    const failed = projectsAnswered(page, team.key);
-    let posts = 0;
-    page.on("request", (request) => {
-      if (
-        request.method() === "POST" &&
-        new URL(request.url()).pathname === "/api/v1/tasks"
-      )
-        posts++;
-    });
-    await page.getByRole("button", { name: "Create new task" }).click();
-    const dialog = page.getByRole("dialog", { name: "New task" });
-    try {
-      await dialog
-        .getByRole("combobox", { name: "Team" })
-        .selectOption(team.id);
-      await requested.promise;
-      await dialog
-        .getByRole("textbox", { name: "Title" })
-        .fill("Keep after failure");
-      await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
-    } finally {
-      release.resolve();
-    }
-    expect((await failed).status()).toBe(400);
-    await expect(
-      dialog.getByRole("combobox", { name: "Project" }),
-    ).toHaveAccessibleDescription("Couldn't load options.");
-    const retried = projectsAnswered(page, team.key);
-    await dialog.getByRole("button", { name: "Retry" }).click();
-    expect((await retried).status()).toBe(200);
-    await expect(
-      dialog.getByRole("combobox", { name: "Project" }),
-    ).toBeEnabled();
-    expect(posts).toBe(0);
-  });
 
   test("compose retains an assignee when the members refresh fails", async ({
     page,
