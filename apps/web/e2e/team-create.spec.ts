@@ -336,6 +336,7 @@ test("a member without teams can create the first team and then create tasks", a
     "",
   );
   await task.getByRole("textbox", { name: "Title" }).fill("First task");
+  await expect(task.getByRole("button", { name: "Create task" })).toBeEnabled();
   const taskResponse = page.waitForResponse(
     (result) =>
       result.request().method() === "POST" &&

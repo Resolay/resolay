@@ -126,7 +126,8 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                   className="grid gap-2 rounded-lg border border-line p-3 text-sm"
                 >
                   <Link
-                    className="font-medium underline"
+                    className="block truncate font-medium underline"
+                    title={outcome.name}
                     to="/project/$id"
                     params={{ id: outcome.id }}
                   >
@@ -218,9 +219,10 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
   };
   return (
     <tr className="border-line border-b">
-      <td className="p-2 font-medium">
+      <td className="w-1/4 max-w-0 p-2 font-medium">
         <Link
-          className="underline"
+          className="block truncate underline"
+          title={outcome.name}
           to="/project/$id"
           params={{ id: outcome.id }}
         >
