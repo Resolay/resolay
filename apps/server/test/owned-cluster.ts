@@ -22,7 +22,11 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import EmbeddedPostgres from "embedded-postgres";
-import { signalProcess, systemProcessTable } from "./process-signals.ts";
+import {
+  type Outcome,
+  signalProcess,
+  systemProcessTable,
+} from "./process-signals.ts";
 
 const directoryPrefix = "resolay-cluster-";
 const createdName = /^resolay-cluster-(?:test|e2e)-[A-Za-z0-9]{6}$/;
@@ -44,7 +48,7 @@ type ProcessIdentity = OwnedProcess & {
   pidNamespace: string;
 };
 
-type Observer = ProcessIdentity & { uid: number };
+export type Observer = ProcessIdentity & { uid: number };
 
 type OwnerRecord = Observer & {
   directory: string;
@@ -71,7 +75,7 @@ function whenPresent<Result>(read: () => Result): Result | undefined {
   }
 }
 
-type ProcessStat = {
+export type ProcessStat = {
   pid: number;
   state: string;
   parent: number;
@@ -95,11 +99,38 @@ function processStat(pid: number | "self"): ProcessStat | undefined {
   };
 }
 
-function commandLine(pid: number): string[] {
-  const read = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+function nulSeparated(path: string): string[] {
+  const read = readFileSync(path, "utf8").split("\0");
   if (read.at(-1) === "") read.pop();
   return read;
 }
+
+export type ProcessView = {
+  ids: () => number[];
+  stat: (pid: number) => ProcessStat | undefined;
+  owner: (pid: number) => number;
+  cmdline: (pid: number) => string[];
+  cwd: (pid: number) => string;
+  environ: (pid: number) => string[];
+  exe: (pid: number) => string;
+  signal: (target: OwnedProcess, signal: NodeJS.Signals) => Outcome;
+};
+
+const processes = systemProcessTable();
+
+const systemView: ProcessView = {
+  ids: () =>
+    readdirSync("/proc")
+      .filter((entry) => /^\d+$/.test(entry))
+      .map(Number),
+  stat: processStat,
+  owner: (pid) => statSync(`/proc/${pid}`).uid,
+  cmdline: (pid) => nulSeparated(`/proc/${pid}/cmdline`),
+  cwd: (pid) => readlinkSync(`/proc/${pid}/cwd`),
+  environ: (pid) => nulSeparated(`/proc/${pid}/environ`),
+  exe: (pid) => readlinkSync(`/proc/${pid}/exe`),
+  signal: (target, signal) => signalProcess(processes, target, signal),
+};
 
 function ownIdentity(): Observer | undefined {
   if (process.platform !== "linux") return undefined;
@@ -260,16 +291,17 @@ function isGone(
   who: ProcessIdentity,
   observer: Observer,
   lastActiveMs: number,
+  view: ProcessView,
 ): boolean {
   if (who.bootId !== observer.bootId) return lastActiveMs < bootedAtMs();
   if (who.pidNamespace !== observer.pidNamespace) return false;
-  return processStat(who.pid)?.startTime !== who.startTime;
+  return view.stat(who.pid)?.startTime !== who.startTime;
 }
 
 const pauseCell = new Int32Array(new SharedArrayBuffer(4));
 
-function waitsUntil(holds: () => boolean): boolean {
-  const deadline = Date.now() + stopWaitMs;
+function waitsUntil(holds: () => boolean, patienceMs = stopWaitMs): boolean {
+  const deadline = Date.now() + patienceMs;
   while (!holds()) {
     if (Date.now() >= deadline) return false;
     Atomics.wait(pauseCell, 0, 0, stopPollMs);
@@ -277,40 +309,43 @@ function waitsUntil(holds: () => boolean): boolean {
   return true;
 }
 
-function isRunning({ pid, startTime }: OwnedProcess): boolean {
-  const stat = processStat(pid);
+function isRunning(
+  { pid, startTime }: OwnedProcess,
+  view: ProcessView,
+): boolean {
+  const stat = view.stat(pid);
   return (
     stat !== undefined && stat.state !== "Z" && stat.startTime === startTime
   );
 }
 
-const processes = systemProcessTable();
-
 function stops(
   target: OwnedProcess,
   signal: NodeJS.Signals,
   isWhatThisCodeStarted: () => boolean,
+  view: ProcessView,
+  patienceMs = stopWaitMs,
 ): boolean {
   const stopped = whenPresent(() => {
-    if (!isRunning(target)) return true;
+    if (!isRunning(target, view)) return true;
     if (!isWhatThisCodeStarted()) return false;
-    const outcome = signalProcess(processes, target, signal);
+    const outcome = view.signal(target, signal);
     if (outcome === "gone") return true;
     if (outcome !== "sent") return false;
     return undefined;
   });
-  return stopped ?? waitsUntil(() => !isRunning(target));
+  return stopped ?? waitsUntil(() => !isRunning(target, view), patienceMs);
 }
 
-function belongsTo(uid: number, pid: number): boolean {
-  return statSync(`/proc/${pid}`).uid === uid;
-}
-
-function isPostmasterOf(dataDirectory: string, pid: number): boolean {
-  const command = commandLine(pid);
+function isPostmasterOf(
+  dataDirectory: string,
+  pid: number,
+  view: ProcessView,
+): boolean {
+  const command = view.cmdline(pid);
   const dataFlag = command.indexOf("-D");
   return (
-    basename(readlinkSync(`/proc/${pid}/exe`)) === "postgres" &&
+    basename(view.exe(pid)) === "postgres" &&
     dataFlag !== -1 &&
     command[dataFlag + 1] === dataDirectory
   );
@@ -320,6 +355,7 @@ function postmasterIsStopped(
   dataDirectory: string,
   startedAs: string,
   uid: number,
+  view: ProcessView,
 ): boolean {
   const data = whenPresent(() => lstatSync(dataDirectory));
   if (data === undefined) return true;
@@ -328,16 +364,21 @@ function postmasterIsStopped(
   if (pidFile.found !== "file") return pidFile.found === "absent";
   const pid = Number(pidFile.text.split("\n", 1)[0]);
   if (!isProcessId(pid)) return false;
-  const found = whenPresent(() => processStat(pid));
+  const found = whenPresent(() => view.stat(pid));
   if (found === undefined || found.state === "Z") return true;
   return stops(
     { pid, startTime: found.startTime },
     "SIGINT",
-    () => isPostmasterOf(startedAs, pid) && belongsTo(uid, pid),
+    () => isPostmasterOf(startedAs, pid, view) && view.owner(pid) === uid,
+    view,
   );
 }
 
-function serversAreStopped(directory: string, uid: number): boolean {
+function serversAreStopped(
+  directory: string,
+  uid: number,
+  view: ProcessView,
+): boolean {
   return readdirSync(directory)
     .filter((name) => name.startsWith(processFilePrefix))
     .every((name) => {
@@ -356,17 +397,20 @@ function serversAreStopped(directory: string, uid: number): boolean {
         { pid, startTime },
         "SIGTERM",
         () =>
-          isDeepStrictEqual(commandLine(pid), command) && belongsTo(uid, pid),
+          isDeepStrictEqual(view.cmdline(pid), command) &&
+          view.owner(pid) === uid,
+        view,
       );
     });
 }
 
-type Reclaim = "reclaimed" | "left" | "not abandoned";
+export type Reclaim = "reclaimed" | "left" | "not abandoned";
 
 function abandoned(
   root: string,
   name: string,
   observer: Observer,
+  view: ProcessView,
 ): OwnerRecord | undefined {
   try {
     const candidate = candidateNamed(name);
@@ -376,14 +420,14 @@ function abandoned(
     if (
       record === undefined ||
       record.directory !== join(root, candidate.created) ||
-      !isGone(record, observer, record.createdAtMs)
+      !isGone(record, observer, record.createdAtMs, view)
     ) {
       return undefined;
     }
     const { claimant } = candidate;
     if (
       claimant !== undefined &&
-      !isGone(claimant, observer, lstatSync(found).ctimeMs)
+      !isGone(claimant, observer, lstatSync(found).ctimeMs, view)
     ) {
       return undefined;
     }
@@ -393,8 +437,13 @@ function abandoned(
   }
 }
 
-function reclaim(root: string, name: string, observer: Observer): Reclaim {
-  const record = abandoned(root, name, observer);
+export function reclaim(
+  root: string,
+  name: string,
+  observer: Observer,
+  view: ProcessView = systemView,
+): Reclaim {
+  const record = abandoned(root, name, observer, view);
   if (record === undefined) return "not abandoned";
   const found = join(root, name);
   try {
@@ -407,11 +456,12 @@ function reclaim(root: string, name: string, observer: Observer): Reclaim {
     const ranUnderThisBoot = record.bootId === observer.bootId;
     const stopped =
       !ranUnderThisBoot ||
-      (serversAreStopped(claimed, observer.uid) &&
+      (serversAreStopped(claimed, observer.uid, view) &&
         postmasterIsStopped(
           join(claimed, dataFolder),
           join(record.directory, dataFolder),
           observer.uid,
+          view,
         ));
     if (!stopped) {
       if (!existsSync(record.directory)) renameSync(claimed, record.directory);
@@ -486,23 +536,61 @@ function exits(child: ChildProcess, signal: NodeJS.Signals): boolean {
   return process.platform === "linux" && waitsUntil(() => hasExited(child));
 }
 
-function initdbIsStopped(dataDirectory: string): boolean {
+function initdbIsStopped(
+  dataDirectory: string,
+  view: ProcessView,
+  patienceMs: number,
+): boolean {
   if (process.platform !== "linux") return false;
   const isInitdbOfThisProcess = (pid: number) =>
-    processStat(pid)?.parent === process.pid &&
-    commandLine(pid).includes(`--pgdata=${dataDirectory}`);
-  return readdirSync("/proc")
-    .filter((entry) => /^\d+$/.test(entry))
-    .map(Number)
-    .every((pid) => {
-      const startTime = whenPresent(() =>
-        isInitdbOfThisProcess(pid) ? processStat(pid)?.startTime : undefined,
-      );
-      return (
-        startTime === undefined ||
-        stops({ pid, startTime }, "SIGTERM", () => isInitdbOfThisProcess(pid))
-      );
-    });
+    view.stat(pid)?.parent === process.pid &&
+    view.cmdline(pid).includes(`--pgdata=${dataDirectory}`);
+  return view.ids().every((pid) => {
+    const startTime = whenPresent(() =>
+      isInitdbOfThisProcess(pid) ? view.stat(pid)?.startTime : undefined,
+    );
+    return (
+      startTime === undefined ||
+      stops(
+        { pid, startTime },
+        "SIGTERM",
+        () => isInitdbOfThisProcess(pid),
+        view,
+        patienceMs,
+      )
+    );
+  });
+}
+
+export function releaseClusterDirectory(
+  directory: string,
+  view: ProcessView = systemView,
+  patienceMs = stopWaitMs,
+): boolean {
+  if (!initdbIsStopped(join(directory, dataFolder), view, patienceMs)) {
+    return false;
+  }
+  rmSync(directory, { recursive: true, force: true });
+  return true;
+}
+
+export function recordServer(
+  directory: string,
+  pid: number | undefined,
+  command: string[],
+  view: ProcessView = systemView,
+): void {
+  const started =
+    process.platform === "linux" && pid !== undefined
+      ? view.stat(pid)
+      : undefined;
+  if (started === undefined) return;
+  const record: ServerRecord = {
+    pid: started.pid,
+    startTime: started.startTime,
+    command,
+  };
+  writeRecord(directory, `${processFilePrefix}${started.pid}.json`, record);
 }
 
 function exitOf(child: ChildProcess): Promise<unknown> {
@@ -547,11 +635,9 @@ async function start({
   const directory = mkdtempSync(
     join(temporaryRoot(), `${directoryPrefix}${purpose}-`),
   );
-  const dataDirectory = join(directory, dataFolder);
   let startLog: string[] | undefined = [];
-  let initialising = false;
   const postgres = new EmbeddedPostgres({
-    databaseDir: dataDirectory,
+    databaseDir: join(directory, dataFolder),
     user: "resolay",
     password: "resolay",
     port,
@@ -569,11 +655,9 @@ async function start({
     // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
     postgres["process"];
   const remove = releasedAtExit(() => {
-    if (initialising && !initdbIsStopped(dataDirectory)) return false;
     const running = postmaster();
     if (running !== undefined && !exits(running, "SIGINT")) return false;
-    rmSync(directory, { recursive: true, force: true });
-    return true;
+    return releaseClusterDirectory(directory);
   });
   const stop = async () => {
     const running = postmaster();
@@ -596,12 +680,7 @@ async function start({
       };
       writeRecord(directory, ownerFile, record);
     }
-    initialising = true;
-    await withTemporaryFilesIn(directory, () => postgres.initialise()).finally(
-      () => {
-        initialising = false;
-      },
-    );
+    await withTemporaryFilesIn(directory, () => postgres.initialise());
     await postgres.start();
     await postgres.createDatabase(database);
     startLog = undefined;
@@ -620,22 +699,7 @@ async function start({
         return true;
       });
       try {
-        const started =
-          process.platform === "linux" && server.pid !== undefined
-            ? processStat(server.pid)
-            : undefined;
-        if (started !== undefined) {
-          const record: ServerRecord = {
-            pid: started.pid,
-            startTime: started.startTime,
-            command: server.spawnargs,
-          };
-          writeRecord(
-            directory,
-            `${processFilePrefix}${started.pid}.json`,
-            record,
-          );
-        }
+        recordServer(directory, server.pid, server.spawnargs);
       } catch (error) {
         kill();
         await exitOf(server);
