@@ -3,9 +3,11 @@ import {
   createProjectRoute,
   createTaskRoute,
   listNotificationsRoute,
+  listProjectsRoute,
   type Project,
+  setupRoute,
 } from "@resolay/schema";
-import type { Client } from "@resolay/sdk";
+import { type Client, createClient } from "@resolay/sdk";
 import {
   activeFocusStop,
   expectFocusShown,
@@ -17,9 +19,11 @@ import {
   tabPressesSeen,
 } from "./acceptance/keyboard.ts";
 import {
+  type Account,
   openPageAs,
   type Screen,
   screens,
+  signedInState,
   sizes,
   type Visitor,
 } from "./acceptance/screens.ts";
@@ -28,8 +32,11 @@ import {
   seedAcceptanceWorld,
   type World,
 } from "./acceptance/world.ts";
-import { workspaceName } from "./instance.ts";
+import { signedInApi } from "./api.ts";
+import { admin, setupToken, workspaceName } from "./instance.ts";
+import { stoppedIfItFails } from "./instance-database.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
+import { claimPort, startInstance } from "./start-instance.ts";
 import { test as base, expect, type Locator, type Page } from "./test.ts";
 
 type TabScope = { kind: "page" } | { kind: "dialog"; name: string };
@@ -325,6 +332,37 @@ async function notificationsForADriller(
     )
     .toBe(count);
   return { driller, titles };
+}
+
+type WorkspaceOfItsOwn = {
+  admin: Account;
+  onlyTeam: Project;
+  stop: () => Promise<void>;
+};
+
+async function startWorkspaceOfItsOwn(): Promise<WorkspaceOfItsOwn> {
+  const port = await claimPort(0);
+  const base = new URL(`http://127.0.0.1:${port}`);
+  const instance = await startInstance({ port, publicUrl: base, setupToken });
+  return stoppedIfItFails(instance, async () => {
+    await createClient({
+      baseUrl: base.origin,
+      headers: { origin: base.origin },
+    }).request(setupRoute, {
+      body: { token: setupToken, workspaceName, admin },
+    });
+    const api = await signedInApi(admin, undefined, base);
+    const teams = await api.requestAll(listProjectsRoute);
+    const [onlyTeam] = teams;
+    if (onlyTeam === undefined || teams.length !== 1) {
+      throw new Error(`Setup creates one team, not ${teams.length}`);
+    }
+    return {
+      admin: { ...admin, origin: base.origin },
+      onlyTeam,
+      stop: instance.stop,
+    };
+  });
 }
 
 function screenOf(id: string): Screen {
@@ -810,43 +848,75 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
   await keys.expectFocusOn(list.locator("a[data-row]").first());
 });
 
-test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
-  openByKeyboard,
-}) => {
-  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
-  await keys.tabTo(
-    keys.screen.getByRole("button", { name: workspaceName, exact: true }),
-  );
-  await keys.press("Enter");
-  await keys.stepTo(
-    "ArrowDown",
-    keys.screen.getByRole("menuitem", { name: "Settings" }),
-  );
-  await keys.press("Enter");
-  await keys.expectAt("/settings/account/notifications");
-  const nav = keys.screen.getByRole("navigation", { name: "Settings" });
-  for (const { name, url, heading } of [
-    {
-      name: "Security & access",
-      url: "/settings/account/security",
-      heading: "Security & access",
-    },
-    {
-      name: world.project.name,
-      url: `/teams/${world.project.key}/settings`,
-      heading: "Settings",
-    },
-  ]) {
-    const link = nav.getByRole("link", { name, exact: true });
-    await keys.tabTo(link);
+test.describe("in a workspace of its own with one team", () => {
+  let started: Promise<WorkspaceOfItsOwn>;
+
+  test.beforeAll(async () => {
+    started = startWorkspaceOfItsOwn();
+    await started;
+  });
+
+  test.beforeAll(async ({ browser }) => {
+    await signedInState(browser, (await started).admin);
+  });
+
+  test.afterAll(async () => {
+    await (await started).stop();
+  });
+
+  test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
+    openByKeyboard,
+  }) => {
+    const { admin: workspaceAdmin, onlyTeam } = await started;
+    const keys = await openByKeyboard({
+      as: workspaceAdmin,
+      at: "/my-tasks/assigned",
+    });
+    await keys.tabTo(
+      keys.screen.getByRole("button", { name: workspaceName, exact: true }),
+    );
     await keys.press("Enter");
-    await keys.expectOn(url, heading);
-    await expect(link).toHaveAttribute("aria-current", "page");
-    await keys.expectFocusOn(link);
-  }
-  await keys.tabBackTo(nav.getByRole("link", { name: "Back to app" }));
-  await keys.press("Enter");
-  await keys.expectOn("/my-tasks/assigned", "My tasks");
+    await keys.stepTo(
+      "ArrowDown",
+      keys.screen.getByRole("menuitem", { name: "Settings" }),
+    );
+    await keys.press("Enter");
+    await keys.expectAt("/settings/account/notifications");
+    const nav = keys.screen.getByRole("navigation", { name: "Settings" });
+    await expect(
+      nav.getByRole("link", { name: "Workspace", exact: true }),
+      "Administration is listed for the workspace admin",
+    ).toBeVisible();
+    await expect(
+      nav
+        .getByRole("heading", { name: "Your teams", exact: true })
+        .locator("xpath=following-sibling::ul[1]")
+        .getByRole("link"),
+      "Your teams lists only the team this workspace was set up with",
+    ).toHaveCount(1);
+    for (const { name, url, heading } of [
+      {
+        name: "Security & access",
+        url: "/settings/account/security",
+        heading: "Security & access",
+      },
+      {
+        name: onlyTeam.name,
+        url: `/teams/${onlyTeam.key}/settings`,
+        heading: "Settings",
+      },
+    ]) {
+      const link = nav.getByRole("link", { name, exact: true });
+      await keys.tabTo(link);
+      await keys.press("Enter");
+      await keys.expectOn(url, heading);
+      await expect(link).toHaveAttribute("aria-current", "page");
+      await keys.expectFocusOn(link);
+    }
+    await keys.tabBackTo(nav.getByRole("link", { name: "Back to app" }));
+    await keys.press("Enter");
+    await keys.expectOn("/my-tasks/assigned", "My tasks");
+  });
 });
 
 for (const id of [

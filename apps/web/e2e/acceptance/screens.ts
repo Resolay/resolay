@@ -123,20 +123,21 @@ export function appliesTo(
 
 type SignedInState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 
-type Credentials = { email: string; password: string };
+export type Account = { email: string; password: string; origin?: string };
 
-export type Visitor = Viewer | Credentials;
+export type Visitor = Viewer | Account;
 
 const signedInStates = new Map<string, Promise<SignedInState>>();
 
-function signedInState(
+export function signedInState(
   browser: Browser,
-  credentials: Credentials,
+  { origin = serverUrl.origin, ...credentials }: Account,
 ): Promise<SignedInState> {
-  const known = signedInStates.get(credentials.email);
+  const account = `${credentials.email} at ${origin}`;
+  const known = signedInStates.get(account);
   if (known !== undefined) return known;
   const state = (async () => {
-    const context = await browser.newContext({ baseURL: serverUrl.origin });
+    const context = await browser.newContext({ baseURL: origin });
     try {
       await signIn(await context.newPage(), credentials);
       return await context.storageState();
@@ -144,7 +145,7 @@ function signedInState(
       await context.close();
     }
   })();
-  signedInStates.set(credentials.email, state);
+  signedInStates.set(account, state);
   return state;
 }
 
@@ -171,8 +172,14 @@ export async function openPageAs(
   look: Look,
   viewer: Visitor,
 ): Promise<{ context: BrowserContext; page: Page }> {
+  const account: Account | undefined =
+    viewer === "signedOut"
+      ? undefined
+      : typeof viewer === "string"
+        ? personas[viewer]
+        : viewer;
   const context = await browser.newContext({
-    baseURL: serverUrl.origin,
+    baseURL: account?.origin ?? serverUrl.origin,
     viewport: look.viewport,
     deviceScaleFactor: look.deviceScaleFactor,
     colorScheme: look.colorScheme,
@@ -180,14 +187,9 @@ export async function openPageAs(
     locale: "en-US",
     timezoneId: "UTC",
     permissions: ["notifications"],
-    ...(viewer === "signedOut"
+    ...(account === undefined
       ? {}
-      : {
-          storageState: await signedInState(
-            browser,
-            typeof viewer === "string" ? personas[viewer] : viewer,
-          ),
-        }),
+      : { storageState: await signedInState(browser, account) }),
   });
   await fromItsOwnAddress(context);
   return { context, page: await context.newPage() };
