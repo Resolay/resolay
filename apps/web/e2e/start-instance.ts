@@ -45,7 +45,7 @@ async function startPostgres() {
 }
 
 type InstanceOptions = {
-  port: number | "any";
+  port: number;
   publicUrl: URL;
   setupToken: string;
   extraCaCerts?: string;
@@ -54,12 +54,7 @@ type InstanceOptions = {
 function startServer(
   databaseUrl: string,
   secretKey: string,
-  {
-    port,
-    publicUrl,
-    setupToken,
-    extraCaCerts,
-  }: InstanceOptions & { port: number },
+  { port, publicUrl, setupToken, extraCaCerts }: InstanceOptions,
 ): {
   process: ChildProcess;
   output: () => string;
@@ -118,7 +113,6 @@ async function stopProcess(child: ChildProcess) {
 }
 
 export type Instance = {
-  listenUrl: URL;
   databaseUrl: string;
   secretKey: string;
   stop: () => Promise<void>;
@@ -129,28 +123,20 @@ export async function startInstance(
 ): Promise<Instance> {
   const postgres = await startPostgres();
   const secretKey = randomBytes(32).toString("base64");
-  const attempts = options.port === "any" ? 3 : 1;
-  let failure: unknown;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const port = options.port === "any" ? await claimPort(0) : options.port;
-    const server = startServer(postgres.url, secretKey, { ...options, port });
-    const listenUrl = new URL(`http://127.0.0.1:${port}`);
-    try {
-      await waitUntilReady(server.process, server.output, listenUrl);
-      return {
-        listenUrl,
-        databaseUrl: postgres.url,
-        secretKey,
-        stop: async () => {
-          await stopProcess(server.process);
-          await postgres.stop();
-        },
-      };
-    } catch (error) {
-      failure = error;
-      await stopProcess(server.process);
-    }
+  const server = startServer(postgres.url, secretKey, options);
+  const stop = async () => {
+    await stopProcess(server.process);
+    await postgres.stop();
+  };
+  try {
+    await waitUntilReady(
+      server.process,
+      server.output,
+      new URL(`http://127.0.0.1:${options.port}`),
+    );
+  } catch (error) {
+    await stop();
+    throw error;
   }
-  await postgres.stop();
-  throw failure;
+  return { databaseUrl: postgres.url, secretKey, stop };
 }

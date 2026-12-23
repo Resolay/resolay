@@ -215,18 +215,6 @@ test("a change to the MCP or CLI package selects the browser checks and the buil
   }
 });
 
-test("the authentik checklist scripts select e2e, because the checklist spec imports and runs them", () => {
-  for (const path of [
-    "scripts/authentik-checklist.ts",
-    "scripts/authentik-checklist-login.ts",
-  ]) {
-    expect(selectedIn(modified(path)), path).toEqual(
-      expect.arrayContaining(["build", "e2e"]),
-    );
-  }
-  expect(selectedIn(modified("scripts/push-latency.ts"))).not.toContain("e2e");
-});
-
 test("without a readable paths list in formal.yml, every changed path selects formal and the plan says why", () => {
   const missing = temporaryDirectory("resolay-preflight-root-");
   const withoutPaths = temporaryDirectory("resolay-preflight-root-");

@@ -152,12 +152,7 @@ export const checks: Record<CheckId, Check> = {
     cost: "heavy",
     ciCommands: ["pnpm e2e"],
     local: [["pnpm", "e2e"]],
-    inputs: [
-      migrationFiles,
-      browserSetup,
-      failureArtifacts,
-      "scripts/authentik-checklist*.ts",
-    ],
+    inputs: [migrationFiles, browserSetup, failureArtifacts],
     needs: builtApp,
   },
   captures: {
@@ -511,14 +506,6 @@ export const areas: Area[] = [
     paths: ["docs/verifying-images.md"],
     checks: ["tests"],
     tests: { projects: [], pinned: ["scripts/verifying-images.test.ts"] },
-  },
-  {
-    paths: ["TESTING.md"],
-    checks: ["tests"],
-    tests: {
-      projects: [],
-      pinned: ["scripts/authentik-checklist-config.test.ts"],
-    },
   },
   {
     paths: ["docs/**"],

@@ -9,7 +9,6 @@ import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import type { TokenEndpointAuthMethod } from "@resolay/schema";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { type FakeLogin, fakeAuthentikLogin } from "./fake-authentik-login.ts";
 import { loopbackTls } from "./loopback-tls.ts";
 
 export type FakeUser = {
@@ -97,25 +96,18 @@ export type FakeOidcProvider = {
   userinfoRequests: number;
   discoveryRequests: number;
   jwksRequests: number;
-  accessHeaderRequests: number;
-  unknownRequests: number;
   fetch: typeof fetch;
   close(): Promise<void>;
 };
-
-const accessHeaders = ["cf-access-client-id", "cf-access-client-secret"];
 
 const clientId = "resolay-client";
 const clientSecret = "fake-client-secret-value";
 const keyId = "fake-key-1";
 
-export type FakeOidcProviderOptions = {
-  login?: FakeLogin<FakeUser>;
+type FakeOidcProviderOptions = {
   tokenEndpointAuthMethods?: readonly TokenEndpointAuthMethod[];
   registeredTokenEndpointAuthMethod?: TokenEndpointAuthMethod;
 };
-
-export type FakeOidcOptions = FakeOidcProviderOptions;
 
 const clientSecretAuthMethods = [
   "client_secret_basic",
@@ -194,11 +186,9 @@ async function startFakeProvider(
   {
     tokenEndpointAuthMethods = clientSecretAuthMethods,
     registeredTokenEndpointAuthMethod,
-    login: loginOptions,
   }: FakeOidcProviderOptions = {},
   tls?: typeof loopbackTls,
 ): Promise<FakeOidcProvider> {
-  const login = loginOptions ? fakeAuthentikLogin(loginOptions) : null;
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = {
     ...(await exportJWK(publicKey)),
@@ -232,8 +222,6 @@ async function startFakeProvider(
     userinfoRequests: 0,
     discoveryRequests: 0,
     jwksRequests: 0,
-    accessHeaderRequests: 0,
-    unknownRequests: 0,
     fetch: (input, init) => {
       const request = new Request(input, init);
       const url = new URL(request.url);
@@ -298,16 +286,11 @@ async function startFakeProvider(
     });
   }
 
-  function authorize(
-    request: IncomingMessage,
-    url: URL,
-    response: ServerResponse,
-  ) {
+  function authorize(url: URL, response: ServerResponse) {
     const query = url.searchParams;
     const scopes = (query.get("scope") ?? "").split(" ");
     const redirectUri = query.get("redirect_uri");
     const codeChallenge = query.get("code_challenge");
-    const signedIn = currentUser;
     if (
       query.get("client_id") !== clientId ||
       query.get("response_type") !== "code" ||
@@ -315,30 +298,24 @@ async function startFakeProvider(
       !scopes.includes("openid") ||
       !redirectUri ||
       !codeChallenge ||
-      (!login && !signedIn)
+      !currentUser
     ) {
       return respond(response, 400, { error: "invalid_request" });
     }
-    const callbackFor = (user: FakeUser) => {
-      const code = randomBytes(16).toString("base64url");
-      codes.set(code, {
-        clientId,
-        redirectUri,
-        codeChallenge,
-        nonce: query.get("nonce"),
-        user,
-      });
-      const callback = new URL(redirectUri);
-      callback.searchParams.set("code", code);
-      const state = query.get("state");
-      if (state !== null) callback.searchParams.set("state", state);
-      return callback.href;
-    };
-    if (login) return login.begin(request, response, callbackFor);
-    if (signedIn) {
-      response.writeHead(302, { location: callbackFor(signedIn) });
-      response.end();
-    }
+    const code = randomBytes(16).toString("base64url");
+    codes.set(code, {
+      clientId,
+      redirectUri,
+      codeChallenge,
+      nonce: query.get("nonce"),
+      user: currentUser,
+    });
+    const callback = new URL(redirectUri);
+    callback.searchParams.set("code", code);
+    const state = query.get("state");
+    if (state !== null) callback.searchParams.set("state", state);
+    response.writeHead(302, { location: callback.href });
+    response.end();
   }
 
   function userinfo(request: IncomingMessage, response: ServerResponse) {
@@ -351,18 +328,7 @@ async function startFakeProvider(
   }
 
   server.on("request", (request, response) => {
-    if (accessHeaders.some((name) => request.headers[name] !== undefined)) {
-      provider.accessHeaderRequests += 1;
-    }
     const url = new URL(request.url ?? "/", origin);
-    if (login?.handles(url)) {
-      void login
-        .handle(request, response, url)
-        .catch((error: unknown) =>
-          respond(response, 500, { error: String(error) }),
-        );
-      return;
-    }
     const route = `${request.method} ${url.origin}${url.pathname}`;
     const handled = {
       [`GET ${discovery}`]: () => {
@@ -385,14 +351,11 @@ async function startFakeProvider(
         provider.jwksRequests += 1;
         respond(response, 200, { keys: [jwk] });
       },
-      [`GET ${endpoints.authorize}`]: () => authorize(request, url, response),
+      [`GET ${endpoints.authorize}`]: () => authorize(url, response),
       [`POST ${endpoints.token}`]: () => token(request, response),
       [`GET ${endpoints.userinfo}`]: () => userinfo(request, response),
     }[route];
-    if (!handled) {
-      provider.unknownRequests += 1;
-      return respond(response, 404, { error: "not_found" });
-    }
+    if (!handled) return respond(response, 404, { error: "not_found" });
     void Promise.resolve(handled()).catch((error: unknown) =>
       respond(response, 500, { error: String(error) }),
     );
