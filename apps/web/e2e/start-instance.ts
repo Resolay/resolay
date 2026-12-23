@@ -1,11 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import EmbeddedPostgres from "embedded-postgres";
+import { startOwnedCluster } from "../../server/test/owned-cluster.ts";
 import { serverEntry } from "./instance.ts";
 
 export function claimPort(wanted: number): Promise<number> {
@@ -21,26 +18,14 @@ export function claimPort(wanted: number): Promise<number> {
 
 async function startPostgres() {
   const port = await claimPort(0);
-  const cluster = new EmbeddedPostgres({
-    databaseDir: mkdtempSync(join(tmpdir(), "resolay-e2e-")),
-    user: "resolay",
-    password: "resolay",
+  const cluster = await startOwnedCluster({
+    purpose: "e2e",
     port,
-    persistent: false,
-    initdbFlags: [
-      "--encoding=UTF8",
-      "--locale=C",
-      "--locale-provider=builtin",
-      "--builtin-locale=C.UTF-8",
-    ],
-    onLog: () => {},
+    database: "resolay",
   });
-  await cluster.initialise();
-  await cluster.start();
-  await cluster.createDatabase("resolay");
   return {
+    ...cluster,
     url: `postgres://resolay:resolay@127.0.0.1:${port}/resolay`,
-    stop: () => cluster.stop(),
   };
 }
 
@@ -131,26 +116,29 @@ export async function startInstance(
   const secretKey = randomBytes(32).toString("base64");
   const attempts = options.port === "any" ? 3 : 1;
   let failure: unknown;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const port = options.port === "any" ? await claimPort(0) : options.port;
-    const server = startServer(postgres.url, secretKey, { ...options, port });
-    const listenUrl = new URL(`http://127.0.0.1:${port}`);
-    try {
-      await waitUntilReady(server.process, server.output, listenUrl);
-      return {
-        listenUrl,
-        databaseUrl: postgres.url,
-        secretKey,
-        stop: async () => {
-          await stopProcess(server.process);
-          await postgres.stop();
-        },
-      };
-    } catch (error) {
-      failure = error;
-      await stopProcess(server.process);
+  try {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const port = options.port === "any" ? await claimPort(0) : options.port;
+      const server = startServer(postgres.url, secretKey, { ...options, port });
+      const killServer = postgres.killedWithTheCluster(server.process);
+      const stopServer = () => stopProcess(server.process).finally(killServer);
+      const listenUrl = new URL(`http://127.0.0.1:${port}`);
+      try {
+        await waitUntilReady(server.process, server.output, listenUrl);
+        return {
+          listenUrl,
+          databaseUrl: postgres.url,
+          secretKey,
+          stop: () => stopServer().finally(postgres.stop),
+        };
+      } catch (error) {
+        failure = error;
+        await stopServer();
+      }
     }
+    throw failure;
+  } catch (error) {
+    await postgres.stop();
+    throw error;
   }
-  await postgres.stop();
-  throw failure;
 }

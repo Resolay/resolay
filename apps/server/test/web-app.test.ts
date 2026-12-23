@@ -1,9 +1,16 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemMediaType } from "@resolay/schema";
 import pg from "pg";
-import { beforeAll, describe, expect, test } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+} from "vitest";
 import { loadWebApp, type WebApp } from "../src/http/web-app.ts";
 import { appFor, type TestApp } from "./client.ts";
 import { createDatabase } from "./database.ts";
@@ -15,9 +22,10 @@ const serviceWorker = 'self.addEventListener("fetch", () => {});';
 
 let app: TestApp;
 let webApp: WebApp;
+let directory: string | undefined;
 
 beforeAll(async () => {
-  const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
+  directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
   const root = join(directory, "dist");
   await mkdir(join(root, "assets"), { recursive: true });
   await writeFile(join(root, "index.html"), indexHtml);
@@ -31,6 +39,10 @@ beforeAll(async () => {
     connectionString: "postgres://nobody@127.0.0.1:1/none",
   });
   app = appFor({ pool: unreachable }, { webApp });
+});
+
+afterAll(async () => {
+  if (directory) await rm(directory, { recursive: true, force: true });
 });
 
 describe("the web app", () => {
@@ -158,6 +170,7 @@ describe("the web app", () => {
 });
 
 test("a missing build loads as no web app", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
-  expect(await loadWebApp(join(directory, "index.html"))).toBeNull();
+  const missingBuild = await mkdtemp(join(tmpdir(), "resolay-web-"));
+  onTestFinished(() => rm(missingBuild, { recursive: true, force: true }));
+  expect(await loadWebApp(join(missingBuild, "index.html"))).toBeNull();
 });

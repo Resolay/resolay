@@ -30,6 +30,14 @@ import { unrecorded } from "./unrecorded.ts";
 
 test.use(unrecorded);
 
+const releasedAfterTheTest: (() => void | Promise<void>)[] = [];
+
+test.afterEach(async () => {
+  for (const release of releasedAfterTheTest.splice(0).reverse()) {
+    await release();
+  }
+});
+
 const clientsEndpoint = /^\/api\/v1\/admin\/oauth-clients$/;
 const clientEndpoint = /^\/api\/v1\/admin\/oauth-clients\/[0-9a-f]{32}$/;
 const policyEndpoint = /^\/api\/v1\/admin\/oauth-client-policy$/;
@@ -292,6 +300,9 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
 }) => {
   test.setTimeout(60_000);
   const temp = mkdtempSync(join(tmpdir(), "resolay-approval-e2e-"));
+  releasedAfterTheTest.push(() =>
+    rmSync(temp, { recursive: true, force: true }),
+  );
   const cert = join(temp, "ca.pem");
   writeFileSync(cert, loopbackTls.cert);
   const port = await claimPort(0);
@@ -302,6 +313,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     setupToken,
     extraCaCerts: cert,
   });
+  releasedAfterTheTest.push(instance.stop);
   const context = await browser.newContext({ baseURL: base.origin });
   const first = await loopbackCallback();
   const second = await loopbackCallback();
@@ -527,7 +539,5 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     first.listener.close();
     second.listener.close();
     await context.close();
-    await instance.stop();
-    rmSync(temp, { recursive: true, force: true });
   }
 });

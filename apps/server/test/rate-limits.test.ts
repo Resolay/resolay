@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemType, sessionCookieName } from "@resolay/schema";
@@ -447,7 +447,9 @@ describe("request rate limits", () => {
 
   test("static files, the web app's pages, /healthz, /readyz and /.well-known carry no X-RateLimit-Requests headers and spend nothing", async () => {
     const workspace = await limitedWorkspace();
-    const root = join(await mkdtemp(join(tmpdir(), "resolay-web-")), "dist");
+    const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const root = join(directory, "dist");
     await mkdir(join(root, "assets"), { recursive: true });
     await writeFile(join(root, "index.html"), "<!doctype html>");
     await writeFile(join(root, "assets", "index-3f2a1b.js"), "export {};");

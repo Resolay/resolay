@@ -1,12 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Agent } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { appFor, send } from "./client.ts";
@@ -33,6 +39,7 @@ const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 
 function migrationsUpTo(lastTag: string): string {
   const folder = mkdtempSync(join(tmpdir(), "resolay-migrations-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
   cpSync(migrationsFolder, folder, { recursive: true });
   const journalPath = join(folder, "meta", "_journal.json");
   const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {

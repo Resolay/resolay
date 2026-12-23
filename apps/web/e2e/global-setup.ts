@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { reclaimAbandonedClusters } from "../../server/test/owned-cluster.ts";
 import {
   databaseUrlVariable,
   runVariable,
@@ -19,6 +20,7 @@ export default async function globalSetup() {
       throw new Error(`${built} is missing. Run pnpm build first.`);
     }
   }
+  reclaimAbandonedClusters();
   await claimPort(Number(serverUrl.port)).catch(() => {
     throw new Error(
       `Port ${serverUrl.port} is in use. Stop what listens there, or set RESOLAY_E2E_PORT.`,

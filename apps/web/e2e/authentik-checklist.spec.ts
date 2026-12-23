@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -372,6 +372,14 @@ function runScript(
   });
 }
 
+const temporaryDirectories: string[] = [];
+
+function temporaryDirectory(prefix: string): string {
+  const directory = mkdtempSync(join(tmpdir(), prefix));
+  temporaryDirectories.push(directory);
+  return directory;
+}
+
 async function runChecklist(
   world: World,
   {
@@ -384,9 +392,9 @@ async function runChecklist(
     whileRunning?: (child: ChildProcess) => void;
   } = {},
 ): Promise<Run> {
-  const outputDir = mkdtempSync(join(tmpdir(), "authentik-checklist-"));
+  const outputDir = temporaryDirectory("authentik-checklist-");
   const breakGlassOutput = join(
-    mkdtempSync(join(tmpdir(), "authentik-checklist-command-")),
+    temporaryDirectory("authentik-checklist-command-"),
     "break-glass-output",
   );
   const { secrets, variables } = variablesOf(
@@ -503,6 +511,8 @@ test.describe("the Authentik checklist script", () => {
 
   let world: World | undefined;
   test.afterEach(async () => {
+    for (const directory of temporaryDirectories.splice(0))
+      rmSync(directory, { recursive: true, force: true });
     await world?.stop();
     world = undefined;
   });
@@ -1055,7 +1065,7 @@ test.describe("the Authentik checklist script", () => {
       passwordOnIdentification: false,
     });
     const running = join(
-      mkdtempSync(join(tmpdir(), "authentik-checklist-command-")),
+      temporaryDirectory("authentik-checklist-command-"),
       "running",
     );
     const run = await runChecklist(world, {

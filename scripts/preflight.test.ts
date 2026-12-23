@@ -1215,7 +1215,12 @@ function repositoryFingerprint(): Map<string, string> {
 }
 
 function checkContext(): Context {
-  const scratch = temporaryDirectory("resolay-preflight-test-");
+  const scratch = mkdtempSync(join(tmpdir(), "resolay-preflight-test-"));
+  const removedWhenStopped = new Set([scratch]);
+  onTestFinished(() => {
+    for (const folder of removedWhenStopped)
+      rmSync(folder, { recursive: true, force: true });
+  });
   return {
     root,
     scratch,
@@ -1224,7 +1229,7 @@ function checkContext(): Context {
     echo: () => {},
     children: new Set(),
     stopping: false,
-    removedWhenStopped: new Set([scratch]),
+    removedWhenStopped,
   };
 }
 
@@ -1695,7 +1700,6 @@ writeFileSync(process.env.RESOLAY_CAPTURES_DIR + "/index.html", "<!doctype html>
   const captures = results.find(({ id }) => id === "captures");
   const [, folder = ""] =
     captures?.reason?.match(/the screenshots are in (.+)$/) ?? [];
-  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
   expect(captures?.status).toBe("passed");
   expect(captures?.reason).toBe(`the screenshots are in ${folder}`);
   expect(folder.startsWith(join(tmpdir(), "resolay-preflight-captures-"))).toBe(
@@ -1734,7 +1738,6 @@ test("an interrupted run removes the screenshot folder of its captures check", {
     ],
   ]);
   const folder = await folderNamed;
-  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
   expect(existsSync(folder)).toBe(true);
   await stopRun(context, "SIGINT", 300);
   await captured;
@@ -1763,6 +1766,9 @@ test("an interrupted run stops its check, exits 130, and leaves the repository a
     },
   );
   const closed = once(run, "close");
+  onTestFinished(() => {
+    if (run.exitCode === null) run.kill("SIGINT");
+  });
   let output = "";
   await new Promise<void>((started) => {
     run.stdout.setEncoding("utf8").on("data", (chunk: string) => {

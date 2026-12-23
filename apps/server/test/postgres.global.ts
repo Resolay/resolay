@@ -1,8 +1,4 @@
-import { mkdtempSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import type { TestProject } from "vitest/node";
 import { migrateUnderLock } from "../src/db/migrations.ts";
@@ -11,6 +7,7 @@ import {
   clusterSetupConnections,
   superuserReservedConnections,
 } from "./connection-budget.ts";
+import { startOwnedCluster } from "./owned-cluster.ts";
 
 export const templateDatabase = "resolay_template";
 const clientConnectionCheckIntervalMs = 100;
@@ -35,18 +32,10 @@ function freePort(): Promise<number> {
 export default async function startPostgres(project: TestProject) {
   const port = await freePort();
   const maxConnections = clusterMaxConnections(project.config.maxWorkers);
-  const cluster = new EmbeddedPostgres({
-    databaseDir: mkdtempSync(join(tmpdir(), "resolay-test-")),
-    user: "resolay",
-    password: "resolay",
+  const cluster = await startOwnedCluster({
+    purpose: "test",
     port,
-    persistent: false,
-    initdbFlags: [
-      "--encoding=UTF8",
-      "--locale=C",
-      "--locale-provider=builtin",
-      "--builtin-locale=C.UTF-8",
-    ],
+    database: templateDatabase,
     postgresFlags: [
       "-c",
       `max_connections=${maxConnections}`,
@@ -55,18 +44,18 @@ export default async function startPostgres(project: TestProject) {
       "-c",
       `client_connection_check_interval=${clientConnectionCheckIntervalMs}`,
     ],
-    onLog: () => {},
   });
-  await cluster.initialise();
-  await cluster.start();
   const adminUrl = `postgres://resolay:resolay@localhost:${port}/postgres`;
-  await cluster.createDatabase(templateDatabase);
-  const template = new pg.Pool({
-    max: clusterSetupConnections,
-    connectionString: adminUrl.replace(/\/postgres$/, `/${templateDatabase}`),
-  });
-  await migrateUnderLock(template);
-  await template.end();
+  try {
+    const template = new pg.Pool({
+      max: clusterSetupConnections,
+      connectionString: adminUrl.replace(/\/postgres$/, `/${templateDatabase}`),
+    });
+    await migrateUnderLock(template).finally(() => template.end());
+  } catch (error) {
+    await cluster.stop();
+    throw error;
+  }
   project.provide("postgresAdminUrl", adminUrl);
-  return () => cluster.stop();
+  return cluster.stop;
 }
