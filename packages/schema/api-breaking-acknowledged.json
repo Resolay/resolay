@@ -124,7 +124,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-items-set",
     "at": "POST /api/v1/webhooks",
-    "text": "the `filter/projectIds` request property's maxItems was set to `100` [d04f74a2b3e7]",
+    "text": "the `filter/projectIds` request property's maxItems was set to `100` [e7856ec9f3e4]",
     "reason": "A webhook can name up to 100 project IDs. An empty list still sends events for every project the owner can see."
   },
   {
@@ -132,7 +132,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-items-set",
     "at": "POST /api/v1/webhooks",
-    "text": "the `filter/types` request property's maxItems was set to `100` [d04f74a2b3e7]",
+    "text": "the `filter/types` request property's maxItems was set to `100` [e7856ec9f3e4]",
     "reason": "A webhook can name up to 100 event patterns. An empty list still sends every event type."
   },
   {
@@ -140,7 +140,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /api/v1/webhooks",
-    "text": "the `filter/types/items` request property's maxLength was set to `128` [d04f74a2b3e7]",
+    "text": "the `filter/types/items` request property's maxLength was set to `128` [e7856ec9f3e4]",
     "reason": "Each event pattern can use up to 128 characters, which leaves room for event names and wildcard filters."
   },
   {
@@ -148,7 +148,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-items-set",
     "at": "PATCH /api/v1/webhooks/{id}",
-    "text": "the `filter/projectIds` request property's maxItems was set to `100` [a541b709f8ee]",
+    "text": "the `filter/projectIds` request property's maxItems was set to `100` [495a5b84a321]",
     "reason": "A webhook can name up to 100 project IDs. An empty list still sends events for every project the owner can see."
   },
   {
@@ -156,7 +156,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-items-set",
     "at": "PATCH /api/v1/webhooks/{id}",
-    "text": "the `filter/types` request property's maxItems was set to `100` [a541b709f8ee]",
+    "text": "the `filter/types` request property's maxItems was set to `100` [495a5b84a321]",
     "reason": "A webhook can name up to 100 event patterns. An empty list still sends every event type."
   },
   {
@@ -164,7 +164,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "PATCH /api/v1/webhooks/{id}",
-    "text": "the `filter/types/items` request property's maxLength was set to `128` [a541b709f8ee]",
+    "text": "the `filter/types/items` request property's maxLength was set to `128` [495a5b84a321]",
     "reason": "Each event pattern can use up to 128 characters, which leaves room for event names and wildcard filters."
   },
   {

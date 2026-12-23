@@ -51,7 +51,7 @@ test("Settings > Notifications shows no email column while the server has no ema
 }) => {
   await serveInstanceWithEmail(page, false);
   await signIn(page, admin);
-  await page.goto("/settings/notifications");
+  await page.goto("/settings/account/notifications");
 
   const grid = page.getByRole("region", {
     name: "Desktop and mobile",
@@ -67,7 +67,7 @@ test("Settings > Notifications shows the Email switch and a cell per category wh
 }) => {
   await serveInstanceWithEmail(page, true);
   await signIn(page, admin);
-  await page.goto("/settings/notifications");
+  await page.goto("/settings/account/notifications");
 
   const grid = page.getByRole("region", { name: "Desktop, mobile, and email" });
   await expect(grid).toContainText(

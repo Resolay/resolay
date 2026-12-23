@@ -7,6 +7,10 @@ Two scripts use a Resolay server the way an agent does, through the API and a we
 
 CI runs both against the compose stack on one host, the outage test with a one-minute outage.
 
+## Access contract
+
+The server test suite keeps an access contract for every REST operation. Add an entry and a typed request fixture for each new operation. Type checking enforces coverage, and the test sends requests to verify credentials, scopes, actor restrictions, and administrative access through MCP. Run `pnpm --filter @resolay/server exec vitest run test/access-contract` from the repository root.
+
 ## Formal models
 
 Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, and inbox updates. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
@@ -223,9 +227,9 @@ At the end, also when a step fails, the script:
 - unlinks the member's identities at the two checklist providers and unlinks the second admin's identities there only if password sign-in is confirmed back on;
 - signs out its own API sessions.
 
-It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Members**.
+It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Administration > Members**.
 
-Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the script restores before it exits with code 1. Wait for it: it can take half a minute. Once the run has started to turn password sign-in off, the restore always writes the earlier value again, also when it cannot read the current one. When the request that turns it off got no answer from Resolay confirming it within 30 seconds, the restore still writes the earlier value, but the report says `NOT RESTORED`, because that request may still arrive. Check **Settings > Security** then. While password sign-in is not confirmed back on, the restore keeps the second admin's identities at the checklist providers, so that admin can still sign in, and the report lists them as kept. Unlink them under **Settings > Security & access** once password sign-in is on. A closed terminal or pipe does not stop the restore: only the progress lines are lost. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
+Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the script restores before it exits with code 1. Wait for it: it can take half a minute. Once the run has started to turn password sign-in off, the restore always writes the earlier value again, also when it cannot read the current one. When the request that turns it off got no answer from Resolay confirming it within 30 seconds, the restore still writes the earlier value, but the report says `NOT RESTORED`, because that request may still arrive. Check **Settings > Administration > Security** then. While password sign-in is not confirmed back on, the restore keeps the second admin's identities at the checklist providers, so that admin can still sign in, and the report lists them as kept. Unlink them under **Settings > Security & access** once password sign-in is on. A closed terminal or pipe does not stop the restore: only the progress lines are lost. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Administration > Security**.
 
 ### The CI run
 

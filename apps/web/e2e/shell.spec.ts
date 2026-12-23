@@ -11,7 +11,7 @@ function suffix() {
   return randomBytes(3).toString("hex").toUpperCase();
 }
 
-test("the sidebar lists Inbox, My tasks and the projects the person has joined, leaves out a project they have not joined, and reaches each page", async ({
+test("the sidebar lists Inbox, My tasks, Activity and the teams the person has joined, leaves out a team they have not joined, and reaches each page", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -26,7 +26,8 @@ test("the sidebar lists Inbox, My tasks and the projects the person has joined, 
     - navigation "Main":
       - link "Inbox"
       - link "My tasks"
-      - button "Projects" [expanded]
+      - link "Activity"
+      - button "Teams" [expanded]
       - list:
         - listitem:
           - link "${project.name}"
@@ -50,13 +51,13 @@ test("the sidebar lists Inbox, My tasks and the projects the person has joined, 
     exact: true,
   });
   await projectLink.click();
-  await expect(page).toHaveURL(`/projects/${project.key}`);
+  await expect(page).toHaveURL(`/teams/${project.key}`);
   await expect(
     page.getByRole("heading", { name: project.name, level: 1 }),
   ).toBeVisible();
   await expect(projectLink).toHaveAttribute("aria-current", "page");
-  await nav.getByRole("button", { name: "Projects" }).click();
-  await expect(nav.getByRole("button", { name: "Projects" })).toHaveAttribute(
+  await nav.getByRole("button", { name: "Teams" }).click();
+  await expect(nav.getByRole("button", { name: "Teams" })).toHaveAttribute(
     "aria-expanded",
     "false",
   );
@@ -68,7 +69,7 @@ test("the sidebar lists Inbox, My tasks and the projects the person has joined, 
   const menu = await openWorkspaceMenu(page);
   await expect(menu.getByText("Resolay", { exact: true })).toBeVisible();
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL("/settings/notifications");
+  await expect(page).toHaveURL("/settings/account/notifications");
   await expect(
     page.getByRole("heading", { name: "Notifications", exact: true }),
   ).toBeVisible();
@@ -150,7 +151,7 @@ test("below 768 pixels a drawer replaces the sidebar: focus stays inside it, Esc
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   await expect(drawer).toBeHidden();
-  await expect(page).toHaveURL("/settings/notifications");
+  await expect(page).toHaveURL("/settings/account/notifications");
 
   const settingsControl = page.getByRole("button", { name: "Settings" });
   await settingsControl.click();

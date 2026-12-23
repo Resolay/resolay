@@ -694,6 +694,99 @@ function holdsUnion(schema: Json | undefined): boolean {
   );
 }
 
+function responsePropertiesOf(schema: Json): JsonObject {
+  return Object.assign(
+    {},
+    ...conjunctionOf(schema).map((part) =>
+      isObject(part.properties) ? part.properties : {},
+    ),
+  );
+}
+
+function closedResponseAdditions(
+  base: Json | undefined,
+  head: Json | undefined,
+  path: string,
+): string[] {
+  if (!isObject(base) || !isObject(head) || same(base, head)) return [];
+  const oldProperties = responsePropertiesOf(base);
+  const newProperties = responsePropertiesOf(head);
+  const added = conjunctionOf(base).some(
+    (part) => part.additionalProperties === false,
+  )
+    ? Object.keys(newProperties)
+        .filter(
+          (name) =>
+            !Object.hasOwn(oldProperties, name) &&
+            !(
+              isObject(newProperties[name]) &&
+              newProperties[name].writeOnly === true
+            ),
+        )
+        .map((name) => `${path}/${name}`)
+    : [];
+  for (const [name, property] of Object.entries(oldProperties)) {
+    added.push(
+      ...closedResponseAdditions(
+        property,
+        newProperties[name],
+        `${path}/${name}`,
+      ),
+    );
+  }
+  added.push(
+    ...closedResponseAdditions(base.items, head.items, `${path}/items`),
+  );
+  for (const keyword of ["oneOf", "anyOf"] as const) {
+    const variants = base[keyword];
+    const next = head[keyword];
+    if (!Array.isArray(variants) || !Array.isArray(next)) continue;
+    const matched = matchByResponseTag(variants, next, base.discriminator);
+    for (const [index, prior] of variants.entries()) {
+      added.push(
+        ...closedResponseAdditions(
+          prior,
+          next[matched?.indices[index] ?? index],
+          path,
+        ),
+      );
+    }
+  }
+  return added;
+}
+
+function addedClosedResponseFields(
+  baseOperations: Map<string, JsonObject>,
+  headOperations: Map<string, JsonObject>,
+): Finding[] {
+  return [...baseOperations].flatMap(([at, base]) => {
+    const head = headOperations.get(at);
+    if (!isObject(base.responses) || !isObject(head?.responses)) return [];
+    return Object.entries(base.responses).flatMap(([status, before]) => {
+      const after = (head.responses as JsonObject)[status];
+      if (
+        !isObject(before) ||
+        !isObject(after) ||
+        !isObject(before.content) ||
+        !isObject(after.content)
+      )
+        return [];
+      return Object.entries(before.content).flatMap(([media, oldBody]) => {
+        const newBody = (after.content as JsonObject)[media];
+        if (!isObject(oldBody) || !isObject(newBody)) return [];
+        return closedResponseAdditions(oldBody.schema, newBody.schema, "").map(
+          (path) => ({
+            file: openApiFile,
+            id: "response-closed-object-property-added",
+            at,
+            text: `the closed ${status} ${media} response gained \`${path}\` [${digestOf(base, head)}]`,
+          }),
+        );
+      });
+    });
+  });
+}
+
 function distinct(findings: Finding[]): Finding[] {
   return findings.filter(
     (finding, index) =>
@@ -828,6 +921,7 @@ export function openApiBreakingChanges(
           return !compatible;
         }),
       ...refusedInputs,
+      ...addedClosedResponseFields(baseOperations, headOperations),
     ]);
   } finally {
     rmSync(work, { recursive: true, force: true });

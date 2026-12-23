@@ -43,7 +43,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: project.name, exact: true })
     .click();
-  await expect(ada).toHaveURL(`/projects/${project.key}`);
+  await expect(ada).toHaveURL(`/teams/${project.key}`);
   await ada.getByRole("link", { name: "Settings" }).click();
 
   const members = ada.getByRole("region", { name: "Members" });
@@ -80,6 +80,9 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await newTask
     .getByLabel("Assignee")
     .selectOption({ label: admin.displayName });
+  await expect(
+    newTask.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await newTask.getByRole("button", { name: "Create task" }).click();
   await expect(ada).toHaveURL(new RegExp(`/tasks/${project.key}-\\d+$`));
   const identifier = new URL(ada.url()).pathname.split("/").at(-1) ?? "";
@@ -171,11 +174,11 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   );
   await expect(bobRelay).toContainText("Ready to ship.");
 
-  await bob.goto(`/projects/${project.key}`);
+  await bob.goto(`/teams/${project.key}`);
   await expect(bob.getByRole("link", { name: "Settings" })).toHaveCount(0);
-  await bob.goto(`/projects/${project.key}/settings`);
+  await bob.goto(`/teams/${project.key}/settings`);
   await expect(bob.getByRole("alert")).toContainText(
-    "Only project admins and workspace admins",
+    "Only team admins and workspace admins",
   );
   await expect(bob.getByRole("region", { name: "Members" })).toHaveCount(0);
 
@@ -196,13 +199,13 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await ada.goto("/");
   await expect(ada.getByRole("link", { name: identifier })).toHaveCount(0);
 
-  await ada.goto(`/projects/${project.key}?view=board`);
+  await ada.goto(`/teams/${project.key}?view=board`);
   const done = ada.getByRole("region", { name: "Done" });
   await expect(done.getByRole("link", { name: identifier })).toContainText(
     "Write the launch notes",
   );
   await expect(ada.getByRole("region", { name: "In Review" })).toBeVisible();
-  await ada.goto(`/projects/${project.key}?view=list`);
+  await ada.goto(`/teams/${project.key}?view=list`);
   await expect(
     ada.getByRole("region", { name: "Done" }).getByRole("link", {
       name: identifier,

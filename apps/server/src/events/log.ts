@@ -1,11 +1,16 @@
 import {
   ActorId,
   type ActorKind,
+  type ContextBundle,
+  contextCapBytes,
   Event,
   type EventType,
+  type OutcomeId,
   type ProjectId,
   type SubjectType,
   type TaskId,
+  withTeamId,
+  withVisibleTeamId,
 } from "@resolay/schema";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -49,8 +54,49 @@ export type NewEvent = DistributiveOmit<
 
 export type EventRow = typeof event.$inferSelect;
 
-export function toEvent(row: EventRow): Event {
-  return Event.parse({
+function addTeamId(value: { projectId: ProjectId | null }): void {
+  Object.assign(value, { teamId: value.projectId });
+}
+
+type StoredContext = z.input<typeof ContextBundle>;
+
+function preserveStoredOutcomeId(
+  snapshot: { id: TaskId; outcomeId?: OutcomeId | null },
+  stored: object | null | undefined,
+): void {
+  if (stored && !Object.hasOwn(stored, "outcomeId")) delete snapshot.outcomeId;
+}
+
+function contextWithTeamIds(
+  context: ContextBundle,
+  stored: StoredContext,
+): ContextBundle {
+  const { task, graph } = context;
+  preserveStoredOutcomeId(task, stored.task);
+  if (graph.parent) preserveStoredOutcomeId(graph.parent, stored.graph.parent);
+  for (const direction of ["children", "blockers", "blocking"] as const) {
+    for (const [index, node] of graph[direction].entries()) {
+      preserveStoredOutcomeId(node, stored.graph[direction][index]);
+    }
+  }
+  const enriched = {
+    ...context,
+    task: withTeamId(task),
+    graph: {
+      ...graph,
+      parent: graph.parent && withVisibleTeamId(graph.parent),
+      children: graph.children.map(withVisibleTeamId),
+      blockers: graph.blockers.map(withVisibleTeamId),
+      blocking: graph.blocking.map(withVisibleTeamId),
+    },
+  };
+  return Buffer.byteLength(JSON.stringify(enriched)) <= contextCapBytes
+    ? enriched
+    : context;
+}
+
+export function toEvent(row: EventRow) {
+  const answer = Event.parse({
     id: row.id,
     seq: row.seq,
     type: row.type,
@@ -62,6 +108,30 @@ export function toEvent(row: EventRow): Event {
     schemaVersion: row.schemaVersion,
     data: row.data,
   });
+  const { data } = answer;
+  if ("object" in data && "projectId" in data.object) {
+    addTeamId(data.object);
+  }
+  if (
+    "previous" in data &&
+    "projectId" in data.previous &&
+    data.previous.projectId !== undefined
+  ) {
+    Object.assign(data.previous, { teamId: data.previous.projectId });
+  }
+  if ("blockers" in data)
+    data.blockers = data.blockers.map((node) =>
+      "projectId" in node ? withTeamId(node) : node,
+    );
+  if ("children" in data)
+    data.children = data.children.map((node) =>
+      "projectId" in node ? withTeamId(node) : node,
+    );
+  if ("context" in data && data.context) {
+    const { context: stored } = row.data as { context: StoredContext };
+    data.context = contextWithTeamIds(data.context, stored);
+  }
+  return withTeamId(answer);
 }
 
 async function taskHolders(

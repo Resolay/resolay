@@ -4,6 +4,7 @@ import {
   createAgentRoute,
   createCommentRoute,
   createLabelRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   createTokenRoute,
@@ -14,6 +15,7 @@ import {
   listLabelsRoute,
   listNotificationsRoute,
   listOAuthGrantsRoute,
+  listOutcomesRoute,
   listProjectsRoute,
   listStatusesRoute,
   listTasksRoute,
@@ -287,6 +289,7 @@ const minutesBetweenMoments = 97;
 
 export type World = {
   project: { key: string; name: string };
+  outcome: { id: string; name: string };
   emptyProject: { key: string; name: string };
   tasks: Record<StoryId, string>;
   taskText: { description: string; reply: string };
@@ -304,6 +307,14 @@ export async function seedAcceptanceWorld(browser: Browser): Promise<World> {
   };
   const project = await ensureProject(viewerApi, acceptanceProject);
   await ensureProject(viewerApi, emptyProject);
+  const outcomeName = "Website delivery";
+  const outcome =
+    (
+      await viewerApi.requestAll(listOutcomesRoute, { query: { limit: 200 } })
+    ).find((item) => item.name === outcomeName) ??
+    (await viewerApi.request(createOutcomeRoute, {
+      body: { name: outcomeName, leadTeamId: project.id },
+    }));
   const atlas = await ensureAgent(viewerApi);
   for (const member of [ids.member, ids.newcomer, ids.colleague, atlas.id]) {
     await viewerApi.request(setProjectMemberRoute, {
@@ -452,6 +463,7 @@ export async function seedAcceptanceWorld(browser: Browser): Promise<World> {
   const newcomerApi = await signedInApi(personas.newcomer);
   return {
     project: acceptanceProject,
+    outcome: { id: outcome.id, name: outcome.name },
     emptyProject,
     tasks,
     taskText,

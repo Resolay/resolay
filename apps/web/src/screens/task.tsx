@@ -4,6 +4,8 @@ import {
   createCommentRoute,
   type DiscussionComment,
   type Label,
+  type Outcome,
+  type OutcomeId,
   type Project,
   type ProjectId,
   subscribeToTaskRoute,
@@ -17,18 +19,25 @@ import { isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
+  useQueries,
+  useQuery,
   useQueryClient,
   useSuspenseQueries,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { lazy, type ReactNode, Suspense, useId, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
+  captureSession,
+  discardRefusedOutcome,
+  invalidateOutcomeProgress,
   labelsQuery,
   membersQuery,
   meQuery,
+  outcomeQuery,
+  outcomesQuery,
   projectById,
   projectsQuery,
   showSavedTask,
@@ -44,7 +53,13 @@ import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
+import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
+import {
+  DetailDisclosure,
+  Property,
+  pickerTrigger,
+} from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -92,7 +107,7 @@ export function TaskScreen({ identifier }: { identifier: string }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project = projectById(projects, task.projectId);
   if (!project) return <NotFound />;
-  return <TaskDetailView task={task} project={project} />;
+  return <TaskDetailView key={task.id} task={task} project={project} />;
 }
 
 function projectsOfHistory(
@@ -111,9 +126,25 @@ function projectsOfHistory(
 
 function useNames(task: TaskDetail): Names {
   const actor = useActorNames();
+  const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
   const homes = projectsOfHistory(task, timeline, projects);
+  const outcomeIds = new Set<OutcomeId>();
+  for (const item of timeline) {
+    if (item.kind !== "change") continue;
+    const change = item.change.changes.outcomeId;
+    if (change?.from) outcomeIds.add(change.from);
+    if (change?.to) outcomeIds.add(change.to);
+  }
+  const outcomes = useQueries({
+    queries: [...outcomeIds].map((id) => outcomeQuery(me.id, id)),
+  });
+  const outcomeNames = new Map(
+    outcomes.flatMap(({ isSuccess, isFetchedAfterMount, data }) =>
+      isSuccess && isFetchedAfterMount ? [[data.id, data.name] as const] : [],
+    ),
+  );
   const statuses = useSuspenseQueries({
     queries: homes.map(({ key }) => statusesQuery(key)),
   });
@@ -140,30 +171,54 @@ function useNames(task: TaskDetail): Names {
     status: (id) => statusNames.get(id) ?? "a deleted status",
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
+    outcome: (id) => outcomeNames.get(id),
   };
 }
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
-function useTaskWrite(task: TaskDetail) {
+function useTaskWrite(task: TaskDetail, project?: Project) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
-    mutationFn: (change: TaskChange) =>
-      inTurn(task.id, async () => {
+    mutationFn: (change: TaskChange) => {
+      const session = captureSession(queryClient);
+      return inTurn(task.id, async () => {
         const seen =
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
-        const written = await api.request(updateTaskRoute, {
-          params: { ref: task.identifier },
-          headers: { "if-match": `"${seen.version}"` },
-          body: change(seen),
-        });
-        showSavedTask(queryClient, written.task);
-        return written;
-      }),
-    onMutate: () => setError(null),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
-    onError: (caught) => {
+        const body = change(seen);
+        try {
+          const written = await api.request(updateTaskRoute, {
+            params: { ref: task.identifier },
+            headers: { "if-match": `"${seen.version}"` },
+            body,
+          });
+          if (seen.outcomeId !== written.task.outcomeId)
+            invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
+          showSavedTask(queryClient, written.task, session);
+          return written;
+        } catch (caught) {
+          await discardRefusedOutcome(
+            queryClient,
+            session,
+            project?.key,
+            body.outcomeId,
+            caught,
+          );
+          throw caught;
+        }
+      });
+    },
+    onMutate: () => {
+      setError(null);
+      return captureSession(queryClient);
+    },
+    onSuccess: async (_, __, session) => {
+      if (session?.isCurrent())
+        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (caught, _, session) => {
+      if (!session?.isCurrent()) return;
       if (!isProblem(caught, "precondition-failed")) {
         setError(caught);
         return;
@@ -223,7 +278,7 @@ function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
             <li className="flex min-w-0 items-center gap-2">
               <Link
-                to="/projects/$key"
+                to="/teams/$key"
                 params={{ key: project.key }}
                 className="truncate hover:text-ink"
               >
@@ -247,61 +302,6 @@ function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
   );
 }
 
-function DetailDisclosure({
-  label,
-  expanded,
-  onToggle,
-  error = null,
-  children,
-}: {
-  label: string;
-  expanded: boolean;
-  onToggle: () => void;
-  error?: Error | null;
-  children: ReactNode;
-}) {
-  const regionId = useId();
-  return (
-    <div className="grid gap-2">
-      <h2 className="text-[13px] font-medium">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={regionId}
-          onClick={onToggle}
-          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 hover:bg-hover lg:hidden"
-        >
-          {label}
-          <span aria-hidden className="text-ink-muted">
-            {expanded ? "▴" : "▾"}
-          </span>
-        </button>
-        <span className="text-ink-muted max-lg:hidden">{label}</span>
-      </h2>
-      <ErrorAlert error={error} />
-      <section
-        id={regionId}
-        aria-label={label}
-        className={`grid gap-1 ${expanded ? "" : "max-lg:hidden"}`}
-      >
-        {children}
-      </section>
-    </div>
-  );
-}
-
-function Property({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2">
-      <span className="text-[13px] text-ink-muted">{label}</span>
-      <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
-
-const pickerTrigger =
-  "flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover";
-
 function Properties({
   task,
   project,
@@ -313,7 +313,7 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<"status" | "priority" | null>(null);
-  const write = useTaskWrite(task);
+  const write = useTaskWrite(task, project);
   usePageCommands(task.identifier, () =>
     (
       [
@@ -413,19 +413,11 @@ function Properties({
             </span>
           </MenuTrigger>
           <MenuContent align="start">
-            <MenuItem
-              onSelect={() => write.mutate(() => ({ assigneeId: null }))}
-            >
-              No assignee
-            </MenuItem>
-            {activeMembers.map(({ actor }) => (
-              <MenuItem
-                key={actor.id}
-                onSelect={() => write.mutate(() => ({ assigneeId: actor.id }))}
-              >
-                {actor.displayName}
-              </MenuItem>
-            ))}
+            <ActorChoices
+              actors={activeMembers.map(({ actor }) => actor)}
+              emptyLabel="No assignee"
+              onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
+            />
           </MenuContent>
         </Menu>
       </Property>
@@ -452,6 +444,9 @@ function Properties({
       <Property label="Labels">
         <LabelPicker task={task} project={project} write={write} />
       </Property>
+      <Property label="Project">
+        <OutcomePicker task={task} project={project} write={write} />
+      </Property>
       <div className="mt-2 flex flex-wrap gap-2">
         <Handoff
           task={task}
@@ -467,6 +462,111 @@ function Properties({
       </div>
     </DetailDisclosure>
   );
+}
+
+function OutcomePicker({
+  task,
+  project,
+  write,
+}: {
+  task: TaskDetail;
+  project: Project;
+  write: TaskWrite;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const [open, setOpen] = useState(false);
+  const options = useQuery({
+    ...outcomesQuery(me.id, project.key),
+    enabled: open,
+  });
+  const [confirmation, setConfirmation] = useState<{
+    id: OutcomeId | null;
+    outcome?: Outcome | undefined;
+  }>({ id: task.outcomeId });
+  if (confirmation.id !== task.outcomeId) {
+    setConfirmation({ id: task.outcomeId });
+  }
+  const linked =
+    confirmation.id === task.outcomeId ? confirmation.outcome : undefined;
+  const name =
+    task.outcomeId === null ? "No project" : (linked?.name ?? "Project");
+  return (
+    <div className="flex items-center gap-1">
+      {task.outcomeId !== null ? (
+        <ConfirmedOutcome
+          key={task.outcomeId}
+          outcomeId={task.outcomeId}
+          onConfirmed={setConfirmation}
+        />
+      ) : null}
+      {linked ? (
+        <Link
+          to="/project/$id"
+          params={{ id: linked.id }}
+          className="min-w-0 flex-1 truncate px-2 text-[13px] hover:underline"
+        >
+          {linked.name}
+        </Link>
+      ) : null}
+      <Menu open={open} onOpenChange={setOpen}>
+        <MenuTrigger
+          className={
+            linked ? "rounded-md px-2 py-1 hover:bg-hover" : pickerTrigger
+          }
+          aria-label={`Project: ${name}`}
+        >
+          {linked ? (
+            <span aria-hidden>▾</span>
+          ) : (
+            <span className="truncate">{name}</span>
+          )}
+        </MenuTrigger>
+        <MenuContent
+          align="start"
+          collisionPadding={8}
+          className="min-w-0! max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
+        >
+          <MenuItem onSelect={() => write.mutate(() => ({ outcomeId: null }))}>
+            No project
+          </MenuItem>
+          {options.isSuccess && !options.isFetching
+            ? options.data.map((outcome) => (
+                <MenuItem
+                  key={outcome.id}
+                  onSelect={() =>
+                    write.mutate(() => ({ outcomeId: outcome.id }))
+                  }
+                >
+                  <span className="min-w-0 truncate">{outcome.name}</span>
+                </MenuItem>
+              ))
+            : null}
+        </MenuContent>
+      </Menu>
+    </div>
+  );
+}
+
+function ConfirmedOutcome({
+  outcomeId,
+  onConfirmed,
+}: {
+  outcomeId: OutcomeId;
+  onConfirmed: (confirmation: {
+    id: OutcomeId;
+    outcome?: Outcome | undefined;
+  }) => void;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const selected = useQuery(outcomeQuery(me.id, outcomeId));
+  const confirmed =
+    selected.isSuccess && selected.isFetchedAfterMount
+      ? selected.data
+      : undefined;
+  useEffect(() => {
+    onConfirmed({ id: outcomeId, outcome: confirmed });
+  }, [confirmed, onConfirmed, outcomeId]);
+  return null;
 }
 
 function TaskActions({
@@ -506,7 +606,7 @@ function TaskActions({
               moveSelected.current = true;
             }}
           >
-            Move to project…
+            Move to team…
           </MenuItem>
         </MenuContent>
       </Menu>
@@ -544,22 +644,28 @@ function MoveTaskForm({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const move = useMutation({
+    onMutate: () => captureSession(queryClient),
     mutationFn: (form: FormData) => {
       const target = targets.find(
         (each) => each.id === textOf(form, "projectId"),
       );
-      if (target === undefined) throw new Error("Choose a project.");
+      if (target === undefined) throw new Error("Choose a team.");
       return api.request(updateTaskRoute, {
         params: { ref: task.identifier },
         body: { projectId: target.id },
       });
     },
-    onSuccess: async ({ task: moved }) => {
+    onSuccess: async ({ task: moved }, _, session) => {
+      if (!session?.isCurrent()) return;
+      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+      if (moved.outcomeId !== task.outcomeId)
+        invalidateOutcomeProgress(queryClient, session, moved.outcomeId);
       await navigate({
         to: "/tasks/$identifier",
         params: { identifier: moved.identifier },
         replace: true,
       });
+      if (!session.isCurrent()) return;
       queryClient.removeQueries({ queryKey: ["tasks", task.identifier] });
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
@@ -568,7 +674,7 @@ function MoveTaskForm({
     <DialogContent
       title={`Move ${task.identifier}`}
       onCloseAutoFocus={onCloseAutoFocus}
-      description={`The task takes the next number of the project you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
+      description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
     >
       <form
         className="grid gap-4"
@@ -577,9 +683,9 @@ function MoveTaskForm({
           move.mutate(new FormData(event.currentTarget), { onSuccess: onDone });
         }}
       >
-        <SelectField label="Project" name="projectId" required defaultValue="">
+        <SelectField label="Team" name="projectId" required defaultValue="">
           <option value="" disabled>
-            Choose a project
+            Choose a team
           </option>
           {targets.map((each) => (
             <option key={each.id} value={each.id}>
@@ -642,7 +748,7 @@ function LabelPicker({
       </MenuTrigger>
       <MenuContent align="start">
         {labels.length === 0 ? (
-          <MenuItem disabled>No labels in this project</MenuItem>
+          <MenuItem disabled>No labels in this team</MenuItem>
         ) : (
           labels.map((label) => (
             <MenuItem key={label.id} onSelect={() => toggle(label)}>
@@ -821,8 +927,52 @@ function ChangeLine({
   );
 }
 
+function hasLiveComment(items: readonly TimelineItem[], anchor: string) {
+  return items.some(
+    (item) =>
+      item.kind === "comment" &&
+      item.comment.deletedAt === null &&
+      anchor === `comment-${item.comment.id}`,
+  );
+}
+
 function Activity({ identifier, names }: { identifier: string; names: Names }) {
-  const { data: items } = useSuspenseQuery(timelineQuery(identifier));
+  const { data: items, refetch } = useSuspenseQuery(timelineQuery(identifier));
+  const hash = useLocation({ select: (location) => location.hash });
+  const anchor = hash.startsWith("comment-") ? hash : null;
+  const [checked, setChecked] = useState<{
+    identifier: string;
+    anchor: string;
+  } | null>(null);
+  useEffect(() => {
+    setChecked(null);
+    if (anchor === null) return;
+    let current = true;
+    void refetch().then(({ isSuccess, data }) => {
+      if (current && isSuccess && hasLiveComment(data, anchor)) {
+        setChecked({ identifier, anchor });
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [anchor, identifier, refetch]);
+
+  const commentAnchor =
+    checked?.identifier === identifier &&
+    checked.anchor === anchor &&
+    hasLiveComment(items, anchor)
+      ? anchor
+      : null;
+  useEffect(() => {
+    if (commentAnchor === null) return;
+    const target = document.getElementById(commentAnchor);
+    if (target === null) return;
+    const progress = target.closest("details");
+    if (progress) progress.open = true;
+    target.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
+  }, [commentAnchor]);
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
@@ -924,7 +1074,11 @@ function CommentCard({
   names: Names;
 }) {
   return (
-    <article className="rounded-lg border border-line bg-surface px-3 py-2.5">
+    <article
+      id={comment.deletedAt === null ? `comment-${comment.id}` : undefined}
+      tabIndex={comment.deletedAt === null ? -1 : undefined}
+      className="scroll-mt-16 rounded-lg border border-line bg-surface px-3 py-2.5"
+    >
       <p className="flex items-baseline gap-2">
         <span className="font-medium">{names.actor(comment.authorId)}</span>
         <When at={comment.createdAt} />

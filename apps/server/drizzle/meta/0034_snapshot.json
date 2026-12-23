@@ -1,5 +1,5 @@
 {
-  "id": "8049519e-51e3-4bd8-9974-4b5389f44b0a",
+  "id": "19c9faea-8f67-499b-ad34-9147035bfa7d",
   "prevId": "6db7cbe8-2fe3-4fb7-b8f5-286cfbda78cf",
   "version": "7",
   "dialect": "postgresql",
@@ -760,7 +760,7 @@
       "checkConstraints": {
         "auth_audit_known_action": {
           "name": "auth_audit_known_action",
-          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke')"
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke')"
         },
         "auth_audit_known_outcome": {
           "name": "auth_audit_known_outcome",
@@ -2581,13 +2581,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "maximum_access": {
-          "name": "maximum_access",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'full'"
-        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -2654,14 +2647,6 @@
           "name": "oauth_client_registration",
           "value": "\"oauth_client\".\"registration\" IN ('document', 'dynamic', 'admin')"
         },
-        "oauth_client_maximum_access": {
-          "name": "oauth_client_maximum_access",
-          "value": "\"oauth_client\".\"maximum_access\" IN ('full', 'read')"
-        },
-        "oauth_client_only_admin_maximum_access": {
-          "name": "oauth_client_only_admin_maximum_access",
-          "value": "\"oauth_client\".\"registration\" = 'admin' OR \"oauth_client\".\"maximum_access\" = 'full'"
-        },
         "oauth_client_document_expires": {
           "name": "oauth_client_document_expires",
           "value": "(\"oauth_client\".\"registration\" = 'document') = (\"oauth_client\".\"metadata_expires_at\" IS NOT NULL)"
@@ -2722,13 +2707,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "maximum_access": {
-          "name": "maximum_access",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'full'"
-        },
         "disabled_at": {
           "name": "disabled_at",
           "type": "timestamp with time zone",
@@ -2771,10 +2749,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "oauth_client_approval_maximum_access": {
-          "name": "oauth_client_approval_maximum_access",
-          "value": "\"oauth_client_approval\".\"maximum_access\" IN ('full', 'read')"
-        },
         "oauth_client_approval_redirect_uris": {
           "name": "oauth_client_approval_redirect_uris",
           "value": "cardinality(\"oauth_client_approval\".\"redirect_uris\") BETWEEN 1 AND 20"
@@ -3134,6 +3108,227 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.outcome": {
+      "name": "outcome",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'backlog'"
+        },
+        "lead_team_id": {
+          "name": "lead_team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_id": {
+          "name": "lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "start_on": {
+          "name": "start_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_on": {
+          "name": "target_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "outcome_lead_id_actor_id_fk": {
+          "name": "outcome_lead_id_actor_id_fk",
+          "tableFrom": "outcome",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "outcome_lead_team_takes_part": {
+          "name": "outcome_lead_team_takes_part",
+          "tableFrom": "outcome",
+          "tableTo": "outcome_team",
+          "columnsFrom": [
+            "id",
+            "lead_team_id"
+          ],
+          "columnsTo": [
+            "outcome_id",
+            "team_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "outcome_name_length": {
+          "name": "outcome_name_length",
+          "value": "length(btrim(\"outcome\".\"name\")) BETWEEN 1 AND 255"
+        },
+        "outcome_state": {
+          "name": "outcome_state",
+          "value": "\"outcome\".\"state\" IN ('backlog', 'planned', 'started', 'paused', 'completed', 'canceled')"
+        },
+        "outcome_dates": {
+          "name": "outcome_dates",
+          "value": "\"outcome\".\"target_on\" >= \"outcome\".\"start_on\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.outcome_team": {
+      "name": "outcome_team",
+      "schema": "",
+      "columns": {
+        "outcome_id": {
+          "name": "outcome_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "added_at": {
+          "name": "added_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "outcome_team_team": {
+          "name": "outcome_team_team",
+          "columns": [
+            {
+              "expression": "team_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "outcome_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "outcome_team_outcome_id_outcome_id_fk": {
+          "name": "outcome_team_outcome_id_outcome_id_fk",
+          "tableFrom": "outcome_team",
+          "tableTo": "outcome",
+          "columnsFrom": [
+            "outcome_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "outcome_team_team_id_project_id_fk": {
+          "name": "outcome_team_team_id_project_id_fk",
+          "tableFrom": "outcome_team",
+          "tableTo": "project",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "outcome_team_outcome_id_team_id_pk": {
+          "name": "outcome_team_outcome_id_team_id_pk",
+          "columns": [
+            "outcome_id",
+            "team_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -4242,6 +4437,12 @@
           "notNull": true,
           "default": "uuidv7()"
         },
+        "outcome_id": {
+          "name": "outcome_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "project_id": {
           "name": "project_id",
           "type": "uuid",
@@ -4361,6 +4562,28 @@
         }
       },
       "indexes": {
+        "task_outcome": {
+          "name": "task_outcome",
+          "columns": [
+            {
+              "expression": "outcome_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"task\".\"outcome_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "task_holder": {
           "name": "task_holder",
           "columns": [
@@ -4503,6 +4726,21 @@
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "task_outcome_team": {
+          "name": "task_outcome_team",
+          "tableFrom": "task",
+          "tableTo": "outcome_team",
+          "columnsFrom": [
+            "outcome_id",
+            "project_id"
+          ],
+          "columnsTo": [
+            "outcome_id",
+            "team_id"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"

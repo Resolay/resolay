@@ -315,22 +315,26 @@ describe("formal witness arguments and state", () => {
   });
 
   test("rejects ignore-failure retargeted to an unacknowledged response", () => {
-    const expected = checks["formal/mutants/event-log-ignore-failure.tla.ts"];
+    const mutant = checks["formal/mutants/event-log-ignore-failure.tla.ts"];
+    const expected = { ...mutant, ...mutant.recordingWitnesses.http };
     const output = fixture(
       expected,
       [
         "startDeliverySearch(3)",
         "claimDelivery(0)",
-        "renewDelivery(0)",
+        "beginRenewal(0)",
+        "renewDelivery(0,false)",
+        "checkBeforeSetup(0)",
+        "checkSendBudget(0,false)",
         "sendDelivery(0)",
         'receiveResponse(0,"failed")',
         "recordDelivery(0)",
       ],
       [],
       [
-        '/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 3, attempt |-> 0]>>',
+        '/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 5, attempt |-> 0]>>',
         "/\\ deliverySearch = 3",
-        '/\\ claims = <<[token |-> 3, outcome |-> "failed"], Null>>',
+        '/\\ claims = <<[token |-> 5, outcome |-> "failed"], Null>>',
       ],
     );
     expect(
@@ -348,5 +352,69 @@ describe("formal witness arguments and state", () => {
         output: output.replace("attempt |-> 0", "attempt |-> 1"),
       }).failure,
     ).toContain("witness did not show");
+  });
+
+  test("requires sent to be present in refusal evidence", () => {
+    const mutant = checks["formal/mutants/event-log-ignore-failure.tla.ts"];
+    const expected = {
+      ...mutant,
+      ...mutant.recordingWitnesses["post-connect"],
+    };
+    const output = fixture(
+      expected,
+      [
+        "startDeliverySearch(3)",
+        "claimDelivery(0)",
+        "beginRenewal(0)",
+        "renewDelivery(0,false)",
+        "checkBeforeSetup(0)",
+        "checkSendBudget(0,true)",
+        "destroyUnwrittenRequest(0)",
+        "handleSendRefusal(0)",
+        "recordDelivery(0)",
+      ],
+      [],
+      [
+        '/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 5, attempt |-> 0]>>',
+        '/\\ claims = <<[phase |-> "recorded", outcome |-> "failed", token |-> 5, setupStarted |-> TRUE], Null>>',
+        "/\\ deliverySearch = 3",
+      ],
+    );
+    expect(classifyCheck(expected, { status: 12, output }).failure).toBe(
+      "witness did not show the refusal wrote no request",
+    );
+  });
+
+  test("requires expiry after renewal begins in the refused-renewal witness", () => {
+    const expected = checks["formal/coverage/event-log-renewal-refused.tla.ts"];
+    const witness = (renewal: string[]) =>
+      fixture(
+        expected,
+        [
+          "startDeliverySearch(1)",
+          "claimDelivery(0)",
+          ...renewal,
+          "renewDelivery(0,false)",
+        ],
+        [],
+        [
+          '/\\ claims = <<[phase |-> "renewal-refused", token |-> 4], Null>>',
+          "/\\ deliveries = <<[seq |-> 1, nextAttemptAt |-> 4]>>",
+          "/\\ deliverySearch = 1",
+          "/\\ sent = <<>>",
+        ],
+      );
+    expect(
+      classifyCheck(expected, {
+        status: 12,
+        output: witness(["beginRenewal(0)", "expireClaim(0)"]),
+      }).failure,
+    ).toBeUndefined();
+    expect(
+      classifyCheck(expected, {
+        status: 12,
+        output: witness(["expireClaim(0)", "beginRenewal(0)"]),
+      }).failure,
+    ).toContain("trace");
   });
 });

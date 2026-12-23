@@ -141,7 +141,9 @@ function pathOf(template: string, params: Record<string, unknown> = {}) {
 function searchOf(query: Record<string, unknown> = {}) {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
-    if (value !== undefined) search.set(name, String(value));
+    if (Array.isArray(value)) {
+      for (const item of value) search.append(name, String(item));
+    } else if (value !== undefined) search.set(name, String(value));
   }
   const text = search.toString();
   return text === "" ? "" : `?${text}`;

@@ -23,6 +23,7 @@ import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
 import type { Clock } from "./rate-limit.ts";
 import { requestBodyLimit } from "./request-body-limit.ts";
+import { registerActivityRoute } from "./routes/activity.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
 import { registerAuditRoutes } from "./routes/audit.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
@@ -39,6 +40,7 @@ import {
   registerOAuthRoutes,
 } from "./routes/oauth.ts";
 import { registerOAuthClientRoutes } from "./routes/oauth-clients.ts";
+import { registerOutcomeRoutes } from "./routes/outcomes.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerPushSubscriptionRoutes } from "./routes/push-subscriptions.ts";
 import { registerSamlRoutes } from "./routes/saml.ts";
@@ -125,9 +127,11 @@ export function createApp(dependencies: AppDependencies) {
   registerWorkspaceRoutes(app, dependencies);
   registerAgentRoutes(app, dependencies);
   registerProjectRoutes(app, dependencies);
+  registerOutcomeRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
   registerTaskRoutes(app, dependencies);
+  registerActivityRoute(app, dependencies);
   registerCommentRoutes(app, dependencies);
   registerEventRoutes(app, dependencies);
   registerWebhookRoutes(app, dependencies);

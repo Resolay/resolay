@@ -100,6 +100,7 @@ describe("view preferences", () => {
       type: "user",
       viewType: "allTasks",
       projectId: eng.id,
+      teamId: eng.id,
       preferences: { layout: "board", taskGrouping: "priority" },
       createdAt: expect.any(String),
       updatedAt: first.createdAt,

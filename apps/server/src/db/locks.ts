@@ -76,6 +76,19 @@ const accountLockStrength = {
 
 export type AccountLock = keyof typeof accountLockStrength;
 
+export async function lockActor(
+  tx: Transaction,
+  actorId: string,
+  mode: "share" | "change",
+) {
+  const [row] = await tx
+    .select({ deactivatedAt: actor.deactivatedAt })
+    .from(actor)
+    .where(eq(actor.id, actorId))
+    .for(accountLockStrength[mode]);
+  return row;
+}
+
 export async function lockUserAccounts(
   tx: Transaction,
   userIds: readonly string[],
@@ -96,6 +109,15 @@ export function lockUserAccount(
   mode: AccountLock,
 ): Promise<void> {
   return lockUserAccounts(tx, [userId], mode);
+}
+
+export async function lockAccountForChange(
+  tx: Transaction,
+  id: string,
+  kind: "human" | "agent",
+): Promise<void> {
+  if (kind === "human") await lockUserAccount(tx, id, "change");
+  await lockActor(tx, id, "change");
 }
 
 export async function lockPushEndpoint(
@@ -167,9 +189,5 @@ export async function lockEmailOfPerson(
   tx: Transaction,
   userId: string,
 ): Promise<void> {
-  await tx
-    .select({ id: actor.id })
-    .from(actor)
-    .where(eq(actor.id, userId))
-    .for("no key update");
+  await lockActor(tx, userId, "change");
 }

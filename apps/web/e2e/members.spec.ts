@@ -24,7 +24,7 @@ function suffix() {
 }
 
 async function openMembers(page: Page) {
-  await page.goto("/settings/members");
+  await page.goto("/settings/admin/members");
   await expect(
     page.getByRole("heading", { name: "Members", exact: true, level: 1 }),
   ).toBeVisible();

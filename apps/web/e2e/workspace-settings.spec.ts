@@ -26,7 +26,7 @@ async function openWorkspaceSettings(page: Page) {
   await signIn(page, admin);
   const nav = await openSettings(page);
   await nav.getByRole("link", { name: "Workspace", exact: true }).click();
-  await expect(page).toHaveURL("/settings/workspace");
+  await expect(page).toHaveURL("/settings/admin/workspace");
   await expect(
     page.getByRole("heading", { name: "Workspace", level: 1 }),
   ).toBeVisible();

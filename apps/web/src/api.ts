@@ -1,4 +1,5 @@
 import {
+  type ActivityQuery,
   type ActorId,
   type EventSeq,
   getAdminOAuthClientRoute,
@@ -10,6 +11,7 @@ import {
   getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
+  getOutcomeRoute,
   getProjectRoute,
   getSignInLinkRoute,
   getTaskRoute,
@@ -18,6 +20,7 @@ import {
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
+  listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
   listAgentsRoute,
@@ -35,6 +38,7 @@ import {
   listNotificationsRoute,
   listOAuthClientApprovalsRoute,
   listOAuthGrantsRoute,
+  listOutcomesRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
@@ -47,6 +51,8 @@ import {
   listViewPreferencesRoute,
   listWebhooksRoute,
   meRoute,
+  type OutcomeId,
+  type OutcomeState,
   type Project,
   type ProjectId,
   ProjectKey,
@@ -71,6 +77,14 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
+import { savedAnswerReasonOf } from "./offline.ts";
+import {
+  outcomeDetailKey,
+  outcomeListsKey,
+  outcomeTasksKey,
+  readOutcome,
+} from "./outcome-cache.ts";
+import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -154,8 +168,35 @@ export const meQuery = queryOptions({
 
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listProjectsRoute, { query: { limit: 200 }, signal }),
+  queryFn: async ({ signal, client }) => {
+    const pending = pendingTeams(client);
+    let saved = false;
+    const listClient = createClient({
+      fetch: async (input, init) => {
+        const response = await apiFetch(input, init);
+        if (savedAnswerReasonOf(response) !== null) saved = true;
+        return response;
+      },
+    });
+    const teams = await listClient.requestAll(listProjectsRoute, {
+      query: { limit: 200 },
+      signal,
+    });
+    if (!saved) {
+      retirePendingTeams(client, pending);
+      return teams;
+    }
+    const cached = client.getQueryData<Project[]>(["projects"]) ?? [];
+    const currentPending = pendingTeams(client);
+    return [
+      ...teams,
+      ...cached.filter(
+        (team) =>
+          currentPending.has(team.id) &&
+          !teams.some((item) => item.id === team.id),
+      ),
+    ];
+  },
 });
 
 export function statusesQuery(key: ProjectKey) {
@@ -229,7 +270,25 @@ export function taskQuery(identifier: string) {
   });
 }
 
-export function showSavedTask(queryClient: QueryClient, saved: Task) {
+export function invalidateOutcomeProgress(
+  client: QueryClient,
+  session: Session,
+  id: OutcomeId | null,
+) {
+  if (!id || !session?.isCurrent()) return;
+  void client.invalidateQueries({ queryKey: outcomeListsKey(session.userId) });
+  void client.invalidateQueries({
+    queryKey: outcomeQuery(session.userId, id).queryKey,
+  });
+}
+
+export function showSavedTask(
+  queryClient: QueryClient,
+  saved: Task,
+  session: Session,
+) {
+  if (!session?.isCurrent()) return;
+  invalidateOutcomeProgress(queryClient, session, saved.outcomeId);
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
     shown === undefined ? shown : { ...shown, ...saved },
   );
@@ -241,6 +300,23 @@ export function taskTitleQuery(identifier: string) {
     queryFn: async ({ signal }) =>
       (await api.request(getTaskRoute, { params: { ref: identifier }, signal }))
         .title,
+    retry: false,
+  });
+}
+
+export function activityQuery(
+  userId: ActorId,
+  filters: Pick<ActivityQuery, "actorId" | "kind">,
+) {
+  return infiniteQueryOptions({
+    queryKey: ["activity", userId, filters],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      api.request(listActivityRoute, {
+        query: { ...filters, cursor: pageParam ?? undefined },
+        signal,
+      }),
+    getNextPageParam: (page) => page.nextCursor,
     retry: false,
   });
 }
@@ -688,4 +764,107 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   const clientError = error instanceof ProblemError && error.status < 500;
   const offline = connectivity.current() === "offline";
   return !clientError && !offline && failureCount < 2;
+}
+
+export function captureSession(client: QueryClient) {
+  const userId = client.getQueryData(meQuery.queryKey)?.id;
+  if (!userId) return;
+  const me = { queryKey: meQuery.queryKey, exact: true };
+  const query = client.getQueryCache().find(me);
+  return {
+    userId,
+    isCurrent: () =>
+      client.getQueryData(meQuery.queryKey)?.id === userId &&
+      client.getQueryCache().find(me) === query,
+  };
+}
+
+export type Session = ReturnType<typeof captureSession>;
+
+export function outcomesQuery(
+  userId: ActorId,
+  team?: ProjectKey,
+  state?: OutcomeState,
+  archived = false,
+) {
+  return queryOptions({
+    queryKey: [...outcomeListsKey(userId), { team, state, archived }] as const,
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      api.requestAll(listOutcomesRoute, {
+        query: {
+          limit: 200,
+          ...(team ? { team } : {}),
+          ...(state ? { state: [state] } : {}),
+          archived: archived ? "true" : "false",
+        },
+        signal,
+      }),
+  });
+}
+
+export async function discardRefusedOutcome(
+  client: QueryClient,
+  session: Session,
+  teamKey: ProjectKey | undefined,
+  outcomeId: OutcomeId | null | undefined,
+  error: unknown,
+) {
+  if (
+    !teamKey ||
+    !outcomeId ||
+    !session?.isCurrent() ||
+    !isProblem(error) ||
+    error.status !== 422 ||
+    (error.slug !== "team-not-in-outcome" && error.slug !== "outcome-archived")
+  )
+    return false;
+  const { queryKey } = outcomesQuery(session.userId, teamKey);
+  await client.cancelQueries({ queryKey, exact: true });
+  if (!session.isCurrent()) return false;
+  client.setQueryData(queryKey, (items) =>
+    items?.filter(({ id }) => id !== outcomeId),
+  );
+  void client.invalidateQueries({ queryKey, exact: true });
+  return true;
+}
+
+export function outcomeQuery(userId: ActorId, id: OutcomeId) {
+  return queryOptions({
+    queryKey: outcomeDetailKey(userId, id),
+    staleTime: 0,
+    queryFn: ({ client, signal }) =>
+      readOutcome(client, captureSession(client), userId, id, signal, () =>
+        api.request(getOutcomeRoute, { params: { id }, signal }),
+      ),
+    retry: false,
+  });
+}
+
+export function outcomeTasksQuery(
+  userId: ActorId,
+  id: OutcomeId,
+  teams: readonly ProjectId[],
+  sort: TaskSort = "priority",
+  archived = false,
+) {
+  return queryOptions({
+    queryKey: [
+      ...outcomeTasksKey(userId, id),
+      teams.toSorted(),
+      sort,
+      archived,
+    ] as const,
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      api.requestAll(listTasksRoute, {
+        query: {
+          outcome: id,
+          limit: 200,
+          sort,
+          archived: archived ? "true" : "false",
+        },
+        signal,
+      }),
+  });
 }

@@ -29,6 +29,8 @@ import {
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
   expectReceiverLockedFirst,
+  expectRefusedSendsExhaustRetries,
+  expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
 import { createProject, setMember } from "./fixtures.ts";
 import { verifiedVapidClaims } from "./push-browser.ts";
@@ -207,6 +209,32 @@ describe("the push service's answer", () => {
     async (table) => {
       const { workspace } = await onePush(table);
       await expectLostClaimBeforeSend(workspace, table, workspace.pushService);
+    },
+  );
+
+  test.each(["push_delivery", "push_test"] as const)(
+    "a stalled %s worker writes no request and preserves the later claim's success",
+    async (table) => {
+      const { workspace } = await onePush(table);
+      await expectStalledWorkerLeavesLaterDeliveryIntact(
+        workspace,
+        table,
+        workspace.pushService,
+      );
+    },
+  );
+
+  test.each(["push_delivery", "push_test"] as const)(
+    "%s send budget refusals use retry backoff and reach the attempt limit",
+    async (table) => {
+      const { workspace, bob } = await onePush(table);
+      await expectRefusedSendsExhaustRetries(
+        workspace,
+        table,
+        workspace.pushService,
+        chatRetryDelaysSeconds,
+      );
+      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
     },
   );
 
@@ -695,7 +723,7 @@ describe("the test push", () => {
       notificationId: null,
       title: "Resolay",
       body: "Push notifications are on for this device.",
-      url: "https://resolay.test/settings/notifications",
+      url: "https://resolay.test/settings/account/notifications",
       tag: "push-test",
     };
     expect(payloadsTo(workspace, laptop)).toEqual([fixed]);

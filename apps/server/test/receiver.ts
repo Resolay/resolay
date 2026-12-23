@@ -23,6 +23,7 @@ export type Received = {
 export type Receiver = {
   url: string;
   received: Received[];
+  readonly requestsStarted: number;
   respondWith: (replies: readonly Reply[]) => void;
   waitFor: (count: number, timeoutMs?: number) => Promise<Received[]>;
 };
@@ -36,9 +37,11 @@ afterAll(() => {
 
 export async function startReceiver(tls?: ServerOptions): Promise<Receiver> {
   const received: Received[] = [];
+  let requestsStarted = 0;
   let replies: Reply[] = [];
   const server = tls ? createHttpsServer(tls) : createServer();
   server.on("request", (request, response) => {
+    requestsStarted += 1;
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", async () => {
@@ -61,6 +64,9 @@ export async function startReceiver(tls?: ServerOptions): Promise<Receiver> {
   return {
     url: `${tls ? "https" : "http"}://127.0.0.1:${port}/hook`,
     received,
+    get requestsStarted() {
+      return requestsStarted;
+    },
     respondWith(next) {
       replies = [...next];
     },

@@ -209,7 +209,7 @@ test("a person who is not a workspace admin sees no Security item, and the page 
     settings.getByRole("link", { name: "Security", exact: true }),
   ).toHaveCount(0);
 
-  await page.goto("/settings/security");
+  await page.goto("/settings/admin/security");
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   await expect(settings).toBeVisible();
 });

@@ -14,11 +14,14 @@ import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
   agentToken,
+  createProject,
   personalToken,
   setMember,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { holdTaskSummary, settledBeforeTeardown } from "./held-locks.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
 import {
   eventsOf,
   link,
@@ -1360,3 +1363,41 @@ describe("who may use the notification routes", () => {
     }
   });
 });
+
+test("an inbox summary hides a Project linked after its task moved to a private team", async () => {
+  const { workspace, project, ada, bob } = await team();
+  const { admin } = workspace;
+  const target = await createProject(workspace, admin, "PRIVATE");
+  const outcome = result(
+    await outcomes(workspace, admin).create({
+      name: "Private delivery",
+      leadTeamId: target.id,
+    }),
+    201,
+  );
+  const task = await newTask(workspace, ada.credentials, {
+    projectId: project.id,
+    title: "Assigned work",
+    assigneeId: bob.id,
+  });
+  await fanOut(database(workspace.pool));
+  const gate = holdTaskSummary(workspace);
+  const read = send(workspace.app, "GET", "/api/v1/notifications", {
+    as: bob.credentials,
+  });
+  settledBeforeTeardown(read);
+  await gate.queried;
+  written(
+    await patchTask(workspace, admin, task.id, {
+      projectId: target.id,
+      outcomeId: outcome.id,
+    }),
+  );
+  gate.resume();
+  const response = await read;
+  expect(response.status).toBe(200);
+  expect(JSON.stringify(response.body)).not.toContain(outcome.id);
+  expect(response.body).toMatchObject({
+    data: [{ task: { id: task.id, outcomeId: null } }],
+  });
+}, 30000);

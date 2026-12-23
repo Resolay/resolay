@@ -59,9 +59,23 @@ const fields: readonly {
   { key: "fieldAssignee", label: "Assignee" },
 ];
 
-export function DisplayMenu({ options }: { options: DisplayOptions }) {
+export function DisplayMenu({
+  options,
+  localOnly = false,
+}: {
+  options: DisplayOptions;
+  localOnly?: boolean;
+}) {
   const { display, change } = options;
-  const { choices } = displayViews[options.view.viewType];
+  const choices = localOnly
+    ? {
+        ...displayViews.allTasks.choices,
+        taskGrouping: [
+          { value: "statusType" as const, label: "Status type" },
+          ...displayViews.allTasks.choices.taskGrouping,
+        ],
+      }
+    : displayViews[options.view.viewType].choices;
   const onBoard = choices.layout !== null && display.layout === "board";
   const groupings = onBoard
     ? choices.taskGrouping.filter((choice) => choice.value !== "none")
@@ -129,20 +143,24 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
             </DropdownMenu.CheckboxItem>
           ))}
         </DropdownMenu.Group>
-        <MenuSeparator />
-        {options.saved ? null : (
-          <p role="status" className="px-2 py-1.5 text-xs text-ink-muted">
-            Not saved. These options apply to this page only.
-          </p>
+        {localOnly ? null : (
+          <>
+            <MenuSeparator />
+            {options.saved ? null : (
+              <p role="status" className="px-2 py-1.5 text-xs text-ink-muted">
+                Not saved. These options apply to this page only.
+              </p>
+            )}
+            <MenuItem onSelect={options.setAsDefault}>Set as default</MenuItem>
+            <MenuItem
+              disabled={!options.hasPersonal}
+              onSelect={options.resetToDefault}
+              className="data-disabled:text-ink-faint"
+            >
+              Reset to default
+            </MenuItem>
+          </>
         )}
-        <MenuItem onSelect={options.setAsDefault}>Set as default</MenuItem>
-        <MenuItem
-          disabled={!options.hasPersonal}
-          onSelect={options.resetToDefault}
-          className="data-disabled:text-ink-faint"
-        >
-          Reset to default
-        </MenuItem>
       </MenuContent>
     </Menu>
   );

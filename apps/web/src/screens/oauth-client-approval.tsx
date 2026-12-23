@@ -102,7 +102,7 @@ export function ApprovedMetadataDocuments() {
               <KeyRow key={approval.id}>
                 <KeyCell column="Name" wrap="anywhere">
                   <Link
-                    to="/settings/api/oauth-client-approvals/$id"
+                    to="/settings/admin/oauth-clients/approvals/$id"
                     params={{ id: approval.id }}
                     className="font-medium hover:underline"
                   >
@@ -361,10 +361,10 @@ function ApprovalDetail({ id }: { id: string }) {
       <header className="grid gap-3">
         <nav aria-label="Breadcrumb">
           <Link
-            to="/settings/api"
+            to="/settings/admin/oauth-clients"
             className="text-[13px] text-ink-muted hover:underline"
           >
-            API
+            OAuth clients
           </Link>
         </nav>
         <h1 className="break-words text-xl font-semibold tracking-tight">

@@ -3,6 +3,7 @@ import {
   createAgentRoute,
   createCommentRoute,
   createLabelRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
@@ -137,14 +138,14 @@ test("a direct link and a previous identifier open the task under its project, i
 
   await page.goto(`/tasks/${identifier}`);
   await header(page).getByRole("link", { name: after.name }).click();
-  await expect(page).toHaveURL(`/projects/${after.key}`);
+  await expect(page).toHaveURL(`/teams/${after.key}`);
   await page.getByRole("link", { name: identifier }).focus();
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("heading", { name: title, level: 1 }),
   ).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL(`/projects/${after.key}`);
+  await expect(page).toHaveURL(`/teams/${after.key}`);
   await expect(page.getByRole("link", { name: identifier })).toBeFocused();
 });
 
@@ -308,6 +309,61 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
   }).toPass();
 });
 
+test("Activity names visible projects and keeps a project from the former team anonymous", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const source = await newProject(api, "Source");
+  const target = await newProject(api, "Target");
+  const reader = await newReader(api, target);
+  const visible = await api.request(createOutcomeRoute, {
+    body: { name: "Launch", leadTeamId: target.id },
+  });
+  const hidden = await api.request(createOutcomeRoute, {
+    body: { name: "Internal delivery", leadTeamId: source.id },
+  });
+  const task = await newTask(api, source, "Prepare the release");
+  const params = { ref: task.id };
+  await api.request(updateTaskRoute, {
+    params,
+    body: { outcomeId: hidden.id },
+  });
+  const { task: moved } = await api.request(updateTaskRoute, {
+    params,
+    body: { projectId: target.id },
+  });
+  await api.request(updateTaskRoute, {
+    params,
+    body: { outcomeId: visible.id },
+  });
+  await api.request(updateTaskRoute, { params, body: { outcomeId: null } });
+
+  await signIn(page, reader.credentials);
+  const timeline = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/timeline"),
+  );
+  const lookup = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/outcomes/${visible.id}`,
+  );
+  await page.goto(`/tasks/${moved.identifier}`);
+  const [history, project] = await Promise.all([timeline, lookup]);
+  expect(history.ok()).toBe(true);
+  expect(await history.text()).not.toContain(hidden.id);
+  expect(project.ok()).toBe(true);
+  await expect(
+    activity(page).getByText("Added to project Launch"),
+  ).toBeVisible();
+  await expect(
+    activity(page).getByText("Removed from project Launch"),
+  ).toBeVisible();
+  await expect(
+    activity(page).getByText("Removed from a project"),
+  ).toBeVisible();
+  await expect(activity(page)).not.toContainText(hidden.name);
+  await expect(activity(page)).not.toContainText(hidden.id);
+});
+
 test("the Comment button sits below the editor inside the field at 1440 and 390 pixels, follows the editor in tab order, and the editor shortcut posts the comment", async ({
   page,
 }) => {
@@ -384,14 +440,17 @@ test("while the server is slow, a description save, a status change and two labe
   }
 
   await expect
-    .poll(async () => {
-      const saved = await serverTask(api, task);
-      return {
-        description: saved.description,
-        labels: saved.labelIds.length,
-        status: saved.statusId === task.statusId,
-      };
-    })
+    .poll(
+      async () => {
+        const saved = await serverTask(api, task);
+        return {
+          description: saved.description,
+          labels: saved.labelIds.length,
+          status: saved.statusId === task.statusId,
+        };
+      },
+      { timeout: 15_000 },
+    )
     .toEqual({
       description: "Check every string.",
       labels: 2,

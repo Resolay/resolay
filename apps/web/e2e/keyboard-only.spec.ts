@@ -363,7 +363,7 @@ test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each
     },
     {
       link: nav.getByRole("link", { name: world.project.name, exact: true }),
-      url: `/projects/${world.project.key}`,
+      url: `/teams/${world.project.key}`,
       heading: world.project.name,
     },
   ];
@@ -438,10 +438,7 @@ test("J and K and the arrow keys move between rows on My tasks and on a project 
     .getByRole("link", { name: world.project.name, exact: true });
   await keys.tabBackTo(project);
   await keys.press("Enter");
-  await moveOpenAndComeBack(
-    `/projects/${world.project.key}`,
-    world.project.name,
-  );
+  await moveOpenAndComeBack(`/teams/${world.project.key}`, world.project.name);
 });
 
 test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Shift+Tab cycle inside it, Escape closes it onto its trigger, and Enter on a page closes it and opens that page", async ({
@@ -470,7 +467,7 @@ test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Sh
   await expect(trigger).not.toBeFocused();
 });
 
-test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to project, Enter opens the dialog, and Escape returns focus to Task actions", async ({
+test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to team, Enter opens the dialog, and Escape returns focus to Task actions", async ({
   openByKeyboard,
 }) => {
   const identifier = world.tasks.imagePipeline;
@@ -485,14 +482,14 @@ test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to 
   await expect(menu).toBeVisible();
   await keys.press("ArrowDown");
   await keys.expectFocusOn(
-    menu.getByRole("menuitem", { name: "Move to project…" }),
+    menu.getByRole("menuitem", { name: "Move to team…" }),
   );
   await keys.press("Enter");
   const dialog = keys.screen.getByRole("dialog", {
     name: `Move ${identifier}`,
   });
   await expect(dialog).toBeVisible();
-  await keys.expectFocusOn(dialog.getByRole("combobox", { name: "Project" }));
+  await keys.expectFocusOn(dialog.getByRole("combobox", { name: "Team" }));
   await keys.press("Escape");
   await expect(dialog).toBeHidden();
   await keys.expectFocusOn(trigger);
@@ -582,7 +579,7 @@ test("Tab from the comment link popover to Comment closes it, and Escape keeps f
   await keys.expectFocusOn(submit);
 });
 
-test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
+test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Project, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
   openByKeyboard,
 }) => {
   const { project, driller } = await drillProject();
@@ -591,7 +588,7 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   });
   const keys = await openByKeyboard({
     as: driller.credentials,
-    at: `/projects/${project.key}`,
+    at: `/teams/${project.key}`,
   });
   await keys.focusFirstRow();
   await keys.press("c");
@@ -602,16 +599,23 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeVisible();
   const title = `Label the seed trays ${suffix()}`;
+  const projectField = composer.getByLabel("Project", { exact: true });
+  await expect(projectField).toBeEnabled();
+  await expect(
+    composer.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await keys.type(title);
   await keys.tabThrough([
     composer.getByRole("textbox", { name: "Description" }),
     composer.getByLabel("Status", { exact: true }),
     composer.getByLabel("Priority", { exact: true }),
     composer.getByLabel("Assignee", { exact: true }),
+    projectField,
     composer.getByRole("button", { name: "Discard" }),
     composer.getByRole("button", { name: "Cancel" }),
     composer.getByRole("button", { name: "Create task" }),
   ]);
+  await expect(projectField).toBeInViewport();
   await keys.press("Enter");
   await keys.expectAt(`/tasks/${project.key}-2`);
   await keys.expectFocusOn(
@@ -622,7 +626,7 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
 test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it onto the row it was opened from, C brings back the typed title, and Discard by keyboard forgets it", async ({
   openByKeyboard,
 }) => {
-  const keys = await openByKeyboard({ at: `/projects/${world.project.key}` });
+  const keys = await openByKeyboard({ at: `/teams/${world.project.key}` });
   const row = await keys.focusFirstRow();
 
   await keys.press("c");
@@ -691,7 +695,7 @@ test("a command or New task that opens a page focuses that page's heading, wheth
 }) => {
   const { project, driller } = await drillProject();
   const as = driller.credentials;
-  const projectPage = `/projects/${project.key}`;
+  const projectPage = `/teams/${project.key}`;
   const taskPage = new RegExp(`/tasks/${project.key}-\\d+$`);
   const heading = (keys: KeyboardOnly, name: string) =>
     keys.screen.getByRole("heading", { level: 1, name, exact: true });
@@ -733,6 +737,9 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   await fromButtons.press("Enter");
   const fromButton = `Rinse the seed trays ${suffix()}`;
   await fromButtons.type(fromButton);
+  await expect(
+    composer.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await fromButtons.press("Enter");
   await fromButtons.expectAt(taskPage);
   await fromButtons.expectFocusOn(heading(fromButtons, fromButton));
@@ -762,6 +769,11 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   );
   const byShortcut = `Label the seed trays ${suffix()}`;
   await fromC.type(byShortcut);
+  await expect(
+    fromC.screen
+      .getByRole("dialog", { name: "New task" })
+      .getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await fromC.press("Enter");
   await fromC.expectAt(taskPage);
   await fromC.expectFocusOn(heading(fromC, byShortcut));
@@ -826,7 +838,7 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     keys.screen.getByRole("menuitem", { name: "Settings" }),
   );
   await keys.press("Enter");
-  await keys.expectAt("/settings/notifications");
+  await keys.expectAt("/settings/account/notifications");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
   for (const { name, url, heading } of [
     {
@@ -836,7 +848,7 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     },
     {
       name: world.project.name,
-      url: `/projects/${world.project.key}/settings`,
+      url: `/teams/${world.project.key}/settings`,
       heading: "Settings",
     },
   ]) {
@@ -859,6 +871,7 @@ for (const id of [
   "project-board",
   "task-detail",
   "settings-security-and-access",
+  "settings-api-keys",
 ]) {
   const screen = screenOf(id);
   test(`${screen.title}: Tab visits every control once and leaves the page, every stop shows a focus indicator, and Shift+Tab visits them in reverse`, async ({
@@ -911,6 +924,40 @@ function pageBlurringAtItsEdge(key: "Tab" | "Shift+Tab"): string {
     </script>
   `;
 }
+
+test("the focus walk reaches the start of a long navigation and checks each indicator", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <style> a:focus-visible { outline: 2px solid #184c8d; } </style>
+    <nav>${Array.from({ length: 100 }, (_, index) => `<a href="#${index}">Link ${index}</a>`).join(" ")}</nav>
+  `);
+  await page.getByRole("link", { name: "Link 99", exact: true }).focus();
+  await moveFocusTo(
+    page,
+    "Shift+Tab",
+    page.getByRole("link", { name: "Link 0", exact: true }),
+  );
+});
+
+test("the focus walk fails when Shift+Tab does not move focus", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <button>First</button><button>Second</button>
+    <script>
+      addEventListener("keydown", (event) => {
+        if (event.key === "Tab" && event.shiftKey) event.preventDefault();
+      });
+    </script>
+  `);
+  const second = page.getByRole("button", { name: "Second" });
+  await second.focus();
+  await expect(
+    moveFocusTo(page, "Shift+Tab", page.getByRole("button", { name: "First" })),
+  ).rejects.toThrow("Shift+Tab moves focus on the way to");
+  await expect(second).toBeFocused();
+});
 
 test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, or that cancels either at its edge, leaves nothing focused and takes the next key back in, naming the key", async ({
   page,

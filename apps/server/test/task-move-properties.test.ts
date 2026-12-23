@@ -4,6 +4,7 @@ import {
   CommentId,
   Handle,
   LabelId,
+  OutcomeId,
   ProjectId,
   StatusId,
   StatusType,
@@ -23,6 +24,7 @@ import {
   type Writer,
 } from "../src/domain/tasks.ts";
 import { createProject, setUpWorkspace } from "./fixtures.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
 import {
   addStatus,
   newTask,
@@ -40,6 +42,7 @@ const uuid = (prefix: string, n: number) =>
 
 const source = ProjectId.parse(uuid("00000001", 1));
 const target = ProjectId.parse(uuid("00000001", 2));
+const linkedOutcome = OutcomeId.parse(uuid("00000001", 3));
 
 const people: ActorRef[] = ["ada", "bo", "cy", "di"].map((handle, i) => ({
   id: ActorId.parse(uuid("00000002", i)),
@@ -96,6 +99,7 @@ const scenario = fc
     assigneeId: holder,
     delegateId: holder,
     members: fc.subarray(people.map((ref) => ref.id)),
+    targetParticipates: fc.boolean(),
   })
   .chain((drafted) =>
     fc
@@ -114,6 +118,7 @@ test("a move lands the task in the target with a target status chosen by name, t
         id: TaskId.parse(uuid("00000006", 1)),
         identifier: TaskIdentifier.parse("SRC-4"),
         projectId: source,
+        outcomeId: linkedOutcome,
         number: 4,
         title: "Moves",
         description: "",
@@ -143,6 +148,9 @@ test("a move lands the task in the target with a target status chosen by name, t
         archivedAt: null,
       };
       const context: TaskContext = {
+        outcome: drafted.targetParticipates
+          ? { id: linkedOutcome, archived: false }
+          : null,
         statuses: [...drafted.targetStatuses, ...drafted.sourceStatuses],
         labels,
         actors: new Map(people.map((ref) => [ref.id, ref])),
@@ -174,6 +182,7 @@ test("a move lands the task in the target with a target status chosen by name, t
       const { task, change } = write;
       expect(task).toMatchObject({
         projectId: target,
+        outcomeId: drafted.targetParticipates ? linkedOutcome : null,
         number: 9,
         identifier: "DST-9",
         version: 4,
@@ -223,6 +232,11 @@ test("a move lands the task in the target with a target status chosen by name, t
         projectId: { from: source, to: target },
         identifier: { from: "SRC-4", to: "DST-9" },
       });
+      expect(change?.changes.outcomeId).toEqual(
+        drafted.targetParticipates
+          ? undefined
+          : { from: linkedOutcome, to: null },
+      );
       expect(change?.relay).toBe(
         task.assigneeId !== before.assigneeId ||
           task.delegateId !== before.delegateId,
@@ -241,12 +255,15 @@ type DraftedSubTask = {
   project: Placement;
   archived: boolean;
   status: string;
+  link: "shared" | "source" | null;
 };
 
 const sourceNames = ["Backlog", "Todo", "In Progress", "Done", "Canceled"];
+const projectLink = fc.constantFrom("shared", "source", null);
 
 const subTree = fc.record({
   rootStatus: fc.constantFrom(...sourceNames, "Review"),
+  rootLink: projectLink,
   subTasks: fc
     .array(
       fc.record({
@@ -260,6 +277,7 @@ const subTree = fc.record({
         ),
         archived: fc.nat({ max: 3 }).map((roll) => roll === 0),
         status: fc.constantFrom(...sourceNames, "Review"),
+        link: projectLink,
       }),
       { maxLength: 7 },
     )
@@ -296,11 +314,12 @@ function subTasksThatMove(
   return moving;
 }
 
-test("a move takes along the non-archived sub-tasks of each moved task exactly when all of them are in the source project, numbers them breadth-first by id after the root, lands each in a target status, keeps closed tasks closed, and writes one history entry per moved task", {
+test("a move numbers its eligible sub-tasks breadth-first, keeps closed tasks closed, and keeps each project link only when the destination team takes part", {
   timeout: 300_000,
 }, async () => {
   const workspace = await setUpWorkspace();
   const alice = await person(workspace, "alice");
+  const api = outcomes(workspace, alice.credentials);
   let run = 0;
   await fc.assert(
     fc.asyncProperty(subTree, async (drafted) => {
@@ -311,6 +330,24 @@ test("a move takes along the non-archived sub-tasks of each moved task exactly w
         target: await createProject(workspace, alice.credentials, keys.target),
         other: await createProject(workspace, alice.credentials, keys.other),
       };
+      const shared = result(
+        await api.create({
+          name: "Shared",
+          leadTeamId: projects.source.id,
+          teamIds: [projects.target.id, projects.other.id],
+        }),
+        201,
+      );
+      const local = result(
+        await api.create({ name: "Source", leadTeamId: projects.source.id }),
+        201,
+      );
+      const linkFor = (link: DraftedSubTask["link"], project: Placement) =>
+        link === "shared"
+          ? shared.id
+          : link === "source" && project === "source"
+            ? local.id
+            : null;
       await addStatus(workspace, keys.source, "Review", drafted.sourceReview);
       await addStatus(workspace, keys.target, "Review", drafted.targetReview);
       if (drafted.targetTriage) {
@@ -325,6 +362,7 @@ test("a move takes along the non-archived sub-tasks of each moved task exactly w
         projectId: projects.source.id,
         title: "Root",
         statusId: statusNamed(drafted.rootStatus),
+        outcomeId: linkFor(drafted.rootLink, "source"),
       });
       const nodes: Task[] = [root];
       for (const draft of drafted.subTasks) {
@@ -333,6 +371,7 @@ test("a move takes along the non-archived sub-tasks of each moved task exactly w
             projectId: projects[draft.project].id,
             title: "Sub-task",
             parentId: nodes[draft.parent]?.id,
+            outcomeId: linkFor(draft.link, draft.project),
             ...(draft.project === "source" && {
               statusId: statusNamed(draft.status),
             }),
@@ -397,6 +436,8 @@ test("a move takes along the non-archived sub-tasks of each moved task exactly w
         expect(after).toMatchObject({
           projectId: projects.target.id,
           identifier: `${keys.target}-${firstNumber + place}`,
+          outcomeId:
+            was.task.outcomeId === local.id ? null : was.task.outcomeId,
         });
         expect(changes).toBe(was.changes + 1);
         expect(targetStatuses.map((status) => status.id)).toContain(
@@ -408,6 +449,10 @@ test("a move takes along the non-archived sub-tasks of each moved task exactly w
           expect(after.statusId).toBe(triage.id);
         }
       }
+      const invalid = await workspace.pool.query(
+        "SELECT task.id FROM task LEFT JOIN outcome_team ON task.outcome_id = outcome_team.outcome_id AND task.project_id = outcome_team.team_id WHERE task.outcome_id IS NOT NULL AND outcome_team.team_id IS NULL",
+      );
+      expect(invalid.rows).toEqual([]);
     }),
     { numRuns: 40 },
   );

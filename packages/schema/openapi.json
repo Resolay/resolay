@@ -237,6 +237,14 @@
             "maxItems": 100,
             "default": [],
             "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
+          },
+          "teamIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "maxItems": 100,
+            "description": "Alias for projectIds. Use one name per request."
           }
         },
         "additionalProperties": false
@@ -742,6 +750,13 @@
                   "hasPassword": {
                     "type": "boolean",
                     "description": "Whether the person has a password. It signs them in only while the workspace allows password sign-in."
+                  },
+                  "teams": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/JoinedProject"
+                    },
+                    "description": "The teams the caller has joined."
                   }
                 },
                 "required": [
@@ -773,6 +788,13 @@
                       "$ref": "#/components/schemas/JoinedProject"
                     },
                     "description": "The projects the caller has joined."
+                  },
+                  "teams": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/JoinedProject"
+                    },
+                    "description": "The teams the caller has joined."
                   }
                 },
                 "required": [
@@ -2536,6 +2558,9 @@
           "position": {
             "type": "integer",
             "minimum": 0
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -2629,6 +2654,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2658,6 +2693,17 @@
             "format": "uuid",
             "default": null,
             "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin."
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Alias for projectId. Use one name per request."
           }
         },
         "required": [
@@ -2710,6 +2756,16 @@
           },
           "color": {
             "$ref": "#/components/schemas/Color"
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2757,6 +2813,17 @@
             "type": "boolean",
             "default": false,
             "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Alias for projectId. Use one name per request."
           }
         },
         "required": [
@@ -2790,6 +2857,315 @@
           }
         },
         "additionalProperties": false
+      },
+      "Outcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OutcomeId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "state": {
+            "$ref": "#/components/schemas/OutcomeState"
+          },
+          "leadId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?!0000)"
+          },
+          "targetOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?!0000)"
+          },
+          "leadTeamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the lead team is hidden from the caller."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutcomeTeam"
+            },
+            "description": "Only teams visible to the caller contribute to the totals."
+          },
+          "taskCounts": {
+            "$ref": "#/components/schemas/TaskCounts"
+          },
+          "progress": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Completed tasks plus one quarter of started tasks, divided by all counted tasks. Archived, triage and canceled tasks do not count. Null when no tasks count."
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "state",
+          "leadId",
+          "startOn",
+          "targetOn",
+          "leadTeamId",
+          "teams",
+          "taskCounts",
+          "progress",
+          "archivedAt",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "OutcomeId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "OutcomeState": {
+        "type": "string",
+        "enum": [
+          "backlog",
+          "planned",
+          "started",
+          "paused",
+          "completed",
+          "canceled"
+        ]
+      },
+      "OutcomeTeam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ProjectKey"
+          },
+          "name": {
+            "type": "string"
+          },
+          "taskCounts": {
+            "$ref": "#/components/schemas/TaskCounts"
+          },
+          "progress": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Completed tasks plus one quarter of started tasks, divided by all counted tasks. Archived, triage and canceled tasks do not count. Null when no tasks count."
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
+          "taskCounts",
+          "progress"
+        ]
+      },
+      "TaskCounts": {
+        "type": "object",
+        "properties": {
+          "triage": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backlog": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unstarted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "started": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "triage",
+          "backlog",
+          "unstarted",
+          "started",
+          "completed",
+          "canceled"
+        ]
+      },
+      "CreateOutcome": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "state": {
+            "$ref": "#/components/schemas/OutcomeState"
+          },
+          "leadId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?!0000)"
+          },
+          "targetOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?!0000)"
+          },
+          "leadTeamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "teamIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "leadTeamId"
+        ],
+        "additionalProperties": false,
+        "description": "The lead team always takes part. State defaults to backlog. Entering started without a start date sets it to today in UTC."
+      },
+      "UpdateOutcome": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "state": {
+            "$ref": "#/components/schemas/OutcomeState"
+          },
+          "leadId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?!0000)"
+          },
+          "targetOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?!0000)"
+          },
+          "leadTeamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "teamIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "description": "teamIds replaces the participating teams visible to the caller and preserves hidden teams. The lead team must remain a participant."
       },
       "TaskIdentifier": {
         "type": "string",
@@ -2912,6 +3288,17 @@
               }
             ]
           },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "holderId": {
             "type": [
               "string",
@@ -2963,6 +3350,9 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -3379,6 +3769,63 @@
               "to"
             ]
           },
+          "outcomeId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OutcomeId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OutcomeId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fromHidden": {
+                "type": "object",
+                "properties": {
+                  "hidden": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "hidden"
+                ]
+              },
+              "toHidden": {
+                "type": "object",
+                "properties": {
+                  "hidden": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "hidden"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
           "projectId": {
             "type": "object",
             "properties": {
@@ -3580,6 +4027,17 @@
                 ]
               }
             ]
+          },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared project, or null to unlink the task. The task's team must take part. When moving the task, this is checked against the target team."
           },
           "handoffNote": {
             "type": "string",
@@ -3793,6 +4251,17 @@
           "projectId": {
             "$ref": "#/components/schemas/ProjectId"
           },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "title": {
             "type": "string"
           },
@@ -3853,6 +4322,9 @@
                 ]
               }
             ]
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -4129,6 +4601,17 @@
               }
             ]
           },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared project, or null to unlink the task. The task's team must take part. When moving the task, this is checked against the target team."
+          },
           "handoffNote": {
             "type": "string",
             "minLength": 1,
@@ -4194,6 +4677,10 @@
             },
             "maxItems": 50,
             "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId",
+            "description": "Alias for projectId. Use one name per request."
           }
         },
         "additionalProperties": false,
@@ -4956,6 +5443,16 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5681,6 +6178,16 @@
             "required": [
               "object"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5886,6 +6393,16 @@
               "object",
               "previous"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5992,6 +6509,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6110,6 +6637,16 @@
               "addedProjectIds",
               "removedProjectIds"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6225,6 +6762,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6349,6 +6896,16 @@
             "required": [
               "object"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6463,6 +7020,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6628,6 +7195,16 @@
               "object",
               "previous"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6734,6 +7311,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6854,6 +7441,16 @@
               "object",
               "previous"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6960,6 +7557,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7068,6 +7675,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7193,6 +7810,9 @@
                   "position": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "teamId": {
+                    "$ref": "#/components/schemas/ProjectId"
                   }
                 }
               }
@@ -7200,6 +7820,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7308,6 +7938,16 @@
             "required": [
               "object"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7414,6 +8054,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7534,6 +8184,16 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "teamId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ProjectId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -7541,6 +8201,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7648,6 +8318,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7784,6 +8464,16 @@
                   },
                   "color": {
                     "$ref": "#/components/schemas/Color"
+                  },
+                  "teamId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ProjectId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -7791,6 +8481,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7898,6 +8598,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8012,6 +8722,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8239,6 +8959,19 @@
                       "null"
                     ],
                     "format": "date-time"
+                  },
+                  "outcomeId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/OutcomeId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "teamId": {
+                    "$ref": "#/components/schemas/ProjectId"
                   }
                 }
               },
@@ -8253,6 +8986,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8361,6 +9104,16 @@
             "required": [
               "object"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8467,6 +9220,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8583,6 +9346,16 @@
               "object",
               "blockers"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8620,8 +9393,22 @@
           "projectId": {
             "$ref": "#/components/schemas/ProjectId"
           },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "statusType": {
             "$ref": "#/components/schemas/ResolvedStatusType"
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -8739,6 +9526,16 @@
               "object",
               "children"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8846,6 +9643,16 @@
             "required": [
               "object"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8952,6 +9759,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9098,6 +9915,16 @@
               "handoff",
               "assignee",
               "delegate"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9374,6 +10201,16 @@
               "delegate",
               "assignee"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9498,6 +10335,16 @@
             "required": [
               "object",
               "mentions"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9634,6 +10481,16 @@
               "previous",
               "mentions"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9748,6 +10605,16 @@
             "required": [
               "object",
               "mentions"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9960,6 +10827,9 @@
                   "$ref": "#/components/schemas/ChatEventType"
                 },
                 "description": "The event types to post. Empty posts the default set: `task.created`, `task.assigned`, `task.delegated`, `task.unblocked`, `task.children_resolved`, `task.updated`."
+              },
+              "teamId": {
+                "$ref": "#/components/schemas/ProjectId"
               }
             },
             "required": [
@@ -10991,6 +11861,421 @@
           "type",
           "description"
         ]
+      },
+      "ActivityPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntry"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor"
+        ]
+      },
+      "ActivityEntry": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CreatedActivity"
+          },
+          {
+            "$ref": "#/components/schemas/ChangedActivity"
+          },
+          {
+            "$ref": "#/components/schemas/CommentActivity"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "created": "#/components/schemas/CreatedActivity",
+            "change": "#/components/schemas/ChangedActivity",
+            "comment": "#/components/schemas/CommentActivity"
+          }
+        }
+      },
+      "CreatedActivity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActor"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ActivityTask"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "created"
+            ]
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "id",
+              "excerpt"
+            ],
+            "description": "A live hand-off note on this entry, or null."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "task",
+          "kind",
+          "handoff"
+        ],
+        "description": "The task's creation, identified by its first history entry."
+      },
+      "ActivityActor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ],
+        "description": "The actor's current display name. The system actor has no handle in the feed."
+      },
+      "ActivityTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "title": {
+            "type": "string"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "title",
+          "projectId"
+        ],
+        "description": "The task's current title, identifier, and project."
+      },
+      "ChangedActivity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActor"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ActivityTask"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "change"
+            ]
+          },
+          "changes": {
+            "$ref": "#/components/schemas/TaskChanges"
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "id",
+              "excerpt"
+            ],
+            "description": "A live hand-off note on this entry, or null."
+          },
+          "status": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityStatus"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityStatus"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Present for status changes. An unavailable status or one in a team the caller cannot read is null."
+          },
+          "assignee": {
+            "$ref": "#/components/schemas/ActivityActorChange"
+          },
+          "delegate": {
+            "$ref": "#/components/schemas/ActivityActorChange"
+          },
+          "outcome": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivityOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Present for shared project changes. An absent or unreadable side is null."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "task",
+          "kind",
+          "changes",
+          "handoff"
+        ],
+        "description": "A task history entry with its hand-off note and resolved fields."
+      },
+      "ActivityStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "color": {
+            "$ref": "#/components/schemas/Color"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "color"
+        ],
+        "description": "A status in a team the caller can read."
+      },
+      "ActivityActorChange": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityActor"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "to": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityActor"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "description": "Resolved names for the changed assignment. A missing or inactive actor resolves to null."
+      },
+      "ActivityOutcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OutcomeId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "description": "A shared project the caller can read."
+      },
+      "CommentActivity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC ordering timestamp, with up to six fractional digits."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActor"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ActivityTask"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "comment"
+            ]
+          },
+          "commentId": {
+            "$ref": "#/components/schemas/CommentId"
+          },
+          "commentType": {
+            "type": "string",
+            "enum": [
+              "comment",
+              "agent_progress"
+            ]
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+          },
+          "parentId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "task",
+          "kind",
+          "commentId",
+          "commentType",
+          "excerpt",
+          "parentId"
+        ],
+        "description": "A discussion comment or agent progress update."
       },
       "OAuthTokenResponse": {
         "type": "object",
@@ -17600,6 +18885,22 @@
             "description": "A project key. The list then holds that project's entries as well as the workspace-wide ones.",
             "name": "project",
             "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key. The list then holds that project's entries as well as the workspace-wide ones."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Alias for project. A project key. The list then holds that project's entries as well as the workspace-wide ones.",
+            "name": "team",
+            "in": "query"
           }
         ],
         "responses": {
@@ -17927,6 +19228,22 @@
             "required": false,
             "description": "A project key. The list then holds that project's entries as well as the workspace-wide ones.",
             "name": "project",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key. The list then holds that project's entries as well as the workspace-wide ones."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Alias for project. A project key. The list then holds that project's entries as well as the workspace-wide ones.",
+            "name": "team",
             "in": "query"
           }
         ],
@@ -18298,6 +19615,691 @@
         }
       }
     },
+    "/api/v1/outcomes": {
+      "get": {
+        "operationId": "listOutcomes",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": false,
+            "name": "team",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "backlog",
+                  "planned",
+                  "started",
+                  "paused",
+                  "completed",
+                  "canceled"
+                ]
+              },
+              "description": "Repeat to include projects in any of the named states."
+            },
+            "required": false,
+            "description": "Repeat to include projects in any of the named states.",
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Set to true for archived projects only."
+            },
+            "required": false,
+            "description": "Set to true for archived projects only.",
+            "name": "archived",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visible projects, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Outcome"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createOutcome",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOutcome"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The project with totals for the caller's teams.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the project's own fields.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks tasks:write or the required team membership, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "actor-not-member or idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/outcomes/{id}": {
+      "get": {
+        "operationId": "getOutcome",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project with totals for the caller's teams.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the project's own fields.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateOutcome",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$",
+              "description": "The project's ETag or *."
+            },
+            "required": false,
+            "description": "The project's ETag or *.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOutcome"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The project with totals for the caller's teams.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the project's own fields.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The update removed the last team visible to the caller."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks tasks:write or the required team membership, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "outcome-team-has-tasks carries the teamId and count of linked tasks, including archived tasks.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed carries the current version.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "actor-not-member, lead-team-required or outcome-archived",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/outcomes/{id}/archive": {
+      "post": {
+        "operationId": "archiveOutcome",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project with totals for the caller's teams.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the project's own fields.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks tasks:write or the required team membership, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/outcomes/{id}/restore": {
+      "post": {
+        "operationId": "restoreOutcome",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project with totals for the caller's teams.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the project's own fields.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks tasks:write or the required team membership, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/tasks": {
       "get": {
         "operationId": "listTasks",
@@ -18328,6 +20330,26 @@
             },
             "required": false,
             "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OutcomeId"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ],
+              "description": "A visible shared project's ID, or `none` for unlinked tasks."
+            },
+            "required": false,
+            "description": "A visible shared project's ID, or `none` for unlinked tasks.",
+            "name": "outcome",
             "in": "query"
           },
           {
@@ -18618,6 +20640,15 @@
             "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": false,
+            "name": "team",
+            "in": "query",
+            "description": "Alias for project. Use one name per request."
           }
         ],
         "responses": {
@@ -18694,7 +20725,7 @@
             }
           },
           "404": {
-            "description": "No such project, or no such task named by a filter, is visible to the caller.",
+            "description": "No such team, outcome, or task named by a filter is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18822,7 +20853,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19092,7 +21123,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21640,8 +23671,24 @@
               ]
             },
             "required": false,
-            "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types.",
+            "description": "For allTasks, provide either project or team. Other views take neither.",
             "name": "project",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Alias for project. For allTasks, provide either project or team. Other views take neither.",
+            "name": "team",
             "in": "query"
           }
         ],
@@ -22990,7 +25037,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "`forbidden`: the credentials lack the `read` scope or the caller cannot manage the team's settings.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24329,6 +26376,1292 @@
         }
       }
     },
+    "/api/v1/teams": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listTeams",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The projects the caller belongs to. A workspace admin sees every project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Project"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "createTeam",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The project, with the default statuses. The caller is its first project admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project-key-taken`: another project uses this key now or used it before.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "getTeam",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "updateTeam",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project-key-taken`: another project uses this key now or used it before.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/members": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listTeamMembers",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's members, humans and agents alike.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectMember"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/members/{actorId}": {
+      "put": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "setTeamMember",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "actorId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProjectMember"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The member, whose role is now the requested one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMember"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The actor joined the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMember"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The actor does not exist, is deactivated, or is the system actor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "removeTeamMember",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "actorId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The actor left the project. Any member may remove themself."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller, or the actor is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/statuses": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listTeamStatuses",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's statuses in order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Status"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "createTeamStatus",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStatus"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The status, placed at `position` or at the end.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another status of the project has this name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/chat-integrations": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listTeamChatIntegrations",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's chat integrations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChatIntegration"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the credentials lack the `read` scope or the caller cannot manage the team's settings.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "createTeamChatIntegration",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProjectChatIntegration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The integration. It posts the events appended from now on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatIntegration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/activity": {
+      "get": {
+        "operationId": "listActivity",
+        "summary": "List workspace activity",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Continue a page for the same reader and activity filters."
+            },
+            "required": false,
+            "description": "Continue a page for the same reader and activity filters.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                },
+                {
+                  "description": "Only entries by this actor."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Only entries by this actor.",
+            "name": "actorId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated or repeated filters: created, status, assignment, comment, other. An entry matching any selected filter is returned once.",
+              "example": "status,comment"
+            },
+            "required": false,
+            "description": "Comma-separated or repeated filters: created, status, assignment, comment, other. An entry matching any selected filter is returned once.",
+            "name": "kind",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity on tasks the caller can read now, newest first, with deleted comments omitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/oauth/token": {
       "post": {
         "requestBody": {
@@ -24900,7 +28233,7 @@
             }
           },
           "403": {
-            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the scope that tool's API call checks, `tasks:write` for `save_task`, `save_task_label`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`.",
+            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the scope that tool's API call checks, `tasks:write` for `save_task`, `save_task_label`, `save_outcome`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`.",
             "content": {
               "application/problem+json": {
                 "schema": {

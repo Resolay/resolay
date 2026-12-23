@@ -7,16 +7,25 @@ import {
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
-import { api } from "../api.ts";
+import {
+  type CSSProperties,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
+import { problemMessage } from "../problem-message.ts";
 import type {
   GroupHeading,
   HoldingRole,
   TaskGroup,
   TaskRowData,
 } from "../task-list.ts";
+import { identifierWidth } from "../task-list.ts";
 import { FormAlert } from "./form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
@@ -80,21 +89,30 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const [problem, setProblem] = useState<string | null>(null);
   const followingFocus = useRef<MutationObserver | null>(null);
   const write = useMutation({
+    onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
       api.request(updateTaskRoute, {
         params: { ref: task.identifier },
         headers: { "if-match": `"${task.version}"` },
         body,
       }),
-    onSuccess: () => setProblem(null),
-    onError: (error, { task }) =>
+    onSuccess: ({ task }, _, session) => {
+      if (!session?.isCurrent()) return;
+      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+      setProblem(null);
+    },
+    onError: (error, { task }, session) => {
+      if (!session?.isCurrent()) return;
       setProblem(
         isProblem(error, "precondition-failed")
           ? `${task.identifier} changed since the list loaded, so your change was not saved. The list now shows the latest.`
-          : error.message,
-      ),
-    onSettled: async (_, __, { task }) => {
+          : problemMessage(error),
+      );
+    },
+    onSettled: async (_, __, { task }, session) => {
+      if (!session?.isCurrent()) return;
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      if (!session.isCurrent()) return;
       followingFocus.current?.disconnect();
       followingFocus.current = focusAfterTheListMoves(region, task);
     },
@@ -236,7 +254,7 @@ export function TaskPropertySummary({
   return (
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
-        <span className="shrink-0 text-xs text-ink-muted max-sm:sr-only">
+        <span className="min-w-0 truncate text-xs text-ink-muted max-sm:sr-only">
           {status.name}
         </span>
       )}
@@ -264,7 +282,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`shrink-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:shrink-0 max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
       >
         {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
       </span>
@@ -273,7 +291,7 @@ function Holder({
   return role === null ? null : (
     <span
       id={id}
-      className={`w-18 shrink-0 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted ${inRow ? "max-md:ml-[calc(-0.5rem-1px)] max-md:w-auto md:order-1" : ""}`}
+      className={`w-18 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted ${inRow ? "shrink-0 max-md:ml-[calc(-0.5rem-1px)] max-md:w-auto md:order-1" : "min-w-0 truncate"}`}
     >
       {roleLabels[role]}
     </span>
@@ -300,7 +318,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
       ) : null}
       <span
         id={ids.identifier}
-        className="shrink-0 font-mono text-xs text-ink-muted sm:w-16"
+        className="w-[calc(var(--identifier-width)+1px)] shrink-0 whitespace-nowrap font-mono text-xs text-ink-muted"
       >
         {task.identifier}
       </span>
@@ -312,7 +330,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex w-full min-w-0 items-center md:w-auto md:flex-1 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-24 md:flex-1 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -335,11 +353,11 @@ function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
   const { task } = row;
   const ids = useRowIds();
   return (
-    <li className="relative grid gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted">
-      <div className="flex items-center gap-2">
+    <li className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted">
+      <div className="flex min-w-0 items-center gap-2">
         <span
           id={ids.identifier}
-          className="min-w-0 flex-1 font-mono text-xs text-ink-muted"
+          className="flex-1 whitespace-nowrap font-mono text-xs text-ink-muted"
         >
           {task.identifier}
         </span>
@@ -451,7 +469,15 @@ export function TaskList({ groups, presentation }: ViewProps) {
     </ul>
   );
   return (
-    <div ref={listRef} className="mt-4 grid grid-cols-1 gap-6">
+    <div
+      ref={listRef}
+      className="mt-4 grid grid-cols-1 gap-6"
+      style={
+        {
+          "--identifier-width": `${identifierWidth(groups)}ch`,
+        } as CSSProperties
+      }
+    >
       <WriteProblem write={write} />
       {groups.map((group) =>
         group.heading === null ? (
@@ -471,7 +497,7 @@ export function TaskBoard({
   groups,
   presentation,
   onNewTaskIn,
-}: ViewProps & { onNewTaskIn: (status: Status) => void }) {
+}: ViewProps & { onNewTaskIn?: ((status: Status) => void) | undefined }) {
   const boardRef = useRowNavigation<HTMLElement>("column");
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
@@ -531,7 +557,7 @@ export function TaskBoard({
                         heading={group.heading}
                         count={group.rows.length}
                       />
-                      {group.heading.kind === "status" ? (
+                      {group.heading.kind === "status" && onNewTaskIn ? (
                         <NewTaskIn
                           status={group.heading.status}
                           onNewTaskIn={onNewTaskIn}

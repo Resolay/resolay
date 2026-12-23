@@ -38,6 +38,7 @@ import {
   holdEmailStartup,
   lockEmailOfPerson,
 } from "../db/locks.ts";
+import { outcomeVisibility } from "../db/outcome-visibility.ts";
 import {
   actor,
   authAudit,
@@ -114,6 +115,9 @@ const retryAfterStatuses = new Set([429, 502, 504]);
 export const maxInFlightPerReceiver = 4;
 export const deliveryTimeoutMs = 15_000;
 const claimLeaseSeconds = 60;
+const deliveryRecordingMarginMs = 5_000;
+const sendBudgetMs =
+  claimLeaseSeconds * 1000 - deliveryTimeoutMs - deliveryRecordingMarginMs;
 export const pollIntervalMs = 5_000;
 const pruneIntervalMs = 60 * 60 * 1000;
 const fanOutBatch = 500;
@@ -128,6 +132,8 @@ export type DispatcherDependencies = {
   egressAllow: EgressAllowList;
   email: EmailDelivery | null;
   random: () => number;
+  monotonicNow?: () => number;
+  wallNow?: () => number;
 };
 
 export function nextAttemptDelaySeconds(
@@ -389,10 +395,16 @@ function stillClaimedBy(
 }
 
 async function renewClaimForSend(
-  db: Database,
+  {
+    db,
+    monotonicNow = () => performance.now(),
+    wallNow = Date.now,
+  }: DispatcherDependencies,
   queue: Queue,
   delivery: ClaimedDelivery,
-): Promise<boolean> {
+): Promise<(() => boolean) | null> {
+  const monotonicDeadline = monotonicNow() + sendBudgetMs;
+  const wallDeadline = wallNow() + sendBudgetMs;
   const [renewed] = await withDeliveryLock(db, queue, delivery, (tx) =>
     tx
       .update(queue.deliveries)
@@ -404,9 +416,9 @@ async function renewClaimForSend(
         until: sql<string>`${queue.deliveries.nextAttemptAt}::text`,
       }),
   );
-  if (!renewed) return false;
+  if (!renewed) return null;
   delivery.claimed_until = renewed.until;
-  return true;
+  return () => monotonicNow() < monotonicDeadline && wallNow() < wallDeadline;
 }
 
 const acceptedDigestWriteTries = 3;
@@ -571,26 +583,28 @@ async function pushTo(
   target: PushTarget,
   push: NotificationPush,
 ): Promise<void> {
-  if (
-    push.kind !== "drop" &&
-    !(await renewClaimForSend(pass.db, queue, delivery))
-  ) {
+  if (push.kind === "drop") {
+    await record(pass, queue, delivery, delivery.attempt + 1, {
+      kind: "dropped",
+      error: push.reason,
+    });
     return;
   }
+  const canWrite = await renewClaimForSend(pass, queue, delivery);
+  if (!canWrite) return;
   await record(
     pass,
     queue,
     delivery,
     delivery.attempt + 1,
-    push.kind === "drop"
-      ? { kind: "dropped", error: push.reason }
-      : await sendPush(
-          pass,
-          pass.vapid,
-          target,
-          push.payload,
-          deliveryTimeoutMs,
-        ),
+    await sendPush(
+      pass,
+      pass.vapid,
+      target,
+      push.payload,
+      deliveryTimeoutMs,
+      canWrite,
+    ),
   );
 }
 
@@ -967,7 +981,14 @@ async function sendWebhook(
     return;
   }
   const body = JSON.stringify(
-    shownTo(await viewerOf(db, subscription.ownerId), toEvent(row)),
+    shownTo(
+      await viewerOf(db, subscription.ownerId),
+      toEvent(row),
+      await outcomeVisibility(db, {
+        actor: { id: subscription.ownerId },
+        authority: "full",
+      }),
+    ),
   );
   const sentAt = new Date();
   const previousStillSigns =
@@ -995,13 +1016,15 @@ async function sendWebhook(
       ? {}
       : { "resolay-prev-seq": delivery.prev_seq }),
   };
-  if (!(await renewClaimForSend(db, webhookQueue, delivery))) return;
+  const canWrite = await renewClaimForSend(deps, webhookQueue, delivery);
+  if (!canWrite) return;
   const result = await httpPost(
     new URL(subscription.url),
     headers,
     body,
     deps.egressAllow,
     deliveryTimeoutMs,
+    { canWrite },
   );
   const outcome: Outcome =
     result.kind === "failed"
@@ -1052,7 +1075,8 @@ async function postToChat(
   sender: ChatSender,
   messageFor: (target: ChatTargetRules) => object,
 ): Promise<void> {
-  if (!(await renewClaimForSend(deps.db, queue, delivery))) return;
+  const canWrite = await renewClaimForSend(deps, queue, delivery);
+  if (!canWrite) return;
   const target = chatTargets[sender.target];
   const result = await httpPost(
     new URL(open(deps.secretKey, sender.sealedUrl)),
@@ -1060,7 +1084,7 @@ async function postToChat(
     JSON.stringify(messageFor(target)),
     deps.egressAllow,
     deliveryTimeoutMs,
-    { readBody: true },
+    { readBody: true, canWrite },
   );
   await record(
     deps,

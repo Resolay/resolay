@@ -6,26 +6,35 @@ The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable 
 
 Each valid tool call makes one API call. Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the tool's own validation refuses comes back as a tool error and makes no API call. Tool calls count toward the API rate limits when they reach the API.
 
-| Tool                 | API call                                                                                                                                                          |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                        |
-| `list_tasks`         | `GET /api/v1/tasks`, with the same filters.                                                                                                                       |
-| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`.                                                                                         |
-| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                    |
-| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`.              |
-| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                   |
-| `list_projects`      | `GET /api/v1/projects`.                                                                                                                                           |
-| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                            |
-| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the key in `project`.                                                                                                 |
-| `get_task_status`    | `GET /api/v1/projects/{key}/statuses`, with the key in `project`. Answers the status whose ID is `id` or whose name is `name`, or a tool error when none matches. |
-| `list_task_labels`   | `GET /api/v1/labels`.                                                                                                                                             |
-| `save_task_label`    | `POST /api/v1/labels` without `id`. `PATCH /api/v1/labels/{id}` with `id`.                                                                                        |
-| `list_users`         | `GET /api/v1/actors`.                                                                                                                                             |
-| `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                |
-| `whoami`             | `GET /api/v1/me`.                                                                                                                                                 |
-| `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                          |
-| `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                 |
-| `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                    |
+| Tool                 | API call                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                                       |
+| `list_tasks`         | `GET /api/v1/tasks`, with the same filters. Use `team` or `project` for a Team key.                                                                                              |
+| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`. Use `teamId` or `projectId` to set the Team.                                                           |
+| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                                   |
+| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`.                             |
+| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                                  |
+| `list_teams`         | `GET /api/v1/teams`.                                                                                                                                                             |
+| `get_team`           | `GET /api/v1/teams/{key}`, with the Team key in `query`.                                                                                                                         |
+| `list_outcomes`      | `GET /api/v1/outcomes`, with `team`, `state`, `archived`, `cursor`, and `limit` filters.                                                                                         |
+| `get_outcome`        | `GET /api/v1/outcomes/{id}`, with the Project ID in `id`.                                                                                                                        |
+| `save_outcome`       | `POST /api/v1/outcomes` without `id`. `PATCH /api/v1/outcomes/{id}` with `id` and the `version` read from the Project.                                                           |
+| `list_projects`      | `GET /api/v1/projects`.                                                                                                                                                          |
+| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                                           |
+| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`.                                                                                                 |
+| `get_task_status`    | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`. Answers the status whose ID is `id` or whose name is `name`, or a tool error when none matches. |
+| `list_task_labels`   | `GET /api/v1/labels`. Use `team` or `project` to include one Team's labels.                                                                                                      |
+| `save_task_label`    | `POST /api/v1/labels` without `id`. `PATCH /api/v1/labels/{id}` with `id`. On create, use `teamId` or `projectId` for a Team label.                                              |
+| `list_users`         | `GET /api/v1/actors`.                                                                                                                                                            |
+| `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                               |
+| `whoami`             | `GET /api/v1/me`.                                                                                                                                                                |
+| `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                                         |
+| `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                                |
+| `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                                   |
+
+`list_projects` and `get_project` return the same Teams as `list_teams` and `get_team`. Use one name per input pair. Sending both names returns a tool error.
+
+Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 
 `get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token that lacks the required scope, the tool answers with the API's `forbidden` problem, except that `/mcp` refuses `mark_notification` with `403` before it runs, as it does every tool that writes (see [Answers](#answers)). If the token has the scope, the tool answers with `humans-only`.
 
@@ -35,7 +44,7 @@ A successful `delete_comment` returns empty `content`. The API answers `204` wit
 
 MCP has no administrative tools or workspace administrative authority over HTTP or stdio. This applies to OAuth, personal API keys (including an admin's), and agent credentials. An MCP request keeps only the scopes it holds from `read`, `tasks:write`, and `comments:write`. Requests that need `admin` or `webhooks:manage` answer `403 forbidden`, or `403 session-required` on the routes that need a browser session.
 
-With the `read` scope, an admin's MCP client can still read every project and task the admin can read, and `whoami` shows the admin's role. Task and comment writes follow their usual rules. Project management requires a project role of `admin`. Through MCP, an admin cannot manage the workspace, workspace-wide labels or label groups, webhooks, users, agents, identity providers, invites, or the audit log. Use the REST API for [administrative automation](api.md#administrative-automation).
+With the `read` scope, an admin's MCP client can still read every Team and task the admin can read, and `whoami` shows the admin's role. Task and comment writes follow their usual rules. Team management requires a Team role of `admin`. Through MCP, an admin cannot manage the workspace, workspace-wide labels or label groups, webhooks, users, agents, identity providers, invites, or the audit log. Use the REST API for [administrative automation](api.md#administrative-automation).
 
 The server marks API requests forwarded from either HTTP endpoint as MCP requests. The stdio client sends `Resolay-Client: mcp` on every request. The header only removes authority. A client calling the REST API directly without the header uses the same key as a plain API client.
 
@@ -135,7 +144,7 @@ The document's `client_id` must equal its URL, its `redirect_uris` must contain 
 
 #### Registration
 
-Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. MCP clients of that revision use a client ID metadata document, which needs no registration. For older clients, the server serves dynamic client registration at `POST /oauth/register`, and names it in the authorization server metadata, while it runs with `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`. The variable is `off` by default, and then the route answers `404`. To change it, set or remove the variable and restart the server. Settings > API > OAuth clients shows whether registration is on, off, or paused. While **Only OAuth clients allowed by an admin** is on, `POST /oauth/register` answers `404` and the authorization server metadata leaves out `registration_endpoint`, even with the variable on.
+Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. MCP clients of that revision use a client ID metadata document, which needs no registration. For older clients, the server serves dynamic client registration at `POST /oauth/register`, and names it in the authorization server metadata, while it runs with `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`. The variable is `off` by default, and then the route answers `404`. To change it, set or remove the variable and restart the server. **Settings > Administration > OAuth clients** shows whether registration is on, off, or paused. While **Only OAuth clients allowed by an admin** is on, `POST /oauth/register` answers `404` and the authorization server metadata leaves out `registration_endpoint`, even with the variable on.
 
 Registration takes no credential. Turning it on lets anyone who reaches the server register a client. A registered client still needs a person to sign in and approve it, and the consent page shows `registered` for it. A registered client with no grant is deleted 30 days after it registered or was last granted.
 
@@ -143,7 +152,7 @@ A client registers without a secret, as a public client, or with `client_secret_
 
 #### Clients registered by an admin
 
-In **Settings > API > OAuth clients**, choose **New OAuth client** and enter a name and the exact redirect URIs. Choose **Public** for a client on a person's device or in a browser, or **Confidential** for a client on a server that can store a secret. A confidential client uses the **Authorization header** (`client_secret_basic`) by default or the **Request body** (`client_secret_post`). Copy the client ID and, for a confidential client, the secret shown after registration. People sign in and approve the connection with PKCE. The consent page shows **registered by an admin**.
+In **Settings > Administration > OAuth clients**, choose **New OAuth client** and enter a name and the exact redirect URIs. Choose **Public** for a client on a person's device or in a browser, or **Confidential** for a client on a server that can store a secret. A confidential client uses the **Authorization header** (`client_secret_basic`) by default or the **Request body** (`client_secret_post`). Copy the client ID and, for a confidential client, the secret shown after registration. People sign in and approve the connection with PKCE. The consent page shows **registered by an admin**.
 
 A public client's ID is not a secret. Anyone can send it, so it does not prove which app is calling. A client ID metadata document is always public and its URL follows the same rule. The redirect URIs decide where an approval goes. HTTPS sends the approval to the named host. A loopback or app-scheme redirect URI reaches any app on the person's device that handles it. A confidential client authenticates with its secret at the token endpoint.
 
@@ -151,7 +160,7 @@ A public client's ID is not a secret. Anyone can send it, so it does not prove w
 
 #### Only clients allowed by an admin
 
-In **Settings > API > OAuth clients**, turn on **Only OAuth clients allowed by an admin** to limit OAuth sign-in to enabled clients registered by an admin and enabled approvals of client ID metadata documents. The setting holds for the whole instance because one Resolay server serves one workspace. A metadata document is the first choice for a new MCP client and needs no approval while the mode is off. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28.
+In **Settings > Administration > OAuth clients**, turn on **Only OAuth clients allowed by an admin** to limit OAuth sign-in to enabled clients registered by an admin and enabled approvals of client ID metadata documents. The setting holds for the whole instance because one Resolay server serves one workspace. A metadata document is the first choice for a new MCP client and needs no approval while the mode is off. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28.
 
 To allow a metadata document, choose **Approve metadata document**, enter the exact client ID URL, and choose **Fetch document**. Review its name, host, and redirect URIs before choosing **Approve**. The URL must match character for character. Use HTTPS with a lowercase host and a path other than `/`, with no user name, password, default port, query, or fragment. A different case in the path or an extra trailing slash identifies another client. During sign-in the server never fetches an unapproved document while the mode is on.
 
@@ -163,7 +172,7 @@ An empty allow list blocks every MCP client from signing in with OAuth. Turning 
 
 #### Maximum access
 
-In **Settings > API > OAuth clients**, a workspace admin can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
+In **Settings > Administration > OAuth clients**, a workspace admin can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
 
 To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
 
@@ -172,18 +181,18 @@ To change the setting, open the client's or approval's details and choose **Chan
 Three kinds of token work:
 
 - A person's OAuth access token, `rso_…`, from [OAuth sign-in](#oauth-sign-in). It works only on the endpoint of its grant.
-- A person's personal access token, `rsp_…`. A signed-in person creates one with `POST /api/v1/me/tokens`.
+- A person's personal access token, `rsp_…`. A signed-in person creates one under **Settings > API keys** or with `POST /api/v1/me/tokens`.
 - An agent's access token, `rso_…`, from `POST /oauth/token`. It lasts 30 days and has no refresh token, so the client needs a new one in its header before it expires.
 
 A client secret, `rss_…`, of an agent or an MCP client does not work as a bearer token. A browser session does not work either, because `/mcp` reads only the `Authorization` header and never the session cookie.
 
-Each tool call that reaches the API is made with the token. On `/mcp`, a tool that writes answers `403` before it runs when the caller lacks the scope its API call needs. An agent sees only the projects it has joined. See [Answers](#answers).
+Each tool call that reaches the API is made with the token. On `/mcp`, a tool that writes answers `403` before it runs when the caller lacks the scope its API call needs. An agent sees only the Teams it has joined. See [Answers](#answers).
 
 ### Read-only endpoint
 
 `POST /mcp/readonly` serves only the tools that read:
 
-`get_task`, `list_tasks`, `list_comments`, `list_projects`, `get_project`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
+`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 
@@ -211,7 +220,7 @@ WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-
 
 On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer realm="resolay"`, with the same `error`.
 
-The tools that write are `save_task`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs gets `403` before the tool runs, with this header:
+The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs gets `403` before the tool runs, with this header:
 
 ```
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"

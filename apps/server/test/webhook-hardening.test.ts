@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { setGlobalProxyFromEnv } from "node:http";
 import { type AddressInfo, createServer, type Socket } from "node:net";
+import { createSecureContext } from "node:tls";
 import { WebhookWithSecret } from "@resolay/schema";
 import { Webhook } from "standardwebhooks";
 import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -9,6 +10,7 @@ import {
   dispatchOnce,
   fanOut,
   pruneExpired,
+  retryDelaysSeconds,
   sendDue,
 } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
@@ -24,8 +26,15 @@ import {
   parseSecretKey,
   seal,
 } from "../src/secret-box.ts";
-import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
+import {
+  appFor,
+  dispatcherFor,
+  loopbackAllowed,
+  secretKey,
+  send,
+} from "./client.ts";
 import { closePool } from "./database.ts";
+import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
 import { stubLookup } from "./dns.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
@@ -61,6 +70,33 @@ async function appendEvents(workspace: Workspace, count: number) {
       );
     }),
   }));
+}
+
+async function expectWebhookBudgetRefused(
+  workspace: Workspace,
+  subscriptionId: string,
+  before: string,
+  after: string,
+) {
+  const { rows } = await workspace.pool.query(
+    "SELECT state, attempt, last_status, last_error FROM webhook_delivery WHERE subscription_id = $1",
+    [subscriptionId],
+  );
+  expect(rows).toEqual([
+    {
+      state: "pending",
+      attempt: 1,
+      last_status: null,
+      last_error: "delivery-send-budget-exhausted",
+    },
+  ]);
+  await expectRetryScheduled(
+    workspace,
+    "webhook_delivery",
+    before,
+    after,
+    retryDelaysSeconds[0],
+  );
 }
 
 const sockets: Socket[] = [];
@@ -110,6 +146,148 @@ async function startEndlessResponder(
 }
 
 describe("webhook hardening", () => {
+  test("a webhook whose renewal uses up its send budget skips setup and records a retry while its claim is live", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const url = new URL(receiver.url);
+    url.hostname = "receiver.example.test";
+    const egressAllow = parseEgressAllow(url.hostname);
+    const app = appFor(workspace, { egressAllow });
+    const budgetMs = 40_000;
+    const leaseMs = 60_000;
+    let now = 0;
+    const resolve = vi.fn(() => {
+      now += leaseMs - budgetMs;
+      return [{ address: "127.0.0.1", family: 4 }];
+    });
+    resolve.mockImplementationOnce(() => [{ address: "127.0.0.1", family: 4 }]);
+    stubLookup(url.hostname, resolve);
+    const hook = await subscribe({ ...workspace, app }, url.href);
+    await appendEvents(workspace, 1);
+    const deps = dispatcherFor(workspace, egressAllow);
+    deps.monotonicNow = () => now;
+    await fanOut(deps.db);
+    const transaction = deps.db.transaction.bind(deps.db);
+    deps.db.transaction = async (work, config) => {
+      if (now >= leaseMs) {
+        await workspace.pool.query(
+          "UPDATE webhook_delivery SET next_attempt_at = clock_timestamp() WHERE subscription_id = $1",
+          [hook.id],
+        );
+      }
+      const result = await transaction(work, config);
+      if (now === 0) {
+        const { rows } = await workspace.pool.query(
+          "SELECT next_attempt_at > clock_timestamp() AS live FROM webhook_delivery WHERE subscription_id = $1",
+          [hook.id],
+        );
+        expect(rows).toEqual([{ live: true }]);
+        now += budgetMs;
+      }
+      return result;
+    };
+
+    const before = await databaseTime(workspace);
+    expect(await sendDue(deps)).toBe(1);
+    const after = await databaseTime(workspace);
+    expect(receiver.requestsStarted).toBe(0);
+    await expectWebhookBudgetRefused(workspace, hook.id, before, after);
+    expect(resolve).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    ["a monotonic stall despite a backward wall clock jump", 40_000, -40_000],
+    ["a suspend visible only to the wall clock", 0, 61_000],
+  ] as const)(
+    "a webhook refuses the write after %s during DNS and can retry",
+    async (_cause, monotonicMs, wallMs) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const url = new URL(receiver.url);
+      url.hostname = "receiver.example.test";
+      const egressAllow = parseEgressAllow(url.hostname);
+      const app = appFor(workspace, { egressAllow });
+      let monotonic = 0;
+      let wall = 0;
+      let stallDuringLookup = false;
+      const resolve = vi.fn(() => {
+        if (stallDuringLookup) {
+          monotonic += monotonicMs;
+          wall += wallMs;
+        }
+        return [{ address: "127.0.0.1", family: 4 }];
+      });
+      stubLookup(url.hostname, resolve);
+      const hook = await subscribe({ ...workspace, app }, url.href);
+      await appendEvents(workspace, 1);
+      const deps = {
+        ...dispatcherFor(workspace, egressAllow),
+        monotonicNow: () => monotonic,
+        wallNow: () => wall,
+      };
+      await fanOut(deps.db);
+
+      stallDuringLookup = true;
+      const before = await databaseTime(workspace);
+      expect(await sendDue(deps)).toBe(1);
+      const after = await databaseTime(workspace);
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(receiver.requestsStarted).toBe(0);
+      await expectWebhookBudgetRefused(workspace, hook.id, before, after);
+
+      await workspace.pool.query(
+        "UPDATE webhook_delivery SET next_attempt_at = now() WHERE subscription_id = $1",
+        [hook.id],
+      );
+      stallDuringLookup = false;
+      expect(await sendDue(deps)).toBe(1);
+      expect(receiver.received).toHaveLength(1);
+      expect(receiver.received[0]?.headers["resolay-delivery-attempt"]).toBe(
+        "2",
+      );
+    },
+  );
+
+  test("a webhook rechecks its send budget after the TLS handshake", async () => {
+    const workspace = await setUpWorkspace();
+    const tls = trustLoopbackCertificate();
+    const context = createSecureContext(tls);
+    let now = 0;
+    const onClientHello = vi.fn(() => {
+      now += 40_000;
+    });
+    const receiver = await startReceiver({
+      ...tls,
+      SNICallback(_hostname, done) {
+        onClientHello();
+        done(null, context);
+      },
+    });
+    const url = new URL(receiver.url);
+    url.hostname = "localhost";
+    stubLookup(url.hostname, () => [{ address: "127.0.0.1", family: 4 }]);
+    const hook = await subscribe(workspace, url.href);
+    await appendEvents(workspace, 1);
+    const deps = { ...dispatcherFor(workspace), monotonicNow: () => now };
+    await fanOut(deps.db);
+
+    const before = await databaseTime(workspace);
+    expect(await sendDue(deps)).toBe(1);
+    const after = await databaseTime(workspace);
+    expect(onClientHello).toHaveBeenCalledOnce();
+    expect(receiver.requestsStarted).toBe(0);
+    await expectWebhookBudgetRefused(workspace, hook.id, before, after);
+  });
+
+  test("a webhook with time left in its lease can write over an established TLS connection", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver(trustLoopbackCertificate());
+    await subscribe(workspace, receiver.url);
+    await appendEvents(workspace, 1);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toHaveLength(1);
+  });
+
   test("a webhook saved with a public DNS answer is refused at delivery when the next answer is private", async () => {
     const workspace = await setUpWorkspace();
     onTestFinished(() => closePool(workspace.pool));

@@ -30,7 +30,10 @@ export async function httpPost(
   body: string | Uint8Array,
   allow: EgressAllowList,
   timeoutMs: number,
-  { readBody }: { readBody: boolean } = { readBody: false },
+  {
+    readBody = false,
+    canWrite,
+  }: { readBody?: boolean; canWrite?: () => boolean } = {},
 ): Promise<PostResult> {
   const result = await checkedRequest(
     url,
@@ -40,6 +43,7 @@ export async function httpPost(
       timeoutMs,
       maxResponseBytes: readBody ? readResponseBytes : 0,
       responseBody: "preview",
+      canWrite,
     },
   );
   if (result.kind === "failed") return result;

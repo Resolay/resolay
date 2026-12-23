@@ -59,7 +59,7 @@ export function registerNotificationRoutes(
     const { limit, cursor, unreadOnly, includeSnoozed } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const groups = await inboxGroups(db, auth.user, {
+    const groups = await inboxGroups(db, auth.caller, {
       unreadOnly,
       includeSnoozed,
       limit: limit + 1,
@@ -82,7 +82,7 @@ export function registerNotificationRoutes(
     );
     if (!named) return problem(c, "not-found");
     await updateGroup(db, auth.user, named, c.req.valid("json"));
-    const [group] = await inboxGroups(db, auth.user, {
+    const [group] = await inboxGroups(db, auth.caller, {
       unreadOnly: false,
       includeSnoozed: true,
       taskId: named.taskId,

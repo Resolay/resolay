@@ -6,6 +6,7 @@ import { ChatIntegration, type ChatTarget, Project } from "@resolay/schema";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   chatMaxAttempts,
+  chatRetryDelaysSeconds,
   dispatchOnce,
   pruneExpired,
 } from "../src/events/dispatcher.ts";
@@ -26,6 +27,8 @@ import {
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
   expectReceiverLockedFirst,
+  expectRefusedSendsExhaustRetries,
+  expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
 import {
   addAgent,
@@ -450,12 +453,15 @@ describe("managing chat integrations", () => {
   });
 
   test("an empty PATCH answers the integration unchanged", async () => {
-    const { workspace } = await teamWithProject();
+    const { workspace, project } = await teamWithProject();
     const receiver = await startReceiver();
     const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
     const sent = await patchChannel(workspace, channel.id, {});
     expect(sent.status).toBe(200);
-    expect(sent.body).toEqual(channel);
+    expect(sent.body).toEqual({
+      ...channel,
+      scope: { ...channel.scope, teamId: project.id },
+    });
   });
 
   test("types belong to a project channel and mentions to a personal one", async () => {
@@ -973,6 +979,32 @@ describe("chat delivery", () => {
     async (table) => {
       const { workspace, receiver } = await oneChatDelivery(table);
       await expectLostClaimBeforeSend(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a stalled %s worker writes no request and preserves the later claim's success",
+    async (table) => {
+      const { workspace, receiver } = await oneChatDelivery(table);
+      await expectStalledWorkerLeavesLaterDeliveryIntact(
+        workspace,
+        table,
+        receiver,
+      );
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "%s send budget refusals use retry backoff and disable the channel at exhaustion",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectRefusedSendsExhaustRetries(
+        workspace,
+        table,
+        receiver,
+        chatRetryDelaysSeconds,
+      );
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBe("failing");
     },
   );
 

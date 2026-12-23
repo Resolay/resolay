@@ -11,12 +11,18 @@ import {
 import { and, asc, desc, eq, ne } from "drizzle-orm";
 import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
+import {
+  type OutcomeReader,
+  outcomeVisibility,
+  showChangeOutcome,
+} from "./outcome-visibility.ts";
 import { comment, taskChange } from "./schema.ts";
 
 export async function changeItemsOf(
   db: Queryable,
   taskId: TaskId,
   relayOnly: boolean,
+  reader?: OutcomeReader,
 ): Promise<ChangeTimelineItem[]> {
   const rows = await db
     .select({ change: taskChange, handoff: comment })
@@ -29,14 +35,21 @@ export async function changeItemsOf(
       ),
     )
     .orderBy(asc(taskChange.createdAt), asc(taskChange.id));
-  return rows.map(({ change, handoff }) => ({
-    kind: "change",
-    change: TaskChange.parse({
+  const visible =
+    reader && rows.some(({ change }) => change.changes.outcomeId)
+      ? await outcomeVisibility(db, reader)
+      : undefined;
+  return rows.map(({ change, handoff }) => {
+    const stored = TaskChange.parse({
       ...change,
       createdAt: change.createdAt.toISOString(),
-    }),
-    handoff: handoff && HandoffComment.parse(shownRow(handoff)),
-  }));
+    });
+    return {
+      kind: "change",
+      change: visible ? showChangeOutcome(stored, visible) : stored,
+      handoff: handoff && HandoffComment.parse(shownRow(handoff)),
+    };
+  });
 }
 
 function discussionRows(db: Queryable, taskId: TaskId) {
@@ -64,8 +77,9 @@ function timeOf(item: TimelineItem): string {
 export async function timelineOf(
   db: Queryable,
   taskId: TaskId,
+  reader: OutcomeReader,
 ): Promise<TimelineItem[]> {
-  const changes = await changeItemsOf(db, taskId, false);
+  const changes = await changeItemsOf(db, taskId, false, reader);
   const comments: CommentTimelineItem[] = (
     await discussionRows(db, taskId)
   ).map((row) => ({

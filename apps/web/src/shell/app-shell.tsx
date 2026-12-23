@@ -245,7 +245,10 @@ function NavigationDrawer({
   const open = drawer.state === "open";
 
   function closeOnLinkChosen(event: MouseEvent<HTMLDivElement>) {
-    if (event.target instanceof Element && event.target.closest("a")) {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("a, [data-close-navigation]")
+    ) {
       setDrawer({ state: "closed", focus: "page" });
     }
   }
@@ -294,6 +297,16 @@ function WorkspaceSidebar({
       >
         <InboxLink />
         <MyTasksLink />
+        <Link
+          to="/activity"
+          activeOptions={{ exact: true, includeSearch: false }}
+          className={sidebarItem}
+        >
+          Activity
+        </Link>
+        <Link to="/projects" search={{}} className={sidebarItem}>
+          Projects
+        </Link>
         <ProjectNav />
       </nav>
     </div>
@@ -339,27 +352,40 @@ function ProjectNav() {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const [expanded, setExpanded] = useState(true);
   const groupId = useId();
+  const host = useCommandHost();
   return (
     <>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={groupId}
-        onClick={() => setExpanded(!expanded)}
-        className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
-      >
-        Projects
-        <Chevron className={expanded ? "" : "-rotate-90"} />
-      </button>
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={groupId}
+          onClick={() => setExpanded(!expanded)}
+          className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
+        >
+          Teams
+          <Chevron className={expanded ? "" : "-rotate-90"} />
+        </button>
+        <button
+          type="button"
+          aria-label="Create team"
+          title="Create team"
+          data-close-navigation
+          onClick={host.openTeamCreate}
+          className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+        >
+          +
+        </button>
+      </div>
       <div id={groupId} hidden={!expanded}>
         {projects.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-ink-muted">No projects yet</p>
+          <p className="px-2 py-1 text-xs text-ink-muted">No teams yet</p>
         ) : (
           <ul className="grid gap-px">
             {projects.map((project) => (
               <li key={project.id}>
                 <Link
-                  to="/projects/$key"
+                  to="/teams/$key"
                   params={{ key: project.key }}
                   className={sidebarItem}
                 >
@@ -410,7 +436,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
-            <Link to="/settings/notifications" className={sidebarItem}>
+            <Link to="/settings/account/notifications" className={sidebarItem}>
               Notifications
             </Link>
           </li>
@@ -419,47 +445,57 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               Security &amp; access
             </Link>
           </li>
+          <li>
+            <Link to="/settings/account/api-keys" className={sidebarItem}>
+              API keys
+            </Link>
+          </li>
         </SettingsSection>
         {me.role === "admin" ? (
           <SettingsSection title="Administration">
             <li>
-              <Link to="/settings/workspace" className={sidebarItem}>
+              <Link to="/settings/admin/workspace" className={sidebarItem}>
                 Workspace
               </Link>
             </li>
             <li>
-              <Link to="/settings/members" className={sidebarItem}>
+              <Link to="/settings/admin/members" className={sidebarItem}>
                 Members
               </Link>
             </li>
             <li>
-              <Link to="/settings/security" className={sidebarItem}>
+              <Link to="/settings/admin/security" className={sidebarItem}>
                 Security
               </Link>
             </li>
             <li>
-              <Link to="/settings/api" className={sidebarItem}>
-                API
+              <Link to="/settings/admin/agents" className={sidebarItem}>
+                Agents
               </Link>
             </li>
             <li>
-              <Link to="/settings/applications" className={sidebarItem}>
-                Applications
+              <Link to="/settings/admin/webhooks" className={sidebarItem}>
+                Webhooks
               </Link>
             </li>
             <li>
-              <Link to="/settings/audit-log" className={sidebarItem}>
+              <Link to="/settings/admin/oauth-clients" className={sidebarItem}>
+                OAuth clients
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings/admin/audit-log" className={sidebarItem}>
                 Audit log
               </Link>
             </li>
           </SettingsSection>
         ) : null}
         {managed.length === 0 ? null : (
-          <SettingsSection title="Your projects">
+          <SettingsSection title="Your teams">
             {managed.map((project) => (
               <li key={project.id}>
                 <Link
-                  to="/projects/$key/settings"
+                  to="/teams/$key/settings"
                   params={{ key: project.key }}
                   className={sidebarItem}
                 >
@@ -522,7 +558,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
         <MenuItem asChild>
-          <Link to="/settings/notifications">Settings</Link>
+          <Link to="/settings/account/notifications">Settings</Link>
         </MenuItem>
         <MenuSeparator />
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>

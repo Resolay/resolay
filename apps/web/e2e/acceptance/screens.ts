@@ -289,7 +289,7 @@ const emptyMyTasks: Screen[] = myTasksTabs.map((tab) => ({
 }));
 
 async function openProjectList(page: Page, world: World) {
-  await visit(page, `/projects/${world.project.key}`, world.project.name);
+  await visit(page, `/teams/${world.project.key}`, world.project.name);
   await expect(rows(page).first()).toBeVisible();
 }
 
@@ -349,7 +349,7 @@ async function openComposer(page: Page, world: World) {
   return composer;
 }
 
-async function openSecurityAndAccess(page: Page): Promise<Locator> {
+async function openSecurityAndAccess(page: Page) {
   await visit(page, "/settings/account/security", "Security & access");
   await expect(
     page
@@ -357,7 +357,11 @@ async function openSecurityAndAccess(page: Page): Promise<Locator> {
       .getByRole("listitem")
       .first(),
   ).toBeVisible();
-  const keys = page.getByRole("region", { name: "Personal API keys" });
+}
+
+async function openApiKeys(page: Page): Promise<Locator> {
+  await visit(page, "/settings/account/api-keys", "API keys");
+  const keys = page.getByRole("region", { name: "API keys" });
   await expect(keys.getByRole("row").nth(1)).toBeVisible();
   return keys;
 }
@@ -365,11 +369,11 @@ async function openSecurityAndAccess(page: Page): Promise<Locator> {
 const keyPrefixes = {
   count: 1,
   locate: (page: Page) =>
-    page.getByRole("region", { name: "Personal API keys" }).locator("code"),
+    page.getByRole("region", { name: "API keys" }).locator("code"),
 };
 
 async function openSettingsDrawer(page: Page) {
-  await visit(page, "/settings/notifications", "Notifications");
+  await visit(page, "/settings/account/notifications", "Notifications");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page
@@ -409,24 +413,64 @@ export const screens: readonly Screen[] = [
       ).toBeVisible();
     },
   },
+  {
+    id: "outcomes-list",
+    title: "Projects list",
+    areas: ["shell"],
+    viewer: "viewer",
+    async open(page, world) {
+      await visit(page, "/projects", "Projects");
+      await expect(
+        page.getByRole("link", { name: world.outcome.name }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "outcome-detail",
+    title: "Project detail",
+    areas: ["listAndBoard"],
+    viewer: "viewer",
+    async open(page, world) {
+      await page.goto(`/project/${world.outcome.id}`);
+      await expect(page.getByLabel("Project name")).toHaveValue(
+        world.outcome.name,
+      );
+    },
+  },
+  {
+    id: "outcome-create",
+    title: "Create project",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/projects", "Projects");
+      await page
+        .getByRole("button", { name: "Create project" })
+        .first()
+        .click();
+      await expect(
+        page.getByRole("dialog", { name: "Create project" }),
+      ).toBeVisible();
+    },
+  },
   ...populatedMyTasks,
   ...emptyMyTasks,
   {
     id: "project-list",
-    title: "Project list grouped by status",
+    title: "Team list grouped by status",
     areas: ["listAndBoard"],
     viewer: "viewer",
     open: openProjectList,
   },
   {
     id: "project-board",
-    title: "Project board",
+    title: "Team board",
     areas: ["listAndBoard"],
     viewer: "viewer",
     async open(page, world) {
       await visit(
         page,
-        `/projects/${world.project.key}?view=board`,
+        `/teams/${world.project.key}?view=board`,
         world.project.name,
       );
       await expect(
@@ -436,13 +480,13 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "project-empty",
-    title: "Empty project",
+    title: "Empty team",
     areas: ["listAndBoard"],
     viewer: "viewer",
     async open(page, world) {
       await visit(
         page,
-        `/projects/${world.emptyProject.key}`,
+        `/teams/${world.emptyProject.key}`,
         world.emptyProject.name,
       );
       await expect(page.getByText("No tasks yet")).toBeVisible();
@@ -450,7 +494,7 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "project-display-menu",
-    title: "Project list with the Display menu open",
+    title: "Team list with the Display menu open",
     areas: ["listAndBoard"],
     viewer: "viewer",
     async open(page, world) {
@@ -575,7 +619,7 @@ export const screens: readonly Screen[] = [
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
-      await visit(page, "/settings/notifications", "Notifications");
+      await visit(page, "/settings/account/notifications", "Notifications");
     },
   },
   {
@@ -592,15 +636,14 @@ export const screens: readonly Screen[] = [
           .getByText("Not yet", { exact: true }),
       ).toBeVisible();
     },
-    masked: keyPrefixes,
   },
   {
     id: "settings-api-keys",
-    title: "Settings > Security & access scrolled to a personal API key",
+    title: "Settings > API keys scrolled to a personal API key",
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
-      const keys = await openSecurityAndAccess(page);
+      const keys = await openApiKeys(page);
       await scrollToTop(keys.getByRole("table"));
     },
     masked: keyPrefixes,
@@ -611,16 +654,16 @@ export const screens: readonly Screen[] = [
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
-      await visit(page, "/settings/workspace", "Workspace");
+      await visit(page, "/settings/admin/workspace", "Workspace");
     },
   },
   {
     id: "settings-project",
-    title: "Project settings",
+    title: "Team settings",
     areas: ["settings"],
     viewer: "viewer",
     async open(page, world) {
-      await visit(page, `/projects/${world.project.key}/settings`, "Settings");
+      await visit(page, `/teams/${world.project.key}/settings`, "Settings");
       await expect(
         page.getByRole("region", { name: "Name and key" }),
       ).toBeVisible();
@@ -632,7 +675,7 @@ export const screens: readonly Screen[] = [
     areas: ["settings"],
     viewer: "member",
     async open(page) {
-      await visit(page, "/settings/notifications", "Notifications");
+      await visit(page, "/settings/account/notifications", "Notifications");
     },
   },
   {

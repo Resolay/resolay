@@ -42,7 +42,7 @@ test("an admin sees that dynamic client registration is on and cannot change it 
 }) => {
   await signIn(page, admin);
   const status = answered(page, "GET", policyEndpoint);
-  await page.goto("/settings/api");
+  await page.goto("/settings/admin/oauth-clients");
   expect((await status).status()).toBe(200);
   await expect(
     page.getByText("Dynamic client registration", { exact: true }),
@@ -79,7 +79,7 @@ test("configured registration stays off when lifting the mode while OAuth sign-i
       },
     });
   });
-  await page.goto("/settings/api");
+  await page.goto("/settings/admin/oauth-clients");
   await expect(
     page.getByText(
       "Off. The server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, but OAuth sign-in needs an https public URL, so MCP clients cannot register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28.",
@@ -116,7 +116,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, admin);
-  await page.goto("/settings/api");
+  await page.goto("/settings/admin/oauth-clients");
   const name = `Confidential client ${randomBytes(4).toString("hex")}`;
   const callback = await loopbackCallback();
   try {
@@ -159,7 +159,14 @@ test("an admin copies a new client secret once, sees its connection, and disable
     await page.reload();
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await expect(shownOnce).toHaveCount(0);
-    await page.getByRole("link", { name: "API", exact: true }).last().click();
+    const settings = page.getByRole("navigation", { name: "Settings" });
+    await expect(
+      settings.getByRole("link", { name: "OAuth clients", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: "OAuth clients", exact: true })
+      .click();
     await expect(page.getByRole("row").filter({ hasText: name })).toContainText(
       "Confidential",
     );
@@ -196,7 +203,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
     expect(exchange.status).toBe(200);
     const tokens = OAuthTokenResponse.parse(await exchange.json());
 
-    await page.goto("/settings/api");
+    await page.goto("/settings/admin/oauth-clients");
     const row = page.getByRole("row").filter({ hasText: name });
     await expect(row).toContainText("1 grants, 1 people");
     await row.getByRole("link", { name }).click();
@@ -229,15 +236,15 @@ test("an admin copies a new client secret once, sees its connection, and disable
   }
 });
 
-test("a member sees Not found in the API settings and client detail", async ({
+test("a member sees Not found in OAuth clients and client detail", async ({
   page,
 }) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
   for (const path of [
-    "/settings/api",
-    "/settings/api/oauth-clients/00000000000000000000000000000000",
+    "/settings/admin/oauth-clients",
+    "/settings/admin/oauth-clients/00000000000000000000000000000000",
   ]) {
     await page.goto(path);
     await expect(
@@ -250,7 +257,7 @@ test("a public client shows a warning for each local redirect in its form and de
   page,
 }) => {
   await signIn(page, admin);
-  await page.goto("/settings/api");
+  await page.goto("/settings/admin/oauth-clients");
   await page.getByRole("button", { name: "New OAuth client" }).click();
   const dialog = page.getByRole("dialog", { name: "New OAuth client" });
   const name = `Public client ${randomBytes(4).toString("hex")}`;
@@ -334,7 +341,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     const mcp = new URL("/mcp", base).href;
     expect((await callMcp(mcp, `Bearer ${old.access_token}`)).status).toBe(200);
 
-    await page.goto("/settings/api");
+    await page.goto("/settings/admin/oauth-clients");
     const mode = page.getByRole("switch", {
       name: "Only OAuth clients allowed by an admin",
     });
@@ -372,7 +379,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
         name: /Revoke access for Self-registered client/,
       }),
     ).toBeVisible();
-    await page.goto("/settings/api");
+    await page.goto("/settings/admin/oauth-clients");
     await page
       .getByRole("button", { name: "Approve metadata document" })
       .click();
@@ -428,7 +435,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     await expect(
       page.getByRole("heading", { name: "This app cannot connect" }),
     ).toBeVisible();
-    await page.goto("/settings/api");
+    await page.goto("/settings/admin/oauth-clients");
     await expect(
       page.getByText(
         "The document now lists 1 redirect URI that is not approved.",
@@ -472,8 +479,16 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     expect((await callMcp(mcp, `Bearer ${newer.access_token}`)).status).toBe(
       200,
     );
-    await page.goto("/settings/api");
+    await page.goto("/settings/admin/oauth-clients");
     await page.getByRole("link", { name }).click();
+    await expect(page).toHaveURL(
+      /\/settings\/admin\/oauth-clients\/approvals\/[^/]+$/,
+    );
+    await expect(
+      page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("link", { name: "OAuth clients", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
     const approvalBeforeDisable = answered(page, "GET", approvalEndpoint);
     const policyBeforeDisable = answered(page, "GET", policyEndpoint);
     await page.getByRole("button", { name: "Disable approval" }).click();
@@ -509,7 +524,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
       );
     }
 
-    await page.goto("/settings/api");
+    await page.goto("/settings/admin/oauth-clients");
     await expect(mode).toBeChecked();
     const readBeforeLift = answered(page, "GET", policyEndpoint);
     await mode.click();
@@ -556,7 +571,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
     const member = await memberContext.newPage();
     await signIn(member, reader.credentials);
     await signIn(page, admin);
-    await page.goto("/settings/api");
+    await page.goto("/settings/admin/oauth-clients");
     const name = `Limited client ${randomBytes(4).toString("hex")}`;
     await page.getByRole("button", { name: "New OAuth client" }).click();
     const registration = page.getByRole("dialog", { name: "New OAuth client" });

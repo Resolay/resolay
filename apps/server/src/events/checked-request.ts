@@ -28,6 +28,8 @@ export type OutboundResult =
     }
   | { kind: "failed"; error: string };
 
+const sendBudgetExhausted = "delivery-send-budget-exhausted";
+
 export function checkedRequest(
   url: URL,
   { method, headers, body }: OutboundRequest,
@@ -36,7 +38,11 @@ export function checkedRequest(
     timeoutMs,
     maxResponseBytes,
     responseBody,
-  }: OutboundLimits & { responseBody: "preview" | "complete" },
+    canWrite,
+  }: OutboundLimits & {
+    responseBody: "preview" | "complete";
+    canWrite?: (() => boolean) | undefined;
+  },
 ): Promise<OutboundResult> {
   const host = hostOf(url);
   if (
@@ -45,6 +51,10 @@ export function checkedRequest(
   ) {
     return Promise.resolve({ kind: "failed", error: "egress-blocked" });
   }
+  if (canWrite && !canWrite()) {
+    return Promise.resolve({ kind: "failed", error: sendBudgetExhausted });
+  }
+
   const transport = url.protocol === "https:" ? https : http;
   return new Promise((resolve) => {
     const settle = (result: OutboundResult) => {
@@ -108,7 +118,21 @@ export function checkedRequest(
             : error.message || String(error),
       }),
     );
-    request.end(body);
+    if (!canWrite) {
+      request.end(body);
+      return;
+    }
+    request.once("socket", (socket) => {
+      socket.once(transport === https ? "secureConnect" : "connect", () => {
+        if (request.destroyed) return;
+        if (canWrite()) {
+          request.end(body);
+        } else {
+          request.destroy();
+          settle({ kind: "failed", error: sendBudgetExhausted });
+        }
+      });
+    });
   });
 }
 

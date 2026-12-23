@@ -34,9 +34,7 @@ import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
-export async function loadApplications(
-  queryClient: QueryClient,
-): Promise<void> {
+export async function loadAgents(queryClient: QueryClient): Promise<void> {
   const me = await queryClient.ensureQueryData(meQuery);
   if (me.role !== "admin") return;
   await Promise.all([
@@ -45,9 +43,9 @@ export async function loadApplications(
   ]);
 }
 
-export function ApplicationsScreen() {
+export function AgentsScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
-  return me.role === "admin" ? <Applications /> : <NotFound />;
+  return me.role === "admin" ? <Agents /> : <NotFound />;
 }
 
 export async function loadAgent(
@@ -82,18 +80,18 @@ function AgentOrNotFound({ id }: { id: ActorId }) {
   return agent === null ? <NotFound /> : <AgentDetail agent={agent} />;
 }
 
-function Applications() {
+function Agents() {
   const { data: agents } = useSuspenseQuery(agentsQuery);
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header>
-        <h1 className="text-xl font-semibold tracking-tight">Applications</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
       </header>
       <NewAgent />
-      <Section title="Agents">
-        <p className="-mt-1 text-[13px] text-ink-muted">
+      <section aria-label="Agents" className="grid gap-3">
+        <p className="text-[13px] text-ink-muted">
           Each agent signs in with its own client ID and secret and works only
-          in the projects it joins.
+          in the teams it joins.
         </p>
         {agents.length === 0 ? (
           <p className="text-[13px] text-ink-muted">No agents.</p>
@@ -104,7 +102,7 @@ function Applications() {
             ))}
           </ul>
         )}
-      </Section>
+      </section>
     </div>
   );
 }
@@ -114,7 +112,7 @@ function AgentRow({ agent }: { agent: Agent }) {
     <li className={`${row} flex-wrap`}>
       <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-baseline gap-x-2">
         <Link
-          to="/settings/applications/$id"
+          to="/settings/admin/agents/$id"
           params={{ id: agent.id }}
           className="break-words font-medium hover:underline"
         >
@@ -175,7 +173,7 @@ function NewAgent() {
         {create.data === undefined ? null : (
           <ClientSecretShownOnce credentials={create.data}>
             <Link
-              to="/settings/applications/$id"
+              to="/settings/admin/agents/$id"
               params={{ id: create.data.id }}
               className="font-medium underline"
             >
@@ -200,8 +198,8 @@ function AgentDetail({ agent }: { agent: Agent }) {
         <nav aria-label="Breadcrumb">
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
             <li className="flex items-center gap-2">
-              <Link to="/settings/applications" className="hover:text-ink">
-                Applications
+              <Link to="/settings/admin/agents" className="hover:text-ink">
+                Agents
               </Link>
               <span aria-hidden>›</span>
             </li>

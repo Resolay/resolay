@@ -9,6 +9,7 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   listNotificationsRoute,
+  listOutcomesRoute,
   listProjectsRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
@@ -168,6 +169,16 @@ describe("request", () => {
       },
     ]);
     expect(server.sent[0]?.headers.has("idempotency-key")).toBe(false);
+  });
+
+  test("repeats the state filter for each requested project state", async () => {
+    const server = fakeServer(json({ data: [], nextCursor: null }));
+    await createClient({ fetch: server.fetch }).request(listOutcomesRoute, {
+      query: { state: ["planned", "started"] },
+    });
+    expect(server.sent[0]?.url).toBe(
+      "/api/v1/outcomes?state=planned&state=started",
+    );
   });
 
   test("leaves out query values that are undefined", async () => {
@@ -830,6 +841,7 @@ describe("notifications", () => {
       id: ids.task,
       identifier: "ENG-7",
       projectId: ids.project,
+      outcomeId: null,
       title: "Task 7",
       statusType: "started",
       assigneeId: ids.actor,

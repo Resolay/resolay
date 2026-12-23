@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { problemMessage } from "../problem-message.ts";
 
 export function FormAlert({ children }: { children: ReactNode }) {
   return (
@@ -12,5 +13,5 @@ export function FormAlert({ children }: { children: ReactNode }) {
 }
 
 export function ErrorAlert({ error }: { error: Error | null }) {
-  return error === null ? null : <FormAlert>{error.message}</FormAlert>;
+  return error === null ? null : <FormAlert>{problemMessage(error)}</FormAlert>;
 }

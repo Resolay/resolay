@@ -100,7 +100,7 @@ function ProjectTasks({
     change: (key, value) => {
       if (key === "layout" && layout !== undefined) {
         void navigate({
-          to: "/projects/$key",
+          to: "/teams/$key",
           params: { key: project.key },
           search: {},
           replace: true,
@@ -156,13 +156,20 @@ function ProjectTaskHeader({
       <div className="ml-auto flex gap-2">
         {managesProject(project, me) ? (
           <Link
-            to="/projects/$key/settings"
+            to="/teams/$key/settings"
             params={{ key: project.key }}
             className={buttonStyles("ghost")}
           >
             Settings
           </Link>
         ) : null}
+        <Link
+          to="/projects"
+          search={{ team: project.key }}
+          className={buttonStyles("ghost")}
+        >
+          Projects
+        </Link>
         <DisplayMenu options={options} />
         <NewTask project={project} />
       </div>

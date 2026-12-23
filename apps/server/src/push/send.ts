@@ -58,7 +58,7 @@ export function testPushPayload(publicUrl: URL): PushPayload {
     notificationId: null,
     title: "Resolay",
     body: "Push notifications are on for this device.",
-    url: new URL("/settings/notifications", publicUrl).href,
+    url: new URL("/settings/account/notifications", publicUrl).href,
     tag: "push-test",
   };
 }
@@ -220,6 +220,7 @@ export async function sendPush(
   target: PushTarget,
   payload: PushPayload,
   timeoutMs: number,
+  canWrite: () => boolean,
 ): Promise<Outcome> {
   const body = encryptPayload(
     Buffer.from(pushPayloadJson(payload)),
@@ -242,6 +243,7 @@ export async function sendPush(
     body,
     egressAllow,
     timeoutMs,
+    { canWrite },
   );
   return outcomeOf(result);
 }

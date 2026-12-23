@@ -12,22 +12,25 @@ import {
   deleteCommentRoute,
   getTaskRoute,
   Label,
+  LabelScopeInput,
   listActorsRoute,
   listCommentsRoute,
-  listLabelsRoute,
   listNotificationsRoute,
+  listOutcomesRoute,
   listProjectsRoute,
-  listTasksRoute,
+  listTeamsRoute,
   Me,
   Notification,
   page,
   problemType,
   Status,
   TaskDetail,
+  TaskListInput,
   TaskWriteResult,
   UpdateComment,
   UpdateLabel,
   UpdateNotification,
+  UpdateOutcome,
   UpdateTask,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
@@ -48,6 +51,7 @@ import {
 } from "./fixtures.ts";
 import {
   dependencyNeighbors,
+  newTask,
   person,
   postTask,
   readTask,
@@ -57,8 +61,8 @@ const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 
 const toolFields = {
   get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
-  list_tasks: fieldsOf(listTasksRoute.request.query),
-  save_task: ["id", ...fieldsOf(CreateTask), ...fieldsOf(UpdateTask)],
+  list_tasks: fieldsOf(TaskListInput),
+  save_task: ["id", ...fieldsOf(CreateTask), ...fieldsOf(UpdateTask), "teamId"],
   list_comments: ["taskId", ...fieldsOf(listCommentsRoute.request.query)],
   save_comment: [
     "id",
@@ -69,12 +73,18 @@ const toolFields = {
   delete_comment: fieldsOf(deleteCommentRoute.request.params),
   list_projects: fieldsOf(listProjectsRoute.request.query),
   get_project: ["query"],
-  list_task_statuses: ["project"],
-  get_task_status: ["project", "id", "name"],
-  list_task_labels: fieldsOf(listLabelsRoute.request.query),
+  list_teams: fieldsOf(listTeamsRoute.request.query),
+  get_team: ["query"],
+  list_outcomes: fieldsOf(listOutcomesRoute.request.query),
+  get_outcome: ["id"],
+  save_outcome: ["id", "version", ...fieldsOf(UpdateOutcome)],
+  list_task_statuses: ["project", "team"],
+  get_task_status: ["project", "team", "id", "name"],
+  list_task_labels: fieldsOf(LabelScopeInput),
   save_task_label: [
     "id",
     "projectId",
+    "teamId",
     ...fieldsOf(UpdateLabel.omit({ replaceProjectLabels: true })),
   ],
   list_users: fieldsOf(listActorsRoute.request.query),
@@ -145,7 +155,7 @@ async function commentsOf(
 }
 
 describe("the MCP server", () => {
-  test("lists exactly the eighteen tools", async () => {
+  test("lists exactly the twenty-three tools", async () => {
     const { mcp } = await team();
     const { tools } = await mcp.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
@@ -158,6 +168,11 @@ describe("the MCP server", () => {
         "delete_comment",
         "list_projects",
         "get_project",
+        "list_teams",
+        "get_team",
+        "list_outcomes",
+        "get_outcome",
+        "save_outcome",
         "list_task_statuses",
         "get_task_status",
         "list_task_labels",
@@ -171,6 +186,266 @@ describe("the MCP server", () => {
       ].sort(),
     );
   });
+
+  test("outcome tools return the caller's REST view and reject stale versions", {
+    timeout: 20_000,
+  }, async () => {
+    const { mcp, workspace, project, asCoder } = await team();
+    const hidden = await createProject(workspace, workspace.admin, "OPS");
+    const created = await send(workspace.app, "POST", "/api/v1/outcomes", {
+      as: workspace.admin,
+      body: { name: "Shared", leadTeamId: hidden.id, teamIds: [project.id] },
+    });
+    expect(created.status).toBe(201);
+    const shared = created.body as { id: string };
+    const inaccessible = await send(workspace.app, "POST", "/api/v1/outcomes", {
+      as: workspace.admin,
+      body: { name: "Hidden", leadTeamId: hidden.id },
+    });
+    const hiddenId = (inaccessible.body as { id: string }).id;
+    await newTask(workspace, workspace.admin, {
+      projectId: hidden.id,
+      outcomeId: shared.id,
+      title: "Hidden task",
+    });
+    await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      outcomeId: shared.id,
+      title: "Visible task",
+    });
+    for (const [tool, args, path] of [
+      ["list_outcomes", {}, "/api/v1/outcomes"],
+      ["get_outcome", { id: shared.id }, `/api/v1/outcomes/${shared.id}`],
+    ] as const) {
+      const rest = await send(workspace.app, "GET", path, { as: asCoder });
+      expect(answered(await call(mcp, tool, args))).toEqual(rest.body);
+    }
+    const visible = answered(
+      await call(mcp, "get_outcome", { id: shared.id }),
+    ) as {
+      teams: unknown[];
+      leadTeamId: unknown;
+      version: number;
+      taskCounts: Record<string, number>;
+    };
+    expect(visible.teams).toHaveLength(1);
+    expect(visible.leadTeamId).toBeNull();
+    expect(Object.values(visible.taskCounts).reduce((a, b) => a + b, 0)).toBe(
+      1,
+    );
+    const missing = await call(mcp, "get_outcome", { id: hiddenId });
+    expect(missing.isError).toBe(true);
+    expect(jsonOf(missing)).toMatchObject({
+      status: 404,
+      type: problemType("not-found"),
+    });
+    const own = answered(
+      await call(mcp, "save_outcome", {
+        name: "Agent project",
+        leadTeamId: project.id,
+      }),
+    ) as { id: string; version: number };
+    const edited = answered(
+      await call(mcp, "save_outcome", {
+        id: own.id,
+        version: own.version,
+        name: "Edited",
+      }),
+    ) as { version: number };
+    expect(edited.version).toBe(own.version + 1);
+    const stale = await call(mcp, "save_outcome", {
+      id: own.id,
+      version: own.version,
+      name: "Stale",
+    });
+    expect(stale.isError).toBe(true);
+    expect(jsonOf(stale)).toMatchObject({
+      status: 412,
+      type: problemType("precondition-failed"),
+    });
+    expect(
+      (await call(mcp, "save_outcome", { id: own.id, name: "Missing version" }))
+        .isError,
+    ).toBe(true);
+  });
+
+  test("outcome tools make one settled request for valid input and none for invalid input", async () => {
+    const { workspace, project, asCoder, url } = await team();
+    const requests: { method: string; path: string; query: string }[] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const target = new URL(String(input));
+      const response = await fetch(input, init);
+      requests.push({
+        method: init?.method ?? "GET",
+        path: target.pathname,
+        query: target.search,
+      });
+      return response;
+    };
+    const [mine, theirs] = InMemoryTransport.createLinkedPair();
+    await createMcpServer(
+      createClient({ baseUrl: url, token: asCoder.secret, fetch: fetcher }),
+    ).connect(theirs);
+    const mcp = new Client({ name: "request-test", version: "0" });
+    await mcp.connect(mine);
+    const { tools } = await mcp.listTools();
+    expect(
+      tools.find(({ name }) => name === "list_outcomes")?.inputSchema,
+    ).toMatchObject({
+      additionalProperties: false,
+      properties: { state: { anyOf: [{}, { minItems: 1 }] } },
+    });
+    expect(
+      tools.find(({ name }) => name === "get_outcome")?.inputSchema,
+    ).toMatchObject({ additionalProperties: false });
+    const check = async (
+      name: string,
+      args: Record<string, unknown>,
+      expected: (typeof requests)[number] | null,
+    ) => {
+      requests.length = 0;
+      const response = await call(mcp, name, args);
+      expect(response.isError).toBe(expected === null ? true : undefined);
+      expect(requests).toEqual(expected === null ? [] : [expected]);
+      return response;
+    };
+    const created = await check(
+      "save_outcome",
+      { name: "Delivery", leadTeamId: project.id },
+      { method: "POST", path: "/api/v1/outcomes", query: "" },
+    );
+    const item = created.structuredContent as { id: string; version: number };
+    await check(
+      "list_outcomes",
+      {
+        team: project.key,
+        state: ["planned", "started"],
+        archived: false,
+        limit: 5,
+      },
+      {
+        method: "GET",
+        path: "/api/v1/outcomes",
+        query: "?limit=5&team=ENG&state=planned&state=started&archived=false",
+      },
+    );
+    await check(
+      "get_outcome",
+      { id: item.id },
+      { method: "GET", path: `/api/v1/outcomes/${item.id}`, query: "" },
+    );
+    await check(
+      "save_outcome",
+      { id: item.id, version: item.version, name: "Updated" },
+      { method: "PATCH", path: `/api/v1/outcomes/${item.id}`, query: "" },
+    );
+    const other = await createProject(workspace, workspace.admin, "OPS");
+    const shared = await send(workspace.app, "POST", "/api/v1/outcomes", {
+      as: workspace.admin,
+      body: { name: "Shared", leadTeamId: other.id, teamIds: [project.id] },
+    });
+    const sharedItem = shared.body as { id: string; version: number };
+    const removed = await check(
+      "save_outcome",
+      { id: sharedItem.id, version: sharedItem.version, teamIds: [] },
+      { method: "PATCH", path: `/api/v1/outcomes/${sharedItem.id}`, query: "" },
+    );
+    expect(removed.content).toEqual([]);
+    expect(removed.structuredContent).toBeUndefined();
+    for (const [name, args] of [
+      ["list_outcomes", { state: [] }],
+      ["list_outcomes", { project: "ENG" }],
+      ["get_outcome", { id: item.id, project: "ENG" }],
+      ["save_outcome", {}],
+      ["save_outcome", { name: "Missing team" }],
+      [
+        "save_outcome",
+        { name: "Unexpected version", leadTeamId: project.id, version: 1 },
+      ],
+      ["save_outcome", { id: item.id, name: "Missing version" }],
+      ["save_outcome", { id: item.id, version: 1, project: "ENG" }],
+    ] as const)
+      await check(name, args, null);
+    await mcp.close();
+  });
+
+  test("Team tools and Team arguments return the same data as the legacy names", async () => {
+    const { mcp, project, workspace, coder } = await team();
+    const other = await createProject(workspace, workspace.admin, "OPS");
+    await setMember(workspace, other.key, coder.id);
+    const elsewhere = await newTask(workspace, workspace.admin, {
+      projectId: other.id,
+      title: "Outside the filter",
+    });
+    for (const [legacy, twin, args] of [
+      ["list_projects", "list_teams", {}],
+      ["get_project", "get_team", { query: project.key }],
+    ] as const) {
+      const old = await call(mcp, legacy, args);
+      const current = await call(mcp, twin, args);
+      expect(answered(current)).toEqual(answered(old));
+      expect(current.structuredContent).toEqual(old.structuredContent);
+    }
+    const { tools } = await mcp.listTools();
+    for (const name of ["list_projects", "get_project"]) {
+      expect(tools.find((tool) => tool.name === name)?.description).toMatch(
+        /^Teams \(named projects in API version 1\)/,
+      );
+    }
+
+    const projects = answered(await call(mcp, "list_teams", {})) as {
+      data: { id: string }[];
+    };
+    expect(projects.data.map(({ id }) => id).sort()).toEqual(
+      [project.id, other.id].sort(),
+    );
+    const result = answered(
+      await call(mcp, "save_task", { teamId: project.id, title: "By team" }),
+    );
+    const { task } = TaskWriteResult.parse(result);
+    expect(result).toMatchObject({ task: { teamId: project.id } });
+    const all = answered(await call(mcp, "list_tasks", {})) as {
+      data: { id: string }[];
+    };
+    expect(all.data.map(({ id }) => id).sort()).toEqual(
+      [task.id, elsewhere.id].sort(),
+    );
+    expect(
+      answered(await call(mcp, "list_tasks", { team: project.key })),
+    ).toMatchObject({
+      data: [{ id: task.id }],
+    });
+    for (const [name, fields] of [
+      ["list_tasks", {}],
+      ["list_task_labels", {}],
+      ["list_task_statuses", {}],
+      ["get_task_status", { name: "Backlog" }],
+    ] as const) {
+      expect(
+        answered(await call(mcp, name, { ...fields, team: project.key })),
+      ).toEqual(
+        answered(await call(mcp, name, { ...fields, project: project.key })),
+      );
+      expect(
+        (
+          await call(mcp, name, {
+            ...fields,
+            project: project.key,
+            team: project.key,
+          })
+        ).isError,
+      ).toBe(true);
+    }
+    await setMember(workspace, project.key, coder.id, "admin");
+    const label = answered(
+      await call(mcp, "save_task_label", {
+        teamId: project.id,
+        name: "By team",
+        color: "#6688cc",
+      }),
+    );
+    expect(label).toMatchObject({ teamId: project.id });
+  }, 30_000);
 
   test("each tool's input schema holds the fields of the route it wraps", async () => {
     const { mcp } = await team();
@@ -441,9 +716,10 @@ describe("the MCP server", () => {
       "/api/v1/projects/ENG/statuses",
       { as: asCoder },
     );
-    const [first, second] = (listed.body as { data: unknown[] }).data.map(
-      (status) => Status.parse(status),
-    );
+    const [firstWire, secondWire] = (listed.body as { data: unknown[] }).data;
+    const first = firstWire === undefined ? undefined : Status.parse(firstWire);
+    const second =
+      secondWire === undefined ? undefined : Status.parse(secondWire);
     if (first === undefined || second === undefined) {
       throw new Error("The project has fewer than two statuses");
     }
@@ -451,7 +727,7 @@ describe("the MCP server", () => {
       answered(
         await call(mcp, "get_task_status", { project: "ENG", id: first.id }),
       ),
-    ).toEqual(first);
+    ).toEqual(firstWire);
     expect(
       answered(
         await call(mcp, "get_task_status", {
@@ -459,7 +735,7 @@ describe("the MCP server", () => {
           name: second.name,
         }),
       ),
-    ).toEqual(second);
+    ).toEqual(secondWire);
     const unmatched = await call(mcp, "get_task_status", {
       project: "ENG",
       name: "No such status",

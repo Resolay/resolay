@@ -56,6 +56,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
     migrationsFolder: migrationsUpTo(lastTag),
   });
   await previous.pool.query(rateLimitBucketTable);
+  await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   return previous;
 }
 
@@ -63,6 +64,7 @@ async function migrateToThisRelease({
   pool,
 }: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
   await pool.query("DROP TABLE rate_limit_bucket");
+  await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await migrate(drizzle({ client: pool }), { migrationsFolder });
 }
 
@@ -1314,11 +1316,64 @@ test("the approval migration backfills redirect URIs from unspent codes and pres
   ).toBe(0);
 });
 
+test("the outcomes migration preserves every stored row and leaves every task without a project", async () => {
+  const previous =
+    await databaseOfThePreviousReleaseServedByThisOne("0023_audit_log");
+  const workspace = await setUpWorkspace(previous);
+  const { pool, admin } = workspace;
+  const team = await createProject(workspace, admin, "ENG");
+  const member = await person(workspace, "sam");
+  await setMember(workspace, team.key, member.id);
+  const task = await newTask(workspace, admin, {
+    title: "Keep the history",
+    projectId: team.id,
+  });
+  written(
+    await patchTask(workspace, admin, task.id, { assigneeId: member.id }),
+  );
+  await commentOn(workspace, member.credentials, task.id, "Ready");
+  await newTask(workspace, member.credentials, {
+    title: "Keep the number",
+    projectId: team.id,
+  });
+  await pool.query("DROP TABLE rate_limit_bucket");
+  await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
+  });
+  const tables = await pool.query<{ name: string }>(
+    "SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+  );
+  async function snapshot(before: boolean) {
+    const result = new Map<string, string[]>();
+    for (const { name } of tables.rows) {
+      const addition =
+        before && name === "task" ? ` || '{"outcome_id":null}'::jsonb` : "";
+      const { rows } = await pool.query<{ value: string }>(
+        `SELECT (to_jsonb(t)${addition})::text AS value FROM ${name} t ORDER BY value`,
+      );
+      result.set(
+        name,
+        rows.map((row) => row.value),
+      );
+    }
+    return result;
+  }
+  const expected = await snapshot(true);
+  expect(expected.get("task")).toHaveLength(2);
+  expect(expected.get("task_change")?.length).toBeGreaterThan(0);
+  await migrate(db, { migrationsFolder });
+  expect(await snapshot(false)).toEqual(expected);
+  expect((await pool.query("SELECT * FROM outcome")).rows).toEqual([]);
+  expect((await pool.query("SELECT * FROM outcome_team")).rows).toEqual([]);
+});
+
 test("maximum access defaults to full on existing clients and approvals and accepts read only for admin clients and approvals", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
+    migrationsFolder: migrationsUpTo("0035_activity_order"),
   });
   const {
     rows: [person],

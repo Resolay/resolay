@@ -22,10 +22,14 @@ import {
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { TaskComposeDialog } from "../ui/task-compose-dialog.tsx";
+import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
+import { TeamCreateDialog } from "./team-create-dialog.tsx";
 
 type Overlay =
   | { kind: "closed" }
   | { kind: "commandMenu" }
+  | { kind: "outcomeCreate"; teamId: ProjectId | undefined }
+  | { kind: "teamCreate" }
   | { kind: "composer"; context: ComposeContext | null };
 
 type PageCommands = { group: string; commands: () => Command[] };
@@ -40,6 +44,8 @@ const dismissed: Closing = { kind: "dismissed" };
 type Host = {
   canCreate: boolean;
   openCommandMenu: () => void;
+  openOutcomeCreate: (teamId?: ProjectId) => void;
+  openTeamCreate: () => void;
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
   addComposeProject: (projectId: ProjectId) => () => void;
@@ -146,6 +152,12 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const [host] = useState<Omit<Host, "canCreate">>(() => ({
     openCommandMenu: () => show({ kind: "commandMenu" }),
+    openOutcomeCreate: (teamId) =>
+      show({
+        kind: "outcomeCreate",
+        teamId: teamId ?? composeProjects.current.at(-1),
+      }),
+    openTeamCreate: () => show({ kind: "teamCreate" }),
     openComposer: (context) =>
       show({ kind: "composer", context: context ?? pageContext() }),
     addPageCommands: (entry) => {
@@ -196,20 +208,25 @@ export function CommandHost({ children }: { children: ReactNode }) {
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,
-      ...(canCreate
-        ? [
-            {
-              label: "Create",
-              commands: [
+      {
+        label: "Create",
+        commands: [
+          ...(canCreate
+            ? [
                 {
                   id: "create-task",
                   label: "Create new task",
                   run: () => host.openComposer(),
                 },
-              ],
-            },
-          ]
-        : []),
+              ]
+            : []),
+          {
+            id: "create-team",
+            label: "Create team",
+            run: () => host.openTeamCreate(),
+          },
+        ],
+      },
       {
         label: "Navigate",
         commands: [
@@ -219,13 +236,14 @@ export function CommandHost({ children }: { children: ReactNode }) {
             label: "Go to My tasks",
             run: go("/my-tasks/assigned"),
           },
+          { id: "activity", label: "Go to Activity", run: go("/activity") },
           ...projects.map((project) => ({
             id: `project-${project.id}`,
             label: `Go to ${project.name}`,
             run: () =>
               closeAndNavigate(() =>
                 navigate({
-                  to: "/projects/$key",
+                  to: "/teams/$key",
                   params: { key: project.key },
                 }),
               ),
@@ -233,7 +251,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           {
             id: "settings",
             label: "Go to Settings",
-            run: go("/settings/notifications"),
+            run: go("/settings/account/notifications"),
           },
         ],
       },
@@ -250,6 +268,22 @@ export function CommandHost({ children }: { children: ReactNode }) {
               close();
             },
           },
+        ],
+      },
+      {
+        label: "Projects",
+        afterTasks: true,
+        commands: [
+          ...(canCreate
+            ? [
+                {
+                  id: "create-project",
+                  label: "Create project",
+                  run: () => host.openOutcomeCreate(),
+                },
+              ]
+            : []),
+          { id: "projects", label: "Go to Projects", run: go("/projects") },
         ],
       },
     ];
@@ -272,6 +306,22 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),
               )
             }
+            onCloseAutoFocus={settleFocus}
+          />
+        ) : overlay.kind === "outcomeCreate" ? (
+          <OutcomeCreateDialog
+            initialTeamId={overlay.teamId}
+            onClose={() => close()}
+            onCloseAutoFocus={settleFocus}
+          />
+        ) : overlay.kind === "teamCreate" ? (
+          <TeamCreateDialog
+            onCreated={(key) =>
+              closeAndNavigate(() =>
+                navigate({ to: "/teams/$key", params: { key } }),
+              )
+            }
+            onCancel={() => close()}
             onCloseAutoFocus={settleFocus}
           />
         ) : overlay.kind === "composer" ? (

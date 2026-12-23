@@ -4,6 +4,7 @@ import { dispatcherFor } from "./client.ts";
 import type { Workspace } from "./fixtures.ts";
 import {
   heldTransaction,
+  raceOfThisTest,
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
@@ -15,6 +16,132 @@ type DeliveryTable =
   | "chat_ping"
   | "push_delivery"
   | "push_test";
+
+async function readDelivery(workspace: Workspace, table: DeliveryTable) {
+  const { rows } = await workspace.pool.query(
+    `SELECT state, attempt, next_attempt_at::text, last_status, last_error FROM ${table}`,
+  );
+  return rows;
+}
+
+export async function databaseTime(workspace: Workspace): Promise<string> {
+  const { rows } = await workspace.pool.query<{ timestamp: string }>(
+    "SELECT clock_timestamp()::text AS timestamp",
+  );
+  const time = rows[0]?.timestamp;
+  if (time === undefined) throw new Error("Database clock returned no time");
+  return time;
+}
+
+export async function expectRetryScheduled(
+  workspace: Workspace,
+  table: DeliveryTable,
+  before: string,
+  after: string,
+  delay: number,
+): Promise<void> {
+  const { rows } = await workspace.pool.query<{ scheduled: boolean }>(
+    `SELECT next_attempt_at BETWEEN
+      $1::timestamptz + make_interval(secs => $3) AND
+      $2::timestamptz + make_interval(secs => $3) AS scheduled
+      FROM ${table}`,
+    [before, after, delay],
+  );
+  expect(rows).toEqual([{ scheduled: true }]);
+}
+
+export async function expectStalledWorkerLeavesLaterDeliveryIntact(
+  workspace: Workspace,
+  table: DeliveryTable,
+  receiver: Receiver,
+): Promise<void> {
+  const deps = dispatcherFor(workspace);
+  await fanOut(deps.db);
+  const renewed = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const transaction = deps.db.transaction.bind(deps.db);
+  let stalled = false;
+  let now = 0;
+  deps.monotonicNow = () => now;
+  deps.db.transaction = async (work, config) => {
+    const result = await transaction(work, config);
+    if (!stalled) {
+      stalled = true;
+      renewed.resolve();
+      await resume.promise;
+    }
+    return result;
+  };
+  const stale = sendDue(deps);
+  settledBeforeTeardown(stale);
+  raceOfThisTest().barriers.push(() => resume.resolve());
+  try {
+    await Promise.race([renewed.promise, stale]);
+    expect(stalled).toBe(true);
+    expect(receiver.requestsStarted).toBe(0);
+    expect(await readDelivery(workspace, table)).toMatchObject([
+      { state: "pending", attempt: 0, last_status: null, last_error: null },
+    ]);
+    now += 61_000;
+    await workspace.pool.query(`UPDATE ${table} SET next_attempt_at = now()`);
+    expect(await sendDue(dispatcherFor(workspace))).toBe(1);
+    const succeeded = await readDelivery(workspace, table);
+    expect(succeeded).toMatchObject([
+      { state: "succeeded", attempt: 1, last_status: 204, last_error: null },
+    ]);
+    resume.resolve();
+    expect(await stale).toBe(1);
+    expect(receiver.received).toHaveLength(1);
+    expect(receiver.requestsStarted).toBe(1);
+    expect(await readDelivery(workspace, table)).toEqual(succeeded);
+  } finally {
+    resume.resolve();
+    await Promise.allSettled([stale]);
+  }
+}
+
+export async function expectRefusedSendsExhaustRetries(
+  workspace: Workspace,
+  table: DeliveryTable,
+  receiver: Receiver,
+  retryDelays: readonly number[],
+): Promise<void> {
+  const deps = dispatcherFor(workspace);
+  let now = 0;
+  deps.monotonicNow = () => {
+    const read = now;
+    now += 40_000;
+    return read;
+  };
+  await fanOut(deps.db);
+  for (const [index, delay] of retryDelays.entries()) {
+    const before = await databaseTime(workspace);
+    expect(await sendDue(deps)).toBe(1);
+    const after = await databaseTime(workspace);
+    expect(await readDelivery(workspace, table)).toMatchObject([
+      {
+        state: "pending",
+        attempt: index + 1,
+        last_status: null,
+        last_error: "delivery-send-budget-exhausted",
+      },
+    ]);
+    await expectRetryScheduled(workspace, table, before, after, delay);
+    expect(await sendDue(deps)).toBe(0);
+    await workspace.pool.query(`UPDATE ${table} SET next_attempt_at = now()`);
+  }
+  expect(await sendDue(deps)).toBe(1);
+  expect(await readDelivery(workspace, table)).toMatchObject([
+    {
+      state: "dead",
+      attempt: retryDelays.length + 1,
+      last_status: null,
+      last_error: "delivery-send-budget-exhausted",
+    },
+  ]);
+  expect(await sendDue(deps)).toBe(0);
+  expect(receiver.requestsStarted).toBe(0);
+}
 
 export async function expectLostClaimBeforeSend(
   workspace: Workspace,

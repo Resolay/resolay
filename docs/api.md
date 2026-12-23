@@ -8,7 +8,7 @@
 | Scripts | `Authorization: Bearer rsp_…`, a personal access token. From a signed-in session, create a token with `POST /api/v1/me/tokens` and revoke one with `DELETE /api/v1/me/tokens/{id}`. A token expires after 90 days unless set otherwise. |
 | Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md).                                                                                          |
 
-Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `projects` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Client authentications at `/oauth/token` have the same three limits for a client ID, counted apart from sign-ins. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password or secret.
+Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Client authentications at `/oauth/token` have the same three limits for a client ID, counted apart from sign-ins. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password or secret.
 
 ### Administrative automation
 
@@ -21,6 +21,18 @@ These administrative actions require a signed-in browser session and answer `403
 - Revoke an agent's access token with `DELETE /api/v1/agents/{id}/tokens/{tokenId}`.
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
+
+## Teams
+
+In API version 1, `project` names a Team. A Team owns its task identifiers, statuses, members, and settings.
+
+Every route under `/api/v1/projects` has the same method, access rules, and response under `/api/v1/teams`. This includes paths for a Team's members, statuses, and chat integrations. A key the Team used before still resolves to the Team, and responses carry its current key. A person with `tasks:write` can create a Team with `POST /api/v1/teams`. The creator becomes a Team admin and the Team starts with its default statuses.
+
+When an input accepts `projectId`, `project`, or `projectIds` to name a Team, you can use `teamId`, `team`, or `teamIds` respectively. Use one name per pair. Validation errors point to the name you sent. If a request sends both, it gets `400 validation` with a pointer to the second name in request order.
+
+When the Team is required, supply one of the two names. To create a task, use `teamId` or `projectId`. To save an `allTasks` view, use `team` or `project`. For compatibility with existing clients, the OpenAPI request schemas for these two operations list only the required legacy name.
+
+Responses include `teamId` alongside `projectId` on task records, statuses, labels, label groups, view preferences, Team chat integration scopes, and event envelopes. `GET /api/v1/me` includes `teams` alongside `projects`. Use `teamIds` as an input alias when creating or updating a webhook subscription. Subscription responses return those IDs in `filter.projectIds`. Stored event contexts include the Team aliases when they fit in the context size limit. Task moves use `projectId` in task history. Event types, subject types, problem identifiers, schema names, and `replaceProjectLabels` keep their original spelling.
 
 ## Rate limits
 
@@ -105,6 +117,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `vapid-key-changed`          | 409    | The push subscription was made with a key that is not current                |
 | `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
 | `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
+| `outcome-team-has-tasks`     | 409    | The team still has tasks in the project                                      |
 | `events-pruned`              | 410    | Retention already pruned the requested events                                |
 | `precondition-failed`        | 412    | The task changed since the version in If-Match                               |
 | `egress-blocked`             | 422    | The URL is not an allowed destination                                        |
@@ -112,6 +125,9 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `invalid-move-target`        | 422    | Tasks can only move to another status of the same project                    |
 | `label-scope-mismatch`       | 422    | A label belongs to the same project as its group                             |
 | `actor-not-member`           | 422    | An assignee, delegate, or subscriber must be an active member of the project |
+| `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
+| `outcome-archived`           | 422    | The project is archived                                                      |
+| `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
 | `label-not-in-project`       | 422    | A task's labels are workspace-wide or of the task's project                  |
@@ -137,6 +153,51 @@ Two lists page by sequence number instead:
 - `GET /api/v1/webhooks/{id}/deliveries` takes `beforeSeq` and `limit`, from 1 to 200 and 50 by default, and answers `{ "data": […] }`, newest first.
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
+
+## Activity
+
+`GET /api/v1/activity` requires `read` and returns activity on tasks you can read now, using the same visibility as the task list. Results are ordered by `at` descending, then `id` descending, and use the standard `cursor` and `limit` parameters. The UTC `at` value ends in `Z` and may carry microseconds, with up to six fractional digits. The default limit is 50 and the maximum is 200.
+
+Entries have kind `created`, `change`, or `comment`. Each entry gives the actor and the task's current identifier and title. Changes include the changed fields, with status names resolved only from teams you can read. Changes to `outcomeId` also include `outcome: { from, to }`. Each side contains `{ id, name }` for a shared project you can read, or `null` if the side is absent or unreadable. Creation and change entries include `handoff: { id, excerpt }` for a live hand-off note, or `handoff: null` if the note is absent or deleted. Discussion comments and hand-off notes give a plain-text excerpt of at most 200 characters. Deleted discussion comments are left out.
+
+Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `comment`, or `other`. Repeat `kind` or separate values with commas to match any selected kind. A change touching both status and assignment appears once. Continue an activity cursor with the same signed-in actor and filters. A cursor issued to another actor or for different filters answers `400 validation` with the pointer `/cursor`.
+
+## Projects (outcomes)
+
+In API version 1, a Project is an `outcome`, because `project` names a Team. A Project has one lead team and can include other teams. People and agents use the same routes. Reads require `read` and writes require `tasks:write`.
+
+| Request under `/api/v1`       | Result                                                                                                                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /outcomes`               | A page of visible projects, newest first. Filter by `team` using a current or earlier key, repeat `state` to include several states, or set `archived=true` for archived projects only.                                        |
+| `POST /outcomes`              | Creates a project and returns it with status `201`. Send `name` and `leadTeamId`. You can also send `teamIds`, `description` (Markdown), `state`, `leadId`, `startOn` and `targetOn`. The lead team is included automatically. |
+| `GET /outcomes/{id}`          | The project and its `ETag`, including when archived.                                                                                                                                                                           |
+| `PATCH /outcomes/{id}`        | Updates only the fields you send. A supplied `teamIds` replaces the teams you can see and preserves every hidden team.                                                                                                         |
+| `POST /outcomes/{id}/archive` | Hides the project from the default list and prevents edits. Existing task links stay in place.                                                                                                                                 |
+| `POST /outcomes/{id}/restore` | Returns the project to the default list and allows edits again.                                                                                                                                                                |
+
+You can see and edit a project when you belong to at least one participating team. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Workspace admins can act across all teams through a session or personal token. Over MCP they act as members.
+
+The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. If your `PATCH` removes the last team you can see, the server saves your changes and returns `204` with no body. Subsequent requests for a project with no visible teams return `404`.
+
+To remove the lead team, choose another participating team as lead first. A team with linked tasks, even closed or archived ones, cannot leave. The `409 outcome-team-has-tasks` response includes `teamId` and `count`.
+
+Set `leadId` to an active person or agent in a participating team you can see, or to `null` to clear it. Leaving a team later does not clear the lead. Projects start in `backlog` by default and can move freely between `backlog`, `planned`, `started`, `paused`, `completed` and `canceled`. Entering `started` without a start date sets it to today in UTC. Dates use `YYYY-MM-DD`. The target date must be on or after the start date when both are set.
+
+Each project and each team reports `taskCounts` by status type for linked tasks that are visible to you and not archived. Progress is `(completed + 0.25 × started) / (backlog + unstarted + started + completed)`. Triage and canceled tasks appear in the counts and contribute nothing to the formula. When the denominator is zero, `progress` is `null`.
+
+Send an `Idempotency-Key` on creation to retry the same request safely for 24 hours. The server replays the saved response only if you can still see the project and every team in that response. Otherwise, it returns `404 not-found`, just as for an unknown project. A fresh `GET /outcomes/{id}` can still succeed through a remaining team.
+
+To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Only changes to the project's own fields affect its `version`, `updatedAt` and `ETag`. Adding or removing teams and changes to task counts leave all three unchanged.
+
+### Tasks in a project
+
+Send `outcomeId` to `POST /tasks` or `PATCH /tasks/{ref}` to link a task to a project. Each task has at most one project. Linking leaves the task's team, number, identifier and readers unchanged. Send `outcomeId: null` to unlink, including from an archived project. An unknown or hidden project ID returns `422 team-not-in-outcome`, as does a project that does not include the task's team. A new link to an archived project returns `422 outcome-archived` once the team check passes.
+
+Over MCP, linking to a project requires membership in the task's team. If that team is hidden, the link returns `422 team-not-in-outcome`. A task write retried with the same idempotency key checks current access to the saved task and hides project IDs the caller can no longer see.
+
+When a task moves to another team, it keeps its project only if the destination team takes part and the caller has access through that team. The same rule applies to each sub-task that moves along. If the move specifies `outcomeId`, Resolay checks it against the destination team. A change of project appears as `outcomeId: { from, to }` in the same history entry as the rest of the write. For a hidden project, `from` or `to` is `null` and the corresponding `fromHidden` or `toHidden` is `{ "hidden": true }`.
+
+Use `GET /tasks?outcome=<id>` to list the linked tasks you can see, or `GET /tasks?outcome=none` for tasks with no visible project link. Over MCP, a project ID filter lists tasks in participating teams you belong to. A hidden project and an unknown project both return `404 not-found`. The default list and the project totals exclude archived tasks. Use `archived=true` to list archived tasks instead.
 
 ## Safe retries
 
