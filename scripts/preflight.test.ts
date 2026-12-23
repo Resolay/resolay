@@ -62,6 +62,7 @@ import {
   matchesWorkflowPaths,
   plan,
   readFormalPaths,
+  specsOf,
 } from "./preflight-rules.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -169,12 +170,14 @@ test("every file under apps/web/e2e that is not a spec, such as api.ts, selects 
     const selection = plan(modified(path), formalPaths);
     expect(selection.everything, path).toEqual([path]);
     expect([...selection.checks.keys()], path).toEqual(checkOrder);
-    expect(plan(modified(path, spec), formalPaths).e2eSpecs).toBeUndefined();
+    expect(specsOf("e2e", plan(modified(path, spec), formalPaths))).toBe(
+      "every spec",
+    );
   }
   expect(plan(modified(spec), formalPaths).everything).toEqual([]);
-  expect(plan(modified(spec, "docs/index.md"), formalPaths).e2eSpecs).toEqual([
-    "e2e/inbox.spec.ts",
-  ]);
+  expect(
+    specsOf("e2e", plan(modified(spec, "docs/index.md"), formalPaths)),
+  ).toEqual([spec]);
 });
 
 test("every product source path selects the CI-only image, compose smoke, and agent checks, which run the built product", () => {
@@ -326,7 +329,7 @@ test("a path with a newline in its name still matches the globs of its folder", 
 
 test("a narrowed e2e run passes Playwright a filter that matches only the changed spec, even with brackets in its name", () => {
   const spec = "apps/web/e2e/inbo[x].spec.ts";
-  const selection = plan(modified(spec), formalPaths);
+  const selection = plan(modified(spec), formalPaths, [spec]);
   const [command = []] = commandsFor("e2e", selection, () => true);
   expect(command.slice(0, -1)).toEqual(checks.e2e.local[0]);
   const filter = new RegExp(command.at(-1) ?? "", "gi");
@@ -406,23 +409,29 @@ test("the lockfile and the server's database test harness select every check and
 
 test("an edited e2e spec narrows e2e to that spec, and a renamed spec runs the whole suite", () => {
   expect(
-    plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths).e2eSpecs,
-  ).toEqual(["e2e/inbox.spec.ts"]);
+    specsOf("e2e", plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths)),
+  ).toEqual(["apps/web/e2e/inbox.spec.ts"]);
   expect(
-    plan(
-      [
-        { path: "apps/web/e2e/old.spec.ts", kind: "renamed" },
-        { path: "apps/web/e2e/new.spec.ts", kind: "renamed" },
-      ],
-      formalPaths,
-    ).e2eSpecs,
-  ).toBeUndefined();
+    specsOf(
+      "e2e",
+      plan(
+        [
+          { path: "apps/web/e2e/old.spec.ts", kind: "renamed" },
+          { path: "apps/web/e2e/new.spec.ts", kind: "renamed" },
+        ],
+        formalPaths,
+      ),
+    ),
+  ).toBe("every spec");
 });
 
 test("a captures spec runs the whole e2e suite, because pnpm e2e does not run the captures project", () => {
   expect(
-    plan(modified("apps/web/e2e/captures.spec.ts"), formalPaths).e2eSpecs,
-  ).toBeUndefined();
+    specsOf(
+      "e2e",
+      plan(modified("apps/web/e2e/captures.spec.ts"), formalPaths),
+    ),
+  ).toBe("every spec");
 });
 
 test("a change to the pinned MCP tool list runs the API check test that reads it", () => {
@@ -1017,7 +1026,7 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
-    "Planned 12 checks: 4 fast, 4 heavy, 4 CI only. Nothing ran.",
+    "Planned 11 checks: 4 fast, 3 heavy, 4 CI only. Nothing ran.",
   );
 });
 
@@ -1134,7 +1143,7 @@ test("a change that selects every test runs CI's test command", () => {
 });
 
 test("the browser matrix runs CI's playwright command once per browser", () => {
-  const selection = plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths);
+  const selection = plan(modified("apps/web/src/main.tsx"), formalPaths);
   expect(commandsFor("e2e-browsers", selection, () => true)).toEqual(
     ["firefox", "webkit"].map((browser) => [
       "pnpm",

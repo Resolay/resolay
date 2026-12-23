@@ -29,7 +29,9 @@ import {
   type Plan,
   plan,
   planForUnknownChange,
+  playwrightFileFilter,
   readFormalPaths,
+  specsOf,
   vitestOptions,
 } from "./preflight-rules.ts";
 
@@ -301,8 +303,10 @@ function testCommands(
     : commands;
 }
 
-function playwrightFileFilter(spec: string): string {
-  return `(^|/)${spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
+export function playwrightFilters(id: CheckId, selection: Plan): string[] {
+  if (id !== "e2e" && id !== "e2e-browsers") return [];
+  const specs = specsOf(id, selection);
+  return specs === "every spec" ? [] : specs.map(playwrightFileFilter);
 }
 
 export function commandsFor(
@@ -311,11 +315,8 @@ export function commandsFor(
   exists: (path: string) => boolean,
 ): string[][] {
   if (id === "tests") return testCommands(selection, exists);
-  const specs = id === "e2e" ? (selection.e2eSpecs ?? []) : [];
-  return checks[id].local.map((argv) => [
-    ...argv,
-    ...specs.map(playwrightFileFilter),
-  ]);
+  const filters = playwrightFilters(id, selection);
+  return checks[id].local.map((argv) => [...argv, ...filters]);
 }
 
 export type Status =

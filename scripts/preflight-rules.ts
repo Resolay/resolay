@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 export const checkOrder = [
@@ -140,7 +141,7 @@ export const checks: Record<CheckId, Check> = {
   },
   tests: {
     cost: "fast",
-    ciCommands: ["pnpm test --maxWorkers=3"],
+    ciCommands: ["node scripts/ci-scope.ts run tests"],
     local: [["pnpm", "test", ...vitestOptions]],
     inputs: [],
   },
@@ -158,7 +159,7 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: ["pnpm e2e"],
+    ciCommands: ["node scripts/ci-scope.ts run e2e"],
     local: [["pnpm", "e2e"]],
     inputs: [
       migrationFiles,
@@ -171,16 +172,14 @@ export const checks: Record<CheckId, Check> = {
   },
   captures: {
     cost: "heavy",
-    ciCommands: ["pnpm --filter @resolay/web captures"],
+    ciCommands: ["node scripts/ci-scope.ts run captures"],
     local: [[...pnpmIn("@resolay/web"), "captures"]],
     inputs: [migrationFiles, browserSetup, ...ciScopeDecision],
     needs: builtApp,
   },
   "e2e-browsers": {
     cost: "heavy",
-    ciCommands: [
-      `pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
-    ],
+    ciCommands: ["node scripts/ci-scope.ts run e2e-browsers"],
     local: [browserRun("firefox"), browserRun("webkit")],
     inputs: [
       migrationFiles,
@@ -306,7 +305,10 @@ const documentationDeploy = [
   "bash scripts/deploy-docs.sh",
 ];
 
-const ciScope = ["node scripts/ci-scope.ts", "node scripts/ci-scope.ts report"];
+const ciScope = ["check", "e2e", "e2e-browsers", "image"].flatMap((job) => [
+  `node scripts/ci-scope.ts decide ${job}`,
+  `node scripts/ci-scope.ts report ${job}`,
+]);
 
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...ciScope,
@@ -355,6 +357,214 @@ const ciOnlyChecks: CheckId[] = [
 ];
 const markdownLinks = "scripts/markdown-links.test.ts";
 
+const webSources = (...names: string[]) =>
+  names.map((name) => `apps/web/src/${name}`);
+const specFiles = (...names: string[]) =>
+  names.map((name) => `apps/web/e2e/${name}.spec.ts`);
+
+export type WebScreen = { sources: string[]; specs: string[] };
+
+export const webScreens: Record<string, WebScreen> = {
+  activity: {
+    sources: webSources("screens/activity.tsx", "activity.ts"),
+    specs: specFiles("activity"),
+  },
+  agents: {
+    sources: webSources("screens/agents.tsx"),
+    specs: specFiles("agents", "settings", "webhooks"),
+  },
+  "api-keys": {
+    sources: webSources("screens/api-keys.tsx", "personal-api-keys.ts"),
+    specs: specFiles("personal-api-keys", "settings"),
+  },
+  "audit-log": {
+    sources: webSources("screens/audit-log.tsx"),
+    specs: specFiles("audit-log", "settings"),
+  },
+  "email-unsubscribe": {
+    sources: webSources("screens/email-unsubscribe.tsx"),
+    specs: specFiles("email"),
+  },
+  inbox: {
+    sources: webSources("screens/inbox.tsx"),
+    specs: specFiles(
+      "inbox",
+      "compose-and-commands",
+      "first-run",
+      "offline",
+      "shell",
+      "task-detail",
+      "two-factor",
+    ),
+  },
+  invite: {
+    sources: webSources("screens/invite.tsx"),
+    specs: specFiles("login-methods", "members", "relay"),
+  },
+  members: {
+    sources: webSources("screens/members.tsx", "members.ts"),
+    specs: specFiles(
+      "members",
+      "settings",
+      "two-factor",
+      "authentik-checklist",
+    ),
+  },
+  notifications: {
+    sources: webSources(
+      "screens/notifications.tsx",
+      "screens/chat-channels.tsx",
+    ),
+    specs: specFiles(
+      "chat-channels",
+      "email",
+      "inbox",
+      "push",
+      "settings",
+      "shell",
+    ),
+  },
+  "oauth-clients": {
+    sources: webSources(
+      "screens/oauth-clients.tsx",
+      "screens/oauth-client-approval.tsx",
+      "screens/oauth-client-details.tsx",
+    ),
+    specs: specFiles("oauth-clients", "settings"),
+  },
+  "oauth-consent": {
+    sources: webSources(
+      "screens/oauth-consent.tsx",
+      "oauth-consent.ts",
+      "oauth-access.ts",
+    ),
+    specs: specFiles(
+      "authorized-applications",
+      "oauth-clients",
+      "oauth-sign-in",
+    ),
+  },
+  outcome: {
+    sources: webSources("screens/outcome.tsx"),
+    specs: specFiles("project-visibility", "projects"),
+  },
+  "security-and-access": {
+    sources: webSources(
+      "screens/security-and-access.tsx",
+      "sign-in-methods.ts",
+      "oauth-access.ts",
+    ),
+    specs: specFiles(
+      "authorized-applications",
+      "first-run",
+      "oauth-clients",
+      "personal-api-keys",
+      "settings",
+      "sign-in-methods",
+      "two-factor",
+      "authentik-checklist",
+    ),
+  },
+  setup: {
+    sources: webSources("screens/setup.tsx"),
+    specs: specFiles("first-run"),
+  },
+  "sign-in-link": {
+    sources: webSources("screens/sign-in-link.tsx"),
+    specs: specFiles("login-methods", "authentik-checklist"),
+  },
+  task: {
+    sources: webSources(
+      "screens/task.tsx",
+      "screens/task-description.tsx",
+      "changes.ts",
+      "description-draft.ts",
+      "timeline.ts",
+    ),
+    specs: specFiles(
+      "activity",
+      "agents",
+      "compose-and-commands",
+      "first-run",
+      "identifiers",
+      "inbox",
+      "markdown",
+      "my-tasks",
+      "offline",
+      "projects",
+      "relay",
+      "shell",
+      "task-detail",
+      "task-views",
+    ),
+  },
+  team: {
+    sources: webSources("screens/team.tsx"),
+    specs: specFiles(
+      "accent",
+      "compose-and-commands",
+      "identifiers",
+      "relay",
+      "settings",
+      "shell",
+      "statuses",
+      "task-detail",
+      "task-key-column",
+      "task-views",
+      "team-create",
+      "team-urls",
+      "two-factor",
+    ),
+  },
+  "team-settings": {
+    sources: webSources(
+      "screens/team-settings.tsx",
+      "screens/chat-channels.tsx",
+    ),
+    specs: specFiles(
+      "chat-channels",
+      "identifiers",
+      "relay",
+      "settings",
+      "statuses",
+      "team-create",
+      "team-urls",
+    ),
+  },
+  webhooks: {
+    sources: webSources("screens/webhooks.tsx"),
+    specs: specFiles("webhooks", "settings"),
+  },
+  "workspace-security": {
+    sources: webSources(
+      "screens/workspace-security.tsx",
+      "identity-providers.ts",
+    ),
+    specs: specFiles(
+      "identity-providers",
+      "login-methods",
+      "settings",
+      "authentik-checklist",
+    ),
+  },
+  "workspace-settings": {
+    sources: webSources("screens/workspace-settings.tsx"),
+    specs: specFiles("workspace-settings", "settings"),
+  },
+};
+
+export const specsOfEveryScreen = specFiles(
+  "accessibility",
+  "acceptance-layout",
+  "keyboard-only",
+);
+export const specsOnEveryBrowser = specFiles("inbox", "push", "offline");
+export const [capturesSpec = ""] = specFiles("captures");
+export const webUnitTests = ["apps/web/src/**/*.test.ts"];
+export const e2eProjects = ["first run", "workspace", "acceptance"];
+export const e2eDirectory = "apps/web/e2e";
+const specFile = /^apps\/web\/e2e\/.+\.spec\.ts$/s;
+
 export const crossCutting: Area[] = [
   {
     paths: [
@@ -376,6 +586,7 @@ export const crossCutting: Area[] = [
     checks: [],
   },
   { paths: ["apps/web/e2e/**"], except: ["**/*.spec.ts"], checks: [] },
+  { paths: ciScopeDecision, checks: [] },
 ];
 
 export const everyPath: Area[] = [
@@ -645,20 +856,88 @@ export type TestScope = {
   related: string[];
 };
 
+export type SpecSelection =
+  | { whole: string[] }
+  | { specs: Map<string, string[]> };
+
 export type Plan = {
   checks: Map<CheckId, string[]>;
   everything: string[];
   tests: TestScope;
-  e2eSpecs: string[] | undefined;
+  specs: SpecSelection;
 };
 
+export function specFilesIn(root: string): string[] {
+  const directory = join(root, e2eDirectory);
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory, { recursive: true, encoding: "utf8" })
+    .map((name) => `${e2eDirectory}/${name.split(sep).join("/")}`)
+    .filter((path) => specFile.test(path))
+    .sort();
+}
+
+const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
+
+type SpecEffect = "whole suite" | { specs: string[]; changesAScreen: boolean };
+
+function specEffectOf(
+  { path, kind }: Change,
+  inRepository: ReadonlySet<string>,
+): SpecEffect {
+  if (kind !== "added" && kind !== "modified") return "whole suite";
+  if (matchesAny(path, webUnitTests)) {
+    return { specs: [], changesAScreen: false };
+  }
+  if (specFile.test(path)) {
+    return path !== capturesSpec && inRepository.has(path)
+      ? { specs: [path], changesAScreen: false }
+      : "whole suite";
+  }
+  const screens = Object.values(webScreens).filter(({ sources }) =>
+    sources.includes(path),
+  );
+  const specs = [
+    ...new Set([
+      ...screens.flatMap((screen) => screen.specs),
+      ...specsOfEveryScreen,
+    ]),
+  ];
+  return screens.length > 0 && specs.every((spec) => inRepository.has(spec))
+    ? { specs, changesAScreen: true }
+    : "whole suite";
+}
+
+export function specsOf(
+  id: "e2e" | "e2e-browsers",
+  { specs }: Plan,
+): string[] | "every spec" {
+  if ("whole" in specs) return "every spec";
+  const selected = [...specs.specs.keys()];
+  return id === "e2e"
+    ? selected
+    : selected.filter((spec) => specsOnEveryBrowser.includes(spec));
+}
+
+export function specsThatRun(
+  id: "e2e" | "e2e-browsers",
+  inRepository: readonly string[],
+): string[] {
+  return id === "e2e"
+    ? inRepository.filter((spec) => spec !== capturesSpec)
+    : inRepository.filter((spec) => specsOnEveryBrowser.includes(spec));
+}
+
+export function playwrightFileFilter(spec: string): string {
+  const fromWebPackage = spec.slice("apps/web/".length);
+  return `(^|/)${fromWebPackage.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
+}
+
 const narrowable = /\.(?:ts|tsx)$/;
-const specThatPnpmE2eRuns =
-  /^apps\/web\/e2e\/(?!.*captures\.spec\.ts$).+\.spec\.ts$/;
 
 export function plan(
   changes: readonly Change[],
   formalPaths: FormalPaths,
+  specsInRepository: readonly string[] = specFilesIn(repositoryRoot),
 ): Plan {
   const selected = new Map<CheckId, Set<string>>();
   const select = (id: CheckId, why: string) => {
@@ -704,6 +983,40 @@ export function plan(
     }
   }
 
+  const selectsABrowserCheck = (path: string) =>
+    browserChecks.some((id) => selected.get(id)?.has(path));
+  const inRepository = new Set(specsInRepository);
+  const wholeSuite: string[] = [];
+  const specWhy = new Map<string, string[]>();
+  const screenChanges: string[] = [];
+  for (const change of changes) {
+    if (!selectsABrowserCheck(change.path)) continue;
+    const effect = specEffectOf(change, inRepository);
+    if (effect === "whole suite") {
+      wholeSuite.push(change.path);
+      continue;
+    }
+    if (effect.changesAScreen) screenChanges.push(change.path);
+    for (const spec of effect.specs) {
+      specWhy.set(spec, [...(specWhy.get(spec) ?? []), change.path]);
+    }
+  }
+  const specs: SpecSelection =
+    wholeSuite.length > 0 ? { whole: wholeSuite } : { specs: specWhy };
+  if ("specs" in specs) {
+    const whyOf = (among: (spec: string) => boolean) =>
+      new Set([...specWhy].flatMap(([spec, why]) => (among(spec) ? why : [])));
+    const narrowed: [CheckId, Set<string>][] = [
+      ["e2e", whyOf(() => true)],
+      ["captures", new Set(screenChanges)],
+      ["e2e-browsers", whyOf((spec) => specsOnEveryBrowser.includes(spec))],
+    ];
+    for (const [id, why] of narrowed) {
+      if (why.size === 0) selected.delete(id);
+      else if (selected.has(id)) selected.set(id, why);
+    }
+  }
+
   for (const id of checkOrder) {
     const needs = checks[id].needs;
     const why = selected.get(id);
@@ -711,20 +1024,6 @@ export function plan(
       for (const path of why) select(needs.check, path);
     }
   }
-
-  const e2eWhy = [...(selected.get("e2e") ?? [])];
-  const e2eSpecs =
-    everything.length === 0 &&
-    e2eWhy.length > 0 &&
-    e2eWhy.every((path) => specThatPnpmE2eRuns.test(path)) &&
-    changes.every(
-      (change) =>
-        !e2eWhy.includes(change.path) ||
-        change.kind === "added" ||
-        change.kind === "modified",
-    )
-      ? e2eWhy.map((path) => path.slice("apps/web/".length))
-      : undefined;
 
   return {
     checks: new Map(
@@ -738,7 +1037,7 @@ export function plan(
       projects: [...projects].sort(),
       related: [...related].sort(),
     },
-    e2eSpecs,
+    specs,
   };
 }
 
@@ -747,6 +1046,6 @@ export function planForUnknownChange(reason: string): Plan {
     checks: new Map(checkOrder.map((id) => [id, [reason]])),
     everything: [reason],
     tests: { projects: [], related: [] },
-    e2eSpecs: undefined,
+    specs: { whole: [reason] },
   };
 }
