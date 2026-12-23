@@ -67,6 +67,7 @@ function startServer(
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  server.on("error", (error) => chunks.push(String(error)));
   server.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
   server.stderr?.on("data", (chunk: Buffer) => {
     chunks.push(chunk.toString());
@@ -82,7 +83,7 @@ async function waitUntilReady(
 ) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (server.exitCode !== null) break;
+    if (hasEnded(server)) break;
     const ready = await fetch(new URL("/readyz", listenUrl)).then(
       (response) => response.ok,
       () => false,
@@ -95,11 +96,22 @@ async function waitUntilReady(
   );
 }
 
+function hasEnded(child: ChildProcess): boolean {
+  return (
+    child.pid === undefined ||
+    child.exitCode !== null ||
+    child.signalCode !== null
+  );
+}
+
+const gracefulStopMs = 10_000;
+
 async function stopProcess(child: ChildProcess) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (hasEnded(child)) return;
   const exited = once(child, "exit");
   child.kill("SIGTERM");
-  await exited;
+  const kill = setTimeout(() => child.kill("SIGKILL"), gracefulStopMs);
+  await exited.finally(() => clearTimeout(kill));
 }
 
 export type Instance = {
@@ -120,7 +132,7 @@ export async function startInstance(
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const port = options.port === "any" ? await claimPort(0) : options.port;
       const server = startServer(postgres.url, secretKey, { ...options, port });
-      const killServer = postgres.killedWithTheCluster(server.process);
+      const killServer = await postgres.killedWithTheCluster(server.process);
       const stopServer = () => stopProcess(server.process).finally(killServer);
       const listenUrl = new URL(`http://127.0.0.1:${port}`);
       try {
@@ -138,7 +150,7 @@ export async function startInstance(
     }
     throw failure;
   } catch (error) {
-    await postgres.stop();
+    await postgres.stop().catch(() => {});
     throw error;
   }
 }

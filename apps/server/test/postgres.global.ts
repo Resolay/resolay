@@ -52,10 +52,10 @@ export default async function startPostgres(project: TestProject) {
       connectionString: adminUrl.replace(/\/postgres$/, `/${templateDatabase}`),
     });
     await migrateUnderLock(template).finally(() => template.end());
+    project.provide("postgresAdminUrl", adminUrl);
   } catch (error) {
-    await cluster.stop();
+    await cluster.stop().catch(() => {});
     throw error;
   }
-  project.provide("postgresAdminUrl", adminUrl);
   return cluster.stop;
 }

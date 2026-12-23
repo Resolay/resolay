@@ -1,7 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
-  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -51,22 +50,28 @@ function exitedProcess(): Owner {
   return { ...thisProcess(), pid };
 }
 
-function bystander() {
-  const running = spawn(process.execPath, [
-    "--eval",
-    "setInterval(() => {}, 1000)",
-  ]);
+const idle = ["--eval", "setInterval(() => {}, 1000)"];
+
+function running(argumentsOfNode: string[]) {
+  const child = spawn(process.execPath, argumentsOfNode);
   onTestFinished(() => {
-    running.kill("SIGKILL");
+    child.kill("SIGKILL");
   });
-  if (running.pid === undefined) throw new Error("no bystander");
-  return { running, pid: running.pid, exited: once(running, "exit") };
+  if (child.pid === undefined) throw new Error("the process did not start");
+  return {
+    pid: child.pid,
+    startTime: startTimeOf(child.pid),
+    command: child.spawnargs,
+    exited: once(child, "exit"),
+    gotNoSignal: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return child.exitCode === null && child.signalCode === null;
+    },
+  };
 }
 
 function sandbox() {
-  const box = createSandbox();
-  onTestFinished(box.remove);
-  return box;
+  return createSandbox(onTestFinished);
 }
 
 function clusterDirectory(
@@ -84,6 +89,21 @@ function clusterDirectory(
   }
 }
 
+function serverRecord(
+  directory: string,
+  server: { pid: number; startTime: string; command: string[] },
+) {
+  writeFileSync(
+    join(directory, `process-${server.pid}.json`),
+    JSON.stringify(server),
+  );
+}
+
+function claimedBy(claimant: Owner, created: string): string {
+  const namespace = /\d+/.exec(claimant.pidNamespace)?.[0];
+  return `${created}.reclaim-${claimant.pid}-${claimant.startTime}-${namespace}-${claimant.bootId}-0123456789ab`;
+}
+
 function startReclaim(temp: string) {
   const chunks: string[] = [];
   const reclaim = spawn(process.execPath, [reclaimScript], {
@@ -91,7 +111,7 @@ function startReclaim(temp: string) {
     stdio: ["ignore", "ignore", "pipe"],
   });
   reclaim.stderr.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
-  return once(reclaim, "exit").then(([exitCode]) => ({
+  return once(reclaim, "close").then(([exitCode]) => ({
     exitCode: exitCode as number | null,
     summary: chunks.join(""),
   }));
@@ -99,6 +119,10 @@ function startReclaim(temp: string) {
 
 const anotherBoot = "00000000-0000-4000-8000-000000000000";
 const anotherNamespace = "pid:[1]";
+const beforeThisBoot = { bootId: anotherBoot, createdAtMs: 0 };
+const name = "resolay-cluster-test-AbCdEf";
+const removedOne = "removed 1, left 0 in place";
+const leftOne = "removed 0, left 1 in place";
 
 describe.skipIf(process.platform !== "linux")(
   "the next start reclaims abandoned cluster directories",
@@ -106,7 +130,7 @@ describe.skipIf(process.platform !== "linux")(
     test.for<[string, () => Owner]>([
       [
         "whose owner ran before the last boot",
-        () => ({ ...thisProcess(), bootId: anotherBoot, createdAtMs: 0 }),
+        () => ({ ...thisProcess(), ...beforeThisBoot }),
       ],
       ["whose owner has exited", exitedProcess],
       [
@@ -115,54 +139,62 @@ describe.skipIf(process.platform !== "linux")(
       ],
     ])("%s", async ([, owner]) => {
       const { temp } = sandbox();
-      clusterDirectory(join(temp, "resolay-cluster-test-AbCdEf"), owner());
+      clusterDirectory(join(temp, name), owner());
       const { exitCode, summary } = await startReclaim(temp);
       expect({ exitCode, left: readdirSync(temp) }, summary).toEqual({
         exitCode: 0,
         left: [],
       });
-      expect(summary).toContain("removed 1, left 0 in place");
+      expect(summary).toContain(removedOne);
     });
 
     test("and stops the server that its owner left running", async () => {
       const { temp } = sandbox();
-      const directory = join(temp, "resolay-cluster-e2e-AbCdEf");
-      clusterDirectory(directory, exitedProcess());
-      const server = bystander();
-      writeFileSync(
-        join(directory, `process-${server.pid}.json`),
-        JSON.stringify({ pid: server.pid, startTime: startTimeOf(server.pid) }),
-      );
-      await startReclaim(temp);
-      expect(await server.exited).toEqual([null, "SIGTERM"]);
+      clusterDirectory(join(temp, name), exitedProcess());
+      const server = running([...idle, "serve"]);
+      serverRecord(join(temp, name), server);
+      const { summary } = await startReclaim(temp);
+      expect(await server.exited, summary).toEqual([null, "SIGTERM"]);
       expect(readdirSync(temp)).toEqual([]);
     });
 
     test("and sends no signal to a later process that has the process ID of its owner's server", async () => {
       const { temp } = sandbox();
-      const directory = join(temp, "resolay-cluster-e2e-AbCdEf");
-      clusterDirectory(directory, exitedProcess());
-      const later = bystander();
+      clusterDirectory(join(temp, name), exitedProcess());
+      const later = running([...idle, "serve"]);
+      serverRecord(join(temp, name), { ...later, startTime: "1" });
+      const { summary } = await startReclaim(temp);
+      expect(readdirSync(temp), summary).toEqual([]);
+      expect(await later.gotNoSignal()).toBe(true);
+    });
+
+    test("of an earlier boot, and sends no signal to a process that now has the process ID and start time of its server", async () => {
+      const { temp } = sandbox();
+      clusterDirectory(join(temp, name), {
+        ...exitedProcess(),
+        ...beforeThisBoot,
+      });
+      const sameNumbers = running([...idle, "serve"]);
+      serverRecord(join(temp, name), sameNumbers);
       writeFileSync(
-        join(directory, `process-${later.pid}.json`),
-        JSON.stringify({ pid: later.pid, startTime: "1" }),
+        join(temp, name, "data", "postmaster.pid"),
+        `${sameNumbers.pid}\n`,
       );
-      await startReclaim(temp);
-      expect(readdirSync(temp)).toEqual([]);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(later.running.exitCode ?? later.running.signalCode).toBeNull();
+      const { summary } = await startReclaim(temp);
+      expect(readdirSync(temp), summary).toEqual([]);
+      expect(await sameNumbers.gotNoSignal()).toBe(true);
     });
 
     test("that an earlier reclaim claimed and did not finish", async () => {
       const { temp } = sandbox();
-      const created = join(temp, "resolay-cluster-e2e-AbCdEf");
+      const created = join(temp, name);
       clusterDirectory(
-        `${created}.reclaim-0123456789ab`,
+        claimedBy(exitedProcess(), created),
         exitedProcess(),
         created,
       );
-      await startReclaim(temp);
-      expect(readdirSync(temp)).toEqual([]);
+      const { summary } = await startReclaim(temp);
+      expect(readdirSync(temp), summary).toEqual([]);
     });
 
     test("once among reclaims that start together, and no directory of a running owner", async () => {
@@ -170,20 +202,15 @@ describe.skipIf(process.platform !== "linux")(
       const abandoned = 24;
       const owner = exitedProcess();
       for (let index = 0; index < abandoned; index += 1) {
-        clusterDirectory(
-          join(temp, `resolay-cluster-test-gone${index}`),
-          owner,
-        );
+        const suffix = `G${String(index).padStart(5, "0")}`;
+        clusterDirectory(join(temp, `resolay-cluster-test-${suffix}`), owner);
       }
-      clusterDirectory(
-        join(temp, "resolay-cluster-test-running"),
-        thisProcess(),
-      );
+      clusterDirectory(join(temp, name), thisProcess());
       const reclaims = await Promise.all(
         Array.from({ length: 4 }, () => startReclaim(temp)),
       );
       expect(reclaims.map(({ exitCode }) => exitCode)).toEqual([0, 0, 0, 0]);
-      expect(readdirSync(temp)).toEqual(["resolay-cluster-test-running"]);
+      expect(readdirSync(temp)).toEqual([name]);
       const removed = reclaims.map(({ summary }) =>
         Number(/removed (\d+)/.exec(summary)?.[1] ?? 0),
       );
@@ -195,13 +222,13 @@ describe.skipIf(process.platform !== "linux")(
 describe.skipIf(process.platform !== "linux")(
   "the next start leaves a directory alone",
   () => {
-    const name = "resolay-cluster-test-AbCdEf";
-
     async function expectLeftAlone(temp: string, directory = join(temp, name)) {
-      const before = readdirSync(directory, { recursive: true });
+      const names = readdirSync(temp);
+      const contents = readdirSync(directory, { recursive: true });
       const { exitCode, summary } = await startReclaim(temp);
       expect(exitCode, summary).toBe(0);
-      expect(readdirSync(directory, { recursive: true })).toEqual(before);
+      expect(readdirSync(temp), summary).toEqual(names);
+      expect(readdirSync(directory, { recursive: true })).toEqual(contents);
       return summary;
     }
 
@@ -216,7 +243,7 @@ describe.skipIf(process.platform !== "linux")(
         () => ({ ...exitedProcess(), pidNamespace: anotherNamespace }),
       ],
       [
-        "that another user's process owns",
+        "whose owner record names another user",
         () => ({ ...exitedProcess(), uid: userInfo().uid + 1 }),
       ],
     ])("%s", async ([, owner]) => {
@@ -250,6 +277,14 @@ describe.skipIf(process.platform !== "linux")(
       await expectLeftAlone(temp);
     });
 
+    test("whose owner record is a named pipe, without waiting for a writer", async () => {
+      const { temp } = sandbox();
+      clusterDirectory(join(temp, name), undefined);
+      const made = spawnSync("mkfifo", [join(temp, name, "owner.json")]);
+      expect(made.status).toBe(0);
+      await expectLeftAlone(temp);
+    });
+
     test.for<[string, (box: { root: string; temp: string }) => string]>([
       [
         "under another name",
@@ -262,11 +297,23 @@ describe.skipIf(process.platform !== "linux")(
       await expectLeftAlone(box.temp);
     });
 
-    test("that an earlier version of the tests created", async () => {
+    test.for([
+      "resolay-test-AbCdEf",
+      `${name}.reclaim-backup`,
+      `${name}.reclaim-0123456789ab`,
+      "resolay-cluster-test-AbCdEfGh",
+    ])("named %s, which this code does not generate", async (other) => {
       const { temp } = sandbox();
-      const earlier = join(temp, "resolay-test-AbCdEf");
-      clusterDirectory(earlier, exitedProcess());
-      await expectLeftAlone(temp, earlier);
+      clusterDirectory(join(temp, other), exitedProcess(), join(temp, name));
+      await expectLeftAlone(temp, join(temp, other));
+    });
+
+    test("that a reclaim which is still running has claimed", async () => {
+      const { temp } = sandbox();
+      const created = join(temp, name);
+      const claimed = claimedBy(thisProcess(), created);
+      clusterDirectory(claimed, exitedProcess(), created);
+      expect(await expectLeftAlone(temp, claimed)).not.toContain("Abandoned");
     });
 
     test("that a symbolic link in the temporary directory points to", async () => {
@@ -278,29 +325,49 @@ describe.skipIf(process.platform !== "linux")(
       expect(readlinkSync(join(temp, name))).toBe(outside);
     });
 
+    test("whose data directory is a symbolic link", async () => {
+      const { root, temp } = sandbox();
+      const directory = join(temp, name);
+      mkdirSync(directory);
+      writeFileSync(
+        join(directory, "owner.json"),
+        JSON.stringify({ ...exitedProcess(), directory }),
+      );
+      const elsewhere = join(root, "data");
+      mkdirSync(elsewhere);
+      writeFileSync(join(elsewhere, "PG_VERSION"), "18\n");
+      symlinkSync(elsewhere, join(directory, "data"));
+      expect(await expectLeftAlone(temp)).toContain(leftOne);
+      expect(readdirSync(elsewhere)).toEqual(["PG_VERSION"]);
+    });
+
     test("whose postmaster file names a running process that is not its postmaster, and sends that process no signal", async () => {
       const { temp } = sandbox();
       clusterDirectory(join(temp, name), exitedProcess());
-      const bystander = spawn(process.execPath, [
-        "--eval",
-        "setInterval(() => {}, 1000)",
+      const bystander = running([
+        ...idle,
+        "--",
+        "-D",
+        join(temp, name, "data"),
       ]);
-      onTestFinished(() => {
-        bystander.kill("SIGKILL");
-      });
       writeFileSync(
         join(temp, name, "data", "postmaster.pid"),
         `${bystander.pid}\n`,
       );
-      const { exitCode, summary } = await startReclaim(temp);
-      expect(exitCode, summary).toBe(0);
-      expect(summary).toContain("removed 0, left 1 in place");
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(bystander.exitCode ?? bystander.signalCode).toBeNull();
-      const [kept] = readdirSync(temp);
-      expect(existsSync(join(temp, kept ?? "", "data", "PG_VERSION"))).toBe(
-        true,
-      );
+      expect(await expectLeftAlone(temp)).toContain(leftOne);
+      expect(await bystander.gotNoSignal()).toBe(true);
+    });
+
+    test("whose server record names a running process with another command, and sends that process no signal", async () => {
+      const { temp } = sandbox();
+      clusterDirectory(join(temp, name), exitedProcess());
+      const bystander = running(idle);
+      serverRecord(join(temp, name), {
+        ...bystander,
+        command: [process.execPath, "/srv/resolay/main.js", "serve"],
+      });
+      expect(await expectLeftAlone(temp)).toContain(leftOne);
+      expect(await bystander.gotNoSignal()).toBe(true);
     });
   },
 );

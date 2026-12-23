@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,9 +6,9 @@ import { describe, expect, onTestFinished, test } from "vitest";
 import {
   createSandbox,
   nothing,
-  postmastersIn,
   type Run,
   reachesItsTests,
+  runningProcesses,
   type Sandbox,
   startRunner,
   temporaryNamesDuring,
@@ -21,12 +21,7 @@ const vitestEntry = join(
   "vitest.mjs",
 );
 const runTimeoutMs = 120_000;
-
-function sandbox(): Sandbox {
-  const box = createSandbox();
-  onTestFinished(box.remove);
-  return box;
-}
+const exitCodeAfter = { SIGINT: 130, SIGTERM: 143 };
 
 function startRun(
   box: Sandbox,
@@ -47,12 +42,19 @@ function startRun(
   );
 }
 
+function postmastersOf(box: Sandbox) {
+  return runningProcesses(box).filter(
+    ({ command }) =>
+      command[0]?.endsWith("/postgres") && command.includes("-D"),
+  );
+}
+
 async function holdingRun(box: Sandbox): Promise<Run> {
   const run = startRun(box, "hold");
   expect(await reachesItsTests(box, run, runTimeoutMs), run.output()).toBe(
     true,
   );
-  expect(postmastersIn(box)).toHaveLength(1);
+  expect(postmastersOf(box)).toHaveLength(1);
   return run;
 }
 
@@ -61,48 +63,65 @@ describe.skipIf(process.platform !== "linux")(
   { timeout: runTimeoutMs },
   () => {
     test("when a test fails, and keeps every temporary file in one directory until then", async () => {
-      const box = sandbox();
+      const box = createSandbox(onTestFinished);
       const run = startRun(box, "fail");
       const itsOwnDirectoryAndNothingElse = 1;
       expect(await temporaryNamesDuring(box, run)).toHaveLength(
         itsOwnDirectoryAndNothingElse,
       );
-      expect(run.process.exitCode, run.output()).toBe(1);
+      expect(await run.ended, run.output()).toEqual({
+        exitCode: 1,
+        signal: null,
+      });
+      expect(existsSync(box.startedMarker)).toBe(true);
+      expect(run.output()).toContain("the scenario fails its test");
       expect(await whatIsLeftIn(box), run.output()).toEqual(nothing);
     });
 
     test("when the cluster does not start", async () => {
-      const box = sandbox();
+      const box = createSandbox(onTestFinished);
       const moreWorkersThanPostgresAcceptsConnectionsFor =
         "--maxWorkers=100000";
       const run = startRun(box, "pass", [
         moreWorkersThanPostgresAcceptsConnectionsFor,
       ]);
-      await run.exited;
-      expect(run.process.exitCode, run.output()).not.toBe(0);
+      expect(await run.ended, run.output()).toEqual({
+        exitCode: 1,
+        signal: null,
+      });
+      expect(existsSync(box.startedMarker)).toBe(false);
+      expect(run.output()).toContain("The test cluster did not start");
+      expect(run.output()).toContain("max_connections");
       expect(await whatIsLeftIn(box), run.output()).toEqual(nothing);
     });
 
     test.for(["SIGTERM", "SIGINT"] as const)(
       "when the runner gets %s",
       async (signal) => {
-        const box = sandbox();
+        const box = createSandbox(onTestFinished);
         const run = await holdingRun(box);
-        run.process.kill(signal);
-        await run.exited;
+        expect(run.process.kill(signal)).toBe(true);
+        expect(await run.ended, run.output()).toEqual({
+          exitCode: exitCodeAfter[signal],
+          signal: null,
+        });
         expect(await whatIsLeftIn(box), run.output()).toEqual(nothing);
       },
     );
 
     test("that a killed run left behind, when the next run starts", async () => {
-      const box = sandbox();
+      const box = createSandbox(onTestFinished);
       const killed = await holdingRun(box);
-      killed.process.kill("SIGKILL");
-      await killed.exited;
-      expect(readdirSync(box.temp)).not.toEqual([]);
+      expect(killed.process.kill("SIGKILL")).toBe(true);
+      expect(await killed.ended).toEqual({ exitCode: null, signal: "SIGKILL" });
+      expect(postmastersOf(box)).toHaveLength(1);
+      expect(readdirSync(box.temp)).toHaveLength(1);
       const next = startRun(box, "pass");
-      await next.exited;
-      expect(next.process.exitCode, next.output()).toBe(0);
+      expect(await next.ended, next.output()).toEqual({
+        exitCode: 0,
+        signal: null,
+      });
+      expect(next.output()).toContain("removed 1, left 0 in place");
       expect(await whatIsLeftIn(box), next.output()).toEqual(nothing);
     });
   },

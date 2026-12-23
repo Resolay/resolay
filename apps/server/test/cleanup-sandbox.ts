@@ -5,62 +5,48 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
+  watch,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  noteDescendants,
+  type Outcome,
+  type ProcessEntry,
+  type ProcessTable,
+  type Signalled,
+  signalProcess,
+  signalStarted,
+  startedAndRunning,
+  systemProcessTable,
+} from "./process-signals.ts";
 
 export type Sandbox = {
+  processes: ProcessTable;
   root: string;
   temp: string;
   startedMarker: string;
-  runnerGroups: number[];
+  startedHere: Map<number, string>;
   remove: () => Promise<void>;
 };
+
+export type Ending = { exitCode: number | null; signal: NodeJS.Signals | null };
 
 export type Run = {
   process: ChildProcess;
   output: () => string;
-  exited: Promise<unknown>;
+  ended: Promise<Ending>;
+  hasEnded: () => boolean;
 };
 
-function processFile(pid: number, file: "cmdline" | "stat"): string {
-  try {
-    return readFileSync(`/proc/${pid}/${file}`, "utf8");
-  } catch {
-    return "";
-  }
-}
+export type RunningProcess = { pid: number; command: string[] };
 
-function runningProcessGroup(pid: number): number | undefined {
-  const stat = processFile(pid, "stat");
-  const [state, , group] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  return state === "Z" ? undefined : Number(group);
-}
-
-function isPostmasterIn(temp: string, pid: number): boolean {
-  return processFile(pid, "cmdline")
-    .split("\0")
-    .some((argument) => argument.startsWith(`${temp}/`));
-}
-
-function processIds(): number[] {
-  return readdirSync("/proc")
-    .filter((entry) => /^\d+$/.test(entry))
-    .map(Number);
-}
-
-export function postmastersIn({ temp }: Sandbox): number[] {
-  return processIds().filter((pid) => isPostmasterIn(temp, pid));
-}
-
-function processesStartedIn({ temp, runnerGroups }: Sandbox): number[] {
-  return processIds().filter(
-    (pid) =>
-      runnerGroups.includes(runningProcessGroup(pid) ?? Number.NaN) ||
-      isPostmasterIn(temp, pid),
-  );
+export function runningProcesses(box: Sandbox): RunningProcess[] {
+  return startedAndRunning(box.startedHere, box.processes).map(({ pid }) => ({
+    pid,
+    command: box.processes.command(pid),
+  }));
 }
 
 async function until(holds: () => boolean, timeoutMs: number) {
@@ -71,28 +57,76 @@ async function until(holds: () => boolean, timeoutMs: number) {
   return holds();
 }
 
-export function createSandbox(): Sandbox {
+function notSent(signalled: Signalled[]): number[] {
+  return signalled
+    .filter(({ outcome }) => outcome === "refused" || outcome === "unverified")
+    .map(({ pid }) => pid);
+}
+
+const postmasterGetsSigint = ({ name }: ProcessEntry): NodeJS.Signals =>
+  name === "postgres" ? "SIGINT" : "SIGKILL";
+
+async function stopEverythingStarted(box: Sandbox) {
+  const nothingRuns = () => runningProcesses(box).length === 0;
+  let unsent = notSent(
+    signalStarted(box.startedHere, box.processes, postmasterGetsSigint),
+  );
+  if (unsent.length === 0 && !(await until(nothingRuns, 10_000))) {
+    unsent = notSent(
+      signalStarted(box.startedHere, box.processes, () => "SIGKILL"),
+    );
+    if (unsent.length === 0) await until(nothingRuns, 5_000);
+  }
+  const left = runningProcesses(box);
+  if (left.length > 0) {
+    throw new Error(
+      `Processes this sandbox started are still running: ${left
+        .map(({ pid, command }) => `${pid} ${command.join(" ")}`)
+        .join(
+          "; ",
+        )}. Sent no signal, since it could not be verified, to: ${unsent.join(", ") || "none"}.`,
+    );
+  }
+}
+
+export function killRunnerAndChildren(
+  box: Sandbox,
+  run: Run,
+  chosen: (child: RunningProcess) => boolean,
+): Outcome[] {
+  const running = startedAndRunning(box.startedHere, box.processes);
+  const runner = running.filter(({ pid }) => pid === run.process.pid);
+  const children = running.filter(
+    ({ pid, parent }) =>
+      parent === run.process.pid &&
+      chosen({ pid, command: box.processes.command(pid) }),
+  );
+  return [...children, ...runner].map((target) =>
+    signalProcess(box.processes, target, "SIGKILL"),
+  );
+}
+
+export function createSandbox(
+  removedAfterTheTest: (remove: () => Promise<void>) => void,
+  processes: ProcessTable = systemProcessTable(),
+): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "resolay-cleanup-sandbox-"));
-  const temp = join(root, "tmp");
-  mkdirSync(temp);
   const box: Sandbox = {
+    processes,
     root,
-    temp,
+    temp: join(root, "tmp"),
     startedMarker: join(root, "started"),
-    runnerGroups: [],
+    startedHere: new Map(),
     remove: async () => {
       try {
-        for (const pid of processesStartedIn(box)) {
-          try {
-            process.kill(pid, isPostmasterIn(temp, pid) ? "SIGINT" : "SIGKILL");
-          } catch {}
-        }
-        await until(() => processesStartedIn(box).length === 0, 10_000);
+        await stopEverythingStarted(box);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
     },
   };
+  removedAfterTheTest(box.remove);
+  mkdirSync(box.temp);
   return box;
 }
 
@@ -113,16 +147,30 @@ export function startRunner(
       RESOLAY_CLEANUP_STARTED_MARKER: box.startedMarker,
     },
     stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
   });
-  if (runner.pid !== undefined) box.runnerGroups.push(runner.pid);
+  const started =
+    runner.pid === undefined ? undefined : box.processes.entry(runner.pid);
+  if (started !== undefined && started.parent === box.processes.self) {
+    box.startedHere.set(started.pid, started.startTime);
+  }
   for (const stream of [runner.stdout, runner.stderr]) {
     stream?.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
   }
+  const noting = setInterval(
+    () => noteDescendants(box.startedHere, box.processes),
+    100,
+  );
+  let ended = false;
   return {
     process: runner,
     output: () => chunks.join(""),
-    exited: once(runner, "exit"),
+    hasEnded: () => ended,
+    ended: once(runner, "close").then(([exitCode, signal]) => {
+      ended = true;
+      clearInterval(noting);
+      noteDescendants(box.startedHere, box.processes);
+      return { exitCode, signal };
+    }),
   };
 }
 
@@ -131,30 +179,27 @@ export async function reachesItsTests(
   run: Run,
   timeoutMs: number,
 ) {
-  await until(
-    () => existsSync(box.startedMarker) || run.process.exitCode !== null,
-    timeoutMs,
-  );
+  await until(() => existsSync(box.startedMarker) || run.hasEnded(), timeoutMs);
   return existsSync(box.startedMarker);
 }
 
 export async function temporaryNamesDuring(box: Sandbox, run: Run) {
-  const seen = new Set<string>();
-  let running = true;
-  const exited = run.exited.then(() => {
-    running = false;
+  const seen = new Set(readdirSync(box.temp));
+  const watching = watch(box.temp, (_change, name) => {
+    if (name !== null) seen.add(name);
   });
-  while (running) {
-    for (const name of readdirSync(box.temp)) seen.add(name);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  await exited;
+  await run.ended;
+  watching.close();
+  for (const name of readdirSync(box.temp)) seen.add(name);
   return [...seen];
 }
 
 export async function whatIsLeftIn(box: Sandbox) {
-  await until(() => processesStartedIn(box).length === 0, 10_000);
-  return { files: readdirSync(box.temp), processes: processesStartedIn(box) };
+  await until(() => runningProcesses(box).length === 0, 10_000);
+  return {
+    files: readdirSync(box.temp),
+    processes: runningProcesses(box),
+  };
 }
 
 export const nothing = { files: [], processes: [] };

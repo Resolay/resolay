@@ -1,8 +1,10 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdtempSync,
@@ -17,12 +19,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import EmbeddedPostgres from "embedded-postgres";
+import { signalProcess, systemProcessTable } from "./process-signals.ts";
 
 const directoryPrefix = "resolay-cluster-";
+const createdName = /^resolay-cluster-(?:test|e2e)-[A-Za-z0-9]{6}$/;
 const claimMark = ".reclaim-";
+const claimantInName =
+  /^\.reclaim-(\d+)-(\d+)-(\d+)-([0-9a-f-]{36})-[0-9a-f]{12}$/;
+const namespaceLink = /^pid:\[(\d+)\]$/;
 const ownerFile = "owner.json";
 const processFilePrefix = "process-";
 const dataFolder = "data";
@@ -33,15 +40,18 @@ const stopPollMs = 25;
 type OwnedProcess = { pid: number; startTime: string };
 
 type ProcessIdentity = OwnedProcess & {
-  uid: number;
   bootId: string;
   pidNamespace: string;
 };
 
-type OwnerRecord = ProcessIdentity & {
+type Observer = ProcessIdentity & { uid: number };
+
+type OwnerRecord = Observer & {
   directory: string;
   createdAtMs: number;
 };
+
+type ServerRecord = OwnedProcess & { command: string[] };
 
 function temporaryRoot(): string {
   return resolve(tmpdir());
@@ -52,19 +62,24 @@ function isMissing(error: unknown): boolean {
   return code === "ENOENT" || code === "ESRCH";
 }
 
-function readIfPresent(path: string): string | undefined {
+function whenPresent<Result>(read: () => Result): Result | undefined {
   try {
-    return readFileSync(path, "utf8");
+    return read();
   } catch (error) {
     if (isMissing(error)) return undefined;
     throw error;
   }
 }
 
-function processStat(
-  pid: number | "self",
-): { state: string; startTime: string } | undefined {
-  const stat = readIfPresent(`/proc/${pid}/stat`);
+type ProcessStat = {
+  pid: number;
+  state: string;
+  parent: number;
+  startTime: string;
+};
+
+function processStat(pid: number | "self"): ProcessStat | undefined {
+  const stat = whenPresent(() => readFileSync(`/proc/${pid}/stat`, "utf8"));
   if (stat === undefined) return undefined;
   const afterCommand = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
   const state = afterCommand[0];
@@ -72,21 +87,44 @@ function processStat(
   if (state === undefined || startTime === undefined) {
     throw new Error(`/proc/${pid}/stat has no start time`);
   }
-  return { state, startTime };
+  return {
+    pid: Number(stat.slice(0, stat.indexOf(" "))),
+    state,
+    parent: Number(afterCommand[1]),
+    startTime,
+  };
 }
 
-function ownIdentity(): ProcessIdentity | undefined {
+function commandLine(pid: number): string[] {
+  const read = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+  if (read.at(-1) === "") read.pop();
+  return read;
+}
+
+function ownIdentity(): Observer | undefined {
   if (process.platform !== "linux") return undefined;
   try {
     const uid = process.getuid?.();
     const self = processStat("self");
-    if (uid === undefined || self === undefined) return undefined;
+    const bootId = readFileSync(
+      "/proc/sys/kernel/random/boot_id",
+      "utf8",
+    ).trim();
+    const pidNamespace = readlinkSync("/proc/self/ns/pid");
+    if (
+      uid === undefined ||
+      self?.pid !== process.pid ||
+      !/^[0-9a-f-]{36}$/.test(bootId) ||
+      !namespaceLink.test(pidNamespace)
+    ) {
+      return undefined;
+    }
     return {
       uid,
       pid: process.pid,
       startTime: self.startTime,
-      bootId: readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
-      pidNamespace: readlinkSync("/proc/self/ns/pid"),
+      bootId,
+      pidNamespace,
     };
   } catch {
     return undefined;
@@ -103,31 +141,54 @@ function isProcessId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-function readRecord(path: string, uid: number): Record<string, unknown> {
+type SmallFile =
+  | { found: "absent" | "unusable" }
+  | { found: "file"; text: string };
+
+function readSmallFile(path: string, uid: number): SmallFile {
   let file: number;
   try {
-    file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    return {};
+    file = openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    return { found: isMissing(error) ? "absent" : "unusable" };
   }
   try {
     const stat = fstatSync(file);
-    if (!stat.isFile() || stat.uid !== uid) return {};
-    if (stat.size > largestRecordBytes) return {};
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-    return typeof parsed === "object" && parsed !== null
-      ? (parsed as Record<string, unknown>)
-      : {};
+    if (!stat.isFile() || stat.uid !== uid) return { found: "unusable" };
+    if (stat.size > largestRecordBytes) return { found: "unusable" };
+    return { found: "file", text: readFileSync(file, "utf8") };
   } catch {
-    return {};
+    return { found: "unusable" };
   } finally {
     closeSync(file);
   }
 }
 
+function readRecord(path: string, uid: number): Record<string, unknown> {
+  const file = readSmallFile(path, uid);
+  if (file.found !== "file") return {};
+  try {
+    const parsed: unknown = JSON.parse(file.text);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeRecord(directory: string, name: string, record: object) {
+  const unfinished = join(directory, `.${name}.${process.pid}`);
+  writeFileSync(unfinished, JSON.stringify(record), { flag: "wx" });
+  renameSync(unfinished, join(directory, name));
+}
+
 function readOwnerRecord(
   directory: string,
-  observer: ProcessIdentity,
+  observer: Observer,
 ): OwnerRecord | undefined {
   const entry = lstatSync(directory);
   if (!entry.isDirectory() || entry.uid !== observer.uid) return undefined;
@@ -162,26 +223,58 @@ function readOwnerRecord(
   };
 }
 
-function recordNames(record: OwnerRecord, root: string, name: string): boolean {
-  const created = basename(record.directory);
-  return (
-    dirname(record.directory) === root &&
-    (name === created || name.startsWith(`${created}${claimMark}`))
-  );
+type Candidate = { created: string; claimant?: ProcessIdentity };
+
+function candidateNamed(name: string): Candidate | undefined {
+  const mark = name.indexOf(claimMark);
+  const created = mark === -1 ? name : name.slice(0, mark);
+  if (!createdName.test(created)) return undefined;
+  if (mark === -1) return { created };
+  const claimant = claimantInName.exec(name.slice(mark));
+  if (claimant === null) return undefined;
+  const [, pid, startTime, namespace, bootId] = claimant;
+  if (startTime === undefined || bootId === undefined) return undefined;
+  return {
+    created,
+    claimant: {
+      pid: Number(pid),
+      startTime,
+      pidNamespace: `pid:[${namespace}]`,
+      bootId,
+    },
+  };
 }
 
-function ownerIsGone(record: OwnerRecord, observer: ProcessIdentity): boolean {
-  if (record.bootId !== observer.bootId) {
-    return record.createdAtMs < bootedAtMs();
-  }
-  if (record.pidNamespace !== observer.pidNamespace) return false;
-  return processStat(record.pid)?.startTime !== record.startTime;
+function claimOf(record: OwnerRecord, claimant: Observer): string {
+  const namespace = namespaceLink.exec(claimant.pidNamespace)?.[1];
+  return [
+    `${record.directory}${claimMark}${claimant.pid}`,
+    claimant.startTime,
+    namespace,
+    claimant.bootId,
+    randomBytes(6).toString("hex"),
+  ].join("-");
+}
+
+function isGone(
+  who: ProcessIdentity,
+  observer: Observer,
+  lastActiveMs: number,
+): boolean {
+  if (who.bootId !== observer.bootId) return lastActiveMs < bootedAtMs();
+  if (who.pidNamespace !== observer.pidNamespace) return false;
+  return processStat(who.pid)?.startTime !== who.startTime;
 }
 
 const pauseCell = new Int32Array(new SharedArrayBuffer(4));
 
-function pause(milliseconds: number) {
-  Atomics.wait(pauseCell, 0, 0, milliseconds);
+function waitsUntil(holds: () => boolean): boolean {
+  const deadline = Date.now() + stopWaitMs;
+  while (!holds()) {
+    if (Date.now() >= deadline) return false;
+    Atomics.wait(pauseCell, 0, 0, stopPollMs);
+  }
+  return true;
 }
 
 function isRunning({ pid, startTime }: OwnedProcess): boolean {
@@ -191,19 +284,22 @@ function isRunning({ pid, startTime }: OwnedProcess): boolean {
   );
 }
 
-function stops(owned: OwnedProcess, signal: NodeJS.Signals): boolean {
-  try {
-    process.kill(owned.pid, signal);
-  } catch (error) {
-    if (isMissing(error)) return true;
-    throw error;
-  }
-  const deadline = Date.now() + stopWaitMs;
-  while (isRunning(owned)) {
-    if (Date.now() >= deadline) return false;
-    pause(stopPollMs);
-  }
-  return true;
+const processes = systemProcessTable();
+
+function stops(
+  target: OwnedProcess,
+  signal: NodeJS.Signals,
+  isWhatThisCodeStarted: () => boolean,
+): boolean {
+  const stopped = whenPresent(() => {
+    if (!isRunning(target)) return true;
+    if (!isWhatThisCodeStarted()) return false;
+    const outcome = signalProcess(processes, target, signal);
+    if (outcome === "gone") return true;
+    if (outcome !== "sent") return false;
+    return undefined;
+  });
+  return stopped ?? waitsUntil(() => !isRunning(target));
 }
 
 function belongsTo(uid: number, pid: number): boolean {
@@ -211,9 +307,13 @@ function belongsTo(uid: number, pid: number): boolean {
 }
 
 function isPostmasterOf(dataDirectory: string, pid: number): boolean {
-  const commandLine = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
-  const dataFlag = commandLine.indexOf("-D");
-  return dataFlag !== -1 && commandLine[dataFlag + 1] === dataDirectory;
+  const command = commandLine(pid);
+  const dataFlag = command.indexOf("-D");
+  return (
+    basename(readlinkSync(`/proc/${pid}/exe`)) === "postgres" &&
+    dataFlag !== -1 &&
+    command[dataFlag + 1] === dataDirectory
+  );
 }
 
 function postmasterIsStopped(
@@ -221,74 +321,102 @@ function postmasterIsStopped(
   startedAs: string,
   uid: number,
 ): boolean {
-  const pidFile = readIfPresent(join(dataDirectory, "postmaster.pid"));
-  if (pidFile === undefined) return true;
-  const pid = Number(pidFile.split("\n", 1)[0]);
+  const data = whenPresent(() => lstatSync(dataDirectory));
+  if (data === undefined) return true;
+  if (!data.isDirectory()) return false;
+  const pidFile = readSmallFile(join(dataDirectory, "postmaster.pid"), uid);
+  if (pidFile.found !== "file") return pidFile.found === "absent";
+  const pid = Number(pidFile.text.split("\n", 1)[0]);
   if (!isProcessId(pid)) return false;
-  try {
-    const found = processStat(pid);
-    if (found === undefined || found.state === "Z") return true;
-    if (!isPostmasterOf(startedAs, pid) || !belongsTo(uid, pid)) return false;
-    return stops({ pid, startTime: found.startTime }, "SIGINT");
-  } catch (error) {
-    if (isMissing(error)) return true;
-    throw error;
-  }
+  const found = whenPresent(() => processStat(pid));
+  if (found === undefined || found.state === "Z") return true;
+  return stops(
+    { pid, startTime: found.startTime },
+    "SIGINT",
+    () => isPostmasterOf(startedAs, pid) && belongsTo(uid, pid),
+  );
 }
 
-function ownedProcessesAreStopped(directory: string, uid: number): boolean {
+function serversAreStopped(directory: string, uid: number): boolean {
   return readdirSync(directory)
     .filter((name) => name.startsWith(processFilePrefix))
     .every((name) => {
-      const { pid, startTime } = readRecord(join(directory, name), uid);
-      if (!isProcessId(pid) || typeof startTime !== "string") return true;
-      const owned = { pid, startTime };
-      try {
-        if (!isRunning(owned)) return true;
-        return belongsTo(uid, pid) && stops(owned, "SIGTERM");
-      } catch (error) {
-        if (isMissing(error)) return true;
-        throw error;
+      const { pid, startTime, command } = readRecord(
+        join(directory, name),
+        uid,
+      );
+      if (
+        !isProcessId(pid) ||
+        typeof startTime !== "string" ||
+        !Array.isArray(command)
+      ) {
+        return false;
       }
+      return stops(
+        { pid, startTime },
+        "SIGTERM",
+        () =>
+          isDeepStrictEqual(commandLine(pid), command) && belongsTo(uid, pid),
+      );
     });
 }
 
 type Reclaim = "reclaimed" | "left" | "not abandoned";
 
-function reclaim(
+function abandoned(
   root: string,
   name: string,
-  observer: ProcessIdentity,
-): Reclaim {
-  const found = join(root, name);
-  let record: OwnerRecord | undefined;
+  observer: Observer,
+): OwnerRecord | undefined {
   try {
-    record = readOwnerRecord(found, observer);
+    const candidate = candidateNamed(name);
+    if (candidate === undefined) return undefined;
+    const found = join(root, name);
+    const record = readOwnerRecord(found, observer);
     if (
       record === undefined ||
-      !recordNames(record, root, name) ||
-      !ownerIsGone(record, observer)
+      record.directory !== join(root, candidate.created) ||
+      !isGone(record, observer, record.createdAtMs)
     ) {
-      return "not abandoned";
+      return undefined;
     }
+    const { claimant } = candidate;
+    if (
+      claimant !== undefined &&
+      !isGone(claimant, observer, lstatSync(found).ctimeMs)
+    ) {
+      return undefined;
+    }
+    return record;
   } catch {
-    return "not abandoned";
+    return undefined;
   }
+}
+
+function reclaim(root: string, name: string, observer: Observer): Reclaim {
+  const record = abandoned(root, name, observer);
+  if (record === undefined) return "not abandoned";
+  const found = join(root, name);
   try {
-    const claimed = `${record.directory}${claimMark}${randomBytes(6).toString("hex")}`;
+    const claimed = claimOf(record, observer);
     renameSync(found, claimed);
     if (!isDeepStrictEqual(readOwnerRecord(claimed, observer), record)) {
       renameSync(claimed, found);
       return "not abandoned";
     }
+    const ranUnderThisBoot = record.bootId === observer.bootId;
     const stopped =
-      ownedProcessesAreStopped(claimed, observer.uid) &&
-      postmasterIsStopped(
-        join(claimed, dataFolder),
-        join(record.directory, dataFolder),
-        observer.uid,
-      );
-    if (!stopped) return "left";
+      !ranUnderThisBoot ||
+      (serversAreStopped(claimed, observer.uid) &&
+        postmasterIsStopped(
+          join(claimed, dataFolder),
+          join(record.directory, dataFolder),
+          observer.uid,
+        ));
+    if (!stopped) {
+      if (!existsSync(record.directory)) renameSync(claimed, record.directory);
+      return "left";
+    }
     for (const child of readdirSync(claimed)) {
       if (child === ownerFile) continue;
       rmSync(join(claimed, child), { recursive: true, force: true });
@@ -321,7 +449,9 @@ export function reclaimAbandonedClusters(): void {
   }
 }
 
-const releasesAtExit = new Set<() => void>();
+type Release = () => boolean;
+
+const releasesAtExit = new Set<Release>();
 
 process.on("exit", () => {
   for (const release of [...releasesAtExit].reverse()) {
@@ -331,44 +461,54 @@ process.on("exit", () => {
   }
 });
 
-function releasedAtExit(release: () => void): () => void {
-  const releaseOnce = () => {
-    if (releasesAtExit.delete(releaseOnce)) release();
+function releasedAtExit(release: Release): Release {
+  const releaseUntilDone = () => {
+    if (!releasesAtExit.has(releaseUntilDone)) return true;
+    if (!release()) return false;
+    releasesAtExit.delete(releaseUntilDone);
+    return true;
   };
-  releasesAtExit.add(releaseOnce);
-  return releaseOnce;
+  releasesAtExit.add(releaseUntilDone);
+  return releaseUntilDone;
 }
 
-function recordOwner(directory: string) {
-  const owner = ownIdentity();
-  if (owner === undefined) return;
-  const record: OwnerRecord = { ...owner, directory, createdAtMs: Date.now() };
-  writeFileSync(join(directory, ownerFile), JSON.stringify(record), {
-    flag: "wx",
-  });
+function hasExited(child: ChildProcess): boolean {
+  if (child.pid === undefined) return true;
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  if (process.platform !== "linux") return false;
+  const stat = processStat(child.pid);
+  return stat === undefined || stat.state === "Z";
 }
 
-function recordProcess(directory: string, pid: number) {
-  if (process.platform !== "linux") return;
-  const stat = processStat(pid);
-  if (stat === undefined) return;
-  const owned: OwnedProcess = { pid, startTime: stat.startTime };
-  writeFileSync(
-    join(directory, `${processFilePrefix}${pid}.json`),
-    JSON.stringify(owned),
-  );
+function exits(child: ChildProcess, signal: NodeJS.Signals): boolean {
+  if (hasExited(child)) return true;
+  child.kill(signal);
+  return process.platform === "linux" && waitsUntil(() => hasExited(child));
 }
 
-function removeCluster(directory: string) {
-  try {
-    const owner = ownIdentity();
-    if (owner !== undefined) {
-      const dataDirectory = join(directory, dataFolder);
-      postmasterIsStopped(dataDirectory, dataDirectory, owner.uid);
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+function initdbIsStopped(dataDirectory: string): boolean {
+  if (process.platform !== "linux") return false;
+  const isInitdbOfThisProcess = (pid: number) =>
+    processStat(pid)?.parent === process.pid &&
+    commandLine(pid).includes(`--pgdata=${dataDirectory}`);
+  return readdirSync("/proc")
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number)
+    .every((pid) => {
+      const startTime = whenPresent(() =>
+        isInitdbOfThisProcess(pid) ? processStat(pid)?.startTime : undefined,
+      );
+      return (
+        startTime === undefined ||
+        stops({ pid, startTime }, "SIGTERM", () => isInitdbOfThisProcess(pid))
+      );
+    });
+}
+
+function exitOf(child: ChildProcess): Promise<unknown> {
+  return hasExited(child)
+    ? Promise.resolve()
+    : Promise.race([once(child, "exit"), once(child, "error")]);
 }
 
 async function withTemporaryFilesIn<Result>(
@@ -394,7 +534,7 @@ type ClusterOptions = {
 
 export type OwnedCluster = {
   stop: () => Promise<void>;
-  killedWithTheCluster: (child: ChildProcess) => () => void;
+  killedWithTheCluster: (server: ChildProcess) => Promise<() => void>;
 };
 
 async function start({
@@ -407,49 +547,103 @@ async function start({
   const directory = mkdtempSync(
     join(temporaryRoot(), `${directoryPrefix}${purpose}-`),
   );
-  const remove = releasedAtExit(() => removeCluster(directory));
+  const dataDirectory = join(directory, dataFolder);
   let startLog: string[] | undefined = [];
-  try {
-    recordOwner(directory);
-    const postgres = new EmbeddedPostgres({
-      databaseDir: join(directory, dataFolder),
-      user: "resolay",
-      password: "resolay",
-      port,
-      persistent: false,
-      initdbFlags: [
-        "--encoding=UTF8",
-        "--locale=C",
-        "--locale-provider=builtin",
-        "--builtin-locale=C.UTF-8",
-      ],
-      postgresFlags,
-      onLog: (message) => startLog?.push(String(message)),
-    });
-    await withTemporaryFilesIn(directory, () => postgres.initialise());
-    await postgres.start();
-    const stop = () => postgres.stop().finally(remove);
-    try {
-      await postgres.createDatabase(database);
-    } catch (error) {
-      await stop();
-      throw error;
+  let initialising = false;
+  const postgres = new EmbeddedPostgres({
+    databaseDir: dataDirectory,
+    user: "resolay",
+    password: "resolay",
+    port,
+    persistent: false,
+    initdbFlags: [
+      "--encoding=UTF8",
+      "--locale=C",
+      "--locale-provider=builtin",
+      "--builtin-locale=C.UTF-8",
+    ],
+    postgresFlags,
+    onLog: (message) => startLog?.push(String(message)),
+  });
+  const postmaster = (): ChildProcess | undefined =>
+    // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
+    postgres["process"];
+  const remove = releasedAtExit(() => {
+    if (initialising && !initdbIsStopped(dataDirectory)) return false;
+    const running = postmaster();
+    if (running !== undefined && !exits(running, "SIGINT")) return false;
+    rmSync(directory, { recursive: true, force: true });
+    return true;
+  });
+  const stop = async () => {
+    const running = postmaster();
+    if (running !== undefined && !hasExited(running)) {
+      await postgres.stop().catch(() => {});
     }
-    startLog = undefined;
-    return {
-      stop,
-      killedWithTheCluster: (child) => {
-        if (child.pid !== undefined) recordProcess(directory, child.pid);
-        return releasedAtExit(() => child.kill("SIGKILL"));
+    if (!remove()) {
+      throw new Error(
+        `The ${purpose} cluster in ${directory} did not stop. The next start reclaims it.`,
+      );
+    }
+  };
+  try {
+    const owner = ownIdentity();
+    if (owner !== undefined) {
+      const record: OwnerRecord = {
+        ...owner,
+        directory,
+        createdAtMs: Date.now(),
+      };
+      writeRecord(directory, ownerFile, record);
+    }
+    initialising = true;
+    await withTemporaryFilesIn(directory, () => postgres.initialise()).finally(
+      () => {
+        initialising = false;
       },
-    };
-  } catch (error) {
-    remove();
-    throw new Error(
-      `The ${purpose} cluster did not start:\n${startLog?.join("") ?? ""}`,
-      { cause: error },
     );
+    await postgres.start();
+    await postgres.createDatabase(database);
+    startLog = undefined;
+  } catch (error) {
+    const log = startLog?.join("") ?? "";
+    await stop().catch(() => {});
+    throw new Error(`The ${purpose} cluster did not start:\n${log}`, {
+      cause: error,
+    });
   }
+  return {
+    stop,
+    killedWithTheCluster: async (server) => {
+      const kill = releasedAtExit(() => {
+        server.kill("SIGKILL");
+        return true;
+      });
+      try {
+        const started =
+          process.platform === "linux" && server.pid !== undefined
+            ? processStat(server.pid)
+            : undefined;
+        if (started !== undefined) {
+          const record: ServerRecord = {
+            pid: started.pid,
+            startTime: started.startTime,
+            command: server.spawnargs,
+          };
+          writeRecord(
+            directory,
+            `${processFilePrefix}${started.pid}.json`,
+            record,
+          );
+        }
+      } catch (error) {
+        kill();
+        await exitOf(server);
+        throw error;
+      }
+      return kill;
+    },
+  };
 }
 
 let earlierStart: Promise<unknown> = Promise.resolve();

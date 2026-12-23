@@ -31,8 +31,13 @@ export default async function globalSetup() {
     publicUrl: serverUrl,
     setupToken,
   });
-  process.env[secretKeyVariable] = instance.secretKey;
-  process.env[databaseUrlVariable] = instance.databaseUrl;
-  process.env[runVariable] = randomUUID();
+  try {
+    process.env[secretKeyVariable] = instance.secretKey;
+    process.env[databaseUrlVariable] = instance.databaseUrl;
+    process.env[runVariable] = randomUUID();
+  } catch (error) {
+    await instance.stop().catch(() => {});
+    throw error;
+  }
   return instance.stop;
 }
