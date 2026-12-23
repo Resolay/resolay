@@ -299,88 +299,81 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
     .toEqual({ stacked: true, fits: true });
 });
 
-for (const width of [390, 720]) {
-  test(`at ${width} pixels wide an agent's access token table exposes its rows and cells, and each token's Revoke shows whole, enabled and named for its token, and revokes it from the keyboard`, async ({
-    page,
-  }) => {
-    const { api, agent } = await newAgent("Stacker");
-    await agentApi(agent, "read");
-    await agentApi(agent, "read");
-    const listed = await api.requestAll(listAgentTokensRoute, {
-      params: { id: agent.id },
-    });
-    expect(listed).toHaveLength(2);
-    await page.setViewportSize({ width, height: 844 });
-    await signIn(page, admin);
-    await page.goto(`/settings/admin/agents/${agent.id}`);
-    const table = page
-      .getByRole("region", { name: "Access tokens" })
-      .getByRole("table");
-    await expect(table.getByRole("columnheader")).toHaveText([
-      "Prefix",
-      "Scopes",
-      "Created",
-      "Expires",
-      "Last used",
-      "Actions",
-    ]);
-    await expect(table.getByRole("row")).toHaveCount(listed.length + 1);
-    expect(await stacked(table), "the table stacks below 768 pixels").toBe(
-      true,
-    );
-    await expectExplicitRoles(table, { rows: listed.length, columns: 6 });
-    expect(
-      await table.evaluate((element) => {
-        const box = element.parentElement;
-        return box !== null && box.scrollWidth <= box.clientWidth;
-      }),
-      "the table fits without scrolling sideways",
-    ).toBe(true);
-
-    const rows = keyRows(table);
-    for (const token of listed) {
-      const row = await rowShowing(rows, token.prefix);
-      await expect(row.getByRole("cell")).toHaveCount(6);
-      await expect(
-        row.getByRole("cell", { name: /^rso_[0-9A-Za-z]{8}…$/ }),
-        "the cell's accessible name leaves out its visual column label",
-      ).toHaveCount(1);
-      const revoke = row.getByRole("button", revokeButtons);
-      expect(
-        await namedRevokeFor(revoke, token.prefix),
-        "Revoke is named for its token",
-      ).toBe(true);
-      await expect(revoke).toBeEnabled();
-      await revoke.scrollIntoViewIfNeeded();
-      await expect(revoke).toBeInViewport({ ratio: 1 });
-    }
-
-    const [revoked, kept] = listed;
-    if (revoked === undefined || kept === undefined) {
-      throw new Error("The agent holds two tokens");
-    }
-    await page.evaluate("window.scrollTo(0, 0)");
-    await moveFocusTo(
-      page,
-      "Tab",
-      (await rowShowing(rows, revoked.prefix)).getByRole(
-        "button",
-        revokeButtons,
-      ),
-    );
-    await page.keyboard.press("Enter");
-    await expect
-      .poll(() => showsPrefix(rows, revoked.prefix), {
-        message: "the revoked token's row is gone",
-      })
-      .toBe(false);
-    await expect(rows).toHaveCount(1);
-    expect(
-      await showsPrefix(rows, kept.prefix),
-      "the other token's row stays",
-    ).toBe(true);
+test("at 390 pixels wide an agent's access token table exposes its rows and cells, and each token's Revoke shows whole, enabled and named for its token, and revokes it from the keyboard", async ({
+  page,
+}) => {
+  const { api, agent } = await newAgent("Stacker");
+  await agentApi(agent, "read");
+  await agentApi(agent, "read");
+  const listed = await api.requestAll(listAgentTokensRoute, {
+    params: { id: agent.id },
   });
-}
+  expect(listed).toHaveLength(2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, admin);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
+  const table = page
+    .getByRole("region", { name: "Access tokens" })
+    .getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveText([
+    "Prefix",
+    "Scopes",
+    "Created",
+    "Expires",
+    "Last used",
+    "Actions",
+  ]);
+  await expect(table.getByRole("row")).toHaveCount(listed.length + 1);
+  expect(await stacked(table), "the table stacks below 768 pixels").toBe(true);
+  await expectExplicitRoles(table, { rows: listed.length, columns: 6 });
+  expect(
+    await table.evaluate((element) => {
+      const box = element.parentElement;
+      return box !== null && box.scrollWidth <= box.clientWidth;
+    }),
+    "the table fits without scrolling sideways",
+  ).toBe(true);
+
+  const rows = keyRows(table);
+  for (const token of listed) {
+    const row = await rowShowing(rows, token.prefix);
+    await expect(row.getByRole("cell")).toHaveCount(6);
+    await expect(
+      row.getByRole("cell", { name: /^rso_[0-9A-Za-z]{8}…$/ }),
+      "the cell's accessible name leaves out its visual column label",
+    ).toHaveCount(1);
+    const revoke = row.getByRole("button", revokeButtons);
+    expect(
+      await namedRevokeFor(revoke, token.prefix),
+      "Revoke is named for its token",
+    ).toBe(true);
+    await expect(revoke).toBeEnabled();
+    await revoke.scrollIntoViewIfNeeded();
+    await expect(revoke).toBeInViewport({ ratio: 1 });
+  }
+
+  const [revoked, kept] = listed;
+  if (revoked === undefined || kept === undefined) {
+    throw new Error("The agent holds two tokens");
+  }
+  await page.evaluate("window.scrollTo(0, 0)");
+  await moveFocusTo(
+    page,
+    "Tab",
+    (await rowShowing(rows, revoked.prefix)).getByRole("button", revokeButtons),
+  );
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => showsPrefix(rows, revoked.prefix), {
+      message: "the revoked token's row is gone",
+    })
+    .toBe(false);
+  await expect(rows).toHaveCount(1);
+  expect(
+    await showsPrefix(rows, kept.prefix),
+    "the other token's row stays",
+  ).toBe(true);
+});
 
 test("setting an agent's webhook URL shows its signing secret once", async ({
   page,

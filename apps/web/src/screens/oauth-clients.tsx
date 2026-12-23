@@ -1,5 +1,6 @@
 import {
   type AdminOAuthClient,
+  type OAuthAccess,
   type RegisterAdminOAuthClient,
   registerAdminOAuthClientRoute,
   rotateAdminOAuthClientSecretRoute,
@@ -56,6 +57,11 @@ import {
   localRedirect,
   Redirects,
 } from "./oauth-client-details.tsx";
+
+import {
+  MaximumAccessChoices,
+  MaximumAccessRow,
+} from "./oauth-client-maximum-access.tsx";
 
 type PendingSecret = { id: string; secret: string };
 const NewClientSecret = createContext<RefObject<PendingSecret | null> | null>(
@@ -356,6 +362,7 @@ function NewOAuthClient() {
 
 function RegistrationForm({ onRegistered }: { onRegistered: () => void }) {
   const [confidential, setConfidential] = useState(false);
+  const [maximumAccess, setMaximumAccess] = useState<OAuthAccess>("full");
   const [redirects, setRedirects] = useState("");
   const redirectId = useId();
   const navigate = useNavigate();
@@ -400,6 +407,7 @@ function RegistrationForm({ onRegistered }: { onRegistered: () => void }) {
         register.mutate({
           name: textOf(form, "name"),
           redirectUris,
+          maximumAccess,
           tokenEndpointAuthMethod: confidential
             ? textOf(form, "tokenEndpointAuthMethod") === "client_secret_post"
               ? "client_secret_post"
@@ -467,6 +475,7 @@ function RegistrationForm({ onRegistered }: { onRegistered: () => void }) {
           <option value="client_secret_post">Request body</option>
         </SelectField>
       )}
+      <MaximumAccessChoices value={maximumAccess} onChange={setMaximumAccess} />
       <div className="flex justify-end gap-2">
         <DialogClose asChild>
           <Button disabled={register.isPending}>Cancel</Button>
@@ -579,6 +588,7 @@ function OAuthClientDetail({ client }: { client: AdminOAuthClient }) {
             publicClient={method === "none"}
           />
         </dd>
+        <MaximumAccessRow client={client} />
         <dt>Status</dt>
         <dd>{client.disabled ? "Disabled" : "Enabled"}</dd>
         <dt>Added by</dt>

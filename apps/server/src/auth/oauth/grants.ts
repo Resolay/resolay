@@ -1,7 +1,6 @@
 import { accessOf, type McpEndpoint, OAuthGrant } from "@resolay/schema";
 import {
   and,
-  arrayContained,
   asc,
   desc,
   eq,
@@ -39,20 +38,26 @@ import {
   type RefreshToken,
   type TokenSecret,
 } from "../tokens.ts";
-import { type Access, grantScopesOf, tokenScopesOf, within } from "./access.ts";
+import {
+  type Access,
+  capAccess,
+  grantScopesOf,
+  tokenScopesOf,
+  within,
+} from "./access.ts";
 import {
   consentLifetimeMinutes,
   type PendingAuthorization,
 } from "./authorization.ts";
+import { clientListsRedirect, clientSummaryOf, findClient } from "./clients.ts";
 import {
-  clientListsRedirect,
-  clientSummaryOf,
-  findClient,
   liveGrant,
   lockClientGrantCreation,
-} from "./clients.ts";
+  narrowGrants,
+} from "./grant-access.ts";
 import {
   clientAllowed,
+  clientMaximum,
   readApproval,
   readOAuthClientPolicy,
 } from "./policy.ts";
@@ -185,17 +190,18 @@ export async function issueCode(
   ) {
     return { outcome: "client-not-allowed" };
   }
+  const effectiveAccess = capAccess(access, clientMaximum(client, approval));
   if (
     consent === "held" &&
     !held.some(
       ({ scopes, redirectUri }) =>
-        within(access, accessOf(scopes)) &&
+        within(effectiveAccess, accessOf(scopes)) &&
         clientAllowed(client, redirectUri, policy, approval),
     )
   ) {
     return { outcome: "consent-needed" };
   }
-  const code = await grantWithCode(tx, pending, access, from);
+  const code = await grantWithCode(tx, pending, effectiveAccess, from);
   return { outcome: "issued", code };
 }
 
@@ -372,19 +378,8 @@ export async function applyRefresh(
       await tx.delete(apiToken).where(eq(apiToken.id, replaced.accessTokenId));
     }
   }
-  if (access !== locked.grant.access) {
-    await tx
-      .update(oauthGrant)
-      .set({ scopes: grantScopesOf[access] })
-      .where(eq(oauthGrant.id, locked.grant.id));
-    await tx
-      .delete(apiToken)
-      .where(
-        and(
-          eq(apiToken.grantId, locked.grant.id),
-          not(arrayContained(apiToken.scopes, tokenScopesOf[access])),
-        ),
-      );
+  if (access === "read" && locked.grant.access === "full") {
+    await narrowGrants(tx, eq(oauthGrant.id, locked.grant.id));
   }
   const { refreshHash, ...pair } = await issuePair(tx, locked.grant, access);
   await tx

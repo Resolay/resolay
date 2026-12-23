@@ -13,8 +13,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "e2e": "playwright test --project=\"first run\" --project=workspace --project=acceptance",
-    "captures": "playwright test --project=captures",
+    "e2e": "node ../../scripts/clean-run.ts playwright test --project=\"first run\" --project=workspace --project=acceptance",
+    "captures": "node ../../scripts/clean-run.ts playwright test --project=captures",
+    "authentik-checklist": "node ../../scripts/clean-run.ts playwright test --project=\"authentik checklist\"",
     "icons": "node scripts/render-icons.ts"
   },
   "devDependencies": {

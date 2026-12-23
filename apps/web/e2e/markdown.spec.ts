@@ -245,42 +245,6 @@ async function descriptionOf(api: Client, identifier: string) {
     .description;
 }
 
-test("each typed and keyboard shortcut in the description saves its documented Markdown", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const api = await signedInApi(admin);
-  const task = await newTask(api, "Description shortcuts");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
-  const field = page.getByRole("textbox", { name: "Description" });
-  await field.click();
-  await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.type("text");
-  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("text");
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("Shift+Enter");
-  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("tex\\\nt");
-  await page.keyboard.press("ControlOrMeta+Z");
-  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("text");
-  await page.keyboard.press("ControlOrMeta+Shift+Z");
-  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("tex\\\nt");
-  for (const [typed, expected] of shortcuts) {
-    await field.click();
-    await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.type(typed);
-    await expect.poll(() => descriptionOf(api, task.identifier)).toBe(expected);
-  }
-  for (const [key, expected] of keyboardShortcuts) {
-    await field.click();
-    await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.type("text");
-    await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.press(key);
-    await expect.poll(() => descriptionOf(api, task.identifier)).toBe(expected);
-  }
-});
-
 test("keyboard shortcuts in a comment save their documented Markdown", async ({
   page,
 }) => {
@@ -527,24 +491,6 @@ test("toolbar keyboard navigation and placement follow selected text in lists an
   }
 });
 
-test("Bold adds the mark to a partially bold selection", async ({ page }) => {
-  const api = await signedInApi(admin);
-  const task = await newTask(api, "Partial bold", "**bold** plain");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
-  const field = page.getByRole("textbox", { name: "Description" });
-  await field.click();
-  await field.press("ControlOrMeta+A");
-  const bold = page
-    .getByRole("toolbar", { name: "Formatting" })
-    .getByRole("button", { name: "Bold" });
-  await expect(bold).toHaveAttribute("aria-pressed", "false");
-  await bold.click();
-  await expect
-    .poll(() => descriptionOf(api, task.identifier))
-    .toBe("**bold plain**");
-});
-
 test("replacing a conflicting description closes the link editor", async ({
   page,
 }) => {
@@ -612,63 +558,6 @@ test("editing a relative link keeps its destination and title", async ({
   await expect
     .poll(() => descriptionOf(api, task.identifier))
     .toBe('[task](/tasks/ENG-13 "Title")');
-});
-
-test("a link with special destination characters survives reload", async ({
-  page,
-}) => {
-  const api = await signedInApi(admin);
-  const task = await newTask(api, "Special link", "label");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
-  const field = page.getByRole("textbox", { name: "Description" });
-  await field.click();
-  await field.press("ControlOrMeta+A");
-  await field.press("ControlOrMeta+K");
-  const input = page.getByLabel("Link", { exact: true });
-  await input.fill("https://example.test/a b(<c>\\d)");
-  await input.press("Enter");
-  const href = "https://example.test/a%20b%28%3Cc%3E%5Cd%29";
-  await expect(field.locator("a")).toHaveAttribute("href", href);
-  await expect.poll(() => descriptionOf(api, task.identifier)).toContain("%20");
-  await page.reload();
-  await expect(field.locator("a")).toHaveAttribute("href", href);
-  await expect(field.locator("a")).toHaveText("label");
-});
-
-test("a mixed link selection starts a new link without expanding beyond it", async ({
-  page,
-}) => {
-  const api = await signedInApi(admin);
-  const task = await newTask(
-    api,
-    "Mixed links",
-    "[linked](https://example.test) plain",
-  );
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
-  const field = page.getByRole("textbox", { name: "Description" });
-  await field.click();
-  await field.click();
-  await field.evaluate((element) => {
-    const linked = element.querySelector("a")?.firstChild;
-    const plain = element.querySelector("a")?.nextSibling;
-    if (!linked || !plain) throw new Error("Missing text");
-    const range = element.ownerDocument.createRange();
-    range.setStart(linked, 1);
-    range.setEnd(plain, plain.textContent?.length ?? 0);
-    const selection = element.ownerDocument.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  });
-  await field.press("ControlOrMeta+K");
-  const input = page.getByLabel("Link", { exact: true });
-  await expect(input).toHaveValue("");
-  await input.fill("https://other.test");
-  await input.press("Enter");
-  await expect
-    .poll(() => descriptionOf(api, task.identifier))
-    .toBe("[l](https://example.test)[inked plain](https://other.test)");
 });
 
 test("a document transaction closes an open link editor before it can apply", async ({

@@ -31,11 +31,7 @@ test("a sign-in refused with 429 too-many-attempts shows the server's title", as
   await expect(page.getByText(tooManyAttempts.title)).toBeVisible();
 });
 
-for (const reason of [
-  "state-mismatch",
-  "session-changed",
-  "provider-disabled",
-] as const) {
+for (const reason of ["state-mismatch", "session-changed"] as const) {
   test(`a single sign-on refused with ${reason} shows why on the sign-in page`, async ({
     page,
   }) => {

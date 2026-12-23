@@ -13,8 +13,8 @@ export const checkOrder = [
   "docs",
   "build",
   "e2e",
-  "captures",
   "e2e-browsers",
+  "authentik-checklist",
   "formal",
   "image",
   "compose-smoke",
@@ -49,6 +49,8 @@ const pnpmIn = (workspacePackage: string) => [
 ];
 
 const browserRun = (browser: string) => [
+  "node",
+  "scripts/clean-run.ts",
   ...pnpmIn("@resolay/web"),
   "exec",
   "playwright",
@@ -61,6 +63,7 @@ const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
 const browserSetup = "scripts/install-browsers-without-root.sh";
 const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
+const checklistSpec = "apps/web/e2e/authentik-checklist.spec.ts";
 const agentRuns = [
   ...productSources,
   migrationFiles,
@@ -150,30 +153,37 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: ["pnpm e2e"],
-    local: [["pnpm", "e2e"]],
-    inputs: [
-      migrationFiles,
-      browserSetup,
-      failureArtifacts,
-      "scripts/authentik-checklist*.ts",
+    ciCommands: [
+      'RESOLAY_E2E_PORT=$((4318 + $1)) pnpm e2e --shard="$1/2" --output "test-results/shard-$1" 2>&1 | sed -u "s|^|[shard $1] |"',
     ],
-    needs: builtApp,
-  },
-  captures: {
-    cost: "heavy",
-    ciCommands: ["pnpm --filter @resolay/web captures"],
-    local: [[...pnpmIn("@resolay/web"), "captures"]],
-    inputs: [migrationFiles, browserSetup],
+    local: [["pnpm", "e2e"]],
+    inputs: [migrationFiles, browserSetup, failureArtifacts],
     needs: builtApp,
   },
   "e2e-browsers": {
     cost: "heavy",
     ciCommands: [
-      `pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
+      `node scripts/clean-run.ts pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
     ],
     local: [browserRun("firefox"), browserRun("webkit")],
-    inputs: [migrationFiles, browserSetup, failureArtifacts],
+    inputs: [
+      migrationFiles,
+      browserSetup,
+      failureArtifacts,
+      "scripts/clean-run.ts",
+    ],
+    needs: builtApp,
+  },
+  "authentik-checklist": {
+    cost: "heavy",
+    ciCommands: ["pnpm --filter @resolay/web authentik-checklist"],
+    local: [[...pnpmIn("@resolay/web"), "authentik-checklist"]],
+    inputs: [
+      browserSetup,
+      failureArtifacts,
+      "scripts/authentik-checklist*.ts",
+      "apps/server/test/fake-*.ts",
+    ],
     needs: builtApp,
   },
   formal: {
@@ -253,6 +263,18 @@ const browserInstalls = [
   `scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium \${{ matrix.browser }}`,
 ];
 
+const shardedE2e = [
+  "set -o pipefail",
+  "run_shard() {",
+  "}",
+  "run_shard 1 & first=$!",
+  "run_shard 2 & second=$!",
+  "failed=",
+  'wait "$first" || failed="$failed 1"',
+  'wait "$second" || failed="$failed 2"',
+  '[ -z "$failed" ] || { echo "::error::Failed shards:$failed"; exit 1; }',
+];
+
 const failureUploadScreening = [
   "if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi",
   "node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results",
@@ -293,6 +315,7 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...runnerSetup,
   ...browserInstalls,
+  ...shardedE2e,
   ...failureUploadScreening,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
@@ -327,7 +350,7 @@ const generatedFiles: CheckId[] = [
   "mcp-tools",
   "api-check",
 ];
-const browserChecks: CheckId[] = ["e2e", "captures", "e2e-browsers"];
+const browserChecks: CheckId[] = ["e2e", "e2e-browsers"];
 const ciOnlyChecks: CheckId[] = [
   "image",
   "compose-smoke",
@@ -421,7 +444,12 @@ export const areas: Area[] = [
     checks: ["tests", ...browserChecks],
     tests: { projects: ["@resolay/web"], related: true },
   },
-  { paths: ["apps/web/e2e/**"], checks: browserChecks },
+  {
+    paths: ["apps/web/e2e/**"],
+    except: [checklistSpec],
+    checks: browserChecks,
+  },
+  { paths: [checklistSpec], checks: ["authentik-checklist"] },
   {
     paths: [
       "apps/web/public/**",

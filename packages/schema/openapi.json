@@ -1148,7 +1148,15 @@
               "full",
               "read"
             ],
-            "description": "The most the person can grant: `full` when the request asked `write` on `/mcp`, so the page offers **Full access**, chosen, and **Read only**; `read` when the request asked only `read` or the resource is `/mcp/readonly`, so the page offers **Read only** alone."
+            "description": "The most the person can grant. The request, endpoint, and maximum access set by a workspace admin each limit this value. The page offers **Read only** alone when the value is `read`."
+          },
+          "maximumAccess": {
+            "type": "string",
+            "enum": [
+              "full",
+              "read"
+            ],
+            "description": "The maximum access a workspace admin allows for this client."
           }
         },
         "required": [
@@ -1158,7 +1166,8 @@
           "loopbackRedirect",
           "account",
           "resource",
-          "access"
+          "access",
+          "maximumAccess"
         ]
       },
       "OAuthClientSummary": {
@@ -1570,6 +1579,14 @@
           "disabled": {
             "type": "boolean"
           },
+          "maximumAccess": {
+            "type": "string",
+            "enum": [
+              "full",
+              "read"
+            ],
+            "description": "The maximum access a workspace admin allows for this client."
+          },
           "connections": {
             "type": "object",
             "properties": {
@@ -1580,11 +1597,30 @@
               "people": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "writable": {
+                "type": "object",
+                "properties": {
+                  "grants": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "people": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "grants",
+                  "people"
+                ],
+                "description": "Live grants with write access and the distinct people who hold them."
               }
             },
             "required": [
               "grants",
-              "people"
+              "people",
+              "writable"
             ]
           },
           "lastUsedAt": {
@@ -1626,6 +1662,7 @@
           "approvedBy",
           "approvedAt",
           "disabled",
+          "maximumAccess",
           "connections",
           "lastUsedAt",
           "documentNow"
@@ -1726,6 +1763,50 @@
               "grants",
               "people"
             ]
+          },
+          "connections": {
+            "type": "object",
+            "properties": {
+              "grants": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "writable": {
+                "type": "object",
+                "properties": {
+                  "grants": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "people": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "grants",
+                  "people"
+                ],
+                "description": "Live grants with write access and the distinct people who hold them."
+              }
+            },
+            "required": [
+              "grants",
+              "people",
+              "writable"
+            ]
+          },
+          "maximumAccess": {
+            "type": "string",
+            "enum": [
+              "full",
+              "read"
+            ],
+            "description": "The maximum access a workspace admin allows for this client."
           }
         },
         "required": [
@@ -1736,7 +1817,9 @@
           "preview",
           "added",
           "dropped",
-          "grantsEnding"
+          "grantsEnding",
+          "connections",
+          "maximumAccess"
         ]
       },
       "OAuthClientPolicy": {
@@ -1855,6 +1938,14 @@
           {
             "type": "object",
             "properties": {
+              "maximumAccess": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "read"
+                ],
+                "description": "The maximum access a workspace admin allows for this client."
+              },
               "id": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{32}$"
@@ -1879,11 +1970,30 @@
                   "people": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "writable": {
+                    "type": "object",
+                    "properties": {
+                      "grants": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "people": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "grants",
+                      "people"
+                    ],
+                    "description": "Live grants with write access and the distinct people who hold them."
                   }
                 },
                 "required": [
                   "grants",
-                  "people"
+                  "people",
+                  "writable"
                 ]
               },
               "lastUsedAt": {
@@ -1895,6 +2005,7 @@
               }
             },
             "required": [
+              "maximumAccess",
               "id",
               "disabled",
               "createdAt",
@@ -1931,6 +2042,15 @@
               "client_secret_basic",
               "client_secret_post"
             ]
+          },
+          "maximumAccess": {
+            "type": "string",
+            "enum": [
+              "full",
+              "read"
+            ],
+            "default": "full",
+            "description": "The maximum access to set for the new client."
           }
         },
         "required": [
@@ -11772,6 +11892,7 @@
           "oauthClientPolicyChange",
           "oauthClientDocumentApprove",
           "oauthClientDocumentDisable",
+          "oauthClientAccessChange",
           "oauthClientRegister",
           "oauthClientDisable",
           "oauthClientEnable",
@@ -15321,6 +15442,14 @@
                 "properties": {
                   "preview": {
                     "type": "string"
+                  },
+                  "maximumAccess": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "read"
+                    ],
+                    "description": "The maximum access to set for the document. If omitted, a new approval defaults to full and an existing approval keeps its value."
                   }
                 },
                 "required": [
@@ -15497,6 +15626,7 @@
     "/api/v1/admin/oauth-client-approvals/{id}": {
       "patch": {
         "operationId": "disableOAuthClientApproval",
+        "description": "Disable the approval or set its maximum access. Lowering the maximum narrows existing grants. Raising it leaves their access as granted.",
         "security": [
           {
             "bearerAuth": []
@@ -15521,19 +15651,40 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "disabled": {
-                    "type": "boolean",
-                    "enum": [
-                      true
-                    ]
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "disabled": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "disabled"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "maximumAccess": {
+                        "type": "string",
+                        "enum": [
+                          "full",
+                          "read"
+                        ],
+                        "description": "The maximum access a workspace admin allows for this client."
+                      }
+                    },
+                    "required": [
+                      "maximumAccess"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "disabled"
-                ],
-                "additionalProperties": false
+                ]
               }
             }
           }
@@ -16025,7 +16176,48 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RegisterAdminOAuthClient"
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "The name the consent page shows.",
+                    "example": "Test client"
+                  },
+                  "redirectUris": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "description": "Exact redirect URIs: HTTPS, HTTP on a loopback host, or a private-use scheme."
+                  },
+                  "tokenEndpointAuthMethod": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "client_secret_basic",
+                      "client_secret_post"
+                    ]
+                  },
+                  "maximumAccess": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "read"
+                    ],
+                    "default": "full",
+                    "description": "The maximum access to set for the new client."
+                  }
+                },
+                "required": [
+                  "name",
+                  "redirectUris",
+                  "tokenEndpointAuthMethod"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -16156,6 +16348,7 @@
       },
       "patch": {
         "operationId": "updateAdminOAuthClient",
+        "description": "Set the client's disabled status or maximum access. Lowering the maximum narrows existing grants. Raising it leaves their access as granted.",
         "security": [
           {
             "bearerAuth": []
@@ -16179,14 +16372,36 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "disabled": {
-                    "type": "boolean"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "disabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "disabled"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "maximumAccess": {
+                        "type": "string",
+                        "enum": [
+                          "full",
+                          "read"
+                        ],
+                        "description": "The maximum access a workspace admin allows for this client."
+                      }
+                    },
+                    "required": [
+                      "maximumAccess"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "disabled"
                 ]
               }
             }

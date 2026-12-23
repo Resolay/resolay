@@ -10,7 +10,6 @@ import {
 } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { clientAllowedInTransaction } from "../auth/oauth/policy.ts";
 import { holderOf, type WorkspaceAuthority } from "../auth/scopes.ts";
 import {
   type ClientInfo,
@@ -200,17 +199,6 @@ export async function callerOfBearer(
   const useBearer = async (connection: Queryable): Promise<Caller | null> => {
     const bearer = await bearerOfToken(connection, presented, via);
     if (!bearer) return null;
-    if (
-      bearer.kind === "oauth" &&
-      !(await clientAllowedInTransaction(
-        connection,
-        bearer.client,
-        bearer.redirectUri,
-        bearer.policy,
-      ))
-    ) {
-      return null;
-    }
     await markBearerUsed(connection, bearer);
     const actor = await findActorOf[bearer.kind](connection, bearer.actorId);
     if (!actor) return null;

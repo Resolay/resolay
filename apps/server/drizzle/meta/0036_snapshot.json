@@ -1,5 +1,5 @@
 {
-  "id": "71f4dd67-b063-40b4-bad4-bbf88ce46fcd",
+  "id": "0794abb9-d282-4e35-bc29-1d46d2217aee",
   "prevId": "a1932cd0-2258-4e57-8f71-8db0a73b2b4b",
   "version": "7",
   "dialect": "postgresql",
@@ -760,7 +760,7 @@
       "checkConstraints": {
         "auth_audit_known_action": {
           "name": "auth_audit_known_action",
-          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke')"
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke')"
         },
         "auth_audit_known_outcome": {
           "name": "auth_audit_known_outcome",
@@ -2602,6 +2602,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "maximum_access": {
+          "name": "maximum_access",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'full'"
+        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -2668,6 +2675,14 @@
           "name": "oauth_client_registration",
           "value": "\"oauth_client\".\"registration\" IN ('document', 'dynamic', 'admin')"
         },
+        "oauth_client_maximum_access": {
+          "name": "oauth_client_maximum_access",
+          "value": "\"oauth_client\".\"maximum_access\" IN ('full', 'read')"
+        },
+        "oauth_client_only_admin_maximum_access": {
+          "name": "oauth_client_only_admin_maximum_access",
+          "value": "\"oauth_client\".\"registration\" = 'admin' OR \"oauth_client\".\"maximum_access\" = 'full'"
+        },
         "oauth_client_document_expires": {
           "name": "oauth_client_document_expires",
           "value": "(\"oauth_client\".\"registration\" = 'document') = (\"oauth_client\".\"metadata_expires_at\" IS NOT NULL)"
@@ -2728,6 +2743,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "maximum_access": {
+          "name": "maximum_access",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'full'"
+        },
         "disabled_at": {
           "name": "disabled_at",
           "type": "timestamp with time zone",
@@ -2770,6 +2792,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "oauth_client_approval_maximum_access": {
+          "name": "oauth_client_approval_maximum_access",
+          "value": "\"oauth_client_approval\".\"maximum_access\" IN ('full', 'read')"
+        },
         "oauth_client_approval_redirect_uris": {
           "name": "oauth_client_approval_redirect_uris",
           "value": "cardinality(\"oauth_client_approval\".\"redirect_uris\") BETWEEN 1 AND 20"
@@ -5946,13 +5972,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
-        },
-        "custom_headers": {
-          "name": "custom_headers",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         },
         "signing_secret": {
           "name": "signing_secret",

@@ -532,7 +532,11 @@ export const OAuthConsent = z
     resource: z.enum(mcpEndpoints),
     access: OAuthAccess.openapi({
       description:
-        "The most the person can grant: `full` when the request asked `write` on `/mcp`, so the page offers **Full access**, chosen, and **Read only**; `read` when the request asked only `read` or the resource is `/mcp/readonly`, so the page offers **Read only** alone.",
+        "The most the person can grant. The request, endpoint, and maximum access set by a workspace admin each limit this value. The page offers **Read only** alone when the value is `read`.",
+    }),
+    maximumAccess: OAuthAccess.openapi({
+      description:
+        "The maximum access a workspace admin allows for this client.",
     }),
   })
   .openapi("OAuthConsent");
@@ -644,6 +648,19 @@ const OAuthConnections = z.object({
   people: z.number().int().nonnegative(),
 });
 
+const OAuthClientConnections = OAuthConnections.extend({
+  writable: OAuthConnections.openapi({
+    description:
+      "Live grants with write access and the distinct people who hold them.",
+  }),
+});
+
+const maximumAccess = OAuthAccess.openapi({
+  description: "The maximum access a workspace admin allows for this client.",
+});
+
+const changeMaximumAccess = z.strictObject({ maximumAccess });
+
 export const OAuthClientPolicy = z
   .strictObject({
     dynamicRegistration: z.strictObject({
@@ -687,7 +704,8 @@ export const OAuthClientApproval = DocumentIdentity.extend({
   approvedBy: ActorSummary,
   approvedAt: z.iso.datetime(),
   disabled: z.boolean(),
-  connections: OAuthConnections,
+  maximumAccess,
+  connections: OAuthClientConnections,
   lastUsedAt: z.iso.datetime().nullable(),
   documentNow: z
     .object({
@@ -704,6 +722,8 @@ export const OAuthClientDocumentPreview = DocumentIdentity.extend({
   added: z.array(z.string()),
   dropped: z.array(z.string()),
   grantsEnding: OAuthConnections,
+  connections: OAuthClientConnections,
+  maximumAccess,
 }).openapi("OAuthClientDocumentPreview");
 export type OAuthClientDocumentPreview = z.infer<
   typeof OAuthClientDocumentPreview
@@ -720,6 +740,10 @@ export const RegisterAdminOAuthClient = z
     }),
     tokenEndpointAuthMethod:
       OAuthRegisteredClient.shape.token_endpoint_auth_method,
+    maximumAccess: OAuthAccess.optional().openapi({
+      default: "full",
+      description: "The maximum access to set for the new client.",
+    }),
   })
   .openapi("RegisterAdminOAuthClient");
 export type RegisterAdminOAuthClient = z.infer<typeof RegisterAdminOAuthClient>;
@@ -729,10 +753,8 @@ export const AdminOAuthClient = RegisterAdminOAuthClient.extend({
   disabled: z.boolean(),
   createdAt: z.iso.datetime(),
   createdBy: ActorSummary,
-  connections: z.object({
-    grants: z.number().int().nonnegative(),
-    people: z.number().int().nonnegative(),
-  }),
+  maximumAccess,
+  connections: OAuthClientConnections,
   lastUsedAt: z.iso.datetime().nullable(),
 }).openapi("AdminOAuthClient");
 export type AdminOAuthClient = z.infer<typeof AdminOAuthClient>;
@@ -830,7 +852,9 @@ export const registerAdminOAuthClientRoute = createRoute({
   request: {
     body: {
       required: true,
-      content: { "application/json": { schema: RegisterAdminOAuthClient } },
+      content: {
+        "application/json": { schema: RegisterAdminOAuthClient.strict() },
+      },
     },
   },
   responses: {
@@ -861,13 +885,20 @@ export const updateAdminOAuthClientRoute = createRoute({
   method: "patch",
   path: adminOAuthClientPath,
   operationId: "updateAdminOAuthClient",
+  description:
+    "Set the client's disabled status or maximum access. Lowering the maximum narrows existing grants. Raising it leaves their access as granted.",
   security: authenticated,
   request: {
     params: adminOAuthClientParams,
     body: {
       required: true,
       content: {
-        "application/json": { schema: z.object({ disabled: z.boolean() }) },
+        "application/json": {
+          schema: z.union([
+            z.strictObject({ disabled: z.boolean() }),
+            changeMaximumAccess,
+          ]),
+        },
       },
     },
   },
@@ -906,8 +937,17 @@ const approvalResponse = {
 };
 const approvalNotFound = problemResponse("No such metadata document approval.");
 const previewBody = z.strictObject({ clientId: z.string() });
-const approveBody = z.strictObject({ preview: z.string() });
-const disableApprovalBody = z.strictObject({ disabled: z.literal(true) });
+const approveBody = z.strictObject({
+  preview: z.string(),
+  maximumAccess: OAuthAccess.optional().openapi({
+    description:
+      "The maximum access to set for the document. If omitted, a new approval defaults to full and an existing approval keeps its value.",
+  }),
+});
+const updateApprovalBody = z.union([
+  z.strictObject({ disabled: z.literal(true) }),
+  changeMaximumAccess,
+]);
 
 export const previewOAuthClientApprovalRoute = createRoute({
   method: "post",
@@ -984,12 +1024,14 @@ export const disableOAuthClientApprovalRoute = createRoute({
   method: "patch",
   path: approvalPath,
   operationId: "disableOAuthClientApproval",
+  description:
+    "Disable the approval or set its maximum access. Lowering the maximum narrows existing grants. Raising it leaves their access as granted.",
   security: authenticated,
   request: {
     params: approvalParams,
     body: {
       required: true,
-      content: { "application/json": { schema: disableApprovalBody } },
+      content: { "application/json": { schema: updateApprovalBody } },
     },
   },
   responses: {

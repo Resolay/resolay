@@ -33,6 +33,12 @@ async function startPostgres() {
       "--locale-provider=builtin",
       "--builtin-locale=C.UTF-8",
     ],
+    postgresFlags: [
+      "-c",
+      "unix_socket_directories=",
+      "-c",
+      "dynamic_shared_memory_type=mmap",
+    ],
     onLog: () => {},
   });
   await cluster.initialise();

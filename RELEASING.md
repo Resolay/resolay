@@ -30,7 +30,7 @@ The root `package.json` holds the version. Every workspace package carries the s
    git push origin vX.Y.Z
    ```
 
-4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs, then publishes. It pushes the image for both platforms without a tag and saves the digest in a workflow-run artifact. It checks the SBOMs and that both platforms' provenance names the tagged commit, then signs the image and verifies the signature. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
+4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs and the [Authentik checklist tests](TESTING.md#the-tests-of-the-script), then publishes. It pushes the image for both platforms without a tag and saves the digest in a workflow-run artifact. It checks the SBOMs and that both platforms' provenance names the tagged commit, then signs the image and verifies the signature. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
 5. Check the result:
    - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…` and the command that verifies its signature.
    - `docker run --rm ghcr.io/resolay/resolay:X.Y.Z version` prints `X.Y.Z`.

@@ -231,9 +231,11 @@ It keeps the two identity providers, so their redirect URIs stay valid, and the 
 
 Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the script restores before it exits with code 1. Wait for it: it can take half a minute. Once the run has started to turn password sign-in off, the restore always writes the earlier value again, also when it cannot read the current one. When the request that turns it off got no answer from Resolay confirming it within 30 seconds, the restore still writes the earlier value, but the report says `NOT RESTORED`, because that request may still arrive. Check **Settings > Administration > Security** then. While password sign-in is not confirmed back on, the restore keeps the second admin's identities at the checklist providers, so that admin can still sign in, and the report lists them as kept. Unlink them under **Settings > Security & access** once password sign-in is on. A closed terminal or pipe does not stop the restore: only the progress lines are lost. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Administration > Security**.
 
-### The CI run
+### The tests of the script
 
-`apps/web/e2e/authentik-checklist.spec.ts` runs the script in the `e2e` job against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
+`apps/web/e2e/authentik-checklist.spec.ts` runs the script against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
+
+These tests do not run on pull requests. The release workflow runs them before it publishes, and a failure stops the release. Before you push a release tag, start them on `main` with `gh workflow run authentik-checklist.yml --ref main`, or run `pnpm build` and `pnpm --filter @resolay/web authentik-checklist` on your machine.
 
 ## Upgrade test
 

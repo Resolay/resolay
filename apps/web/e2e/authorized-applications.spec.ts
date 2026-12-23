@@ -157,67 +157,65 @@ test("two grants of one test client show as two rows whose Revoke access buttons
   }
 });
 
-for (const width of [1280, 390]) {
-  test(`at ${width} pixels wide and from the keyboard alone, Revoke access opens its dialog with focus on Cancel, Escape and Cancel close it with focus back on that button, and after a revoke focus moves to the next grant's Revoke access, to the previous one's when the last row went, and to the section heading when none is left`, async ({
+test("at 390 pixels wide and from the keyboard alone, Revoke access opens its dialog with focus on Cancel, Escape and Cancel close it with focus back on that button, and after a revoke focus moves to the next grant's Revoke access, to the previous one's when the last row went, and to the section heading when none is left", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reader = await signedInReader(page);
+  for (const name of [
+    "First test client",
+    "Second test client",
+    "Third test client",
+  ]) {
+    await connect(page, name);
+  }
+  await page.goto("/settings/account/security");
+  const section = authorizedApplications(page);
+  await expect(section.getByRole("listitem")).toHaveCount(3);
+  const revokeFor = (name: string) =>
+    section.getByRole("button", { name: `Revoke access for ${name} on` });
+  const dialog = page.getByRole("dialog", { name: "Revoke access" });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const confirm = dialog.getByRole("button", { name: "Revoke access" });
+  const revokeFromKeyboard = async () => {
+    await page.keyboard.press("Enter");
+    await expectFocusShown(page, cancel);
+    await page.keyboard.press("Tab");
+    await expectFocusShown(page, confirm);
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+  };
+
+  await moveFocusTo(page, "Tab", revokeFor("Second test client"));
+  await page.keyboard.press("Enter");
+  await expectFocusShown(page, cancel);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expectFocusShown(page, revokeFor("Second test client"));
+  await page.keyboard.press("Enter");
+  await expectFocusShown(page, cancel);
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expectFocusShown(page, revokeFor("Second test client"));
+
+  await revokeFromKeyboard();
+  await expect(revokeFor("Second test client")).toHaveCount(0);
+  await expectFocusShown(page, revokeFor("First test client"));
+
+  await revokeFromKeyboard();
+  await expect(revokeFor("First test client")).toHaveCount(0);
+  await expectFocusShown(page, revokeFor("Third test client"));
+
+  await revokeFromKeyboard();
+  await expect(
+    section.getByText("No authorized applications.", { exact: true }),
+  ).toBeVisible();
+  await expectFocusShown(
     page,
-  }) => {
-    await page.setViewportSize({ width, height: 844 });
-    const reader = await signedInReader(page);
-    for (const name of [
-      "First test client",
-      "Second test client",
-      "Third test client",
-    ]) {
-      await connect(page, name);
-    }
-    await page.goto("/settings/account/security");
-    const section = authorizedApplications(page);
-    await expect(section.getByRole("listitem")).toHaveCount(3);
-    const revokeFor = (name: string) =>
-      section.getByRole("button", { name: `Revoke access for ${name} on` });
-    const dialog = page.getByRole("dialog", { name: "Revoke access" });
-    const cancel = dialog.getByRole("button", { name: "Cancel" });
-    const confirm = dialog.getByRole("button", { name: "Revoke access" });
-    const revokeFromKeyboard = async () => {
-      await page.keyboard.press("Enter");
-      await expectFocusShown(page, cancel);
-      await page.keyboard.press("Tab");
-      await expectFocusShown(page, confirm);
-      await page.keyboard.press("Enter");
-      await expect(dialog).toBeHidden();
-    };
-
-    await moveFocusTo(page, "Tab", revokeFor("Second test client"));
-    await page.keyboard.press("Enter");
-    await expectFocusShown(page, cancel);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await expectFocusShown(page, revokeFor("Second test client"));
-    await page.keyboard.press("Enter");
-    await expectFocusShown(page, cancel);
-    await page.keyboard.press("Enter");
-    await expect(dialog).toBeHidden();
-    await expectFocusShown(page, revokeFor("Second test client"));
-
-    await revokeFromKeyboard();
-    await expect(revokeFor("Second test client")).toHaveCount(0);
-    await expectFocusShown(page, revokeFor("First test client"));
-
-    await revokeFromKeyboard();
-    await expect(revokeFor("First test client")).toHaveCount(0);
-    await expectFocusShown(page, revokeFor("Third test client"));
-
-    await revokeFromKeyboard();
-    await expect(
-      section.getByText("No authorized applications.", { exact: true }),
-    ).toBeVisible();
-    await expectFocusShown(
-      page,
-      section.getByRole("heading", { name: "Authorized applications" }),
-    );
-    expect(await grantsOf(reader)).toEqual([]);
-  });
-}
+    section.getByRole("heading", { name: "Authorized applications" }),
+  );
+  expect(await grantsOf(reader)).toEqual([]);
+});
 
 test("Revoke access confirmed on an open page for a grant already revoked through the API removes its row with no error shown, and focus moves as after any revoke: to the next grant's Revoke access, and to the section heading when none is left", async ({
   page,

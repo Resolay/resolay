@@ -10,6 +10,8 @@ const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
 
 const captures = /captures\.spec\.ts$/;
 
+const authentikChecklist = /authentik-checklist\.spec\.ts$/;
+
 const workspaceSetup = /workspace\.setup\.ts$/;
 
 export default defineConfig({
@@ -32,7 +34,7 @@ export default defineConfig({
     },
     {
       name: "workspace",
-      testIgnore: [firstRun, acceptance, captures],
+      testIgnore: [firstRun, acceptance, captures, authentikChecklist],
       dependencies: ["workspace setup"],
     },
     {
@@ -47,6 +49,11 @@ export default defineConfig({
       dependencies: ["workspace setup"],
       default: false,
       use: { channel: "chromium", ...unrecorded },
+    },
+    {
+      name: "authentik checklist",
+      testMatch: authentikChecklist,
+      default: false,
     },
     {
       name: "firefox",
