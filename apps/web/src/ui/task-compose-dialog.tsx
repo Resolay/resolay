@@ -2,6 +2,7 @@ import {
   type ActorId,
   type CreateTask,
   createTaskRoute,
+  type OutcomeId,
   type Priority,
   type Project,
   type ProjectId,
@@ -12,6 +13,8 @@ import {
 import {
   type QueryClient,
   useMutation,
+  useQueries,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -25,7 +28,12 @@ import {
 } from "react";
 import {
   api,
+  captureSession,
+  discardRefusedOutcome,
+  invalidateOutcomeProgress,
   membersQuery,
+  meQuery,
+  outcomesQuery,
   projectById,
   projectsQuery,
   statusesQuery,
@@ -37,6 +45,7 @@ import {
   type ComposeProblems,
   createBody,
   defaultStatusOf,
+  eligibleOutcomeId,
   firstProblem,
   forgetComposeDraft,
   hasContent,
@@ -65,10 +74,11 @@ function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
 
 function openingDraft(
   queryClient: QueryClient,
+  userId: ActorId,
   projects: readonly Project[],
   context: ComposeContext | null,
 ): ComposeDraft {
-  const kept = keptComposeDraft();
+  const kept = keptComposeDraft(userId);
   const stillVisible =
     kept.projectId === null || projectById(projects, kept.projectId)
       ? kept
@@ -95,19 +105,92 @@ export function TaskComposeDialog({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const queryClient = useQueryClient();
+  const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const [session] = useState(() => captureSession(queryClient));
   const [draft, setDraft] = useState(() =>
-    openingDraft(queryClient, projects, context),
+    openingDraft(queryClient, me.id, projects, context),
   );
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const projectFieldId = useId();
+  const loadingMessageId = useId();
   const project =
     draft.projectId === null
       ? null
       : (projectById(projects, draft.projectId) ?? null);
+  const sessionIsCurrent = session?.isCurrent() === true;
+  const selectedTeams = project && sessionIsCurrent ? [project] : [];
+  const [members] = useQueries({
+    queries: selectedTeams.map(({ key }) => ({
+      ...membersQuery(key),
+      staleTime: 0,
+    })),
+  });
+  const [statuses] = useQueries({
+    queries: selectedTeams.map(({ key }) => statusesQuery(key)),
+  });
+  const checkingAssignee =
+    draft.assigneeId !== null && (members?.isPending || members?.isFetching);
+  const assigneeId =
+    members?.isSuccess &&
+    !members.isFetching &&
+    members.data.some(
+      ({ actor }) =>
+        actor.id === draft.assigneeId && actor.deactivatedAt === null,
+    )
+      ? draft.assigneeId
+      : null;
+  const outcomes = useQuery({
+    ...outcomesQuery(me.id, project?.key),
+    enabled: project !== null && sessionIsCurrent,
+    retry: false,
+  });
+  const checkingOutcomes =
+    project !== null && (outcomes.isPending || outcomes.isFetching);
+  const eligibleOutcomes =
+    sessionIsCurrent &&
+    project !== null &&
+    !checkingOutcomes &&
+    outcomes.isSuccess
+      ? outcomes.data
+      : undefined;
 
-  useEffect(() => keepComposeDraft(draft), [draft]);
+  useEffect(() => {
+    if (session?.isCurrent()) keepComposeDraft(session.userId, draft);
+  }, [draft, session]);
+
+  useEffect(() => {
+    if (
+      !members?.isSuccess ||
+      checkingAssignee ||
+      draft.assigneeId === assigneeId
+    )
+      return;
+    setDraft((current) =>
+      current.projectId === draft.projectId &&
+      current.assigneeId === draft.assigneeId
+        ? { ...current, assigneeId }
+        : current,
+    );
+  }, [
+    members?.isSuccess,
+    checkingAssignee,
+    draft.projectId,
+    draft.assigneeId,
+    assigneeId,
+  ]);
+
+  useEffect(() => {
+    if (eligibleOutcomes === undefined) return;
+    setDraft((current) => {
+      if (current.projectId !== project?.id) return current;
+      const outcomeId = eligibleOutcomeId(current, eligibleOutcomes);
+      return current.outcomeId === outcomeId
+        ? current
+        : { ...current, outcomeId };
+    });
+  }, [eligibleOutcomes, project?.id]);
 
   function focusField(field: ComposeField) {
     formRef.current
@@ -141,66 +224,77 @@ export function TaskComposeDialog({
     clearProblems(Object.keys(patch));
   };
 
-  const latestChoice = useRef<ProjectId | null>(null);
-
-  async function membersOf(project: Project): Promise<ProjectMember[]> {
-    try {
-      const [members] = await Promise.all([
-        queryClient.ensureQueryData(membersQuery(project.key)),
-        queryClient.ensureQueryData(statusesQuery(project.key)),
-      ]);
-      return members;
-    } catch {
-      return [];
-    }
-  }
-
-  async function chooseProject(projectId: ProjectId | null) {
-    latestChoice.current = projectId;
-    const chosen =
-      projectId === null ? undefined : projectById(projects, projectId);
-    const members = chosen === undefined ? [] : await membersOf(chosen);
-    if (latestChoice.current !== projectId) return;
-    setDraft((current) =>
-      inProject(current, projectId, activeMemberIds(members)),
-    );
-    clearProblems(["projectId", "statusId", "assigneeId"]);
+  function chooseProject(projectId: ProjectId | null) {
+    setDraft((current) => inProject(current, projectId));
+    clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
   }
 
   const create = useMutation({
-    mutationFn: (body: CreateTask) => api.request(createTaskRoute, { body }),
+    mutationFn: (body: CreateTask) => {
+      if (!session?.isCurrent())
+        throw new Error("Reopen New task to continue.");
+      return api.request(createTaskRoute, { body });
+    },
     onSuccess: async ({ task }) => {
-      forgetComposeDraft();
+      if (!session?.isCurrent()) return;
+      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      if (!session.isCurrent()) return;
+      forgetComposeDraft();
       onCreated(task.identifier);
     },
-    onError: (error) => showProblems(refusedFields(error)),
+    onError: async (error, body) => {
+      const refused = await discardRefusedOutcome(
+        queryClient,
+        session,
+        projectById(projects, body.projectId)?.key,
+        body.outcomeId,
+        error,
+      );
+      if (!session?.isCurrent()) return;
+      if (refused) {
+        setDraft((current) =>
+          current.projectId === body.projectId &&
+          current.outcomeId === body.outcomeId
+            ? { ...current, outcomeId: null }
+            : current,
+        );
+      }
+      showProblems(refusedFields(error));
+    },
   });
   const unplacedError =
     create.error !== null && firstProblem(refusedFields(create.error)) === null
       ? create.error
       : null;
-
-  const noPropertiesYet = (
-    <PropertyRow
-      statuses={[]}
-      members={[]}
-      draft={draft}
-      problems={problems}
-      edit={edit}
-    />
-  );
+  const submissionPending =
+    create.isPending ||
+    checkingOutcomes ||
+    checkingAssignee ||
+    (project !== null && (!statuses?.isSuccess || members?.isError));
+  const loadingTeamOptions =
+    submissionPending &&
+    !create.isPending &&
+    (checkingOutcomes ||
+      checkingAssignee ||
+      statuses?.isPending ||
+      statuses?.isFetching);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending) return;
+    if (create.isPending || !session?.isCurrent() || submissionPending) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
       return;
     }
     setProblems({});
-    create.mutate(createBody({ ...draft, projectId: draft.projectId }));
+    create.mutate(
+      createBody(
+        { ...draft, projectId: draft.projectId, assigneeId },
+        eligibleOutcomes ?? [],
+      ),
+    );
   }
 
   return (
@@ -233,7 +327,7 @@ export function TaskComposeDialog({
                 : `${projectFieldId}-message`
             }
             onChange={(event) =>
-              void chooseProject(
+              chooseProject(
                 event.target.value === ""
                   ? null
                   : (event.target.value as ProjectId),
@@ -274,6 +368,12 @@ export function TaskComposeDialog({
               label="Title"
               value={draft.title}
               onChange={(event) => edit({ title: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  formRef.current?.requestSubmit();
+                }
+              }}
               maxLength={500}
               autoComplete="off"
               error={problems.title}
@@ -301,29 +401,73 @@ export function TaskComposeDialog({
               )}
             </Suspense>
           </div>
-          {project === null ? (
-            noPropertiesYet
-          ) : (
-            <Suspense fallback={noPropertiesYet}>
-              <ProjectProperties
-                project={project}
-                draft={draft}
-                problems={problems}
-                edit={edit}
-              />
-            </Suspense>
-          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <PropertyRow
+              statuses={statuses?.data ?? []}
+              members={members?.data ?? []}
+              draft={draft}
+              problems={problems}
+              edit={edit}
+              statusError={statuses?.isError ?? false}
+              membersError={members?.isError ?? false}
+              retryStatuses={() => void statuses?.refetch()}
+              retryMembers={() => void members?.refetch()}
+            />
+            <div data-field="outcomeId" className="min-w-0">
+              <SelectField
+                label="Project"
+                value={eligibleOutcomeId(draft, eligibleOutcomes ?? []) ?? ""}
+                disabled={eligibleOutcomes === undefined}
+                error={
+                  problems.outcomeId ??
+                  (outcomes.isError ? "Couldn't load options." : undefined)
+                }
+                onChange={(event) =>
+                  edit({
+                    outcomeId: (event.target.value || null) as OutcomeId | null,
+                  })
+                }
+              >
+                <option value="">No project</option>
+                {eligibleOutcomes?.map((outcome) => (
+                  <option key={outcome.id} value={outcome.id}>
+                    {outcome.name}
+                  </option>
+                ))}
+              </SelectField>
+              {outcomes.isError ? (
+                <Button
+                  variant="ghost"
+                  className="mt-1"
+                  onClick={() => void outcomes.refetch()}
+                >
+                  Retry
+                </Button>
+              ) : null}
+            </div>
+          </div>
         </div>
         <div className="px-4 empty:hidden">
-          <ErrorAlert error={unplacedError} />
+          <ErrorAlert
+            error={
+              sessionIsCurrent
+                ? unplacedError
+                : new Error("Reopen New task to continue.")
+            }
+          />
         </div>
+        {loadingTeamOptions ? (
+          <p id={loadingMessageId} role="status" className="px-4 text-xs">
+            Loading team options. Create is available when they finish.
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">
           {hasContent(draft) ? (
             <Button
               variant="ghost"
               disabled={create.isPending}
               onClick={() => {
-                forgetComposeDraft();
+                if (session?.isCurrent()) forgetComposeDraft();
                 onDiscard();
               }}
             >
@@ -334,7 +478,14 @@ export function TaskComposeDialog({
             <DialogClose asChild>
               <Button disabled={create.isPending}>Cancel</Button>
             </DialogClose>
-            <Button type="submit" variant="primary" disabled={create.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={submissionPending || !sessionIsCurrent}
+              aria-describedby={
+                loadingTeamOptions ? loadingMessageId : undefined
+              }
+            >
               Create task
             </Button>
           </div>
@@ -390,43 +541,40 @@ function DescriptionEditor({
   );
 }
 
-function ProjectProperties({
-  project,
-  ...props
-}: {
-  project: Project;
-  draft: ComposeDraft;
-  problems: ComposeProblems;
-  edit: Edit;
-}) {
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const { data: members } = useSuspenseQuery(membersQuery(project.key));
-  return <PropertyRow statuses={statuses} members={members} {...props} />;
-}
-
 function PropertyRow({
   statuses,
   members,
   draft,
   problems,
   edit,
+  statusError,
+  membersError,
+  retryStatuses,
+  retryMembers,
 }: {
   statuses: readonly Status[];
   members: readonly ProjectMember[];
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
+  statusError: boolean;
+  membersError: boolean;
+  retryStatuses: () => void;
+  retryMembers: () => void;
 }) {
   const fallback = defaultStatusOf(statuses);
   const active = members.filter(({ actor }) => actor.deactivatedAt === null);
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+    <>
       <div data-field="statusId">
         <SelectField
           label="Status"
           value={draft.statusId ?? ""}
-          disabled={statuses.length === 0}
-          error={problems.statusId}
+          disabled={statusError || statuses.length === 0}
+          error={
+            problems.statusId ??
+            (statusError ? "Couldn't load options." : undefined)
+          }
           onChange={(event) =>
             edit({
               statusId:
@@ -447,6 +595,11 @@ function PropertyRow({
               </option>
             ))}
         </SelectField>
+        {statusError ? (
+          <Button variant="ghost" className="mt-1" onClick={retryStatuses}>
+            Retry
+          </Button>
+        ) : null}
       </div>
       <div data-field="priority">
         <SelectField
@@ -468,8 +621,11 @@ function PropertyRow({
         <SelectField
           label="Assignee"
           value={draft.assigneeId ?? ""}
-          disabled={members.length === 0}
-          error={problems.assigneeId}
+          disabled={membersError || members.length === 0}
+          error={
+            problems.assigneeId ??
+            (membersError ? "Couldn't load options." : undefined)
+          }
           onChange={(event) =>
             edit({
               assigneeId:
@@ -486,7 +642,12 @@ function PropertyRow({
             </option>
           ))}
         </SelectField>
+        {membersError ? (
+          <Button variant="ghost" className="mt-1" onClick={retryMembers}>
+            Retry
+          </Button>
+        ) : null}
       </div>
-    </div>
+    </>
   );
 }

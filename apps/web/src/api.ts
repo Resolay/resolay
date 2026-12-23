@@ -803,6 +803,32 @@ export function outcomesQuery(
   });
 }
 
+export async function discardRefusedOutcome(
+  client: QueryClient,
+  session: Session,
+  teamKey: ProjectKey | undefined,
+  outcomeId: OutcomeId | null | undefined,
+  error: unknown,
+) {
+  if (
+    !teamKey ||
+    !outcomeId ||
+    !session?.isCurrent() ||
+    !isProblem(error) ||
+    error.status !== 422 ||
+    (error.slug !== "team-not-in-outcome" && error.slug !== "outcome-archived")
+  )
+    return false;
+  const { queryKey } = outcomesQuery(session.userId, teamKey);
+  await client.cancelQueries({ queryKey, exact: true });
+  if (!session.isCurrent()) return false;
+  client.setQueryData(queryKey, (items) =>
+    items?.filter(({ id }) => id !== outcomeId),
+  );
+  void client.invalidateQueries({ queryKey, exact: true });
+  return true;
+}
+
 export function outcomeQuery(userId: ActorId, id: OutcomeId) {
   return queryOptions({
     queryKey: outcomeDetailKey(userId, id),

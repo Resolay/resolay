@@ -344,6 +344,9 @@ test("C opens New task in the project the page shows with the title focused, a b
   }
   await dialog.getByRole("button", { name: "Remove link" }).click();
   await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await description.press("ControlOrMeta+Enter");
   await expect(page).toHaveURL(new RegExp(`/tasks/${garden.key}-\\d+$`));
   await expect(
@@ -363,6 +366,9 @@ test("C opens New task in the project the page shows with the title focused, a b
     dialog.getByLabel("Status", { exact: true }).locator("option:checked"),
   ).toHaveText("In Progress");
   await page.keyboard.type("Prune the roses");
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("heading", { name: "Prune the roses" }),
@@ -382,11 +388,17 @@ test("C opens New task in the project the page shows with the title focused, a b
   await expect(projectField).toHaveAttribute("aria-invalid", "true");
   await expect(projectField).toBeFocused();
   await projectField.selectOption({ label: garden.name });
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await dialog.getByRole("textbox", { name: "Title" }).fill("");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog.getByText("Enter a title.")).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
   await page.keyboard.type("Mulch the beds");
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(
     page.getByRole("heading", { name: "Mulch the beds" }),
@@ -414,6 +426,9 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await api.request(removeProjectMemberRoute, {
     params: { key: garden.key, actorId: helper.user.id },
   });
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(assignee).toHaveAttribute("aria-invalid", "true");
   await expect(assignee).toBeFocused();
@@ -426,6 +441,9 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await expect(dialog.getByLabel("Priority")).toHaveValue("2");
 
   await assignee.selectOption({ label: "No assignee" });
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   let releaseWrite!: () => void;
   const writeGate = new Promise<void>((resolve) => {
     releaseWrite = resolve;
@@ -446,6 +464,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
     return write;
   });
   const create = dialog.getByRole("button", { name: "Create task" });
+  await expect(create).toBeEnabled();
   await create.click();
   await intercepted;
   await create.click({ force: true });
