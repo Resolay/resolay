@@ -1085,6 +1085,8 @@ test("the browser matrix runs CI's playwright command once per browser", () => {
   const selection = plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths);
   expect(commandsFor("e2e-browsers", selection, () => true)).toEqual(
     ["firefox", "webkit"].map((browser) => [
+      "node",
+      "scripts/clean-run.ts",
       "pnpm",
       "--filter",
       "@resolay/web",
