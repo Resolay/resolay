@@ -68,11 +68,7 @@ While you plan a change, run `pnpm preflight --plan <file>...` to list the check
 
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run.
 
-On a pull request, CI runs what the change affects. `scripts/ci-scope.ts` compares the pull request's head with its merge base and applies the rules that `pnpm preflight` uses. Lint, types, and the generated-file checks always run. Vitest runs the tests that preflight would run for the change, and the documentation build runs when a file it reads changed. The `e2e` job runs the spec files that the rules select: a changed spec selects itself, and a changed screen selects the specs that exercise it and the three acceptance specs. The Firefox and WebKit jobs run when one of their spec files is selected, and the `image` job runs when a path it reads changed. Each job's summary names the commits it compared, what it selected, and the paths that selected it.
-
-CI runs everything when it cannot tell what a change affects. That covers a path that no rule matches, a shared file such as `package.json` or a workflow, and a comparison that git cannot make. Every push to main and every release also runs everything.
-
-The table `webScreens` in `scripts/preflight-rules.ts` maps each screen's source files to its spec files. A web source file that the table does not name runs every spec, so add a new screen and its specs to the table.
+On a pull request, CI runs the checks and the Playwright spec files that the change affects. It chooses them with the rules of `pnpm preflight` from the commits since the merge base, so `pnpm preflight --plan` prints the same selection before you push. Each job's summary lists the commits it compared, what it selected, and the paths that selected it. CI runs everything when it cannot tell what a change affects, on every push to main, and on every release.
 
 The docs and build checks write the same git-ignored build output as running those commands by hand.
 

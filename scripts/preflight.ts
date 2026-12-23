@@ -306,6 +306,7 @@ function testCommands(
 export function playwrightFilters(id: CheckId, selection: Plan): string[] {
   if (id !== "e2e" && id !== "e2e-browsers") return [];
   const specs = specsOf(id, selection);
+
   return specs === "every spec" ? [] : specs.map(playwrightFileFilter);
 }
 

@@ -49,11 +49,15 @@ const pnpmIn = (workspacePackage: string) => [
   "--fail-if-no-match",
 ];
 
-const browserRun = (browser: string) => [
+export const playwrightTest = [
   ...pnpmIn("@resolay/web"),
   "exec",
   "playwright",
   "test",
+];
+
+export const browserRun = (browser: string) => [
+  ...playwrightTest,
   "--project",
   browser,
 ];
@@ -362,7 +366,7 @@ const webSources = (...names: string[]) =>
 const specFiles = (...names: string[]) =>
   names.map((name) => `apps/web/e2e/${name}.spec.ts`);
 
-export type WebScreen = { sources: string[]; specs: string[] };
+type WebScreen = { sources: string[]; specs: string[] };
 
 export const webScreens: Record<string, WebScreen> = {
   activity: {
@@ -562,7 +566,7 @@ export const specsOnEveryBrowser = specFiles("inbox", "push", "offline");
 export const [capturesSpec = ""] = specFiles("captures");
 export const webUnitTests = ["apps/web/src/**/*.test.ts"];
 export const e2eProjects = ["first run", "workspace", "acceptance"];
-export const e2eDirectory = "apps/web/e2e";
+const e2eDirectory = "apps/web/e2e";
 const specFile = /^apps\/web\/e2e\/.+\.spec\.ts$/s;
 
 export const crossCutting: Area[] = [
@@ -856,9 +860,7 @@ export type TestScope = {
   related: string[];
 };
 
-export type SpecSelection =
-  | { whole: string[] }
-  | { specs: Map<string, string[]> };
+type SpecSelection = { whole: string[] } | { specs: Map<string, string[]> };
 
 export type Plan = {
   checks: Map<CheckId, string[]>;
@@ -907,24 +909,25 @@ function specEffectOf(
     : "whole suite";
 }
 
-export function specsOf(
-  id: "e2e" | "e2e-browsers",
-  { specs }: Plan,
-): string[] | "every spec" {
-  if ("whole" in specs) return "every spec";
-  const selected = [...specs.specs.keys()];
+export type SpecRun = "e2e" | "e2e-browsers";
+
+export function runsIn(id: SpecRun, spec: string): boolean {
   return id === "e2e"
-    ? selected
-    : selected.filter((spec) => specsOnEveryBrowser.includes(spec));
+    ? spec !== capturesSpec
+    : specsOnEveryBrowser.includes(spec);
+}
+
+export function specsOf(id: SpecRun, { specs }: Plan): string[] | "every spec" {
+  return "whole" in specs
+    ? "every spec"
+    : [...specs.specs.keys()].filter((spec) => runsIn(id, spec));
 }
 
 export function specsThatRun(
-  id: "e2e" | "e2e-browsers",
+  id: SpecRun,
   inRepository: readonly string[],
 ): string[] {
-  return id === "e2e"
-    ? inRepository.filter((spec) => spec !== capturesSpec)
-    : inRepository.filter((spec) => specsOnEveryBrowser.includes(spec));
+  return inRepository.filter((spec) => runsIn(id, spec));
 }
 
 export function playwrightFileFilter(spec: string): string {
@@ -1004,12 +1007,14 @@ export function plan(
   const specs: SpecSelection =
     wholeSuite.length > 0 ? { whole: wholeSuite } : { specs: specWhy };
   if ("specs" in specs) {
-    const whyOf = (among: (spec: string) => boolean) =>
-      new Set([...specWhy].flatMap(([spec, why]) => (among(spec) ? why : [])));
+    const whyOf = (id: SpecRun) =>
+      new Set(
+        [...specWhy].flatMap(([spec, why]) => (runsIn(id, spec) ? why : [])),
+      );
     const narrowed: [CheckId, Set<string>][] = [
-      ["e2e", whyOf(() => true)],
+      ["e2e", whyOf("e2e")],
       ["captures", new Set(screenChanges)],
-      ["e2e-browsers", whyOf((spec) => specsOnEveryBrowser.includes(spec))],
+      ["e2e-browsers", whyOf("e2e-browsers")],
     ];
     for (const [id, why] of narrowed) {
       if (why.size === 0) selected.delete(id);

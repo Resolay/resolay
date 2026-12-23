@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, expect, onTestFinished, test, vi } from "vitest";
+import { afterAll, expect, test, vi } from "vitest";
 import { parse } from "yaml";
 import {
   browsersOfTheMatrix,
@@ -46,14 +46,13 @@ const script = fileURLToPath(new URL("ci-scope.ts", import.meta.url));
 const jobs = Object.keys(ciJobs) as CiJob[];
 const specsOfThisRepository = specFilesIn(root);
 
+const shared = mkdtempSync(join(tmpdir(), "resolay-ci-scope-"));
+afterAll(() => rmSync(shared, { recursive: true, force: true }));
+
 function temporaryDirectory(prefix: string): string {
-  const directory = mkdtempSync(join(tmpdir(), prefix));
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return mkdtempSync(join(shared, prefix));
 }
 
-const shared = mkdtempSync(join(tmpdir(), "resolay-ci-scope-shared-"));
-afterAll(() => rmSync(shared, { recursive: true, force: true }));
 const emptyGlobalConfig = join(shared, "empty.gitconfig");
 writeFileSync(emptyGlobalConfig, "");
 
@@ -135,19 +134,28 @@ const filesOfTheBase = [
   ".github/workflows/ci.yml",
 ];
 
+const baseRepository = join(shared, "base");
+mkdirSync(baseRepository);
+git(baseRepository, "init", "--quiet", "--initial-branch=main");
+write(
+  baseRepository,
+  Object.fromEntries(filesOfTheBase.map((path) => [path, lines(path)])),
+);
+mkdirSync(join(baseRepository, dirname(formalWorkflow)), { recursive: true });
+copyFileSync(join(root, formalWorkflow), join(baseRepository, formalWorkflow));
+git(baseRepository, "add", "--all");
+git(baseRepository, "commit", "--quiet", "--message", "base");
+
 function repository({ formal = true } = {}): string {
-  const directory = temporaryDirectory("resolay-ci-scope-git-");
-  git(directory, "init", "--quiet", "--initial-branch=main");
-  write(
-    directory,
-    Object.fromEntries(filesOfTheBase.map((path) => [path, lines(path)])),
+  const directory = join(
+    temporaryDirectory("resolay-ci-scope-git-"),
+    "repository",
   );
-  if (formal) {
-    mkdirSync(join(directory, dirname(formalWorkflow)), { recursive: true });
-    copyFileSync(join(root, formalWorkflow), join(directory, formalWorkflow));
+  git(shared, "clone", "--quiet", "--local", baseRepository, directory);
+  if (!formal) {
+    git(directory, "rm", "--quiet", formalWorkflow);
+    git(directory, "commit", "--quiet", "--message", "no formal workflow");
   }
-  git(directory, "add", "--all");
-  git(directory, "commit", "--quiet", "--message", "base");
   return directory;
 }
 
@@ -274,6 +282,7 @@ const playwrightTest = [
   "pnpm",
   "--filter",
   "@resolay/web",
+  "--fail-if-no-match",
   "exec",
   "playwright",
   "test",
@@ -427,7 +436,7 @@ function expectRun(
   }).toEqual(expected);
 }
 
-test.each<[string, Edit[], Expected]>([
+test.concurrent.each<[string, Edit[], Expected]>([
   [
     "one changed screen source runs only that screen's specs and the acceptance specs, which visit every screen",
     [edit("apps/web/src/screens/activity.tsx")],
@@ -625,7 +634,7 @@ const wholeSuite = {
   docs: false,
 } as const;
 
-test.each<[string, Edit[], Expected]>([
+test.concurrent.each<[string, Edit[], Expected]>([
   [
     "a shared ui component",
     [edit("apps/web/src/ui/button.tsx")],
@@ -709,7 +718,7 @@ test("on a pull request, a deleted screen file runs every spec and every Vitest 
   });
 });
 
-test.each<[string, Edit[]]>([
+test.concurrent.each<[string, Edit[]]>([
   ["an e2e helper", [edit("apps/web/e2e/api.ts")]],
   [
     "a new file under apps/web/e2e that is not a spec",
@@ -737,7 +746,7 @@ test.each<[string, Edit[]]>([
   expect(run.summaries.e2e).toContain("Everything runs, because ");
 });
 
-test.each([
+test.concurrent.each([
   "push",
   "merge_group",
   "workflow_call",
@@ -760,7 +769,9 @@ test.each([
 
 const unresolvable = "f".repeat(40);
 
-test.each<[string, (pull: PullRequest) => { base?: string; head?: string }]>([
+test.concurrent.each<
+  [string, (pull: PullRequest) => { base?: string; head?: string }]
+>([
   ["a missing base SHA", ({ head }) => ({ head })],
   ["a missing head SHA", ({ base }) => ({ base })],
   ["an empty base SHA", ({ head }) => ({ base: "", head })],
@@ -926,7 +937,7 @@ const hostileNames = [
   "; touch pwned;.spec.ts",
 ];
 
-test.each(hostileNames)(
+test.concurrent.each(hostileNames)(
   "a spec file named %j is passed as one literal argument that selects only itself, and nothing in its name runs",
   async (name) => {
     const spec = `apps/web/e2e/${name}`;
@@ -956,7 +967,7 @@ test.each(hostileNames)(
   },
 );
 
-test.each([
+test.concurrent.each([
   "apps/web/src/screens/$(touch pwned).tsx",
   "apps/web/src/screens/activity.tsx\nimage=false",
   "docs/`touch pwned`.md",
@@ -1052,7 +1063,7 @@ test("run exits with the exit code of the command it started", async () => {
   expect(exit.status).toBe(7);
 });
 
-test.each<[CiJob, string]>([
+test.concurrent.each<[CiJob, string]>([
   ["check", '{"tests":"true","docs":"false"}'],
   ["e2e", '{"build":"true","e2e":"true","captures":"false"}'],
   ["e2e-browsers", '{"e2e-browsers":"false"}'],
@@ -1067,7 +1078,7 @@ test.each<[CiJob, string]>([
   expect(exit.status).toBe(0);
 });
 
-test.each<[CiJob, string | undefined]>([
+test.concurrent.each<[CiJob, string | undefined]>([
   ["image", undefined],
   ["image", ""],
   ["image", "{}"],
@@ -1096,7 +1107,7 @@ test.each<[CiJob, string | undefined]>([
   },
 );
 
-test.each([
+test.concurrent.each([
   { args: [] },
   { args: ["--bogus"] },
   { args: ["decide"] },
@@ -1398,6 +1409,35 @@ test("every spec and source the table names exists, and every glob of the rules 
       glob,
     ).toBe(true);
   }
+});
+
+const screensThatRunEverySpec = [
+  "my-tasks.tsx",
+  "not-found.tsx",
+  "outcomes.tsx",
+  "route-error.tsx",
+  "sign-in.tsx",
+];
+
+test("every screen file is mapped to its specs in webScreens of scripts/preflight-rules.ts, or is listed here as a screen whose change runs every spec", () => {
+  const screens = readdirSync(join(root, "apps/web/src/screens")).filter(
+    (name) => !name.endsWith(".test.ts"),
+  );
+  expect(screens.length).toBeGreaterThan(20);
+  expect(
+    screens.filter(
+      (name) =>
+        !screenSources.includes(`apps/web/src/screens/${name}`) &&
+        !screensThatRunEverySpec.includes(name),
+    ),
+  ).toEqual([]);
+  expect(
+    screensThatRunEverySpec.filter(
+      (name) =>
+        !screens.includes(name) ||
+        screenSources.includes(`apps/web/src/screens/${name}`),
+    ),
+  ).toEqual([]);
 });
 
 function importsOfTheWebApp(): Map<string, string[]> {

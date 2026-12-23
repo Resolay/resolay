@@ -8,16 +8,19 @@ import {
   nameStatusRecords,
   playwrightFilters,
   plural,
+  shortList,
 } from "./preflight.ts";
 import {
+  browserRun,
   type CheckId,
   e2eProjects,
   type Plan,
   plan,
   planForUnknownChange,
+  playwrightTest,
   readFormalPaths,
+  runsIn,
   specFilesIn,
-  specsOf,
   specsThatRun,
 } from "./preflight-rules.ts";
 
@@ -93,24 +96,32 @@ function code(text: string): string {
 }
 
 function codeList(items: readonly string[], shown: number): string {
-  const listed = items.slice(0, shown).map(code).join(", ");
-  return items.length <= shown
-    ? listed
-    : `${listed} +${items.length - shown} more`;
+  return shortList(items.map(code), shown);
 }
 
-function readDecision(root: string, env: NodeJS.ProcessEnv): Decision {
-  const specsInRepository = specFilesIn(root);
-  const everything = (compared: string, because: string): Decision => ({
+const nothingCompared = "No commits were compared.";
+
+function everythingRuns(
+  compared: string,
+  because: string,
+  specsInRepository: string[],
+): Decision {
+  return {
     compared,
     everythingBecause: because,
     selection: planForUnknownChange(because),
     specsInRepository,
-  });
+  };
+}
+
+function readDecision(root: string, env: NodeJS.ProcessEnv): Decision {
+  const specsInRepository = specFilesIn(root);
+  const everything = (compared: string, because: string) =>
+    everythingRuns(compared, because, specsInRepository);
   const event = env.GITHUB_EVENT_NAME ?? "";
   if (event !== "pull_request") {
     return everything(
-      "No commits were compared.",
+      nothingCompared,
       `the event is ${code(event)}, and only pull_request is scoped`,
     );
   }
@@ -126,7 +137,7 @@ function readDecision(root: string, env: NodeJS.ProcessEnv): Decision {
   for (const [name, sha] of given) {
     if (!commitSha.test(sha)) {
       return everything(
-        "No commits were compared.",
+        nothingCompared,
         `${name} is ${code(sha)}, not a full commit SHA`,
       );
     }
@@ -135,7 +146,7 @@ function readDecision(root: string, env: NodeJS.ProcessEnv): Decision {
     const commit = git("rev-parse", "--verify", "--quiet", `${sha}^{commit}`);
     if (commit.status !== 0) {
       return everything(
-        "No commits were compared.",
+        nothingCompared,
         `${name} ${code(sha)} does not resolve to a commit in this clone`,
       );
     }
@@ -144,7 +155,7 @@ function readDecision(root: string, env: NodeJS.ProcessEnv): Decision {
   const mergeBase = found.stdout.trim();
   if (found.status !== 0 || !commitSha.test(mergeBase)) {
     return everything(
-      "No commits were compared.",
+      nothingCompared,
       `git merge-base found no merge base of ${code(base)} and ${code(head)}: ${code(failure(found))}`,
     );
   }
@@ -192,13 +203,11 @@ export function decide(root: string, env: NodeJS.ProcessEnv): Decision {
   try {
     return readDecision(root, env);
   } catch (error) {
-    const because = `the decision failed: ${code(error instanceof Error ? error.message : String(error))}`;
-    return {
-      compared: "No commits were compared.",
-      everythingBecause: because,
-      selection: planForUnknownChange(because),
-      specsInRepository: [],
-    };
+    return everythingRuns(
+      nothingCompared,
+      `the decision failed: ${code(error instanceof Error ? error.message : String(error))}`,
+      [],
+    );
   }
 }
 
@@ -218,17 +227,16 @@ function specLines(
   { selection, specsInRepository, everythingBecause }: Decision,
 ): string[] {
   const total = specsThatRun(id, specsInRepository).length;
-  const specs = specsOf(id, selection);
-  if (specs === "every spec" || !("specs" in selection.specs)) {
-    const whole = "whole" in selection.specs ? selection.specs.whole : [];
+  if ("whole" in selection.specs) {
     const every = `  - every spec file runs (${total} of ${total})`;
     return [
       everythingBecause === undefined
-        ? `${every}, because the rules map no smaller set of specs to ${codeList(whole, pathsShown)}`
+        ? `${every}, because the rules map no smaller set of specs to ${codeList(selection.specs.whole, pathsShown)}`
         : every,
     ];
   }
   const why = selection.specs.specs;
+  const specs = [...why.keys()].filter((spec) => runsIn(id, spec));
   return [
     `  - ${specs.length} of ${total} spec files run`,
     ...specs.map(
@@ -250,12 +258,12 @@ function testLines({ selection }: Decision): string[] {
     ...(related.length === 0
       ? []
       : [
-          `  - the tests related to ${plural(related.length, "file")}: ${codeList(related, related.length)}`,
+          `  - the tests related to ${plural(related.length, "file")}: ${related.map(code).join(", ")}`,
         ]),
   ];
 }
 
-export function renderDecision(job: CiJob, decision: Decision): string {
+function renderDecision(job: CiJob, decision: Decision): string {
   const { selection } = decision;
   const decided = gates(job, decision);
   const running = Object.values(decided).filter(Boolean).length;
@@ -297,16 +305,7 @@ function outputLines(job: CiJob, decision: Decision): string {
     .join("");
 }
 
-const playwrightTest = [
-  "pnpm",
-  "--filter",
-  "@resolay/web",
-  "exec",
-  "playwright",
-  "test",
-];
-
-export function commandsOfStep(
+function commandsOfStep(
   step: StepFromNode,
   { selection }: Decision,
   env: NodeJS.ProcessEnv,
@@ -317,9 +316,8 @@ export function commandsOfStep(
       error: `The decision does not select ${step}, so its gate must have kept this step from running.`,
     };
   }
-  if (step === "tests") return commandsFor("tests", selection, exists);
-  if (step === "captures") {
-    return [["pnpm", "--filter", "@resolay/web", "captures"]];
+  if (step === "tests" || step === "captures") {
+    return commandsFor(step, selection, exists);
   }
   const filters = playwrightFilters(step, selection);
   if (step === "e2e") {
@@ -339,7 +337,7 @@ export function commandsOfStep(
       error: `CI_SCOPE_BROWSER is ${code(browser)}, not one of ${browsersOfTheMatrix.join(", ")}.`,
     };
   }
-  return [[...playwrightTest, "--project", browser, ...filters]];
+  return [[...browserRun(browser), ...filters]];
 }
 
 function start(argv: readonly string[]): Promise<number> {
