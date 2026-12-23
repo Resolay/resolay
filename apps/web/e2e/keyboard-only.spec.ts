@@ -32,11 +32,10 @@ import {
   seedAcceptanceWorld,
   type World,
 } from "./acceptance/world.ts";
-import { signedInApi } from "./api.ts";
 import { admin, setupToken, workspaceName } from "./instance.ts";
-import { stoppedIfItFails } from "./instance-database.ts";
+import { type OwnedInstance, ownInstance } from "./owned-instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { claimPort, startInstance } from "./start-instance.ts";
+import { claimPort, type Instance, startInstance } from "./start-instance.ts";
 import { test as base, expect, type Locator, type Page } from "./test.ts";
 
 type TabScope = { kind: "page" } | { kind: "dialog"; name: string };
@@ -337,32 +336,43 @@ async function notificationsForADriller(
 type WorkspaceOfItsOwn = {
   admin: Account;
   onlyTeam: Project;
-  stop: () => Promise<void>;
 };
 
-async function startWorkspaceOfItsOwn(): Promise<WorkspaceOfItsOwn> {
+async function startInstanceOnAPortOfItsOwn(): Promise<Instance> {
   const port = await claimPort(0);
-  const base = new URL(`http://127.0.0.1:${port}`);
-  const instance = await startInstance({ port, publicUrl: base, setupToken });
-  return stoppedIfItFails(instance, async () => {
-    await createClient({
-      baseUrl: base.origin,
-      headers: { origin: base.origin },
-    }).request(setupRoute, {
-      body: { token: setupToken, workspaceName, admin },
-    });
-    const api = await signedInApi(admin, undefined, base);
-    const teams = await api.requestAll(listProjectsRoute);
-    const [onlyTeam] = teams;
-    if (onlyTeam === undefined || teams.length !== 1) {
-      throw new Error(`Setup creates one team, not ${teams.length}`);
-    }
-    return {
-      admin: { ...admin, origin: base.origin },
-      onlyTeam,
-      stop: instance.stop,
-    };
+  const publicUrl = new URL(`http://127.0.0.1:${port}`);
+  return startInstance({ port, publicUrl, setupToken });
+}
+
+async function setUpWorkspaceOfItsOwn(
+  { listenUrl: base }: Instance,
+  signal: AbortSignal,
+): Promise<WorkspaceOfItsOwn> {
+  let session = "";
+  await createClient({
+    baseUrl: base.origin,
+    headers: { origin: base.origin },
+    fetch: async (...request) => {
+      const response = await fetch(...request);
+      session = response.headers
+        .getSetCookie()
+        .map((cookie) => cookie.split(";", 1)[0])
+        .join("; ");
+      return response;
+    },
+  }).request(setupRoute, {
+    body: { token: setupToken, workspaceName, admin },
+    signal,
   });
+  const teams = await createClient({
+    baseUrl: base.origin,
+    headers: { cookie: session },
+  }).requestAll(listProjectsRoute, { signal });
+  const [onlyTeam] = teams;
+  if (onlyTeam === undefined || teams.length !== 1) {
+    throw new Error(`Setup creates one team, not ${teams.length}`);
+  }
+  return { admin: { ...admin, origin: base.origin }, onlyTeam };
 }
 
 function screenOf(id: string): Screen {
@@ -864,25 +874,23 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
 });
 
 test.describe("in a workspace of its own with one team", () => {
-  let started: Promise<WorkspaceOfItsOwn>;
+  let owned: OwnedInstance<WorkspaceOfItsOwn>;
 
   test.beforeAll(async () => {
-    started = startWorkspaceOfItsOwn();
-    await started;
+    owned = ownInstance(startInstanceOnAPortOfItsOwn, setUpWorkspaceOfItsOwn);
+    await owned.ready;
   });
 
   test.beforeAll(async ({ browser }) => {
-    await signedInState(browser, (await started).admin);
+    await signedInState(browser, (await owned.ready).admin);
   });
 
-  test.afterAll(async () => {
-    await (await started).stop();
-  });
+  test.afterAll(() => owned.stop());
 
   test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
     openByKeyboard,
   }) => {
-    const { admin: workspaceAdmin, onlyTeam } = await started;
+    const { admin: workspaceAdmin, onlyTeam } = await owned.ready;
     const keys = await openByKeyboard({
       as: workspaceAdmin,
       at: "/my-tasks/assigned",
