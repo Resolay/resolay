@@ -26,7 +26,7 @@ A webhook can send up to 20 secret headers with every delivery, such as the `Aut
 - **Values are write-only.** Resolay encrypts them with `RESOLAY_SECRET_KEY`. Responses list only the names.
 - **A list replaces every stored header.** `[]` removes them all, and a request without `customHeaders` keeps them. `PATCH` needs `url` in the same request as `customHeaders`.
 - **A new URL removes the headers.** To move a webhook and keep them, send the new `url` and the full list in one request. URLs are compared as exact text, so even an added `/` at the end is a new URL. An attempt that is already in progress still goes to the old URL with the old headers.
-- **Limits.** A name has at most 128 characters and appears once, in any case. A value has 1 to 4,096 printable ASCII characters. Names that Resolay or the connection sets are refused, such as `Host`, `Content-Type`, and every name that starts with `proxy-`, `resolay-`, or `webhook-`.
+- **Limits.** A name has at most 128 characters and appears once, in any case. A value has 1 to 4,096 printable ASCII characters, with no space at either end. Names that Resolay or the connection sets are refused, such as `Host`, `Content-Type`, and every name that starts with `proxy-`, `resolay-`, or `webhook-`.
 - **Not signed.** The signature does not cover custom headers. Verify `webhook-signature` also when a gateway checks a header.
 
 ## Task project links
