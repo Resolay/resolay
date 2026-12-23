@@ -378,7 +378,14 @@ function Tokens({ agent }: { agent: Agent }) {
 function Webhook({ agent }: { agent: Agent }) {
   const { data: webhook } = useSuspenseQuery(agentWebhookQuery(agent.id));
   const webhookKey = agentWebhookQuery(agent.id).queryKey;
-  const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
+  const [draft, setDraft] = useState<{
+    webhookId: string | undefined;
+    headers: WebhookCustomHeadersInput | undefined;
+  }>();
+  const replacement =
+    draft?.webhookId === webhook?.id ? draft?.headers : undefined;
+  const setReplacement = (headers: WebhookCustomHeadersInput | undefined) =>
+    setDraft({ webhookId: webhook?.id, headers });
   const set = useInvalidatingWrite([webhookKey], (body: SetAgentWebhook) =>
     api.request(setAgentWebhookRoute, { params: { id: agent.id }, body }),
   );
@@ -434,6 +441,7 @@ function Webhook({ agent }: { agent: Agent }) {
         <CustomHeadersField
           stored={webhook?.customHeaders ?? []}
           replacement={replacement}
+          submitted={set.variables?.customHeaders}
           onChange={setReplacement}
           errors={errors}
         />

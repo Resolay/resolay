@@ -442,6 +442,8 @@ test("an agent's custom headers are kept, replaced and removed on its page, whic
 
   await headers.getByRole("button", { name: "Replace headers" }).click();
   await headers.getByRole("button", { name: "Remove header" }).click();
+  const addHeader = headers.getByRole("button", { name: "Add header" });
+  await expect(addHeader).toBeFocused();
   await webhook.getByRole("button", { name: "Save" }).click();
   await expect(
     headers.getByRole("button", { name: "Replace headers" }),
@@ -449,6 +451,11 @@ test("an agent's custom headers are kept, replaced and removed on its page, whic
   await page.reload();
   await expect(headers).toBeVisible();
   await expect(stored).toHaveCount(0);
+
+  await addHeader.click();
+  await webhook.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(webhook.getByLabel("Webhook URL")).toHaveValue("");
+  await expect(headers.getByLabel("Name")).toHaveCount(0);
 });
 
 test("a member sees no Agents item, /settings/admin/agents and its details show Not found inside the settings without asking for agents, and the API refuses the member's new agent with 403", async ({

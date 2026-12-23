@@ -275,6 +275,7 @@ function NewWebhookForm({
       <CustomHeadersField
         stored={[]}
         replacement={replacement}
+        submitted={create.variables?.customHeaders}
         onChange={setReplacement}
         errors={errors}
       />
@@ -572,6 +573,7 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
       <CustomHeadersField
         stored={webhook.customHeaders}
         replacement={replacement}
+        submitted={update.variables?.customHeaders}
         onChange={setReplacement}
         errors={errors}
       />

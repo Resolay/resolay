@@ -2,7 +2,7 @@ import type {
   WebhookCustomHeadersInput,
   WebhookSubscription,
 } from "@resolay/schema";
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { Button } from "./button.tsx";
 import { TextField } from "./text-field.tsx";
 import { useFocusOnMount } from "./use-focus-on-mount.ts";
@@ -14,15 +14,20 @@ const emptyHeader: Header = { name: "", value: "" };
 export function CustomHeadersField({
   stored,
   replacement,
+  submitted,
   onChange,
-  errors,
+  errors: submittedErrors,
 }: {
   stored: WebhookSubscription["customHeaders"];
   replacement: Header[] | undefined;
+  submitted: Header[] | undefined;
   onChange: (replacement: Header[] | undefined) => void;
   errors: ReadonlyMap<string, string>;
 }) {
   const hintId = useId();
+  const addButton = useRef<HTMLButtonElement>(null);
+  const errors: ReadonlyMap<string, string> =
+    replacement === submitted ? submittedErrors : new Map();
   const error = errors.get("/customHeaders");
   const hasStored = stored.length > 0;
   const keeping = hasStored && replacement === undefined;
@@ -58,7 +63,10 @@ export function CustomHeadersField({
           header={header}
           errors={errors}
           onChange={(changed) => onChange(rows.with(Number(index), changed))}
-          onRemove={() => onChange(rows.toSpliced(Number(index), 1))}
+          onRemove={() => {
+            onChange(rows.toSpliced(Number(index), 1));
+            if (Number(index) === rows.length - 1) addButton.current?.focus();
+          }}
         />
       ))}
       <div className="flex flex-wrap gap-2">
@@ -68,7 +76,10 @@ export function CustomHeadersField({
           </Button>
         ) : null}
         {keeping ? null : (
-          <Button onClick={() => onChange([...rows, emptyHeader])}>
+          <Button
+            ref={addButton}
+            onClick={() => onChange([...rows, emptyHeader])}
+          >
             Add header
           </Button>
         )}

@@ -210,19 +210,25 @@ test("a webhook's custom headers are entered once, shown by name only, kept by a
     await create
       .getByRole("textbox", { name: "Label" })
       .fill(`Gateway ${suffix}`);
-    await create
-      .getByRole("textbox", { name: "URL" })
-      .fill(`${receiver.origin}/first`);
+    const url = create.getByRole("textbox", { name: "URL" });
+    await url.fill("ftp://127.0.0.1/first");
     await create.getByRole("button", { name: "Add header" }).click();
     const header = create.getByRole("group", { name: "Header 1" });
     await expect(header.getByLabel("Name")).toBeFocused();
     await header.getByLabel("Name").fill("Host");
-    await header.getByLabel("Value").fill(value);
+    await create.getByRole("button", { name: "Add header" }).click();
+    const second = create.getByRole("group", { name: "Header 2" });
+    await second.getByLabel("Name").fill("Authorization");
+    await second.getByLabel("Value").fill(value);
     await create.getByRole("button", { name: "Create webhook" }).click();
     await expect(header.getByLabel("Name")).toHaveAccessibleDescription(
       "This header name is reserved.",
     );
-    await header.getByLabel("Name").fill("Authorization");
+    await header.getByRole("button", { name: "Remove header" }).click();
+    await expect(header.getByLabel("Name")).toHaveValue("Authorization");
+    await expect(header.getByLabel("Name")).toHaveAccessibleDescription("");
+    await expect(url).toHaveAttribute("aria-invalid", "true");
+    await url.fill(`${receiver.origin}/first`);
     await create.getByRole("button", { name: "Create webhook" }).click();
 
     await page.getByRole("link", { name: `Open Gateway ${suffix}` }).click();
