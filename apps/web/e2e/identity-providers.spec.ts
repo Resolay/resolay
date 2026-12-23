@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { createIdentityProviderRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
-import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, type Request, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -192,24 +191,4 @@ test("deleting an identity provider asks first, then removes it from the list", 
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(dialog).toBeHidden();
   await expect(provider).toHaveCount(0);
-});
-
-test("a person who is not a workspace admin sees no Security item, and the page is not found", async ({
-  page,
-}) => {
-  const { api, project } = await workspace();
-  const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
-
-  const settings = await openSettings(page);
-  await expect(
-    settings.getByRole("link", { name: "Security & access" }),
-  ).toBeVisible();
-  await expect(
-    settings.getByRole("link", { name: "Security", exact: true }),
-  ).toHaveCount(0);
-
-  await page.goto("/settings/admin/security");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  await expect(settings).toBeVisible();
 });

@@ -117,6 +117,15 @@ test("a member sees only account pages and administered projects, hides Administ
   } finally {
     await adminContext.close();
   }
+  const adminOnlyApiPath =
+    /^\/api\/v1\/(?:admin(?:\/|$)|agents(?:\/|$)|webhooks(?:\/|$)|audit-entries(?:\/|$)|audit-entry-types(?:\/|$)|invites(?:\/|$)|users(?:\/|$))/;
+  const adminOnlyApiRequests: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (adminOnlyApiPath.test(path)) {
+      adminOnlyApiRequests.push(`${request.method()} ${path}`);
+    }
+  });
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${administered.key}`);
   await expect(
@@ -199,17 +208,9 @@ test("a member sees only account pages and administered projects, hides Administ
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  const adminOnlyApiPath =
-    /^\/api\/v1\/(?:admin(?:\/|$)|agents(?:\/|$)|webhooks(?:\/|$)|audit-entries(?:\/|$)|audit-entry-types(?:\/|$)|invites(?:\/|$)|users(?:\/|$))/;
-  const adminOnlyApiRequests: string[] = [];
-  page.on("request", (request) => {
-    const path = new URL(request.url()).pathname;
-    if (adminOnlyApiPath.test(path)) {
-      adminOnlyApiRequests.push(`${request.method()} ${path}`);
-    }
-  });
   for (const refused of [
     ...administrationPages.map(([, path]) => path),
+    "/settings/admin/audit-log?type=login",
     ...realAdministrationDetails.map(({ url }) => url),
     ...unknownAdministrationDetails,
     "/settings/nowhere",

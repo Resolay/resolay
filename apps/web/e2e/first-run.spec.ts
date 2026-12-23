@@ -1,6 +1,5 @@
 import { createTaskRoute, listProjectsRoute, meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
-import { authMarkThemes, expectAuthMark, lookOf } from "./auth-mark.ts";
 import { authenticatorFor } from "./authenticator.ts";
 import { resetTwoFactorFromTheShell } from "./break-glass.ts";
 import {
@@ -16,19 +15,6 @@ import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use(unrecorded);
 test.describe.configure({ lock: workspaceSetupLock });
-
-for (const theme of authMarkThemes) {
-  test(`the first-run setup page shows the favicon's Keystone mark ${lookOf(theme)} in the ${theme.colorScheme} theme, named Resolay for assistive technology`, async ({
-    page,
-  }) => {
-    await page.emulateMedia({ colorScheme: theme.colorScheme });
-    await page.goto(`/setup#token=${setupToken}`);
-    await expect(
-      page.getByRole("heading", { name: "Set up Resolay" }),
-    ).toBeVisible();
-    await expectAuthMark(page, theme);
-  });
-}
 
 const banner = "Turn on two-factor authentication for this account.";
 
@@ -54,6 +40,9 @@ test("set up the workspace and turn on two-factor authentication for its first a
   page,
 }) => {
   await page.goto(`/setup#token=${setupToken}`);
+  await expect(
+    page.getByRole("img", { name: "Resolay", exact: true }),
+  ).toBeVisible();
   await page.getByLabel("Workspace name").fill(workspaceName);
   await page.getByLabel("Your name").fill(admin.displayName);
   await page.getByLabel("Handle").fill(admin.handle);

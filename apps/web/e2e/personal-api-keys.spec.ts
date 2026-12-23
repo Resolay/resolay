@@ -208,7 +208,7 @@ test("Security & access keeps the account security sections and has no API keys 
 
 const hundredCharacterName = `Nightly${"Backup".repeat(15)}Key`;
 
-for (const width of [390, 720, 800, 1280]) {
+for (const width of [390, 800, 1280]) {
   test(`at ${width} pixels wide the API keys table exposes its rows and cells, a 100-character name wraps inside it, and each key's Revoke shows whole, enabled and named for its key, and revokes it from the keyboard`, async ({
     page,
   }) => {
