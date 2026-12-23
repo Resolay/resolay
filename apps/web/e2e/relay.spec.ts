@@ -80,6 +80,9 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await newTask
     .getByLabel("Assignee")
     .selectOption({ label: admin.displayName });
+  await expect(
+    newTask.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await newTask.getByRole("button", { name: "Create task" }).click();
   await expect(ada).toHaveURL(new RegExp(`/tasks/${project.key}-\\d+$`));
   const identifier = new URL(ada.url()).pathname.split("/").at(-1) ?? "";

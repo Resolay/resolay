@@ -579,7 +579,7 @@ test("Tab from the comment link popover to Comment closes it, and Escape keeps f
   await keys.expectFocusOn(submit);
 });
 
-test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
+test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Project, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
   openByKeyboard,
 }) => {
   const { project, driller } = await drillProject();
@@ -599,16 +599,23 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeVisible();
   const title = `Label the seed trays ${suffix()}`;
+  const projectField = composer.getByLabel("Project", { exact: true });
+  await expect(projectField).toBeEnabled();
+  await expect(
+    composer.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await keys.type(title);
   await keys.tabThrough([
     composer.getByRole("textbox", { name: "Description" }),
     composer.getByLabel("Status", { exact: true }),
     composer.getByLabel("Priority", { exact: true }),
     composer.getByLabel("Assignee", { exact: true }),
+    projectField,
     composer.getByRole("button", { name: "Discard" }),
     composer.getByRole("button", { name: "Cancel" }),
     composer.getByRole("button", { name: "Create task" }),
   ]);
+  await expect(projectField).toBeInViewport();
   await keys.press("Enter");
   await keys.expectAt(`/tasks/${project.key}-2`);
   await keys.expectFocusOn(
@@ -730,6 +737,9 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   await fromButtons.press("Enter");
   const fromButton = `Rinse the seed trays ${suffix()}`;
   await fromButtons.type(fromButton);
+  await expect(
+    composer.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await fromButtons.press("Enter");
   await fromButtons.expectAt(taskPage);
   await fromButtons.expectFocusOn(heading(fromButtons, fromButton));
@@ -759,6 +769,11 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   );
   const byShortcut = `Label the seed trays ${suffix()}`;
   await fromC.type(byShortcut);
+  await expect(
+    fromC.screen
+      .getByRole("dialog", { name: "New task" })
+      .getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
   await fromC.press("Enter");
   await fromC.expectAt(taskPage);
   await fromC.expectFocusOn(heading(fromC, byShortcut));
@@ -909,6 +924,40 @@ function pageBlurringAtItsEdge(key: "Tab" | "Shift+Tab"): string {
     </script>
   `;
 }
+
+test("the focus walk reaches the start of a long navigation and checks each indicator", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <style> a:focus-visible { outline: 2px solid #184c8d; } </style>
+    <nav>${Array.from({ length: 100 }, (_, index) => `<a href="#${index}">Link ${index}</a>`).join(" ")}</nav>
+  `);
+  await page.getByRole("link", { name: "Link 99", exact: true }).focus();
+  await moveFocusTo(
+    page,
+    "Shift+Tab",
+    page.getByRole("link", { name: "Link 0", exact: true }),
+  );
+});
+
+test("the focus walk fails when Shift+Tab does not move focus", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <button>First</button><button>Second</button>
+    <script>
+      addEventListener("keydown", (event) => {
+        if (event.key === "Tab" && event.shiftKey) event.preventDefault();
+      });
+    </script>
+  `);
+  const second = page.getByRole("button", { name: "Second" });
+  await second.focus();
+  await expect(
+    moveFocusTo(page, "Shift+Tab", page.getByRole("button", { name: "First" })),
+  ).rejects.toThrow("Shift+Tab moves focus on the way to");
+  await expect(second).toBeFocused();
+});
 
 test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, or that cancels either at its edge, leaves nothing focused and takes the next key back in, naming the key", async ({
   page,

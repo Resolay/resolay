@@ -285,24 +285,37 @@ export type FocusKey =
   | "j"
   | "k";
 
+function focusedId(): number | null {
+  const focused = document.activeElement;
+  if (focused === null || focused === document.body) return null;
+  const registry = window as Window & { focusStops?: Map<Element, number> };
+  registry.focusStops ??= new Map();
+  if (!registry.focusStops.has(focused)) {
+    registry.focusStops.set(focused, registry.focusStops.size);
+  }
+  return registry.focusStops.get(focused) ?? null;
+}
+
 export async function moveFocusTo(page: Page, key: FocusKey, target: Locator) {
   const stops: FocusStop[] = [];
   const focused = () =>
     target.evaluate((element) => element === document.activeElement);
+  let before = await page.evaluate(focusedId);
   while (!(await focused())) {
     const limit = (await tabbableControls(page, "body")).length + 2;
     expect(
       stops.length,
       `${key} pressed ${limit} times never reached ${target}; focus went to ${stops.map(({ element }) => element).join(", ")}`,
     ).toBeLessThan(limit);
-    const before = (await activeFocusStop(page)).id;
     await page.keyboard.press(key);
     await expect
-      .poll(async () => (await activeFocusStop(page)).id, {
+      .poll(() => page.evaluate(focusedId), {
         message: `${key} moves focus on the way to ${target}`,
       })
       .not.toBe(before);
-    stops.push(await activeFocusStop(page));
+    const stop = await activeFocusStop(page);
+    stops.push(stop);
+    before = await page.evaluate(focusedId);
   }
   expect(
     stops.flatMap(({ missingIndicator }) => missingIndicator ?? []),

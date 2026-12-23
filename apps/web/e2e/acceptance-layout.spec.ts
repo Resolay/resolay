@@ -721,11 +721,14 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await page.keyboard.press("Shift+Tab");
       await expect(title).toBeFocused();
       await expectShownAboveTheFooter(title);
+      const projectField = dialog.getByLabel("Project", { exact: true });
+      await expect(projectField).toBeEnabled();
       for (const field of [
         description,
         dialog.getByLabel("Status", { exact: true }),
         dialog.getByLabel("Priority", { exact: true }),
         dialog.getByLabel("Assignee", { exact: true }),
+        projectField,
         ...footer,
       ]) {
         await page.keyboard.press("Tab");
@@ -733,6 +736,7 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
         await expectShownAboveTheFooter(field);
       }
 
+      await expect(create).toBeEnabled();
       await page.keyboard.press("Enter");
       const error = dialog.getByText("Enter a title.");
       await expect(error).toBeVisible();
@@ -804,6 +808,9 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
         .toBeGreaterThan(40);
       await page.keyboard.press("Shift+Tab");
       await expect(title).toBeFocused();
+      await expect(
+        dialog.getByRole("button", { name: "Create task" }),
+      ).toBeEnabled();
       await page.keyboard.press("Enter");
 
       const alert = dialog.getByRole("alert");
