@@ -19,7 +19,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as systemConstants, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import EmbeddedPostgres from "embedded-postgres";
@@ -81,6 +81,7 @@ export type ProcessStat = {
   state: string;
   parent: number;
   startTime: string;
+  waitStatus?: number;
 };
 
 function processStat(pid: number | "self"): ProcessStat | undefined {
@@ -92,11 +93,13 @@ function processStat(pid: number | "self"): ProcessStat | undefined {
   if (state === undefined || startTime === undefined) {
     throw new Error(`/proc/${pid}/stat has no start time`);
   }
+  const waitStatus = Number(afterCommand[49]);
   return {
     pid: Number(stat.slice(0, stat.indexOf(" "))),
     state,
     parent: Number(afterCommand[1]),
     startTime,
+    ...(Number.isSafeInteger(waitStatus) ? { waitStatus } : {}),
   };
 }
 
@@ -325,7 +328,6 @@ function stops(
   signal: NodeJS.Signals,
   isWhatThisCodeStarted: () => boolean,
   view: ProcessView,
-  patienceMs = stopWaitMs,
 ): boolean {
   const stopped = whenPresent(() => {
     if (!isRunning(target, view)) return true;
@@ -335,7 +337,7 @@ function stops(
     if (outcome !== "sent") return false;
     return undefined;
   });
-  return stopped ?? waitsUntil(() => !isRunning(target, view), patienceMs);
+  return stopped ?? waitsUntil(() => !isRunning(target, view));
 }
 
 function isPostmasterOf(
@@ -429,6 +431,26 @@ const postgresPrograms = new Set([
   "postmaster",
 ]);
 
+const deletedMark = " (deleted)";
+
+const directoryVariables = ["PGDATA", "TMPDIR", "TMP", "TEMP"];
+
+function isPostgresProgram(
+  pid: number,
+  command: string[],
+  view: ProcessView,
+): boolean {
+  const argv0 = (command[0] ?? "").trim();
+  if (postgresPrograms.has(basename(argv0)) || argv0.startsWith("postgres:")) {
+    return true;
+  }
+  const exe = attempt(() => view.exe(pid));
+  return (
+    "read" in exe &&
+    postgresPrograms.has(basename(exe.read.replace(deletedMark, "")))
+  );
+}
+
 function errorCode(error: unknown): string {
   return (error as NodeJS.ErrnoException | null)?.code ?? String(error);
 }
@@ -490,7 +512,7 @@ function holderOf(
   const command = attempt(() => view.cmdline(pid));
   if ("vanished" in command) return undefined;
   if (!("read" in command)) return unreadable(pid, "cmdline", command);
-  const program = basename(command.read[0] ?? "");
+  const program = basename((command.read[0] ?? "").trim());
   const running = { stat: stat.read, command: command.read };
   const holder = (reason: string): Holder => ({
     pid,
@@ -504,18 +526,28 @@ function holderOf(
   const cwd = attempt(() => view.cwd(pid));
   const environ = attempt(() => view.environ(pid));
   if ("vanished" in cwd || "vanished" in environ) return undefined;
-  if ("read" in cwd && isWithin(cwd.read, directories)) {
-    return holder("works in the directory");
+  if ("read" in cwd) {
+    const removed = cwd.read.endsWith(deletedMark);
+    const path = removed ? cwd.read.slice(0, -deletedMark.length) : cwd.read;
+    if (isWithin(path, directories)) {
+      return holder(
+        removed
+          ? "works in the directory, which was deleted under it"
+          : "works in the directory",
+      );
+    }
   }
-  if (
-    "read" in environ &&
-    environ.read.some(
-      (entry) =>
-        entry.startsWith("PGDATA=") &&
-        isWithin(entry.slice("PGDATA=".length), directories),
-    )
-  ) {
-    return holder("has the directory as PGDATA");
+  if ("read" in environ) {
+    const variable = directoryVariables.find((name) =>
+      environ.read.some(
+        (entry) =>
+          entry.startsWith(`${name}=`) &&
+          isWithin(entry.slice(name.length + 1), directories),
+      ),
+    );
+    if (variable !== undefined) {
+      return holder(`has the directory as ${variable}`);
+    }
   }
   for (const [field, outcome] of [
     ["cwd", cwd],
@@ -524,7 +556,7 @@ function holderOf(
     if ("failed" in outcome) {
       return holder(`its ${field} could not be read (${outcome.failed})`);
     }
-    if ("refused" in outcome && postgresPrograms.has(program)) {
+    if ("refused" in outcome && isPostgresProgram(pid, command.read, view)) {
       return holder(
         `its ${field} could not be read (${outcome.refused}) and it is a PostgreSQL program`,
       );
@@ -721,6 +753,39 @@ function releasedAtExit(release: AtExit): AtExit {
   return releaseUntilDone;
 }
 
+export function clusterOptions(
+  databaseDir: string,
+  port: number,
+  postgresFlags: string[],
+  onLog: (message: unknown) => void,
+): ConstructorParameters<typeof EmbeddedPostgres>[0] {
+  return {
+    databaseDir,
+    user: "resolay",
+    password: "resolay",
+    port,
+    persistent: true,
+    initdbFlags: [
+      "--encoding=UTF8",
+      "--locale=C",
+      "--locale-provider=builtin",
+      "--builtin-locale=C.UTF-8",
+    ],
+    postgresFlags,
+    onLog,
+  };
+}
+
+function postmasterOf(cluster: EmbeddedPostgres): ChildProcess | undefined {
+  // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
+  return cluster["process"];
+}
+
+function forgetPostmasterOf(cluster: EmbeddedPostgres): void {
+  // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
+  cluster["process"] = undefined;
+}
+
 function hasExited(child: ChildProcess): boolean {
   if (child.pid === undefined) return true;
   if (child.exitCode !== null || child.signalCode !== null) return true;
@@ -729,72 +794,128 @@ function hasExited(child: ChildProcess): boolean {
   return stat === undefined || stat.state === "Z";
 }
 
-function exits(child: ChildProcess, signal: NodeJS.Signals): boolean {
-  if (hasExited(child)) return true;
-  child.kill(signal);
-  return process.platform === "linux" && waitsUntil(() => hasExited(child));
+export type PostmasterChild = {
+  readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  kill(signal: NodeJS.Signals): boolean;
+  once(event: "exit", listener: () => void): unknown;
+};
+
+export type ClusterState = {
+  initialiseSettled: boolean;
+  failedToStart: boolean;
+  postmaster: PostmasterChild | undefined;
+};
+
+type PostmasterEnd =
+  | { exited: false }
+  | { exited: true; code: number | null; signal: NodeJS.Signals | null };
+
+function signalNamed(number: number): NodeJS.Signals | null {
+  const found = Object.entries(systemConstants.signals).find(
+    ([, value]) => value === number,
+  );
+  return found === undefined ? null : (found[0] as NodeJS.Signals);
 }
 
-function initdbIsStopped(
-  holders: Holder[],
-  dataDirectory: string,
-  view: ProcessView,
-  patienceMs: number,
-): boolean {
-  const pgdata = `--pgdata=${dataDirectory}`;
-  const isInitdbOfThisProcess = (pid: number) =>
-    view.stat(pid)?.parent === process.pid &&
-    view.cmdline(pid).includes(pgdata);
-  return holders
-    .flatMap(({ running }) =>
-      running !== undefined &&
-      running.stat.parent === process.pid &&
-      running.command.includes(pgdata)
-        ? [running.stat]
-        : [],
-    )
-    .every((stat) =>
-      stops(
-        stat,
-        "SIGTERM",
-        () => isInitdbOfThisProcess(stat.pid),
-        view,
-        patienceMs,
-      ),
-    );
+function endOf(
+  child: PostmasterChild,
+  view: ProcessView | null,
+): PostmasterEnd {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return { exited: true, code: child.exitCode, signal: child.signalCode };
+  }
+  const stat = child.pid === undefined ? undefined : view?.stat(child.pid);
+  if (stat?.state !== "Z") return { exited: false };
+  const status = stat.waitStatus;
+  if (status === undefined) return { exited: true, code: null, signal: null };
+  const signal = status & 0x7f;
+  return signal === 0
+    ? { exited: true, code: (status >> 8) & 0xff, signal: null }
+    : { exited: true, code: null, signal: signalNamed(signal) };
+}
+
+const procView = process.platform === "linux" ? systemView : null;
+
+export async function stopPostmaster(
+  child: PostmasterChild | undefined,
+  patienceMs = stopWaitMs,
+): Promise<void> {
+  if (child === undefined || endOf(child, null).exited) return;
+  const exited = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, patienceMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  child.kill("SIGINT");
+  await exited;
+}
+
+function whyUnconfirmed(
+  state: ClusterState,
+  view: ProcessView | null,
+): string | undefined {
+  if (!state.initialiseSettled) {
+    return "initialise() has not settled, so its initdb may still run";
+  }
+  if (state.postmaster === undefined || state.failedToStart) return undefined;
+  const end = endOf(state.postmaster, view);
+  if (!end.exited) return "its postmaster did not exit in time";
+  if (end.signal !== null) return `its postmaster exited by ${end.signal}`;
+  if (end.code === null) {
+    return "its postmaster exited with a status this process could not read";
+  }
+  return end.code === 0
+    ? undefined
+    : `its postmaster exited with code ${end.code}`;
 }
 
 export type Release = { released: true } | { released: false; because: string };
 
 export function releaseClusterDirectory(
   directory: string,
-  view: ProcessView = systemView,
+  state: ClusterState,
+  view: ProcessView | null = procView,
   patienceMs = stopWaitMs,
 ): Release {
-  const uid = process.getuid?.();
-  if (uid === undefined) {
-    return { released: false, because: "this process has no user ID" };
+  const child = state.postmaster;
+  if (child !== undefined && !endOf(child, view).exited) {
+    child.kill("SIGINT");
+    if (view !== null) {
+      waitsUntil(() => endOf(child, view).exited, patienceMs);
+    }
   }
+  const unconfirmed = whyUnconfirmed(state, view);
+  if (unconfirmed !== undefined)
+    return { released: false, because: unconfirmed };
+  if (view !== null) {
+    const uid = process.getuid?.();
+    if (uid === undefined) {
+      return { released: false, because: "this process has no user ID" };
+    }
+    const held = whyStillHeld(directory, uid, view, patienceMs);
+    if (held !== undefined) return { released: false, because: held };
+  }
+  rmSync(directory, { recursive: true, force: true });
+  return { released: true };
+}
+
+function whyStillHeld(
+  directory: string,
+  uid: number,
+  view: ProcessView,
+  patienceMs: number,
+): string | undefined {
   let usage = holdersOf([directory], uid, view);
-  if (!usage.listed) return { released: false, because: whyHeld(usage) };
-  if (
-    !initdbIsStopped(
-      usage.holders,
-      join(directory, dataFolder),
-      view,
-      patienceMs,
-    )
-  ) {
-    return { released: false, because: "its initdb did not stop" };
-  }
   const settles = () => {
     usage = holdersOf([directory], uid, view);
     return !usage.listed || isUnused(usage);
   };
   if (!isUnused(usage)) waitsUntil(settles, patienceMs);
-  if (!isUnused(usage)) return { released: false, because: whyHeld(usage) };
-  rmSync(directory, { recursive: true, force: true });
-  return { released: true };
+  return isUnused(usage) ? undefined : whyHeld(usage);
 }
 
 export function recordServer(
@@ -859,26 +980,21 @@ async function start({
     join(temporaryRoot(), `${directoryPrefix}${purpose}-`),
   );
   let startLog: string[] | undefined = [];
-  let postgres: EmbeddedPostgres | undefined;
-  const postmaster = (): ChildProcess | undefined =>
-    // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
-    postgres?.["process"];
+  let library: EmbeddedPostgres | undefined;
+  const state: ClusterState = {
+    initialiseSettled: true,
+    failedToStart: false,
+    postmaster: undefined,
+  };
   let keptBecause = "";
   const remove = releasedAtExit(() => {
-    const running = postmaster();
-    if (running !== undefined && !exits(running, "SIGINT")) {
-      keptBecause = "its postmaster did not exit";
-      return false;
-    }
-    const release = releaseClusterDirectory(directory);
+    const release = releaseClusterDirectory(directory, state);
     if (!release.released) keptBecause = release.because;
     return release.released;
   });
   const stop = async () => {
-    const running = postmaster();
-    if (running !== undefined && !hasExited(running)) {
-      await postgres?.stop().catch(() => {});
-    }
+    await stopPostmaster(state.postmaster);
+    if (library !== undefined) forgetPostmasterOf(library);
     if (!remove()) {
       throw new Error(
         `Kept the ${purpose} cluster in ${directory}: ${keptBecause}. The next start reclaims it once nothing uses it.`,
@@ -886,22 +1002,15 @@ async function start({
     }
   };
   try {
-    const cluster = new EmbeddedPostgres({
-      databaseDir: join(directory, dataFolder),
-      user: "resolay",
-      password: "resolay",
-      port,
-      persistent: false,
-      initdbFlags: [
-        "--encoding=UTF8",
-        "--locale=C",
-        "--locale-provider=builtin",
-        "--builtin-locale=C.UTF-8",
-      ],
-      postgresFlags,
-      onLog: (message) => startLog?.push(String(message)),
-    });
-    postgres = cluster;
+    const cluster = new EmbeddedPostgres(
+      clusterOptions(
+        join(directory, dataFolder),
+        port,
+        postgresFlags,
+        (message) => startLog?.push(String(message)),
+      ),
+    );
+    library = cluster;
     const owner = ownIdentity();
     if (owner !== undefined) {
       const record: OwnerRecord = {
@@ -911,8 +1020,22 @@ async function start({
       };
       writeRecord(directory, ownerFile, record);
     }
-    await withTemporaryFilesIn(directory, () => cluster.initialise());
-    await cluster.start();
+    state.initialiseSettled = false;
+    await withTemporaryFilesIn(directory, () => cluster.initialise()).finally(
+      () => {
+        state.initialiseSettled = true;
+      },
+    );
+    await cluster.start().then(
+      () => {
+        state.postmaster = postmasterOf(cluster);
+      },
+      (error: unknown) => {
+        state.postmaster = postmasterOf(cluster);
+        state.failedToStart = state.postmaster !== undefined;
+        throw error;
+      },
+    );
     await cluster.createDatabase(database);
     startLog = undefined;
   } catch (error) {

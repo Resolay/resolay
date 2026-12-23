@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -11,11 +12,15 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import {
+  type ClusterState,
+  clusterOptions,
   type Observer,
+  type PostmasterChild,
   type ProcessView,
   reclaim,
   recordServer,
   releaseClusterDirectory,
+  stopPostmaster,
 } from "./owned-cluster.ts";
 
 const thisUser = process.getuid?.() ?? -1;
@@ -202,17 +207,68 @@ function clusterOfThisRun() {
   return directory;
 }
 
-function expectKept(directory: string, view: ProcessView, because = "") {
+type PostmasterEnding =
+  | { code: number; signal: null }
+  | { code: null; signal: NodeJS.Signals }
+  | "never";
+
+function fakePostmaster(pid: number, ending: PostmasterEnding) {
+  const events = new EventEmitter();
+  const received: NodeJS.Signals[] = [];
+  const postmaster: {
+    -readonly [Field in keyof PostmasterChild]: PostmasterChild[Field];
+  } = {
+    pid,
+    exitCode: null,
+    signalCode: null,
+    kill(signal) {
+      received.push(signal);
+      if (ending !== "never") {
+        postmaster.exitCode = ending.code;
+        postmaster.signalCode = ending.signal;
+        events.emit("exit");
+      }
+      return true;
+    },
+    once(event, listener) {
+      events.once(event, listener);
+    },
+  };
+  return { postmaster, received };
+}
+
+function settled(
+  postmaster?: PostmasterChild,
+  observed: Partial<ClusterState> = {},
+): ClusterState {
+  return {
+    initialiseSettled: true,
+    failedToStart: false,
+    postmaster,
+    ...observed,
+  };
+}
+
+function expectKept(
+  directory: string,
+  view: ProcessView | null,
+  because = "",
+  state = settled(),
+) {
   const contents = contentsOf(directory);
-  expect(releaseClusterDirectory(directory, view, 0)).toEqual({
+  expect(releaseClusterDirectory(directory, state, view, 0)).toEqual({
     released: false,
     because: expect.stringContaining(because),
   });
   expect(contentsOf(directory)).toEqual(contents);
 }
 
-function expectReleased(directory: string, view: ProcessView) {
-  expect(releaseClusterDirectory(directory, view, 0)).toEqual({
+function expectReleased(
+  directory: string,
+  view: ProcessView | null,
+  state = settled(),
+) {
+  expect(releaseClusterDirectory(directory, state, view, 0)).toEqual({
     released: true,
   });
   expect(existsSync(directory)).toBe(false);
@@ -263,28 +319,256 @@ describe("by the refused-read rule, a process of this user whose cwd or environ 
     );
   });
 
-  test.for(["postgres", "initdb", "pg_ctl", "postmaster"])(
-    "unless it is %s, which a reclaim then leaves and a release keeps",
-    (program) => {
-      const command = [`/opt/postgres/bin/${program}`, "--single"];
+  test.for<[string, FakeProcess]>([
+    ["postgres", refusedEnvironOf(0, [postgresBinary, "--single"])],
+    ["initdb", refusedEnvironOf(0, ["/opt/postgres/bin/initdb"])],
+    ["pg_ctl", refusedEnvironOf(0, ["/opt/postgres/bin/pg_ctl", "stop"])],
+    ["postmaster", refusedEnvironOf(0, ["/opt/postgres/bin/postmaster"])],
+    [
+      "a retitled checkpointer",
+      refusedEnvironOf(0, ["postgres: checkpointer   "]),
+    ],
+    [
+      "a retitled backend",
+      refusedEnvironOf(0, ["postgres: resolay resolay 127.0.0.1(51234) idle"]),
+    ],
+    [
+      "a process whose executable is postgres",
+      {
+        ...refusedEnvironOf(0, ["worker"]),
+        exe: postgresBinary,
+      },
+    ],
+  ])(
+    "unless it is a PostgreSQL program (%s), which a reclaim then leaves and a release keeps",
+    ([, program]) => {
+      const because =
+        "its environ could not be read (EACCES) and it is a PostgreSQL program";
       const root = temporaryRoot();
       const directory = abandonedCluster(root);
       const { view, sent } = fakeProcesses(
         ...hostProcessesNotStartedByThisCode,
-        refusedEnvironOf(2011, command),
+        { ...program, pid: 2011 },
       );
-      const because = `${program} its environ could not be read (EACCES) and it is a PostgreSQL program`;
-      expectLeft(root, directory, view, sent, `2011 ${because}`);
+      expectLeft(root, directory, view, sent, because);
       expectKept(
         clusterOfThisRun(),
-        fakeProcesses(
-          ...hostProcessesNotStartedByThisCode,
-          refusedEnvironOf(4011, command),
-        ).view,
-        `4011 ${because}`,
+        fakeProcesses(...hostProcessesNotStartedByThisCode, {
+          ...program,
+          pid: 4011,
+        }).view,
+        `4011 `,
       );
     },
   );
+});
+
+describe("a process of this user holds the directory", () => {
+  test.for(["TMPDIR", "TMP", "TEMP"])(
+    "when its %s is inside it, as initdb and its children inherit from initialise()",
+    (variable) => {
+      const root = temporaryRoot();
+      const directory = abandonedCluster(root);
+      const { view, sent } = fakeProcesses({
+        pid: 2020,
+        cmdline: () => ["sh", "-c", "postgres --single"],
+        environ: () => ["PATH=/usr/bin", `${variable}=${directory}`],
+      });
+      expectLeft(
+        root,
+        directory,
+        view,
+        sent,
+        `2020 sh has the directory as ${variable}`,
+      );
+      const ours = clusterOfThisRun();
+      expectKept(
+        ours,
+        fakeProcesses({
+          pid: 4020,
+          cmdline: () => ["sh"],
+          environ: () => [`${variable}=${ours}`],
+        }).view,
+        `4020 sh has the directory as ${variable}`,
+      );
+    },
+  );
+
+  test("when its working directory was deleted under it", () => {
+    const root = temporaryRoot();
+    const directory = abandonedCluster(root);
+    const { view, sent } = fakeProcesses({
+      pid: 2021,
+      cmdline: () => ["postgres: checkpointer   "],
+      cwd: () => `${join(directory, "data")} (deleted)`,
+    });
+    expectLeft(
+      root,
+      directory,
+      view,
+      sent,
+      "2021 postgres: checkpointer works in the directory, which was deleted under it",
+    );
+    const ours = clusterOfThisRun();
+    expectKept(
+      ours,
+      fakeProcesses({
+        pid: 4021,
+        cmdline: () => ["postgres: checkpointer   "],
+        cwd: () => `${join(ours, "data")} (deleted)`,
+      }).view,
+      "4021 postgres: checkpointer works in the directory, which was deleted under it",
+    );
+  });
+});
+
+describe("stopping a cluster of this run", () => {
+  function retitledBackendIn(directory: string, cwd: string): FakeProcess {
+    return {
+      pid: 4101,
+      cmdline: () => ["postgres: resolay resolay 127.0.0.1(51234) idle"],
+      cwd: () => cwd.replace("<data>", join(directory, "data")),
+    };
+  }
+
+  test("tells the library that the data directory persists, so neither its stop nor its exit hook removes it", () => {
+    expect(
+      clusterOptions(join(tmpdir(), "unused"), 5432, [], () => {}),
+    ).toMatchObject({ persistent: true });
+  });
+
+  test.for(["<data>", "<data> (deleted)"])(
+    "keeps it, removing nothing, when its postmaster dies by SIGKILL while a retitled backend works in %s",
+    async (cwd) => {
+      const directory = clusterOfThisRun();
+      const { postmaster, received } = fakePostmaster(4100, {
+        code: null,
+        signal: "SIGKILL",
+      });
+      const { view, sent } = fakeProcesses(retitledBackendIn(directory, cwd));
+      await stopPostmaster(postmaster, 0);
+      expectKept(
+        directory,
+        view,
+        "its postmaster exited by SIGKILL",
+        settled(postmaster),
+      );
+      expect(received).toEqual(["SIGINT"]);
+      expect(sent).toEqual([]);
+    },
+  );
+
+  test("keeps it when its postmaster exits cleanly but a retitled backend still works in the deleted data directory", async () => {
+    const directory = clusterOfThisRun();
+    const { postmaster } = fakePostmaster(4100, { code: 0, signal: null });
+    const { view } = fakeProcesses(
+      retitledBackendIn(directory, "<data> (deleted)"),
+    );
+    await stopPostmaster(postmaster, 0);
+    expectKept(
+      directory,
+      view,
+      "4101 postgres: resolay resolay 127.0.0.1(51234) idle works in the directory, which was deleted under it",
+      settled(postmaster),
+    );
+  });
+
+  test("removes it when its postmaster exits with code 0 after SIGINT and no process holds it", async () => {
+    const directory = clusterOfThisRun();
+    const { postmaster, received } = fakePostmaster(4100, {
+      code: 0,
+      signal: null,
+    });
+    await stopPostmaster(postmaster, 0);
+    expectReleased(
+      directory,
+      fakeProcesses({ pid: 4102 }).view,
+      settled(postmaster),
+    );
+    expect(received).toEqual(["SIGINT"]);
+  });
+
+  test("at exit, sends SIGINT to a postmaster that still runs and removes the directory once it exits with code 0", () => {
+    const directory = clusterOfThisRun();
+    const { postmaster, received } = fakePostmaster(4100, {
+      code: 0,
+      signal: null,
+    });
+    expectReleased(directory, fakeProcesses().view, settled(postmaster));
+    expect(received).toEqual(["SIGINT"]);
+  });
+
+  test.for<[string, ClusterState]>([
+    ["no postmaster was started", settled()],
+    [
+      "the library's start rejected after its postmaster closed its output",
+      settled(fakePostmaster(4100, { code: 1, signal: null }).postmaster, {
+        failedToStart: true,
+      }),
+    ],
+  ])("removes it when %s and no process holds it", ([, state]) => {
+    const directory = clusterOfThisRun();
+    expectReleased(directory, fakeProcesses().view, state);
+  });
+
+  test("keeps it, signalling nothing, while initialise() has not settled, even when no process is seen", () => {
+    const directory = clusterOfThisRun();
+    const { view, sent } = fakeProcesses();
+    expectKept(
+      directory,
+      view,
+      "initialise() has not settled, so its initdb may still run",
+      settled(undefined, { initialiseSettled: false }),
+    );
+    expect(sent).toEqual([]);
+  });
+
+  describe("without /proc", () => {
+    test("removes it when initialise() has settled and its postmaster exited with code 0 after SIGINT", async () => {
+      const directory = clusterOfThisRun();
+      const { postmaster, received } = fakePostmaster(4100, {
+        code: 0,
+        signal: null,
+      });
+      await stopPostmaster(postmaster, 0);
+      expectReleased(directory, null, settled(postmaster));
+      expect(received).toEqual(["SIGINT"]);
+    });
+
+    test.for<[string, () => ClusterState, string]>([
+      [
+        "its postmaster exited by a signal",
+        () =>
+          settled(
+            fakePostmaster(4100, { code: null, signal: "SIGKILL" }).postmaster,
+          ),
+        "its postmaster exited by SIGKILL",
+      ],
+      [
+        "its postmaster exited with a non-zero code",
+        () =>
+          settled(fakePostmaster(4100, { code: 1, signal: null }).postmaster),
+        "its postmaster exited with code 1",
+      ],
+      [
+        "its postmaster did not exit in time",
+        () => settled(fakePostmaster(4100, "never").postmaster),
+        "its postmaster did not exit in time",
+      ],
+      [
+        "initialise() has not settled",
+        () => settled(undefined, { initialiseSettled: false }),
+        "initialise() has not settled, so its initdb may still run",
+      ],
+    ])("keeps it, and says why, when %s", async ([, state, because]) => {
+      const directory = clusterOfThisRun();
+      const observed = state();
+      if (observed.postmaster !== undefined) {
+        await stopPostmaster(observed.postmaster, 0);
+      }
+      expectKept(directory, null, because, observed);
+    });
+  });
 });
 
 describe("a signal that cannot be verified or is refused leaves and keeps the directory", () => {
@@ -331,20 +615,6 @@ describe("a signal that cannot be verified or is refused leaves and keeps the di
       });
       expect(contentsOf(directory)).toEqual(contents);
       expect(sent).toEqual([{ pid: 3001, signal: "SIGTERM" }]);
-    },
-  );
-
-  test.for<Delivered>(["unverified", "refused"])(
-    "when a release's signal to its own initdb is %s",
-    (delivered) => {
-      const directory = clusterOfThisRun();
-      const { view, sent } = fakeProcessesWhereSignalsAre(delivered, {
-        pid: 4012,
-        parent: process.pid,
-        cmdline: () => ["initdb", `--pgdata=${join(directory, "data")}`],
-      });
-      expectKept(directory, view, "its initdb did not stop");
-      expect(sent).toEqual([{ pid: 4012, signal: "SIGTERM" }]);
     },
   );
 });
@@ -686,15 +956,19 @@ describe("releasing a cluster directory at the end of a run", () => {
     expectReleased(directory, view);
   });
 
-  test("stops its own initdb with SIGTERM and then removes it", () => {
+  test("keeps it, and signals nothing, while its own initdb still runs", () => {
     const directory = clusterOfThisRun();
     const { view, sent } = fakeProcesses({
       pid: 4004,
       parent: process.pid,
       cmdline: () => ["initdb", `--pgdata=${join(directory, "data")}`],
     });
-    expectReleased(directory, view);
-    expect(sent).toEqual([{ pid: 4004, signal: "SIGTERM" }]);
+    expectKept(
+      directory,
+      view,
+      "4004 initdb names the directory in its arguments",
+    );
+    expect(sent).toEqual([]);
   });
 
   test("removes it when no process uses it", () => {
