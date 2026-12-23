@@ -282,6 +282,10 @@ for (const attempt of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) test(`workspace a
   await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(goToActivity(page)).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Open navigation" }),
+  ).toBeFocused();
 
   const actor = page.getByRole("button", { name: /^Actor/ });
   await actor.focus();
