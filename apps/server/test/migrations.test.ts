@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Agent } from "@resolay/schema";
@@ -28,11 +27,12 @@ import {
   statusIdOf,
   written,
 } from "./task-fixtures.ts";
+import { testDirectory } from "./temporary-directory.ts";
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 
 function migrationsUpTo(lastTag: string): string {
-  const folder = mkdtempSync(join(tmpdir(), "resolay-migrations-"));
+  const folder = testDirectory("migrations-");
   cpSync(migrationsFolder, folder, { recursive: true });
   const journalPath = join(folder, "meta", "_journal.json");
   const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {

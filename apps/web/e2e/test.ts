@@ -4,6 +4,7 @@ import {
   test as base,
   type Route,
 } from "@playwright/test";
+import { type Own, owned } from "../../server/test/owned.ts";
 import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 
 export * from "@playwright/test";
@@ -42,7 +43,13 @@ export function fetchFromItsOwnAddress(
 export const webkitPushManagerNeverAnswers =
   "Playwright's WebKit has PushManager but no push service: a page that calls PushManager.getSubscription(), as the signed-in app does at start, stops answering script evaluation and navigation. Every WebKit context therefore runs without PushManager, and only there can this state be tested";
 
-export const test = base.extend({
+export const test = base.extend<{ own: Own }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads a fixture's dependencies from this pattern
+  own: async ({}, use) => {
+    const { own, release } = owned();
+    await use(own);
+    await release();
+  },
   context: async ({ context, browserName }, use) => {
     await fromItsOwnAddress(context);
     if (browserName === "webkit") {

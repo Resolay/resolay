@@ -1,7 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -48,7 +47,7 @@ import {
 } from "../../server/test/fake-oidc-provider.ts";
 import { type AccessGate, startAccessGate } from "./access-gate.ts";
 import { authenticatorFor } from "./authenticator.ts";
-import { serverEntry } from "./instance.ts";
+import { runDirectory, serverEntry } from "./instance.ts";
 import { type Instance, startInstance } from "./start-instance.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -63,6 +62,7 @@ const setupToken = "authentik-checklist-setup-token";
 type Credentials = { email: string; password: string };
 
 type World = {
+  directory: string;
   publicUrl: URL;
   instance: Instance;
   gate: AccessGate;
@@ -158,6 +158,8 @@ async function worldStartedWith(
   started: (() => Promise<void>)[],
   stop: () => Promise<void>,
 ): Promise<World> {
+  const directory = mkdtempSync(join(runDirectory(), "authentik-checklist-"));
+  started.push(async () => rmSync(directory, { recursive: true }));
   const gate = await startAccessGate();
   started.push(() => gate.close());
   const publicUrl = gate.origin;
@@ -218,6 +220,7 @@ async function worldStartedWith(
     }),
   );
   const world: World = {
+    directory,
     publicUrl,
     instance,
     gate,
@@ -384,9 +387,9 @@ async function runChecklist(
     whileRunning?: (child: ChildProcess) => void;
   } = {},
 ): Promise<Run> {
-  const outputDir = mkdtempSync(join(tmpdir(), "authentik-checklist-"));
+  const outputDir = mkdtempSync(join(world.directory, "output-"));
   const breakGlassOutput = join(
-    mkdtempSync(join(tmpdir(), "authentik-checklist-command-")),
+    mkdtempSync(join(world.directory, "command-")),
     "break-glass-output",
   );
   const { secrets, variables } = variablesOf(
@@ -1055,7 +1058,7 @@ test.describe("the Authentik checklist script", () => {
       passwordOnIdentification: false,
     });
     const running = join(
-      mkdtempSync(join(tmpdir(), "authentik-checklist-command-")),
+      mkdtempSync(join(world.directory, "command-")),
       "running",
     );
     const run = await runChecklist(world, {

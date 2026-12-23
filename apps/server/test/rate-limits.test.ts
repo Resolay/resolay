@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { problemType, sessionCookieName } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
@@ -34,6 +33,7 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import { refused } from "./task-fixtures.ts";
+import { testDirectory } from "./temporary-directory.ts";
 
 const slow = { timeout: 120_000 };
 const proxy = "192.0.2.1";
@@ -447,7 +447,7 @@ describe("request rate limits", () => {
 
   test("static files, the web app's pages, /healthz, /readyz and /.well-known carry no X-RateLimit-Requests headers and spend nothing", async () => {
     const workspace = await limitedWorkspace();
-    const root = join(await mkdtemp(join(tmpdir(), "resolay-web-")), "dist");
+    const root = join(testDirectory("web-"), "dist");
     await mkdir(join(root, "assets"), { recursive: true });
     await writeFile(join(root, "index.html"), "<!doctype html>");
     await writeFile(join(root, "assets", "index-3f2a1b.js"), "export {};");

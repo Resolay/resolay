@@ -1,12 +1,13 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { problemMediaType } from "@resolay/schema";
 import pg from "pg";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, inject, test } from "vitest";
 import { loadWebApp, type WebApp } from "../src/http/web-app.ts";
 import { appFor, type TestApp } from "./client.ts";
 import { createDatabase } from "./database.ts";
+import { testDirectory } from "./temporary-directory.ts";
 
 const indexHtml =
   '<!doctype html><title>Resolay</title><div id="root"></div><script type="module" src="/assets/index-3f2a1b.js"></script>';
@@ -15,9 +16,14 @@ const serviceWorker = 'self.addEventListener("fetch", () => {});';
 
 let app: TestApp;
 let webApp: WebApp;
+let directory: string;
+
+beforeAll(() => {
+  directory = mkdtempSync(join(inject("runDirectory"), "web-"));
+  return () => rmSync(directory, { recursive: true });
+});
 
 beforeAll(async () => {
-  const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
   const root = join(directory, "dist");
   await mkdir(join(root, "assets"), { recursive: true });
   await writeFile(join(root, "index.html"), indexHtml);
@@ -158,6 +164,7 @@ describe("the web app", () => {
 });
 
 test("a missing build loads as no web app", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
-  expect(await loadWebApp(join(directory, "index.html"))).toBeNull();
+  expect(
+    await loadWebApp(join(testDirectory("web-"), "index.html")),
+  ).toBeNull();
 });

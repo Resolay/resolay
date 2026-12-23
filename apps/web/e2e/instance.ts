@@ -29,6 +29,12 @@ export const databaseUrlVariable = "RESOLAY_E2E_DATABASE_URL";
 
 export const runVariable = "RESOLAY_E2E_RUN";
 
+export const runDirectoryVariable = "RESOLAY_E2E_RUN_DIRECTORY";
+
+export function runDirectory(): string {
+  return process.env[runDirectoryVariable] as string;
+}
+
 export const workspaceName = "Acme";
 
 export const workspaceSetupLock = "the workspace setup";

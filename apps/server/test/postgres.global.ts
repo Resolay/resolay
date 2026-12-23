@@ -1,7 +1,4 @@
-import { mkdtempSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import type { TestProject } from "vitest/node";
@@ -11,6 +8,12 @@ import {
   clusterSetupConnections,
   superuserReservedConnections,
 } from "./connection-budget.ts";
+import {
+  type Own,
+  ownPostgres,
+  startRun,
+  temporaryDirectory,
+} from "./owned.ts";
 
 export const templateDatabase = "resolay_template";
 const clientConnectionCheckIntervalMs = 100;
@@ -18,6 +21,7 @@ const clientConnectionCheckIntervalMs = 100;
 declare module "vitest" {
   export interface ProvidedContext {
     postgresAdminUrl: string;
+    runDirectory: string;
   }
 }
 
@@ -32,15 +36,18 @@ function freePort(): Promise<number> {
   });
 }
 
-export default async function startPostgres(project: TestProject) {
+async function startCluster(
+  project: TestProject,
+  own: Own,
+  runDirectory: string,
+) {
   const port = await freePort();
   const maxConnections = clusterMaxConnections(project.config.maxWorkers);
   const cluster = new EmbeddedPostgres({
-    databaseDir: mkdtempSync(join(tmpdir(), "resolay-test-")),
+    databaseDir: temporaryDirectory(own, runDirectory, "postgres-"),
     user: "resolay",
     password: "resolay",
     port,
-    persistent: false,
     initdbFlags: [
       "--encoding=UTF8",
       "--locale=C",
@@ -59,6 +66,7 @@ export default async function startPostgres(project: TestProject) {
   });
   await cluster.initialise();
   await cluster.start();
+  ownPostgres(own, cluster);
   const adminUrl = `postgres://resolay:resolay@localhost:${port}/postgres`;
   await cluster.createDatabase(templateDatabase);
   const template = new pg.Pool({
@@ -68,5 +76,13 @@ export default async function startPostgres(project: TestProject) {
   await migrateUnderLock(template);
   await template.end();
   project.provide("postgresAdminUrl", adminUrl);
-  return () => cluster.stop();
+  project.provide("runDirectory", runDirectory);
+}
+
+export default function startPostgres(project: TestProject) {
+  return startRun(
+    "resolay-test-",
+    { signals: ["SIGINT", "SIGTERM"], tearsDownOnSignal: false },
+    (own, runDirectory) => startCluster(project, own, runDirectory),
+  );
 }

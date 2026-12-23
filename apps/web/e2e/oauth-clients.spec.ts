@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CreatedAdminOAuthClient,
@@ -12,8 +11,15 @@ import {
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { loopbackTls } from "../../server/test/loopback-certificate.ts";
+import { temporaryDirectory } from "../../server/test/owned.ts";
 import { answered } from "./api.ts";
-import { admin, serverUrl, setupToken, workspaceName } from "./instance.ts";
+import {
+  admin,
+  runDirectory,
+  serverUrl,
+  setupToken,
+  workspaceName,
+} from "./instance.ts";
 import {
   callMcp,
   clientAuthorization,
@@ -289,9 +295,10 @@ test("a public client shows a warning for each local redirect in its form and de
 
 test("an admin limits MCP sign-in, scopes a metadata approval, and ends its connections", async ({
   browser,
+  own,
 }) => {
   test.setTimeout(60_000);
-  const temp = mkdtempSync(join(tmpdir(), "resolay-approval-e2e-"));
+  const temp = temporaryDirectory(own, runDirectory(), "approval-");
   const cert = join(temp, "ca.pem");
   writeFileSync(cert, loopbackTls.cert);
   const port = await claimPort(0);
@@ -302,6 +309,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     setupToken,
     extraCaCerts: cert,
   });
+  own("the instance", instance.stop);
   const context = await browser.newContext({ baseURL: base.origin });
   const first = await loopbackCallback();
   const second = await loopbackCallback();
@@ -527,7 +535,5 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     first.listener.close();
     second.listener.close();
     await context.close();
-    await instance.stop();
-    rmSync(temp, { recursive: true, force: true });
   }
 });
