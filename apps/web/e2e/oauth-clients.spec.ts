@@ -30,11 +30,20 @@ import { unrecorded } from "./unrecorded.ts";
 
 test.use(unrecorded);
 
-const releasedAfterTheTest: (() => void | Promise<void>)[] = [];
+const releasedAfterTheTest: (() => Promise<void>)[] = [];
 
 test.afterEach(async () => {
-  for (const release of releasedAfterTheTest.splice(0).reverse()) {
-    await release();
+  const outcomes = await Promise.allSettled(
+    releasedAfterTheTest.splice(0).map((release) => release()),
+  );
+  const failures = outcomes.flatMap((outcome) =>
+    outcome.status === "rejected" ? [outcome.reason] : [],
+  );
+  if (failures.length > 0) {
+    throw new AggregateError(
+      failures,
+      "a resource of the test was not released",
+    );
   }
 });
 
@@ -300,9 +309,15 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
 }) => {
   test.setTimeout(60_000);
   const temp = mkdtempSync(join(tmpdir(), "resolay-approval-e2e-"));
-  releasedAfterTheTest.push(() =>
-    rmSync(temp, { recursive: true, force: true }),
-  );
+  let stopInstance = async () => {};
+  releasedAfterTheTest.push(async () => {
+    await stopInstance().catch((error: unknown) => {
+      throw new Error(`Kept ${temp}, since its instance did not stop.`, {
+        cause: error,
+      });
+    });
+    rmSync(temp, { recursive: true, force: true });
+  });
   const cert = join(temp, "ca.pem");
   writeFileSync(cert, loopbackTls.cert);
   const port = await claimPort(0);
@@ -313,7 +328,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     setupToken,
     extraCaCerts: cert,
   });
-  releasedAfterTheTest.push(instance.stop);
+  stopInstance = instance.stop;
   const context = await browser.newContext({ baseURL: base.origin });
   const first = await loopbackCallback();
   const second = await loopbackCallback();

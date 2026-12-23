@@ -714,24 +714,10 @@ async function start({
     join(temporaryRoot(), `${directoryPrefix}${purpose}-`),
   );
   let startLog: string[] | undefined = [];
-  const postgres = new EmbeddedPostgres({
-    databaseDir: join(directory, dataFolder),
-    user: "resolay",
-    password: "resolay",
-    port,
-    persistent: false,
-    initdbFlags: [
-      "--encoding=UTF8",
-      "--locale=C",
-      "--locale-provider=builtin",
-      "--builtin-locale=C.UTF-8",
-    ],
-    postgresFlags,
-    onLog: (message) => startLog?.push(String(message)),
-  });
+  let postgres: EmbeddedPostgres | undefined;
   const postmaster = (): ChildProcess | undefined =>
     // biome-ignore lint/complexity/useLiteralKeys: the library keeps its child process in a private field
-    postgres["process"];
+    postgres?.["process"];
   const remove = releasedAtExit(() => {
     const running = postmaster();
     if (running !== undefined && !exits(running, "SIGINT")) return false;
@@ -740,7 +726,7 @@ async function start({
   const stop = async () => {
     const running = postmaster();
     if (running !== undefined && !hasExited(running)) {
-      await postgres.stop().catch(() => {});
+      await postgres?.stop().catch(() => {});
     }
     if (!remove()) {
       throw new Error(
@@ -749,6 +735,22 @@ async function start({
     }
   };
   try {
+    const cluster = new EmbeddedPostgres({
+      databaseDir: join(directory, dataFolder),
+      user: "resolay",
+      password: "resolay",
+      port,
+      persistent: false,
+      initdbFlags: [
+        "--encoding=UTF8",
+        "--locale=C",
+        "--locale-provider=builtin",
+        "--builtin-locale=C.UTF-8",
+      ],
+      postgresFlags,
+      onLog: (message) => startLog?.push(String(message)),
+    });
+    postgres = cluster;
     const owner = ownIdentity();
     if (owner !== undefined) {
       const record: OwnerRecord = {
@@ -758,9 +760,9 @@ async function start({
       };
       writeRecord(directory, ownerFile, record);
     }
-    await withTemporaryFilesIn(directory, () => postgres.initialise());
-    await postgres.start();
-    await postgres.createDatabase(database);
+    await withTemporaryFilesIn(directory, () => cluster.initialise());
+    await cluster.start();
+    await cluster.createDatabase(database);
     startLog = undefined;
   } catch (error) {
     const log = startLog?.join("") ?? "";

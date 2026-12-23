@@ -120,9 +120,13 @@ export function createSandbox(
     remove: async () => {
       try {
         await stopEverythingStarted(box);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        throw new Error(
+          `Kept ${root}, since processes this sandbox started did not stop. ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
       }
+      rmSync(root, { recursive: true, force: true });
     },
   };
   removedAfterTheTest(box.remove);

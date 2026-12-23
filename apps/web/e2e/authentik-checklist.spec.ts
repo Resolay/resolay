@@ -143,7 +143,13 @@ async function startWorld(login: {
 }): Promise<World> {
   const started: (() => Promise<void>)[] = [];
   const stop = async () => {
-    for (const stopOne of started.reverse()) await stopOne();
+    const failures: unknown[] = [];
+    for (const stopOne of [...started].reverse()) {
+      await stopOne().catch((error: unknown) => failures.push(error));
+    }
+    if (failures.length > 0) {
+      throw new AggregateError(failures, "the world of the test did not stop");
+    }
   };
   try {
     return await worldStartedWith(login, started, stop);
@@ -342,6 +348,22 @@ function variablesOf(
   };
 }
 
+const runningScripts = new Set<ChildProcess>();
+const scriptInterruptWaitMs = 30_000;
+
+async function interruptRunningScripts() {
+  await Promise.all(
+    [...runningScripts].map((child) => {
+      const closed = new Promise((resolve) => child.once("close", resolve));
+      child.kill("SIGINT");
+      return Promise.race([
+        closed,
+        pause(scriptInterruptWaitMs, undefined, { ref: false }),
+      ]);
+    }),
+  );
+}
+
 function runScript(
   env: NodeJS.ProcessEnv,
   args: string[] = [],
@@ -357,6 +379,8 @@ function runScript(
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
+    runningScripts.add(child);
+    child.once("close", () => runningScripts.delete(child));
     whileRunning(child);
     const output = { stdout: "", stderr: "" };
     child.stdout.on("data", (chunk: Buffer) => {
@@ -511,10 +535,22 @@ test.describe("the Authentik checklist script", () => {
 
   let world: World | undefined;
   test.afterEach(async () => {
-    for (const directory of temporaryDirectories.splice(0))
-      rmSync(directory, { recursive: true, force: true });
-    await world?.stop();
+    const directories = temporaryDirectories.splice(0);
+    const kept = `Kept the test's directories (${directories.join(", ") || "none"})`;
+    const stopping = world;
     world = undefined;
+    await interruptRunningScripts();
+    await stopping?.stop().catch((error: unknown) => {
+      throw new Error(`${kept}, since the world of the test did not stop.`, {
+        cause: error,
+      });
+    });
+    if (runningScripts.size > 0) {
+      throw new Error(`${kept}, since a checklist script is still running.`);
+    }
+    for (const directory of directories) {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   test("all eight steps pass with break-glass two-factor sign-in and a third enabled provider, restore password sign-in and unlink what was linked, and send the access token only to Resolay", async () => {

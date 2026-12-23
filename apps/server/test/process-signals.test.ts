@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { existsSync, rmSync } from "node:fs";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import {
   createSandbox,
   killRunnerAndChildren,
@@ -91,6 +100,7 @@ function sandboxOn(table: ProcessTable, started: Listed[] = []) {
   const box = createSandbox((it) => {
     remove = it;
   }, table);
+  onTestFinished(() => rmSync(box.root, { recursive: true, force: true }));
   for (const it of started) box.startedHere.set(it.pid, it.startTime);
   return {
     box,
@@ -188,10 +198,14 @@ describe("removing a cleanup sandbox", () => {
     const { table, sent } = processTable([...host, runner, server], {
       delivery: "unverified",
     });
-    await expect(sandboxOn(table, [runner]).remove()).rejects.toThrow(
-      /5000.*5003|5003.*5000/,
+    const { box, remove } = sandboxOn(table, [runner]);
+    const removal = remove();
+    await expect(removal).rejects.toThrow(/5000.*5003|5003.*5000/);
+    await expect(removal).rejects.toThrow(
+      /could not be verified, to: (?:5000, 5003|5003, 5000)\./,
     );
     expect(sent).toEqual([]);
+    expect(existsSync(box.root)).toBe(true);
   });
 
   test("kills the runner and the children it chooses, and leaves the other children running", async () => {
