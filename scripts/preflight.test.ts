@@ -1130,7 +1130,9 @@ test("tests run whole projects once and the related files outside those projects
       "--passWithNoTests",
       "--maxWorkers=3",
       "--project=!@resolay/web",
+      "apps/web/scripts/team-labels.test.ts",
       "scripts/check-comments.ts",
+      "scripts/ci-scope.test.ts",
     ],
   ]);
 });
@@ -1153,8 +1155,7 @@ test("the browser matrix runs CI's playwright command once per browser", () => {
       "exec",
       "playwright",
       "test",
-      "--project",
-      browser,
+      `--project=${browser}`,
     ]),
   );
 });

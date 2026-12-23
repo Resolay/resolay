@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,6 @@ import {
   type stepsThatRunFromNode,
 } from "./ci-scope.ts";
 import {
-  capturesSpec,
   checkOrder,
   checks,
   e2eProjects,
@@ -32,8 +32,9 @@ import {
   globPattern,
   playwrightFileFilter,
   specFilesIn,
+  specOfTheCapturesProject,
+  specOnEveryBrowser,
   specsOfEveryScreen,
-  specsOnEveryBrowser,
   specsThatRun,
   webScreens,
   webUnitTests,
@@ -131,6 +132,8 @@ const filesOfTheBase = [
   "package.json",
   "pnpm-lock.yaml",
   "scripts/markdown-links.test.ts",
+  "scripts/ci-scope.test.ts",
+  "apps/web/scripts/team-labels.test.ts",
   ".github/workflows/ci.yml",
 ];
 
@@ -292,7 +295,7 @@ const chromiumProjects = [
   "--project=workspace",
   "--project=acceptance",
 ];
-const firefox = [...playwrightTest, "--project", "firefox"];
+const firefox = [...playwrightTest, "--project=firefox"];
 const everyVitestTest = [["pnpm", "test", "--maxWorkers=3"]];
 const relatedTo = (...files: string[]) => [
   [
@@ -306,6 +309,8 @@ const relatedTo = (...files: string[]) => [
     ...files,
   ],
 ];
+
+const theTestsOfTheSpecTable = relatedTo("scripts/ci-scope.test.ts");
 
 type Specs = string[] | "every spec" | "not selected";
 
@@ -446,7 +451,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: relatedTo("apps/web/src/screens/activity.tsx"),
+      tests: everyVitestTest,
     },
   ],
   [
@@ -474,7 +479,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: relatedTo("apps/web/src/timeline.ts"),
+      tests: everyVitestTest,
     },
   ],
   [
@@ -494,7 +499,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: relatedTo("apps/web/src/screens/notifications.tsx"),
+      tests: everyVitestTest,
     },
   ],
   [
@@ -519,7 +524,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: relatedTo("apps/web/src/screens/chat-channels.tsx"),
+      tests: everyVitestTest,
     },
   ],
   [
@@ -531,7 +536,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: true,
       docs: false,
-      tests: "not selected",
+      tests: theTestsOfTheSpecTable,
     },
   ],
   [
@@ -543,7 +548,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: true,
       docs: false,
-      tests: "not selected",
+      tests: theTestsOfTheSpecTable,
     },
   ],
   [
@@ -555,7 +560,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: true,
       docs: false,
-      tests: "not selected",
+      tests: theTestsOfTheSpecTable,
     },
   ],
   [
@@ -577,10 +582,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: false,
-      tests: relatedTo(
-        "apps/web/src/screens/activity.tsx",
-        "apps/web/src/screens/webhooks.tsx",
-      ),
+      tests: everyVitestTest,
     },
   ],
   [
@@ -604,7 +606,11 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: false,
       image: true,
       docs: false,
-      tests: relatedTo("apps/web/src/inbox.test.ts"),
+      tests: relatedTo(
+        "apps/web/scripts/team-labels.test.ts",
+        "apps/web/src/inbox.test.ts",
+        "scripts/ci-scope.test.ts",
+      ),
     },
   ],
   [
@@ -616,10 +622,7 @@ test.concurrent.each<[string, Edit[], Expected]>([
       captures: true,
       image: true,
       docs: true,
-      tests: relatedTo(
-        "apps/web/src/screens/setup.tsx",
-        "scripts/markdown-links.test.ts",
-      ),
+      tests: everyVitestTest,
     },
   ],
 ])("on a pull request, %s", async (_, edits, expected) => {
@@ -638,27 +641,27 @@ test.concurrent.each<[string, Edit[], Expected]>([
   [
     "a shared ui component",
     [edit("apps/web/src/ui/button.tsx")],
-    { ...wholeSuite, tests: relatedTo("apps/web/src/ui/button.tsx") },
+    { ...wholeSuite, tests: everyVitestTest },
   ],
   [
     "the app shell",
     [edit("apps/web/src/shell/app-shell.tsx")],
-    { ...wholeSuite, tests: relatedTo("apps/web/src/shell/app-shell.tsx") },
+    { ...wholeSuite, tests: everyVitestTest },
   ],
   [
     "the router",
     [edit("apps/web/src/router.tsx")],
-    { ...wholeSuite, tests: relatedTo("apps/web/src/router.tsx") },
+    { ...wholeSuite, tests: everyVitestTest },
   ],
   [
     "the API client that every screen imports",
     [edit("apps/web/src/api.ts")],
-    { ...wholeSuite, tests: relatedTo("apps/web/src/api.ts") },
+    { ...wholeSuite, tests: everyVitestTest },
   ],
   [
     "a web source file the table does not name",
     [edit("apps/web/src/screens/brand-new.tsx")],
-    { ...wholeSuite, tests: relatedTo("apps/web/src/screens/brand-new.tsx") },
+    { ...wholeSuite, tests: everyVitestTest },
   ],
   [
     "a screen together with a shared file",
@@ -666,33 +669,32 @@ test.concurrent.each<[string, Edit[], Expected]>([
       edit("apps/web/src/screens/activity.tsx"),
       edit("apps/web/src/ui/button.tsx"),
     ],
-    {
-      ...wholeSuite,
-      tests: relatedTo(
-        "apps/web/src/screens/activity.tsx",
-        "apps/web/src/ui/button.tsx",
-      ),
-    },
+    { ...wholeSuite, tests: everyVitestTest },
   ],
   [
     "a renamed spec",
     [rename("apps/web/e2e/members.spec.ts", "apps/web/e2e/people.spec.ts")],
-    { ...wholeSuite, tests: "not selected" },
+    { ...wholeSuite, tests: theTestsOfTheSpecTable },
   ],
   [
     "a deleted spec",
     [remove("apps/web/e2e/members.spec.ts")],
-    { ...wholeSuite, tests: "not selected" },
+    { ...wholeSuite, tests: theTestsOfTheSpecTable },
   ],
   [
     "the captures spec, which pnpm e2e does not run",
-    [edit(capturesSpec)],
-    { ...wholeSuite, tests: "not selected" },
+    [edit("apps/web/e2e/captures.spec.ts")],
+    { ...wholeSuite, tests: theTestsOfTheSpecTable },
+  ],
+  [
+    "a new spec whose name puts it in the captures project",
+    [edit("apps/web/e2e/admin/more-captures.spec.ts")],
+    { ...wholeSuite, tests: theTestsOfTheSpecTable },
   ],
   [
     "a server source file",
     [edit("apps/server/src/service.ts")],
-    { ...wholeSuite, tests: relatedTo("apps/server/src/service.ts") },
+    { ...wholeSuite, tests: everyVitestTest },
   ],
 ])(
   "on a pull request, %s runs every spec on every browser",
@@ -701,21 +703,15 @@ test.concurrent.each<[string, Edit[], Expected]>([
   },
 );
 
-test("on a pull request, a deleted screen file runs every spec and every Vitest test of the web project", async () => {
+test("on a pull request, a deleted screen file runs every spec and every Vitest test", async () => {
   const run = await ciRunOf([remove("apps/web/src/screens/activity.tsx")]);
-  expectRun(run, {
-    ...wholeSuite,
-    tests: [
-      [
-        "pnpm",
-        "exec",
-        "vitest",
-        "run",
-        "--project=@resolay/web",
-        "--maxWorkers=3",
-      ],
-    ],
-  });
+  expectRun(run, { ...wholeSuite, tests: everyVitestTest });
+});
+
+test("a spec in a folder below e2e whose name Firefox and WebKit match runs on those browsers too, as playwright.config.ts matches it", async () => {
+  const run = await ciRunOf([edit("apps/web/e2e/mobile/push.spec.ts")]);
+  expect(run.e2e).toEqual(["mobile/push"]);
+  expect(run.firefox).toEqual(["mobile/push"]);
 });
 
 test.concurrent.each<[string, Edit[]]>([
@@ -912,7 +908,7 @@ test("the decision of a job is printed and written to the step summary: the comm
     "- e2e-browsers: out of scope, because no changed path selects e2e-browsers",
   );
   expect(run.summaries.check).toContain(
-    "  - the tests related to 1 file: `apps/web/src/screens/activity.tsx`",
+    "  - every Vitest test runs, because the change is not limited to test files and files that only named tests read",
   );
   expect(run.summaries.check).toContain(
     "- docs: out of scope, because no changed path selects docs",
@@ -1386,12 +1382,20 @@ test("every spec and source the table names exists, and every glob of the rules 
   const named = [
     ...Object.values(webScreens).flatMap(({ specs }) => specs),
     ...specsOfEveryScreen,
-    ...specsOnEveryBrowser,
-    capturesSpec,
   ];
   expect(named.filter((spec) => !specsOfThisRepository.includes(spec))).toEqual(
     [],
   );
+  expect(
+    specsOfThisRepository.filter((spec) => specOnEveryBrowser.test(spec)),
+  ).toEqual([
+    "apps/web/e2e/inbox.spec.ts",
+    "apps/web/e2e/offline.spec.ts",
+    "apps/web/e2e/push.spec.ts",
+  ]);
+  expect(
+    specsOfThisRepository.filter((spec) => specOfTheCapturesProject.test(spec)),
+  ).toEqual(["apps/web/e2e/captures.spec.ts"]);
   expect(screenSources.filter((path) => !existsSync(join(root, path)))).toEqual(
     [],
   );
@@ -1512,13 +1516,11 @@ test("the rules name the Playwright projects and their spec files as playwright.
         spec.slice("apps/web/e2e/".length).replace(/\.spec\.ts$/, ""),
       )
       .join("|");
-  expect(config).toContain(
-    `const onEveryBrowser = /\\/(${named(specsOnEveryBrowser)})\\.spec\\.ts$/;`,
-  );
+  expect(config).toContain(`const onEveryBrowser = ${specOnEveryBrowser};`);
   expect(config).toContain(
     `const acceptance = /(${named(specsOfEveryScreen)})\\.spec\\.ts$/;`,
   );
-  expect(config).toContain("const captures = /captures\\.spec\\.ts$/;");
+  expect(config).toContain(`const captures = ${specOfTheCapturesProject};`);
   const webPackage = JSON.parse(
     readFileSync(join(root, "apps/web/package.json"), "utf8"),
   );
@@ -1535,4 +1537,48 @@ test("the rules name the Playwright projects and their spec files as playwright.
     "playwright test --project=captures",
   );
   expect(webPackage.devDependencies["@playwright/test"]).toBe("1.65.2");
+});
+
+function readByPlaywright(argv: readonly string[]) {
+  const fromTheWebApp = createRequire(join(root, "apps/web/package.json"));
+  const fromPlaywrightTest = createRequire(
+    fromTheWebApp.resolve("@playwright/test/package.json"),
+  );
+  const { program } = createRequire(import.meta.url)(
+    join(
+      dirname(fromPlaywrightTest.resolve("playwright/package.json")),
+      "lib/program.js",
+    ),
+  );
+  const command = program.commands.find(
+    (each: { name(): string }) => each.name() === "test",
+  );
+  let read: { projects: string[]; filters: string[] } | undefined;
+  command.action((filters: string[], options: { project: string[] }) => {
+    read = { projects: options.project, filters };
+  });
+  program.parse(argv.slice(argv.indexOf("playwright") + 1), { from: "user" });
+  return read;
+}
+
+test("the command line parser of the installed Playwright reads the scoped commands as their projects followed by file filters, never a filter as a project", async () => {
+  const { directory, base, head } = pullRequest([
+    edit("apps/web/src/screens/notifications.tsx"),
+  ]);
+  const env = eventEnvironment({ base, head });
+  const [chromium, onFirefox] = await Promise.all([
+    launchedBy("e2e", env, directory),
+    launchedBy("e2e-browsers", env, directory),
+  ]);
+  const filter = expect.stringMatching(/^\(\^\|\/\)e2e\/.+\\\.spec\\\.ts\$$/);
+  const only = (launched: Launched) =>
+    launched === "not selected" ? [] : (launched[0] ?? []);
+  expect(readByPlaywright(only(chromium))).toEqual({
+    projects: e2eProjects,
+    filters: Array.from({ length: 9 }, () => filter),
+  });
+  expect(readByPlaywright(only(onFirefox))).toEqual({
+    projects: ["firefox"],
+    filters: [filter, filter],
+  });
 });

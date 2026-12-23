@@ -13,6 +13,7 @@ import {
 import {
   browserRun,
   type CheckId,
+  checks,
   e2eProjects,
   type Plan,
   plan,
@@ -246,21 +247,26 @@ function specLines(
   ];
 }
 
+const testFile = /\.test\.tsx?$/;
+
+function selectsOnlyTestFiles({ everything, tests }: Plan): boolean {
+  return (
+    everything.length === 0 &&
+    tests.projects.length === 0 &&
+    tests.related.length > 0 &&
+    tests.related.every((path) => testFile.test(path))
+  );
+}
+
 function testLines({ selection }: Decision): string[] {
-  const { projects, related } = selection.tests;
-  if (selection.everything.length > 0) return ["  - every Vitest test runs"];
-  return [
-    ...(projects.length === 0
-      ? []
-      : [
-          `  - every test of ${plural(projects.length, "project")}: ${projects.map(code).join(", ")}`,
-        ]),
-    ...(related.length === 0
-      ? []
-      : [
-          `  - the tests related to ${plural(related.length, "file")}: ${related.map(code).join(", ")}`,
-        ]),
-  ];
+  const { related } = selection.tests;
+  return selectsOnlyTestFiles(selection)
+    ? [
+        `  - ${plural(related.length, "test file")}: ${related.map(code).join(", ")}`,
+      ]
+    : [
+        "  - every Vitest test runs, because the change is not limited to test files and files that only named tests read",
+      ];
 }
 
 function renderDecision(job: CiJob, decision: Decision): string {
@@ -315,6 +321,9 @@ function commandsOfStep(
     return {
       error: `The decision does not select ${step}, so its gate must have kept this step from running.`,
     };
+  }
+  if (step === "tests" && !selectsOnlyTestFiles(selection)) {
+    return checks.tests.local;
   }
   if (step === "tests" || step === "captures") {
     return commandsFor(step, selection, exists);

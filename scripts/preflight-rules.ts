@@ -58,8 +58,7 @@ export const playwrightTest = [
 
 export const browserRun = (browser: string) => [
   ...playwrightTest,
-  "--project",
-  browser,
+  `--project=${browser}`,
 ];
 
 const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
@@ -360,6 +359,8 @@ const ciOnlyChecks: CheckId[] = [
   "agent-outage",
 ];
 const markdownLinks = "scripts/markdown-links.test.ts";
+const testsThatReadWebSourcesAsText = ["apps/web/scripts/team-labels.test.ts"];
+const testsOfTheSpecTable = "scripts/ci-scope.test.ts";
 
 const webSources = (...names: string[]) =>
   names.map((name) => `apps/web/src/${name}`);
@@ -562,8 +563,8 @@ export const specsOfEveryScreen = specFiles(
   "acceptance-layout",
   "keyboard-only",
 );
-export const specsOnEveryBrowser = specFiles("inbox", "push", "offline");
-export const [capturesSpec = ""] = specFiles("captures");
+export const specOnEveryBrowser = /\/(inbox|push|offline)\.spec\.ts$/;
+export const specOfTheCapturesProject = /captures\.spec\.ts$/;
 export const webUnitTests = ["apps/web/src/**/*.test.ts"];
 export const e2eProjects = ["first run", "workspace", "acceptance"];
 const e2eDirectory = "apps/web/e2e";
@@ -653,9 +654,17 @@ export const areas: Area[] = [
   {
     paths: ["apps/web/src/**", "apps/web/scripts/**"],
     checks: ["tests", ...browserChecks],
-    tests: { projects: ["@resolay/web"], related: true },
+    tests: {
+      projects: ["@resolay/web"],
+      related: true,
+      pinned: [...testsThatReadWebSourcesAsText, testsOfTheSpecTable],
+    },
   },
-  { paths: ["apps/web/e2e/**"], checks: browserChecks },
+  {
+    paths: ["apps/web/e2e/**"],
+    checks: ["tests", ...browserChecks],
+    tests: { projects: [], pinned: [testsOfTheSpecTable] },
+  },
   {
     paths: [
       "apps/web/public/**",
@@ -891,7 +900,7 @@ function specEffectOf(
     return { specs: [], changesAScreen: false };
   }
   if (specFile.test(path)) {
-    return path !== capturesSpec && inRepository.has(path)
+    return !specOfTheCapturesProject.test(path) && inRepository.has(path)
       ? { specs: [path], changesAScreen: false }
       : "whole suite";
   }
@@ -913,8 +922,8 @@ export type SpecRun = "e2e" | "e2e-browsers";
 
 export function runsIn(id: SpecRun, spec: string): boolean {
   return id === "e2e"
-    ? spec !== capturesSpec
-    : specsOnEveryBrowser.includes(spec);
+    ? !specOfTheCapturesProject.test(spec)
+    : specOnEveryBrowser.test(spec);
 }
 
 export function specsOf(id: SpecRun, { specs }: Plan): string[] | "every spec" {
