@@ -218,10 +218,16 @@ under_bash_3_2() {
 
 build_that_fails() {
   local directory=$output/run
+  if [ -e "$directory" ] || [ -L "$directory" ]; then
+    mismatch "$directory exists before the run, so its files would not come from this proof"
+    return
+  fi
   BUILDX_BUILDER=no-such-builder DOCKER_DEFAULT_PLATFORM=linux/no-such-architecture start_run "$directory"
   run_ends "$run"
-  other_than "the exit code of scripts/e2e-compose.sh after a failed build" "$ended_with" 0
-  saved "$directory" build.log
+  same "the exit code of scripts/e2e-compose.sh after a failed build" "$ended_with" 1
+  saved "$directory" project build.log
+  same "whether build.log names the missing builder" \
+    "$(grep --quiet --fixed-strings no-such-builder "$directory/build.log" && echo yes || echo no)" yes
   same "what a run whose runner never started saved from the runner" \
     "$(cd "$directory" && ls -d runner.log runner-exit-code test-results web-dist 2>/dev/null || true)" ""
   nothing_is_left_of "$directory"

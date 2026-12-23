@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 
 if ! docker compose version >/dev/null 2>&1; then
   echo "e2e compose: docker compose is not available. Install Docker Engine with Compose v2." >&2
@@ -15,11 +16,27 @@ compose=(docker compose --project-name "$project" --file "$repo/docker/compose.e
 of_this_run=(--filter "label=com.docker.compose.project=$project")
 
 : "${RESOLAY_E2E_OUTPUT_DIR:=$repo/e2e-compose-output/$project}"
-if ! mkdir -p "$(dirname "$RESOLAY_E2E_OUTPUT_DIR")" || ! mkdir "$RESOLAY_E2E_OUTPUT_DIR"; then
+requested=$RESOLAY_E2E_OUTPUT_DIR
+while [ "${requested%/}" != "$requested" ]; do
+  requested=${requested%/}
+done
+case $requested in
+  /*) ;;
+  *) requested=./$requested ;;
+esac
+leaf=${requested##*/}
+case $leaf in
+  "" | . | ..)
+    echo "e2e compose: RESOLAY_E2E_OUTPUT_DIR must end in the name of a new directory, which $RESOLAY_E2E_OUTPUT_DIR does not" >&2
+    exit 2
+    ;;
+esac
+parent=${requested%/*}/
+if ! mkdir -p "$parent" || ! parent=$(cd -P "$parent" && pwd -P) || ! mkdir "${parent%/}/$leaf"; then
   echo "e2e compose: each run creates its own output directory, so $RESOLAY_E2E_OUTPUT_DIR must be a new path in a writable directory" >&2
   exit 2
 fi
-output=$(cd "$RESOLAY_E2E_OUTPUT_DIR" && pwd)
+output=${parent%/}/$leaf
 build_output=$output/build.pipe
 build_log_writer=
 build_log_status=0

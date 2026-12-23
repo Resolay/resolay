@@ -8,7 +8,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -252,6 +254,7 @@ type Stubs = Partial<{
   STUB_FAILS: string;
   STUB_FAILS_WITH: string;
   STUB_TEE_EXIT: string;
+  CDPATH: string;
 }>;
 
 function executable(path: string, content: string) {
@@ -260,17 +263,18 @@ function executable(path: string, content: string) {
 }
 
 function checkout() {
-  const directory = mkdtempSync(join(tmpdir(), "resolay-e2e-compose-"));
+  const directory = realpathSync(
+    mkdtempSync(join(tmpdir(), "resolay-e2e-compose-")),
+  );
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   const bin = join(directory, "bin");
-  const script = join(directory, "scripts", "e2e-compose.sh");
   mkdirSync(bin);
   mkdirSync(join(directory, "scripts"));
   executable(join(bin, "docker"), dockerStub);
   executable(join(bin, "tee"), teeStub);
   copyFileSync(
     fileURLToPath(new URL("e2e-compose.sh", import.meta.url)),
-    script,
+    join(directory, "scripts", "e2e-compose.sh"),
   );
   let started = 0;
 
@@ -282,7 +286,8 @@ function checkout() {
       PATH: path = "",
       ...inherited
     } = process.env;
-    const child = spawn("bash", [script], {
+    const child = spawn("bash", ["scripts/e2e-compose.sh"], {
+      cwd: directory,
       env: {
         ...inherited,
         PATH: `${bin}:${path}`,
@@ -351,6 +356,17 @@ const savedByACompleteRun = [
   "web-dist/file",
 ];
 
+function writeEarlierResults(output: string): Record<string, string> {
+  for (const folder of ["test-results", "web-dist"]) {
+    mkdirSync(join(output, folder), { recursive: true });
+    writeFileSync(join(output, folder, "unrelated"), folder);
+  }
+  for (const file of ["project", "build.pipe", "build.log", "notes.txt"]) {
+    writeFileSync(join(output, file), `unrelated ${file}`);
+  }
+  return contentsOf(output);
+}
+
 function expectEverythingRemoved(calls: string[]) {
   const lastExport = calls.findLastIndex((call) => /^(cp|logs) /.test(call));
   const removal = calls.slice(lastExport + 1);
@@ -377,19 +393,99 @@ test("a passing run creates its output directory with the missing parents, saves
 test("an output directory that already exists is refused with exit code 2, and nothing in it changes", async () => {
   const { directory, run } = checkout();
   const output = join(directory, "results");
-  for (const folder of ["test-results", "web-dist"]) {
-    mkdirSync(join(output, folder), { recursive: true });
-    writeFileSync(join(output, folder, "unrelated"), folder);
-  }
-  for (const file of ["project", "build.pipe", "notes.txt"]) {
-    writeFileSync(join(output, file), `unrelated ${file}`);
-  }
-  const before = contentsOf(output);
+  const before = writeEarlierResults(output);
   const { code, stderr, calls } = await run({}, output);
   expect(code).toBe(2);
   expect(stderr).toContain(`${output} must be a new path`);
   expect(contentsOf(output)).toEqual(before);
   expect(calls).toEqual(["compose version"]);
+});
+
+test("a path through a symbolic link and .. is one directory for the whole run, and the results in the directory that the path spells out stay as they were", async () => {
+  const { directory, run } = checkout();
+  const spelledOut = join(directory, "work", "results");
+  const earlier = writeEarlierResults(spelledOut);
+  const linked = join(directory, "storage", "builds", "job");
+  mkdirSync(linked, { recursive: true });
+  symlinkSync(linked, join(directory, "work", "current"));
+  const { code, stderr, output, calls } = await run(
+    {},
+    `${directory}/work/current/../results`,
+  );
+  expect(contentsOf(spelledOut)).toEqual(earlier);
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+  expect(output).toBe(join(directory, "storage", "builds", "results"));
+  expect(Object.keys(contentsOf(output))).toEqual(savedByACompleteRun);
+  expectEverythingRemoved(calls);
+});
+
+test.for([
+  "/",
+  ".",
+  "..",
+  "./",
+  "results/.",
+  "results/..",
+  "results/..//",
+  "missing/..",
+])(
+  "the output directory %s has no name of its own, so it is refused with exit code 2 and nothing is written",
+  async (requested) => {
+    const { directory, run } = checkout();
+    const results = join(directory, "results");
+    const before = writeEarlierResults(results);
+    const { code, stderr, calls } = await run({}, requested);
+    expect(code).toBe(2);
+    expect(stderr).toContain("must end in the name of a new directory");
+    expect(calls).toEqual(["compose version"]);
+    expect(contentsOf(results)).toEqual(before);
+    expect(existsSync(join(directory, "missing"))).toBe(false);
+  },
+);
+
+test.for([
+  ["nightly/", "nightly"],
+  ["results/nightly//", "results/nightly"],
+  ["-results", "-results"],
+  ["-", "-"],
+  ["-p/-m", "-p/-m"],
+] as const)(
+  "the output directory %s, relative to where the script starts, is %s there",
+  async ([requested, expected]) => {
+    const { directory, run } = checkout();
+    const { code, stderr, output } = await run({}, requested);
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(output).toBe(join(directory, expected));
+    expect(Object.keys(contentsOf(output))).toEqual(savedByACompleteRun);
+  },
+);
+
+test("an output directory that is a link to an existing directory is refused, also with a trailing slash", async () => {
+  const { directory, run } = checkout();
+  const results = join(directory, "results");
+  const before = writeEarlierResults(results);
+  symlinkSync(results, join(directory, "latest"));
+  for (const requested of ["latest", "latest/"]) {
+    expect((await run({}, requested)).code).toBe(2);
+  }
+  expect(contentsOf(results)).toEqual(before);
+});
+
+test("CDPATH moves neither the output directory nor the repository that the script reads", async () => {
+  const { directory, run } = checkout();
+  const elsewhere = join(directory, "elsewhere");
+  mkdirSync(join(elsewhere, "scripts"), { recursive: true });
+  const before = writeEarlierResults(join(elsewhere, "results", "nightly"));
+  const { code, output, calls } = await run(
+    { CDPATH: elsewhere },
+    "results/nightly",
+  );
+  expect(code).toBe(0);
+  expect(output).toBe(join(directory, "results", "nightly"));
+  expect(contentsOf(join(elsewhere, "results", "nightly"))).toEqual(before);
+  expect(calls.join("\n")).toContain(
+    ` --file ${directory}/docker/compose.e2e.yaml `,
+  );
 });
 
 test("a run whose build fails after an earlier run holds only its own files, and the earlier run keeps its own", async () => {
