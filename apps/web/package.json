@@ -15,6 +15,7 @@
     "build": "vite build",
     "e2e": "playwright test --project=\"first run\" --project=workspace --project=acceptance",
     "captures": "playwright test --project=captures",
+    "authentik-checklist": "playwright test --project=\"authentik checklist\"",
     "icons": "node scripts/render-icons.ts"
   },
   "devDependencies": {

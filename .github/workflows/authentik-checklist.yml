@@ -1,0 +1,39 @@
+name: Authentik checklist
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  authentik-checklist:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global pnpm@12.26.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install Chromium and its system libraries
+        if: runner.environment == 'github-hosted'
+        run: pnpm --filter @resolay/web exec playwright install --with-deps chromium
+      - name: Install Chromium and its system libraries without root
+        if: runner.environment != 'github-hosted'
+        run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium
+      - run: pnpm --filter @resolay/web authentik-checklist
+      - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
+        id: failure-files
+        if: failure()
+        run: |
+          if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi
+          node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.failure-files.outcome == 'success'
+        with:
+          name: authentik-checklist-failures
+          path: apps/web/test-results
+          retention-days: 14

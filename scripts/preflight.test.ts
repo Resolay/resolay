@@ -214,14 +214,17 @@ test("a change to the MCP or CLI package selects the browser checks and the buil
   }
 });
 
-test("the authentik checklist scripts select e2e, because the checklist spec imports and runs them", () => {
+test("the authentik checklist scripts and spec select their own heavy check and not e2e, because pnpm e2e does not run them", () => {
   for (const path of [
     "scripts/authentik-checklist.ts",
     "scripts/authentik-checklist-login.ts",
+    "apps/web/e2e/authentik-checklist.spec.ts",
   ]) {
-    expect(selectedIn(modified(path)), path).toEqual(
-      expect.arrayContaining(["build", "e2e"]),
+    const selected = selectedIn(modified(path));
+    expect(selected, path).toEqual(
+      expect.arrayContaining(["build", "authentik-checklist"]),
     );
+    expect(selected, path).not.toContain("e2e");
   }
   expect(selectedIn(modified("scripts/push-latency.ts"))).not.toContain("e2e");
 });
@@ -507,12 +510,15 @@ type Workflow = {
   jobs: Record<string, { steps?: { run?: string }[] }>;
 };
 
-const workflows: Workflow[] = ["ci.yml", "formal.yml", "docs.yml"].map(
-  (name) => {
-    const file = `.github/workflows/${name}`;
-    return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
-  },
-);
+const workflows: Workflow[] = [
+  "ci.yml",
+  "formal.yml",
+  "docs.yml",
+  "authentik-checklist.yml",
+].map((name) => {
+  const file = `.github/workflows/${name}`;
+  return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
+});
 
 function runLinesOf({ jobs }: Workflow): string[] {
   return Object.values(jobs).flatMap(({ steps = [] }) =>
@@ -539,7 +545,7 @@ function uncoveredCiLines(of: readonly Workflow[]): string[] {
   );
 }
 
-test("every line of every run step of ci.yml, formal.yml, and docs.yml is a check's command or named as left to CI", () => {
+test("every line of every run step of ci.yml, formal.yml, docs.yml, and authentik-checklist.yml is a check's command or named as left to CI", () => {
   expect(uncoveredCiLines(workflows)).toEqual([]);
 });
 

@@ -66,7 +66,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 While you plan a change, run `pnpm preflight --plan <file>...` to list the checks those files need. Before you push, run `pnpm preflight`. It runs the fast checks that the changes on your branch need, uncommitted files included, and names the heavy and CI-only checks it did not run. Add `--heavy` to run the heavy checks too.
 
-`pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. CI still runs every check on every pull request.
+`pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. CI still runs every check on every pull request, except the Authentik checklist tests, which run [before a release](TESTING.md#the-tests-of-the-script).
 
 The docs and build checks write the same git-ignored build output as running those commands by hand.
 
