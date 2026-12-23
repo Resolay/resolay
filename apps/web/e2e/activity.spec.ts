@@ -50,7 +50,7 @@ async function chooseKind(page: Page, name: string) {
   await page.keyboard.press("Escape");
 }
 
-test("workspace activity shows readable people and agents, URL filters, linked comments, pagination, retry and keyboard navigation at 390 px", async ({
+for (const attempt of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) test(`workspace activity shows readable people and agents, URL filters, linked comments, pagination, retry and keyboard navigation at 390 px, attempt ${attempt}`, async ({
   page,
 }) => {
   test.setTimeout(60_000);
