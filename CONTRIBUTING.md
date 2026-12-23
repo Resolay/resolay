@@ -68,7 +68,7 @@ While you plan a change, run `pnpm preflight --plan <file>...` to list the check
 
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run.
 
-On a pull request, CI runs the checks and the Playwright spec files that the change affects. It chooses them with the rules of `pnpm preflight` from the commits since the merge base, so `pnpm preflight --plan` prints the same selection before you push. Each job's summary lists the commits it compared, what it selected, and the paths that selected it. CI runs everything when it cannot tell what a change affects, on every push to main, and on every release.
+On a pull request, CI always runs lint, the type check and the drift and API stability checks. It chooses the other checks and the Playwright spec files from the commits since the merge base, with the same rules as `pnpm preflight`, so `pnpm preflight --plan` previews them. The test commands differ: CI runs whole Vitest projects, `scripts` among them, where `pnpm preflight` runs only the tests related to the changed files when it can. Each job's summary lists the commits it compared, what it selected, and the paths that selected it. CI runs everything when it cannot tell what a change affects, on every push to main, and on every release.
 
 The docs and build checks write the same git-ignored build output as running those commands by hand.
 

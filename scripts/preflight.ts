@@ -1142,7 +1142,7 @@ export function checkRunner(
           ...run,
           outcome: "unavailable",
           reason:
-            "no test imports the changed files, so vitest ran no test; CI runs every test",
+            "no test imports the changed files, so vitest ran no test; CI runs the whole Vitest projects that the rules name for them",
         }
       : run;
   };

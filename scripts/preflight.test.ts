@@ -621,7 +621,7 @@ test("a test run for a file that no test imports ran no test, so it is reported 
     expect.objectContaining({
       status: "not run: unavailable",
       reason:
-        "no test imports the changed files, so vitest ran no test; CI runs every test",
+        "no test imports the changed files, so vitest ran no test; CI runs the whole Vitest projects that the rules name for them",
     }),
   ]);
   expect(exitCodeOf(results)).toBe(3);
