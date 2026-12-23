@@ -165,6 +165,27 @@ test("TESTING.md lists every variable that the stack and its script read, each w
   );
 });
 
+test("scripts/e2e-compose.sh uses nothing that bash 3.2 or the tools of macOS lack", () => {
+  const script = repositoryFile("scripts/e2e-compose.sh");
+  const lacking = {
+    'a bare "$@", which bash 3.2 rejects under set -u when it is empty':
+      /(?<!\+)"\$@"/,
+    "a case-changing expansion": /\$\{[^}]*(\^|,)[^}]*\}/,
+    "a builtin of bash 4 or later":
+      /\b(mapfile|readarray|coproc|declare -A|local -n|wait -n)\b/,
+    "a redirection of bash 4 or later": /&>>|\|&/,
+    "a tool that macOS does not ship":
+      /\b(setsid|numfmt|timeout|realpath|readlink -f|pgrep|flock)\b/,
+    "a GNU long option of a POSIX tool":
+      /\b(grep|sed|sort|uniq|wc|tr|tee|rm|mkdir|kill|sleep|od) --/,
+  };
+  expect(
+    Object.entries(lacking)
+      .filter(([, pattern]) => pattern.test(script))
+      .map(([what]) => what),
+  ).toEqual([]);
+});
+
 test("the runner image ends as a user other than root and starts the web end-to-end suite", () => {
   const dockerfile = repositoryFile("docker/e2e.Dockerfile");
   const users = [...dockerfile.matchAll(/^USER (\S+)$/gm)].map(
