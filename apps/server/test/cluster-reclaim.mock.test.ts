@@ -41,6 +41,8 @@ type FakeProcess = {
   uid?: number;
   parent?: number;
   startTime?: string;
+  state?: string;
+  waitStatus?: number;
   cmdline?: () => string[];
   cwd?: () => string;
   environ?: () => string[];
@@ -82,9 +84,12 @@ function fakeProcessesWhereSignalsAre(
         ? undefined
         : {
             pid,
-            state: "S",
+            state: it.state ?? "S",
             parent: it.parent ?? 1,
             startTime: it.startTime ?? "5000",
+            ...(it.waitStatus === undefined
+              ? {}
+              : { waitStatus: it.waitStatus }),
           };
     },
     owner: (pid) => found(pid).uid ?? thisUser,
@@ -319,45 +324,52 @@ describe("by the refused-read rule, a process of this user whose cwd or environ 
     );
   });
 
-  test.for<[string, FakeProcess]>([
-    ["postgres", refusedEnvironOf(0, [postgresBinary, "--single"])],
-    ["initdb", refusedEnvironOf(0, ["/opt/postgres/bin/initdb"])],
-    ["pg_ctl", refusedEnvironOf(0, ["/opt/postgres/bin/pg_ctl", "stop"])],
-    ["postmaster", refusedEnvironOf(0, ["/opt/postgres/bin/postmaster"])],
+  test.for<[string, FakeProcess, string]>([
+    ["postgres", refusedEnvironOf(0, [postgresBinary, "--single"]), "postgres"],
+    ["initdb", refusedEnvironOf(0, ["/opt/postgres/bin/initdb"]), "initdb"],
+    [
+      "pg_ctl",
+      refusedEnvironOf(0, ["/opt/postgres/bin/pg_ctl", "stop"]),
+      "pg_ctl",
+    ],
+    [
+      "postmaster",
+      refusedEnvironOf(0, ["/opt/postgres/bin/postmaster"]),
+      "postmaster",
+    ],
     [
       "a retitled checkpointer",
       refusedEnvironOf(0, ["postgres: checkpointer   "]),
+      "postgres: checkpointer",
     ],
     [
       "a retitled backend",
       refusedEnvironOf(0, ["postgres: resolay resolay 127.0.0.1(51234) idle"]),
+      "postgres: resolay resolay 127.0.0.1(51234) idle",
     ],
     [
       "a process whose executable is postgres",
-      {
-        ...refusedEnvironOf(0, ["worker"]),
-        exe: postgresBinary,
-      },
+      { ...refusedEnvironOf(0, ["worker"]), exe: postgresBinary },
+      "worker",
     ],
   ])(
     "unless it is a PostgreSQL program (%s), which a reclaim then leaves and a release keeps",
-    ([, program]) => {
-      const because =
-        "its environ could not be read (EACCES) and it is a PostgreSQL program";
+    ([, program, shown]) => {
+      const because = `${shown} its environ could not be read (EACCES) and it is a PostgreSQL program`;
       const root = temporaryRoot();
       const directory = abandonedCluster(root);
       const { view, sent } = fakeProcesses(
         ...hostProcessesNotStartedByThisCode,
         { ...program, pid: 2011 },
       );
-      expectLeft(root, directory, view, sent, because);
+      expectLeft(root, directory, view, sent, `2011 ${because}`);
       expectKept(
         clusterOfThisRun(),
         fakeProcesses(...hostProcessesNotStartedByThisCode, {
           ...program,
           pid: 4011,
         }).view,
-        `4011 `,
+        `4011 ${because}`,
       );
     },
   );
@@ -365,7 +377,7 @@ describe("by the refused-read rule, a process of this user whose cwd or environ 
 
 describe("a process of this user holds the directory", () => {
   test.for(["TMPDIR", "TMP", "TEMP"])(
-    "when its %s is inside it, as initdb and its children inherit from initialise()",
+    "when its %s is inside it, as TMPDIR is for initdb and its children during initialise()",
     (variable) => {
       const root = temporaryRoot();
       const directory = abandonedCluster(root);
@@ -494,21 +506,64 @@ describe("stopping a cluster of this run", () => {
       code: 0,
       signal: null,
     });
-    expectReleased(directory, fakeProcesses().view, settled(postmaster));
+    expectReleased(
+      directory,
+      fakeProcesses({ pid: 4100 }).view,
+      settled(postmaster),
+    );
     expect(received).toEqual(["SIGINT"]);
   });
 
-  test.for<[string, ClusterState]>([
-    ["no postmaster was started", settled()],
+  test.for<[string, number, string | undefined]>([
+    ["exit code 0", 0, undefined],
+    ["exit code 1", 1 << 8, "its postmaster exited with code 1"],
+    ["SIGKILL", 9, "its postmaster exited by SIGKILL"],
+    ["SIGABRT with a core dump", 0x86, "its postmaster exited by SIGABRT"],
+  ])(
+    "at exit, reads the wait status of a postmaster left as a zombie (%s)",
+    ([, waitStatus, because]) => {
+      const directory = clusterOfThisRun();
+      const { postmaster, received } = fakePostmaster(4100, "never");
+      const view = fakeProcesses({ pid: 4100, state: "Z", waitStatus }).view;
+      if (because === undefined) {
+        expectReleased(directory, view, settled(postmaster));
+      } else {
+        expectKept(directory, view, because, settled(postmaster));
+      }
+      expect(received).toEqual([]);
+    },
+  );
+
+  function exitedPostmaster(ending: Exclude<PostmasterEnding, "never">) {
+    const { postmaster } = fakePostmaster(4100, ending);
+    postmaster.kill("SIGINT");
+    return postmaster;
+  }
+
+  test.for<[string, () => ClusterState]>([
+    ["no postmaster was started", () => settled()],
     [
-      "the library's start rejected after its postmaster closed its output",
-      settled(fakePostmaster(4100, { code: 1, signal: null }).postmaster, {
-        failedToStart: true,
-      }),
+      "the library's start rejected after its postmaster exited with code 1 and closed its output",
+      () =>
+        settled(exitedPostmaster({ code: 1, signal: null }), {
+          failedToStart: true,
+        }),
     ],
   ])("removes it when %s and no process holds it", ([, state]) => {
     const directory = clusterOfThisRun();
-    expectReleased(directory, fakeProcesses().view, state);
+    expectReleased(directory, fakeProcesses().view, state());
+  });
+
+  test("keeps it when the library's start rejected after its postmaster died by a signal", () => {
+    const directory = clusterOfThisRun();
+    expectKept(
+      directory,
+      fakeProcesses().view,
+      "its postmaster exited by SIGKILL",
+      settled(exitedPostmaster({ code: null, signal: "SIGKILL" }), {
+        failedToStart: true,
+      }),
+    );
   });
 
   test("keeps it, signalling nothing, while initialise() has not settled, even when no process is seen", () => {
@@ -521,6 +576,22 @@ describe("stopping a cluster of this run", () => {
       settled(undefined, { initialiseSettled: false }),
     );
     expect(sent).toEqual([]);
+  });
+
+  test("keeps it while initialise() has not settled, after stopping with SIGTERM the initdb this process started", () => {
+    const directory = clusterOfThisRun();
+    const { view, sent } = fakeProcesses({
+      pid: 4013,
+      parent: process.pid,
+      cmdline: () => ["initdb", `--pgdata=${join(directory, "data")}`],
+    });
+    expectKept(
+      directory,
+      view,
+      "initialise() has not settled, so its initdb may still run",
+      settled(undefined, { initialiseSettled: false }),
+    );
+    expect(sent).toEqual([{ pid: 4013, signal: "SIGTERM" }]);
   });
 
   describe("without /proc", () => {

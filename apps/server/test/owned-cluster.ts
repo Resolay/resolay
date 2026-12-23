@@ -328,6 +328,7 @@ function stops(
   signal: NodeJS.Signals,
   isWhatThisCodeStarted: () => boolean,
   view: ProcessView,
+  patienceMs = stopWaitMs,
 ): boolean {
   const stopped = whenPresent(() => {
     if (!isRunning(target, view)) return true;
@@ -337,7 +338,7 @@ function stops(
     if (outcome !== "sent") return false;
     return undefined;
   });
-  return stopped ?? waitsUntil(() => !isRunning(target, view));
+  return stopped ?? waitsUntil(() => !isRunning(target, view), patienceMs);
 }
 
 function isPostmasterOf(
@@ -805,7 +806,7 @@ export type PostmasterChild = {
 export type ClusterState = {
   initialiseSettled: boolean;
   failedToStart: boolean;
-  postmaster: PostmasterChild | undefined;
+  readonly postmaster: PostmasterChild | undefined;
 };
 
 type PostmasterEnd =
@@ -826,8 +827,10 @@ function endOf(
   if (child.exitCode !== null || child.signalCode !== null) {
     return { exited: true, code: child.exitCode, signal: child.signalCode };
   }
-  const stat = child.pid === undefined ? undefined : view?.stat(child.pid);
-  if (stat?.state !== "Z") return { exited: false };
+  if (child.pid === undefined || view === null) return { exited: false };
+  const stat = view.stat(child.pid);
+  if (stat === undefined) return { exited: true, code: null, signal: null };
+  if (stat.state !== "Z") return { exited: false };
   const status = stat.waitStatus;
   if (status === undefined) return { exited: true, code: null, signal: null };
   const signal = status & 0x7f;
@@ -861,16 +864,46 @@ function whyUnconfirmed(
   if (!state.initialiseSettled) {
     return "initialise() has not settled, so its initdb may still run";
   }
-  if (state.postmaster === undefined || state.failedToStart) return undefined;
+  if (state.postmaster === undefined) return undefined;
   const end = endOf(state.postmaster, view);
   if (!end.exited) return "its postmaster did not exit in time";
   if (end.signal !== null) return `its postmaster exited by ${end.signal}`;
   if (end.code === null) {
     return "its postmaster exited with a status this process could not read";
   }
-  return end.code === 0
+  return end.code === 0 || state.failedToStart
     ? undefined
     : `its postmaster exited with code ${end.code}`;
+}
+
+function stopsOwnInitdb(
+  directory: string,
+  view: ProcessView,
+  patienceMs: number,
+): void {
+  const uid = process.getuid?.();
+  const usage =
+    uid === undefined ? undefined : holdersOf([directory], uid, view);
+  if (!usage?.listed) return;
+  const pgdata = `--pgdata=${join(directory, dataFolder)}`;
+  const isInitdbOfThisProcess = (pid: number) =>
+    view.stat(pid)?.parent === process.pid &&
+    view.cmdline(pid).includes(pgdata);
+  for (const { running } of usage.holders) {
+    if (
+      running !== undefined &&
+      running.stat.parent === process.pid &&
+      running.command.includes(pgdata)
+    ) {
+      stops(
+        running.stat,
+        "SIGTERM",
+        () => isInitdbOfThisProcess(running.stat.pid),
+        view,
+        patienceMs,
+      );
+    }
+  }
 }
 
 export type Release = { released: true } | { released: false; because: string };
@@ -888,9 +921,13 @@ export function releaseClusterDirectory(
       waitsUntil(() => endOf(child, view).exited, patienceMs);
     }
   }
+  if (!state.initialiseSettled && view !== null) {
+    stopsOwnInitdb(directory, view, patienceMs);
+  }
   const unconfirmed = whyUnconfirmed(state, view);
-  if (unconfirmed !== undefined)
+  if (unconfirmed !== undefined) {
     return { released: false, because: unconfirmed };
+  }
   if (view !== null) {
     const uid = process.getuid?.();
     if (uid === undefined) {
@@ -981,10 +1018,16 @@ async function start({
   );
   let startLog: string[] | undefined = [];
   let library: EmbeddedPostgres | undefined;
+  let takenFromLibrary: PostmasterChild | undefined;
   const state: ClusterState = {
     initialiseSettled: true,
     failedToStart: false,
-    postmaster: undefined,
+    get postmaster() {
+      return (
+        takenFromLibrary ??
+        (library === undefined ? undefined : postmasterOf(library))
+      );
+    },
   };
   let keptBecause = "";
   const remove = releasedAtExit(() => {
@@ -993,7 +1036,8 @@ async function start({
     return release.released;
   });
   const stop = async () => {
-    await stopPostmaster(state.postmaster);
+    takenFromLibrary ??= state.postmaster;
+    await stopPostmaster(takenFromLibrary);
     if (library !== undefined) forgetPostmasterOf(library);
     if (!remove()) {
       throw new Error(
@@ -1026,16 +1070,10 @@ async function start({
         state.initialiseSettled = true;
       },
     );
-    await cluster.start().then(
-      () => {
-        state.postmaster = postmasterOf(cluster);
-      },
-      (error: unknown) => {
-        state.postmaster = postmasterOf(cluster);
-        state.failedToStart = state.postmaster !== undefined;
-        throw error;
-      },
-    );
+    await cluster.start().catch((error: unknown) => {
+      state.failedToStart = state.postmaster !== undefined;
+      throw error;
+    });
     await cluster.createDatabase(database);
     startLog = undefined;
   } catch (error) {
