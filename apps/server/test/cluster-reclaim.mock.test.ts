@@ -449,6 +449,19 @@ describe("stopping a cluster of this run", () => {
     ).toMatchObject({ persistent: true });
   });
 
+  test("starts PostgreSQL with fsync off, so the final checkpoint of a stop does not wait on the disk, and keeps the caller's flags after it", () => {
+    expect(
+      clusterOptions(
+        join(tmpdir(), "unused"),
+        5432,
+        ["-c", "max_connections=50"],
+        () => {},
+      ),
+    ).toMatchObject({
+      postgresFlags: ["-c", "fsync=off", "-c", "max_connections=50"],
+    });
+  });
+
   test.for(["<data>", "<data> (deleted)"])(
     "keeps it, removing nothing, when its postmaster dies by SIGKILL while a retitled backend works in %s",
     async (cwd) => {

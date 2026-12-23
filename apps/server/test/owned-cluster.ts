@@ -772,7 +772,7 @@ export function clusterOptions(
       "--locale-provider=builtin",
       "--builtin-locale=C.UTF-8",
     ],
-    postgresFlags,
+    postgresFlags: ["-c", "fsync=off", ...postgresFlags],
     onLog,
   };
 }
