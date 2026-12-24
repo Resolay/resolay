@@ -529,15 +529,15 @@ function conjunctionOf(schema: Json): JsonObject[] {
   ];
 }
 
+function acceptsOnlyObjects(schema: Json): boolean {
+  return conjunctionOf(schema).some(
+    (part) => part.nullable !== true && same(typesOf(part), ["object"]),
+  );
+}
+
 function responseTagsOf(schema: Json): Map<string, string> {
+  if (!acceptsOnlyObjects(schema)) return new Map();
   const parts = conjunctionOf(schema);
-  if (
-    !parts.some(
-      (part) => part.nullable !== true && same(typesOf(part), ["object"]),
-    )
-  ) {
-    return new Map();
-  }
   const required = new Set(parts.flatMap((part) => namesIn(part.required)));
   const tags = new Map<string, string>();
   for (const part of parts) {
@@ -580,7 +580,7 @@ function matchByResponseTag(
   return undefined;
 }
 
-function requiredResponseProperties(schema: Json): Map<string, Json> {
+function requiredPropertiesOf(schema: Json): Map<string, Json> {
   const parts = conjunctionOf(schema);
   const required = new Set(parts.flatMap((part) => namesIn(part.required)));
   return new Map(
@@ -613,8 +613,8 @@ function preservesSharedResponseProperties(
   added: Json,
   tag?: string,
 ): boolean {
-  const releasedProperties = released.map(requiredResponseProperties);
-  const addedProperties = requiredResponseProperties(added);
+  const releasedProperties = released.map(requiredPropertiesOf);
+  const addedProperties = requiredPropertiesOf(added);
   const shared = [...(releasedProperties[0]?.keys() ?? [])].filter((name) =>
     releasedProperties.every((properties) => properties.has(name)),
   );
@@ -1124,8 +1124,17 @@ function namesIn(value: Json | undefined): string[] {
     : [];
 }
 
+function requireDifferentValues(a: Json, b: Json): boolean {
+  if (!acceptsOnlyObjects(a) || !acceptsOnlyObjects(b)) return false;
+  const propertiesOfB = requiredPropertiesOf(b);
+  return [...requiredPropertiesOf(a)].some(([name, property]) =>
+    acceptNoCommonInput(property, propertiesOfB.get(name) ?? {}),
+  );
+}
+
 function acceptNoCommonInput(a: Json, b: Json): boolean {
   if (!isObject(a) || !isObject(b)) return false;
+  if (requireDifferentValues(a, b)) return true;
   const valuesOfA = valuesOf(a);
   const valuesOfB = valuesOf(b);
   if (
