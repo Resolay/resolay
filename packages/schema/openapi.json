@@ -23146,7 +23146,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The person is not subscribed. A later assignment or mention subscribes them again."
+            "description": "The caller is not subscribed. A later assignment or mention subscribes them again."
           },
           "400": {
             "description": "The request failed validation.",
@@ -23169,7 +23169,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the scope this needs.",
+            "description": "`forbidden`: `userId` names someone other than the caller, or the credentials lack the `tasks:write` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {
