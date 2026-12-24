@@ -22,6 +22,8 @@ It fails on a breaking change that the two files show, unless the change removes
 
 The check compares event payloads defined in the OpenAPI document. An existing response union can gain a tagged object variant if its discriminator value is distinct and it keeps the guarantees shared by the released variants. This includes every field they all require and, recursively, the guarantees common to those fields. A new event type can have its own payload fields while keeping the shared event envelope. Changes to existing variants still go through the OpenAPI comparison.
 
+A request or tool input `oneOf` can gain an alternative if no input matches both it and another alternative. The check accepts alternatives with no type or listed value in common. It also accepts two objects that both require a property and allow no common value for it, such as `viewType` with a different constant in each.
+
 A removal ships in a minor release. A patch release removes nothing.
 
 ## Run the check
