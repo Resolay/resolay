@@ -46,6 +46,7 @@ type TaskWrite = {
   available: boolean;
   change: (task: ListedTask, body: UpdateTask) => void;
   problem: string | null;
+  followFocus: (task: ListedTask) => void;
 };
 
 function focusIsLost(): boolean {
@@ -126,6 +127,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     available,
     change: (task, body) => write.mutate({ task, body }),
     problem,
+    followFocus,
   };
 }
 
@@ -157,7 +159,10 @@ function StatusPicker({
         >
           <StatusDot status={status ?? undefined} />
         </MenuTrigger>
-        <MenuContent align="start">
+        <MenuContent
+          align="start"
+          onCloseAutoFocus={() => write.followFocus(task)}
+        >
           <StatusChoices
             statuses={statusChoices}
             onChoose={(statusId) => {
@@ -191,7 +196,10 @@ function PriorityPicker({
         >
           <PriorityIcon priority={task.priority} decorative />
         </MenuTrigger>
-        <MenuContent align="start">
+        <MenuContent
+          align="start"
+          onCloseAutoFocus={() => write.followFocus(task)}
+        >
           <PriorityChoices
             onChoose={(priority) => {
               if (priority !== task.priority) {

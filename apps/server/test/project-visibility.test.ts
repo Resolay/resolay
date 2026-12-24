@@ -5,7 +5,7 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { dispatchOnce } from "../src/events/dispatcher.ts";
+import { dispatchOnce, fanOut, sendDue } from "../src/events/dispatcher.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
@@ -181,6 +181,59 @@ describe("webhook payloads for a member", () => {
     expect(
       receiver.received.map((delivery) => delivery.body).join(),
     ).not.toMatch(/Secret|SEC-/);
+  });
+
+  test("a delivery queued before its owner left the Team is not sent and ends dead as not-visible", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const mia = await memberWithWebhook(workspace, receiver, ["task.created"]);
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    await setMember(workspace, "ENG", mia.id);
+    await newTask(workspace, workspace.admin, {
+      projectId: eng.id,
+      title: "Rotate the keys",
+    });
+    const deps = dispatcherFor(workspace);
+    await fanOut(deps.db);
+    await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${mia.id}`,
+      { as: workspace.admin },
+    );
+    expect(await sendDue(deps)).toBe(1);
+    expect(receiver.received).toEqual([]);
+    const { rows } = await workspace.pool.query(
+      `SELECT d.state, d.attempt, d.last_error, s.disabled_reason
+       FROM webhook_delivery d JOIN webhook_subscription s ON s.id = d.subscription_id`,
+    );
+    expect(rows).toEqual([
+      {
+        state: "dead",
+        attempt: 1,
+        last_error: "not-visible",
+        disabled_reason: null,
+      },
+    ]);
+  });
+
+  test("a ping reaches a webhook whose owner is a member of no Team", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await memberWithWebhook(workspace, receiver, ["task.created"]);
+    const { rows } = await workspace.pool.query<{ id: string }>(
+      "SELECT id FROM webhook_subscription",
+    );
+    const pinged = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/webhooks/${rows[0]?.id}/ping`,
+      { as: workspace.admin },
+    );
+    expect(pinged.status).toBe(202);
+    expect(
+      (await delivered(workspace, receiver)).map((event) => event.type),
+    ).toEqual(["webhook.ping"]);
   });
 
   test("a removed member's webhook receives the event about their own removal", async () => {

@@ -24,7 +24,7 @@ import type { Queryable } from "../../db/client.ts";
 import { actorSummaries, toActorSummary } from "../../db/projects.ts";
 import { actor, authAudit } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeHuman } from "../caller.ts";
+import { type AppEnv, authorizeOwner } from "../caller.ts";
 import { decodeCursor, pageOf, unknownCursor } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -116,7 +116,7 @@ export function registerAuditRoutes(
   { db }: AppDependencies,
 ): void {
   app.get(listAuditEntriesRoute.path, async (c, next) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     return next();
   });
@@ -156,7 +156,7 @@ export function registerAuditRoutes(
   });
 
   app.openapi(listAuditEntryTypesRoute, (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const data = AuditEntryType.options.map((type) => ({
       type,
