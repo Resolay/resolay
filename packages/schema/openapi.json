@@ -14146,9 +14146,6 @@
         "operationId": "startIdentityLink",
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "sessionCookie": []
           }
         ],
@@ -14233,9 +14230,6 @@
       "delete": {
         "operationId": "unlinkIdentity",
         "security": [
-          {
-            "bearerAuth": []
-          },
           {
             "sessionCookie": []
           }
