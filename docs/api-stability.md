@@ -9,7 +9,7 @@ The check compares two generated files against the previous release:
 - [`packages/schema/openapi.json`](https://github.com/Resolay/resolay/blob/main/packages/schema/openapi.json), which a running server answers at `GET /api/v1/openapi.json`. Besides `/api/v1`, it describes `/oauth/token`, `/oauth/revoke`, `/oauth/register`, `GET` and `POST /oauth/authorize`, `/mcp`, `/mcp/readonly`, and the OAuth metadata documents under `/.well-known/`, so the check covers them too.
 - [`packages/mcp/tools.json`](https://github.com/Resolay/resolay/blob/main/packages/mcp/tools.json), the MCP tool names and input schemas.
 
-The check reads the baseline files from the previous release tag. Since `v0.4.0` predates `tools.json`, it uses the pinned `packages/mcp/tools.v0.4.0.json` generated from that release's sources.
+The check reads the baseline files from the previous release tag.
 
 It fails on a breaking change that the two files show, unless the change removes an item that the previous release marks as deprecated. For every request parameter, request body, and MCP tool input it compares the schemas in depth. These all fail:
 

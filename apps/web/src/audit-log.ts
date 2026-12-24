@@ -147,6 +147,10 @@ export function auditEntriesQueryOf(search: AuditLogSearch): AuditEntriesQuery {
   };
 }
 
+export function dayCount(days: number): string {
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
 const auditOutcomes = ["success", "failure", "denied"] as const;
 
 export type AuditOutcome = (typeof auditOutcomes)[number];

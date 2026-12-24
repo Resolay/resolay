@@ -10,7 +10,7 @@ import {
 } from "./audit-log.ts";
 
 const adaId = "0190f6a0-0000-7000-8000-000000000001";
-const hermesId = "0190f6a0-0000-7000-8000-000000000003";
+const coderId = "0190f6a0-0000-7000-8000-000000000003";
 const graceId = "0190f6a0-0000-7000-8000-000000000002";
 const providerId = "0190f6a0-0000-7000-8000-000000000101";
 
@@ -287,7 +287,7 @@ describe("the audit entries query of a search", () => {
 describe("the metadata of an entry", () => {
   const names = new Map([
     [adaId, "Ada Admin (@ada)"],
-    [hermesId, "Hermes (@hermes)"],
+    [coderId, "Coder (@coder)"],
     [providerId, "Example IdP (example-idp)"],
   ]);
 
@@ -315,7 +315,7 @@ describe("the metadata of an entry", () => {
           outcome: "success",
           userId: adaId,
           approvedBy: adaId,
-          agentId: hermesId,
+          agentId: coderId,
           providerId,
         },
         names,
@@ -324,7 +324,7 @@ describe("the metadata of an entry", () => {
       { key: "subject", value: "ada-at-example-idp" },
       { key: "userId", value: "Ada Admin (@ada)" },
       { key: "approvedBy", value: "Ada Admin (@ada)" },
-      { key: "agentId", value: "Hermes (@hermes)" },
+      { key: "agentId", value: "Coder (@coder)" },
       { key: "providerId", value: "Example IdP (example-idp)" },
     ]);
     expect(

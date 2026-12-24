@@ -133,7 +133,7 @@ describe("leaving a project", () => {
       type: "handoff",
       authorId: system,
       changeId: delegated.data.change.id,
-      body: "@bob left the project, so the task returns to its assignee.",
+      body: "@bob left the team, so the task returns to its assignee.",
     });
     expect(commented.data.mentions).toEqual([bob.id]);
   });

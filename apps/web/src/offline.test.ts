@@ -67,6 +67,13 @@ describe("offlineRuleFor", () => {
     },
   );
 
+  test.each([
+    "/api/v1/webhooks/0195f3a4-0000-7000-8000-000000000001",
+    "/api/v1/agents/0195f3a4-0000-7000-8000-000000000002/webhook",
+  ])("the webhook route %s is never saved", (path) => {
+    expect(offlineRuleFor(get(path))).toBeNull();
+  });
+
   test("a request with an authorization header is never saved, because it acts for a token, not the signed-in person", () => {
     expect(
       offlineRuleFor(get("/api/v1/me", { authorization: "Bearer secret" })),

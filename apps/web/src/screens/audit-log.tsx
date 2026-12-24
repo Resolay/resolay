@@ -28,6 +28,7 @@ import {
   identityProvidersQuery,
   meQuery,
   usersQuery,
+  workspaceQuery,
 } from "../api.ts";
 import {
   auditAccessDeniedKey,
@@ -39,6 +40,7 @@ import {
   auditEntriesQueryOf,
   auditLogSearchOf,
   auditTypesOf,
+  dayCount,
   hasAuditLogFilter,
   metadataFieldsOf,
   outcomeLabels,
@@ -229,6 +231,7 @@ function AuditLog({
   entries: ReturnType<typeof useAuditEntries>;
 }) {
   const navigate = useNavigate({ from: "/settings/admin/audit-log" });
+  const { data: workspace } = useQuery(workspaceQuery);
   const change: ChangeFilter = (changeOf) => {
     void navigate({
       search: (latest) => auditLogSearchOf({ ...latest, ...changeOf(latest) }),
@@ -240,8 +243,9 @@ function AuditLog({
       <header className="grid gap-1">
         <h1 className="text-xl font-semibold tracking-tight">Audit log</h1>
         <p className="text-[13px] text-ink-muted">
-          Sign-ins and security changes in this workspace, newest first. Entries
-          are kept for 90 days.
+          Sign-ins and security changes in this workspace, newest first.
+          {workspace &&
+            ` Entries are kept for ${dayCount(workspace.auditRetentionDays)}.`}
         </p>
       </header>
       <fieldset aria-label="Filters" className="flex flex-wrap items-end gap-3">

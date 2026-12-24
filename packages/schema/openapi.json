@@ -2140,6 +2140,12 @@
             "maximum": 3650,
             "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
           },
+          "auditRetentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650,
+            "description": "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them."
+          },
           "passwordSignIn": {
             "type": "boolean",
             "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
@@ -2149,6 +2155,7 @@
           "name",
           "agentGuidance",
           "eventRetentionDays",
+          "auditRetentionDays",
           "passwordSignIn"
         ]
       },
@@ -2173,6 +2180,12 @@
             "minimum": 1,
             "maximum": 3650,
             "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
+          },
+          "auditRetentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650,
+            "description": "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them."
           }
         },
         "additionalProperties": false
@@ -2391,6 +2404,21 @@
           "filter": {
             "$ref": "#/components/schemas/SubscriptionFilter"
           },
+          "customHeaders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            },
+            "description": "The names of the secret headers sent with every delivery. No response returns their values."
+          },
           "disabledReason": {
             "type": [
               "string",
@@ -2415,6 +2443,7 @@
           "url",
           "description",
           "filter",
+          "customHeaders",
           "disabledReason",
           "createdAt"
         ]
@@ -2500,12 +2529,43 @@
             "type": "string",
             "maxLength": 2048,
             "format": "uri"
+          },
+          "customHeaders": {
+            "$ref": "#/components/schemas/WebhookCustomHeadersInput"
           }
         },
         "required": [
           "url"
         ],
         "additionalProperties": false
+      },
+      "WebhookCustomHeadersInput": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$",
+              "description": "The header's name. Reserved, in any case: connection, content-encoding, content-length, content-type, expect, host, keep-alive, te, trailer, transfer-encoding, upgrade, user-agent, and names that start with proxy-, resolay-, webhook-.",
+              "example": "Authorization"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[!-~]([ -~]*[!-~])?$",
+              "description": "The header's value. No response returns it."
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 20,
+        "description": "Secret headers to send with every delivery. The list replaces every stored header, and an empty list removes them all. Without this field, the stored headers stay, unless the request changes `url`, which removes them."
       },
       "Project": {
         "type": "object",
@@ -10858,6 +10918,9 @@
           },
           "filter": {
             "$ref": "#/components/schemas/WebhookFilterInput"
+          },
+          "customHeaders": {
+            "$ref": "#/components/schemas/WebhookCustomHeadersInput"
           }
         },
         "required": [
@@ -10878,6 +10941,9 @@
           },
           "filter": {
             "$ref": "#/components/schemas/WebhookFilterInput"
+          },
+          "customHeaders": {
+            "$ref": "#/components/schemas/WebhookCustomHeadersInput"
           },
           "disabledReason": {
             "type": [
@@ -12034,6 +12100,7 @@
           "adminCreate",
           "resetPassword",
           "setPolicy",
+          "auditRetentionChange",
           "transferBreakGlass",
           "breakGlass",
           "deactivate",
@@ -18767,7 +18834,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The actor left the project. Any member may remove themself."
+            "description": "The actor left the team. Any member may remove themself."
           },
           "400": {
             "description": "The request failed validation.",
@@ -24572,7 +24639,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The events written through app connections in the last 90 days, newest first. Older events are left out.",
+            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26769,7 +26836,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The audit entries of the last 90 days, newest first. Older entries are left out.",
+            "description": "The audit entries of the last `auditRetentionDays` days, a workspace setting, newest first. Older entries are left out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27570,7 +27637,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The actor left the project. Any member may remove themself."
+            "description": "The actor left the team. Any member may remove themself."
           },
           "400": {
             "description": "The request failed validation.",

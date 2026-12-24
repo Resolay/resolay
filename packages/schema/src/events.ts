@@ -602,7 +602,7 @@ export const listConnectionEventsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The events written through app connections in the last 90 days, newest first. Older events are left out.",
+        "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out.",
       content: { "application/json": { schema: page(ConnectionEvent) } },
     },
     400: validationResponse,

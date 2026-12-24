@@ -669,7 +669,7 @@ export type Departure = "left" | "deactivated";
 
 const departureNotes: Record<Departure, (handle: string) => string> = {
   left: (handle) =>
-    `@${handle} left the project, so the task returns to its assignee.`,
+    `@${handle} left the team, so the task returns to its assignee.`,
   deactivated: (handle) =>
     `@${handle} was deactivated, so the task returns to its assignee.`,
 };

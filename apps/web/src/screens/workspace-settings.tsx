@@ -1,10 +1,15 @@
-import { type UpdateWorkspace, updateWorkspaceRoute } from "@resolay/schema";
+import {
+  AuditRetentionDays,
+  type UpdateWorkspace,
+  updateWorkspaceRoute,
+} from "@resolay/schema";
 import {
   type QueryClient,
   useMutation,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import {
   actorsQuery,
   api,
@@ -13,8 +18,10 @@ import {
   projectsQuery,
   workspaceQuery,
 } from "../api.ts";
+import { dayCount } from "../audit-log.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
+import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { MarkdownField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { useWorkspaceMentionSource } from "../ui/markdown.tsx";
@@ -48,7 +55,19 @@ function WorkspaceSettings() {
       </header>
       <WorkspaceName saved={workspace.name} />
       <AgentGuidance saved={workspace.agentGuidance} />
-      <EventRetention saved={workspace.eventRetentionDays} />
+      <Retention
+        title="Event retention"
+        description="Resolay deletes events and archived notifications older than this, from 1 to 3650 days."
+        name="eventRetentionDays"
+        saved={workspace.eventRetentionDays}
+      />
+      <Retention
+        title="Audit log retention"
+        description="Resolay keeps audit entries and the records of changes made through an app connection for this long, from 1 to 3650 days. A shorter time hides older entries at once. The next hourly cleanup deletes them, and this cannot be undone."
+        name="auditRetentionDays"
+        saved={workspace.auditRetentionDays}
+        confirms
+      />
     </div>
   );
 }
@@ -58,7 +77,14 @@ function useWorkspaceWrite() {
   return useMutation({
     mutationFn: (body: UpdateWorkspace) =>
       api.request(updateWorkspaceRoute, { body }),
-    onSuccess: (updated) => {
+    onSuccess: (updated, { auditRetentionDays }) => {
+      if (auditRetentionDays !== undefined) {
+        void queryClient.resetQueries({
+          predicate: ({ queryKey }) =>
+            queryKey[1] === "audit-entries" ||
+            queryKey[2] === "connection-events",
+        });
+      }
       queryClient.setQueryData(workspaceQuery.queryKey, updated);
       queryClient.setQueryData(
         instanceQuery.queryKey,
@@ -147,30 +173,43 @@ function AgentGuidance({ saved }: { saved: string | null }) {
   );
 }
 
-function EventRetention({ saved }: { saved: number }) {
+function Retention({
+  title,
+  description,
+  name,
+  saved,
+  confirms = false,
+}: {
+  title: string;
+  description: string;
+  name: "eventRetentionDays" | "auditRetentionDays";
+  saved: number;
+  confirms?: boolean;
+}) {
   const update = useWorkspaceWrite();
-  const error = fieldErrors(update.error).get("/eventRetentionDays");
+  const error = fieldErrors(update.error).get(`/${name}`);
+  const input = useRef<HTMLInputElement>(null);
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const save = (days: number) => update.mutate({ [name]: days });
   return (
-    <Section title="Event retention">
-      <p className="-mt-2 text-[13px] text-ink-muted">
-        Resolay deletes events and archived notifications older than this, from
-        1 to 3650 days.
-      </p>
+    <Section title={title}>
+      <p className="-mt-2 text-[13px] text-ink-muted">{description}</p>
       <form
         noValidate
         className="grid max-w-xs gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          update.mutate({
-            eventRetentionDays: Number(
-              textOf(new FormData(event.currentTarget), "eventRetentionDays"),
-            ),
-          });
+          const days = Number(textOf(new FormData(event.currentTarget), name));
+          update.reset();
+          if (confirms && AuditRetentionDays.safeParse(days).success)
+            setConfirming(days);
+          else save(days);
         }}
       >
         <TextField
+          ref={input}
           label="Days"
-          name="eventRetentionDays"
+          name={name}
           type="number"
           inputMode="numeric"
           min={1}
@@ -187,6 +226,32 @@ function EventRetention({ saved }: { saved: number }) {
           </Button>
         </div>
       </form>
+      <Dialog
+        open={confirming !== null}
+        onOpenChange={() => setConfirming(null)}
+      >
+        {confirming === null ? null : (
+          <DialogContent
+            title="Change audit log retention?"
+            description={`Audit entries and records of changes made through an app connection are kept for ${dayCount(confirming)}. Older ones are hidden at once, and the next hourly cleanup deletes them. This cannot be undone.`}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              input.current?.focus();
+            }}
+          >
+            <div className="flex justify-end gap-2">
+              <DialogClose asChild>
+                <Button variant="ghost">Cancel</Button>
+              </DialogClose>
+              <DialogClose asChild>
+                <Button variant="primary" onClick={() => save(confirming)}>
+                  Change retention
+                </Button>
+              </DialogClose>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </Section>
   );
 }

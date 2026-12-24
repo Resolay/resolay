@@ -1,6 +1,6 @@
 {
-  "id": "27bce8c4-9d09-4d03-98ad-bc962c8b85a5",
-  "prevId": "493575db-353e-4645-9f24-576ab8cb4a7c",
+  "id": "0e644592-4ad3-4fe3-80e5-f1c1f91029d3",
+  "prevId": "36894b5a-308b-443c-9dc9-31c79e8f961d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -369,8 +369,8 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "api_token_grant_held_by_subject": {
-          "name": "api_token_grant_held_by_subject",
+        "api_token_grant_held_by_actor": {
+          "name": "api_token_grant_held_by_actor",
           "tableFrom": "api_token",
           "tableTo": "oauth_grant",
           "columnsFrom": [
@@ -379,7 +379,7 @@
           ],
           "columnsTo": [
             "id",
-            "subject_id"
+            "user_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -408,6 +408,10 @@
         "api_token_access_token_expires": {
           "name": "api_token_access_token_expires",
           "value": "(\"api_token\".\"kind\" = 'human' AND \"api_token\".\"grant_id\" IS NULL) OR \"api_token\".\"expires_at\" IS NOT NULL"
+        },
+        "api_token_grant_is_human": {
+          "name": "api_token_grant_is_human",
+          "value": "\"api_token\".\"grant_id\" IS NULL OR \"api_token\".\"kind\" = 'human'"
         }
       },
       "isRLSEnabled": false
@@ -3010,22 +3014,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "subject_id": {
-          "name": "subject_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false,
-          "generated": {
-            "as": "coalesce(agent_id, user_id)",
-            "type": "stored"
-          }
-        },
         "client_id": {
           "name": "client_id",
           "type": "text",
@@ -3086,22 +3074,6 @@
           "method": "btree",
           "with": {}
         },
-        "oauth_grant_agent": {
-          "name": "oauth_grant_agent",
-          "columns": [
-            {
-              "expression": "agent_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"oauth_grant\".\"agent_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "oauth_grant_client": {
           "name": "oauth_grant_client",
           "columns": [
@@ -3132,19 +3104,6 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "oauth_grant_agent_id_agent_actor_id_fk": {
-          "name": "oauth_grant_agent_id_agent_actor_id_fk",
-          "tableFrom": "oauth_grant",
-          "tableTo": "agent",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "actor_id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
         "oauth_grant_client_id_oauth_client_id_fk": {
           "name": "oauth_grant_client_id_oauth_client_id_fk",
           "tableFrom": "oauth_grant",
@@ -3161,12 +3120,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "oauth_grant_id_subject": {
-          "name": "oauth_grant_id_subject",
+        "oauth_grant_id_user": {
+          "name": "oauth_grant_id_user",
           "nullsNotDistinct": false,
           "columns": [
             "id",
-            "subject_id"
+            "user_id"
           ]
         }
       },
@@ -6134,6 +6093,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "custom_headers": {
+          "name": "custom_headers",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "signing_secret": {
           "name": "signing_secret",

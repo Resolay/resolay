@@ -1,4 +1,8 @@
-import { EventRetentionDays, PasswordSignIn } from "@resolay/schema";
+import {
+  AuditRetentionDays,
+  EventRetentionDays,
+  PasswordSignIn,
+} from "@resolay/schema";
 import { z } from "zod";
 import type { Queryable } from "./client.ts";
 import { workspace } from "./schema.ts";
@@ -7,6 +11,7 @@ export const WorkspaceSettings = z.object({
   oauthClientPolicy: z.enum(["any", "registeredOnly"]).catch("any"),
   passwordSignIn: PasswordSignIn.default(true),
   eventRetentionDays: EventRetentionDays.default(90),
+  auditRetentionDays: AuditRetentionDays.default(90),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettings>;
 

@@ -4,6 +4,14 @@ An upgrade replaces the image. The server migrates the database when the new ver
 
 The steps use exact versions of the form `X.Y.Z`, so that the server, the agents' side, and a rollback all name the same release.
 
+When you run several replicas, stop every replica older than 0.5.0 before anyone uses one of these features. An older replica fails on them or ignores them:
+
+- Two-factor authentication: it signs people in with the password alone.
+- OAuth connections of MCP clients: it answers their requests with `401`.
+- Links from tasks to Projects: moving a linked task to a team outside the Project fails.
+- SAML and Okta providers: sign-in through them fails.
+- [Custom headers](../webhooks.md#custom-headers) on a webhook: it sends deliveries without them.
+
 1. Note the version that runs now. You need it to go back:
 
    ```sh
@@ -12,8 +20,11 @@ The steps use exact versions of the form `X.Y.Z`, so that the server, the agents
 
 2. Read the notes of each [release](https://github.com/Resolay/resolay/releases) between your version and the new one. A new minor version can carry a breaking change or a migration. [Stability and deprecation](../api.md#stability-and-deprecation) says what can change in the API.
 3. [Back up](backup-and-restore.md#back-up) the database, and [test the dump](backup-and-restore.md#test-a-dump) with a restore into a scratch database.
-4. Set the new version as the `image` of the `resolay` service in `docker/compose.yaml`, as `ghcr.io/resolay/resolay:X.Y.Z`. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md#images) lists the tags.
-5. Pull the image and start it, from the `docker` directory. Start it with the same environment as before: `POSTGRES_PASSWORD`, `RESOLAY_SECRET_KEY`, `RESOLAY_PUBLIC_URL`, and every other variable that you set, with the same `compose.override.yaml`. A different `RESOLAY_SECRET_KEY` leaves the server unable to read its encrypted values. Keep the variables in the `.env` file of the `docker` directory, readable only by you. A variable that is exported in the shell wins over the same variable in `.env`, so `unset` a stale export before you start, or keep the values in `.env` alone:
+4. Check two settings:
+   - `RESOLAY_EGRESS_ALLOW`, if the server reaches an identity provider at a private or loopback address. Without an entry for it, single sign-on through that provider fails. See the [outbound address rule](../webhooks.md#outbound-address-rule).
+   - `RESOLAY_TRUSTED_PROXIES`, if the server runs behind a reverse proxy. Without it, all clients share 600 requests an hour without credentials, and once they are spent nobody can sign in. See [Put a reverse proxy with TLS in front](../install/reverse-proxy.md).
+5. Set the new version as the `image` of the `resolay` service in `docker/compose.yaml`, as `ghcr.io/resolay/resolay:X.Y.Z`. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md#images) lists the tags.
+6. Pull the image and start it, from the `docker` directory. Start it with the same environment as before: `POSTGRES_PASSWORD`, `RESOLAY_SECRET_KEY`, `RESOLAY_PUBLIC_URL`, and every other variable that you set, with the same `compose.override.yaml`. A different `RESOLAY_SECRET_KEY` leaves the server unable to read its encrypted values. Keep the variables in the `.env` file of the `docker` directory, readable only by you. A variable that is exported in the shell wins over the same variable in `.env`, so `unset` a stale export before you start, or keep the values in `.env` alone:
 
    ```sh
    docker compose pull resolay && docker compose up --detach --no-build
@@ -21,14 +32,14 @@ The steps use exact versions of the form `X.Y.Z`, so that the server, the agents
 
    The start runs only when the pull succeeded. `--no-build` makes Compose run the pulled image and never build one from the checkout.
 
-6. Check the result. `/readyz` answers `200` when every migration is applied, and `version` prints the new version:
+7. Check the result. `/readyz` answers `200` when every migration is applied, and `version` prints the new version:
 
    ```sh
    curl http://localhost:3000/readyz
    docker compose exec resolay resolay-server version
    ```
 
-7. Update the agents' side in the same step. The SDK, the MCP server, and the CLI carry the server's version. They are not published to a package registry, so build them from the tag of the same version, `vX.Y.Z`:
+8. Update the agents' side in the same step. The SDK, the MCP server, and the CLI carry the server's version. They are not published to a package registry, so build them from the tag of the same version, `vX.Y.Z`:
 
    ```sh
    git fetch --tags

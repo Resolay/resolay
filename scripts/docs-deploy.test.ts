@@ -19,7 +19,7 @@ const workflow = parse(
   readFileSync(join(root, ".github/workflows/docs.yml"), "utf8"),
 );
 const deployCondition =
-  "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))";
+  "github.event_name == 'push' && github.ref == 'refs/heads/main'";
 
 test("the assets-only Worker serves the custom domain with default HTML handling", () => {
   const file = join(root, "docs/wrangler.jsonc");
@@ -40,9 +40,9 @@ test("the assets-only Worker serves the custom domain with default HTML handling
   );
 });
 
-test("main and version tag pushes deploy the build artifact in a queued fixed group", () => {
+test("pushes to main deploy the build artifact in a queued fixed group", () => {
   expect(workflow.on).toEqual({
-    push: { branches: ["main"], tags: ["v*"] },
+    push: { branches: ["main"] },
     pull_request: null,
   });
   expect(workflow.jobs.deploy.if).toBe(deployCondition);

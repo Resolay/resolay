@@ -61,7 +61,10 @@ jobs:
       - run: pnpm build
       - name: Install Chromium and its system libraries
         if: runner.environment == 'github-hosted'
-        run: pnpm --filter @resolay/web exec playwright install --with-deps chromium
+        timeout-minutes: 15
+        run: |
+          sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true
+          pnpm --filter @resolay/web exec playwright install --with-deps chromium
       - name: Install Chromium and its system libraries without root
         if: runner.environment != 'github-hosted'
         run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium
@@ -107,7 +110,10 @@ jobs:
       - run: pnpm build
       - name: Install Chromium, ${{ matrix.browser }}, and their system libraries
         if: runner.environment == 'github-hosted'
-        run: pnpm --filter @resolay/web exec playwright install --with-deps chromium ${{ matrix.browser }}
+        timeout-minutes: 15
+        run: |
+          sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true
+          pnpm --filter @resolay/web exec playwright install --with-deps chromium ${{ matrix.browser }}
       - name: Install Chromium, ${{ matrix.browser }}, and their system libraries without root
         if: runner.environment != 'github-hosted'
         run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium ${{ matrix.browser }}

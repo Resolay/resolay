@@ -9,6 +9,7 @@ import {
   rotateWebhookSecretRoute,
   type UpdateWebhook,
   updateWebhookRoute,
+  type WebhookCustomHeadersInput,
   WebhookId,
   type WebhookSubscription,
   type WebhookWithSecret,
@@ -36,6 +37,7 @@ import {
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
+import { CustomHeadersField } from "../ui/custom-headers-field.tsx";
 import {
   Dialog,
   DialogClose,
@@ -57,6 +59,7 @@ import {
   prunedReplayOf,
   type WebhookStatus,
   webhookBodyOf,
+  webhookChangeOf,
   webhookStatusOf,
 } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
@@ -250,6 +253,7 @@ function NewWebhookForm({
     [webhooksQuery.queryKey],
     (body: CreateWebhook) => api.request(createWebhookRoute, { body }),
   );
+  const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
   const errors = fieldErrors(create.error);
   return (
     <form
@@ -257,14 +261,22 @@ function NewWebhookForm({
       className="grid gap-4 rounded-xl border border-line p-5"
       onSubmit={(event) => {
         event.preventDefault();
-        create.mutate(webhookBodyOf(new FormData(event.currentTarget)), {
-          onSuccess: onCreated,
-        });
+        create.mutate(
+          webhookBodyOf(new FormData(event.currentTarget), replacement),
+          { onSuccess: onCreated },
+        );
       }}
     >
       <h3 className="text-[15px] font-semibold">New webhook</h3>
       <WebhookFields
         defaults={{ description: "", url: "", types: [], projectIds: [] }}
+        errors={errors}
+      />
+      <CustomHeadersField
+        stored={[]}
+        replacement={replacement}
+        submitted={create.variables?.customHeaders}
+        onChange={setReplacement}
         errors={errors}
       />
       {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
@@ -433,8 +445,8 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
               webhook={webhook}
               className="font-medium text-ink underline"
             />
-            . It sends the events that involve the agent, and its URL is set on
-            the Agents page.
+            . It sends the events that involve the agent, and its URL and custom
+            headers are set on the Agents page.
           </p>
         ) : (
           <EditWebhookForm webhook={webhook} />
@@ -537,6 +549,7 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
   const update = useInvalidatingWrite(shownBy(webhook), (body: UpdateWebhook) =>
     api.request(updateWebhookRoute, { params: { id: webhook.id }, body }),
   );
+  const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
   const errors = fieldErrors(update.error);
   return (
     <form
@@ -544,11 +557,24 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        update.mutate(webhookBodyOf(new FormData(event.currentTarget)));
+        update.mutate(
+          webhookChangeOf(
+            webhook.url,
+            webhookBodyOf(new FormData(event.currentTarget), replacement),
+          ),
+          { onSuccess: () => setReplacement(undefined) },
+        );
       }}
     >
       <WebhookFields
         defaults={{ ...webhook, ...webhook.filter }}
+        errors={errors}
+      />
+      <CustomHeadersField
+        stored={webhook.customHeaders}
+        replacement={replacement}
+        submitted={update.variables?.customHeaders}
+        onChange={setReplacement}
         errors={errors}
       />
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}

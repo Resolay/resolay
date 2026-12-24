@@ -1004,7 +1004,14 @@ async function sendWebhook(
   ]
     .filter((secret) => secret !== null)
     .map((secret) => new Webhook(secret).sign(row.id, sentAt, body));
+  const customHeaders = Object.fromEntries(
+    subscription.customHeaders.map(({ name, sealedValue }) => [
+      name,
+      open(deps.secretKey, Buffer.from(sealedValue, "base64")),
+    ]),
+  );
   const headers: Record<string, string> = {
+    ...customHeaders,
     "content-type": "application/json",
     "user-agent": "Resolay-Webhooks/1",
     "webhook-id": row.id,
@@ -1172,6 +1179,7 @@ async function record(
 }
 
 export async function pruneExpired(db: Database): Promise<void> {
+  await readWorkspace(db);
   await db.delete(authAudit).where(lt(authAudit.at, auditCutoff));
   await db
     .delete(connectionEvent)
