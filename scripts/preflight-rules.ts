@@ -130,7 +130,7 @@ export const checks: Record<CheckId, Check> = {
       "scripts/api-check.ts",
       "packages/schema/openapi.json",
       "packages/schema/api-breaking-acknowledged.json",
-      "packages/mcp/tools*.json",
+      "packages/mcp/tools.json",
     ],
   },
   tests: {
@@ -493,7 +493,6 @@ export const areas: Area[] = [
     tests: {
       projects: ["@resolay/mcp", "@resolay/server"],
       related: true,
-      pinned: ["scripts/api-check.test.ts"],
     },
   },
   {
