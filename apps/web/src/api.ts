@@ -70,7 +70,6 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
-import { forgetComposeDraft } from "./compose-draft.ts";
 import {
   connectivity,
   evidenceOf,
@@ -87,7 +86,7 @@ import {
   readOutcome,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import { startingOver, tellOtherTabs } from "./session-tabs.ts";
+import { startingOver } from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -778,31 +777,6 @@ export async function signedInUser(
     if (isProblem(error, "unauthenticated")) return null;
     throw error;
   }
-}
-
-export function startSession(queryClient: QueryClient, user: User): void {
-  if (queryClient.getQueryData(meQuery.queryKey)?.id !== user.id) {
-    forgetComposeDraft();
-  }
-  queryClient.clear();
-  queryClient.setQueryData(meQuery.queryKey, user);
-  tellOtherTabs();
-  refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);
-}
-
-export function endSession(queryClient: QueryClient): void {
-  queryClient.clear();
-  forgetComposeDraft();
-  tellOtherTabs();
-}
-
-function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
-  queryClient: QueryClient,
-): void {
-  void queryClient.invalidateQueries({
-    queryKey: meQuery.queryKey,
-    exact: true,
-  });
 }
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {
