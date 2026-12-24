@@ -1239,6 +1239,17 @@ test("managing a project outside the admin's memberships requires the admin scop
   }
 }, 30_000);
 
+test("an admin's OAuth connection reads only the events of a member from a project the admin has not joined", async () => {
+  const { workspace, app, project, workspaceAdminId } = await unjoinedProject();
+  const events = await send(app, "GET", "/api/v1/events?limit=500", {
+    as: await oauthToken(workspace, workspaceAdminId),
+    mcpEndpoint: "/mcp",
+  });
+  expect(events.status).toBe(200);
+  expect(events.text).not.toContain("mia@example.test");
+  expect(events.text).not.toContain(project.id);
+});
+
 test("the webhooks:manage scope alone covers the webhooks of every owner", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;

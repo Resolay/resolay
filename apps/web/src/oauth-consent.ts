@@ -45,15 +45,8 @@ export function selectedAccess(
   return offered === "read" ? "read" : selected;
 }
 
-export function readableTeams(
-  { agents }: Pick<OAuthConsent, "agents">,
-  subject: ConsentSubject,
-): string {
-  if (subject.kind === "self") {
-    return agents === undefined
-      ? "The Teams you belong to"
-      : "Every Team, as you are a workspace admin";
-  }
+export function readableTeams(subject: ConsentSubject): string {
+  if (subject.kind === "self") return "The Teams you belong to";
   const { teams } = subject.agent;
   return teams.length === 0
     ? "None until the agent joins a Team"

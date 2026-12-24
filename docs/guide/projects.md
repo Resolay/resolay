@@ -16,4 +16,4 @@ A team cannot be removed while any of its tasks are linked to the Project, inclu
 
 The Project page shows linked tasks and progress for the teams you can see. Completed tasks count as complete and tasks in progress count as one quarter complete. Backlog and unstarted tasks count toward the total. Archived, triage, and canceled tasks do not count. When no tasks count, progress shows 0%.
 
-You can see a Project when you belong to at least one participating team, or when you are a workspace admin. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.
+You can see a Project when you belong to at least one participating team, or when you are a workspace admin in the web app or with an `admin` key. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.

@@ -80,16 +80,12 @@ describe("what the app can do", () => {
     expect(selectedAccess("read", "full")).toBe("read");
   });
 
-  test("the Teams are the agent's own, every Team for an admin, and the joined ones for a member", () => {
-    const admin = { agents: [coder] };
-    expect(readableTeams(admin, asCoder)).toBe("Eng (ENG), Ops (OPS)");
+  test("the Teams are the agent's own, and the joined ones for a person", () => {
+    expect(readableTeams(asCoder)).toBe("Eng (ENG), Ops (OPS)");
     expect(
-      readableTeams(admin, { kind: "agent", agent: { ...coder, teams: [] } }),
+      readableTeams({ kind: "agent", agent: { ...coder, teams: [] } }),
     ).toBe("None until the agent joins a Team");
-    expect(readableTeams(admin, asSelf)).toBe(
-      "Every Team, as you are a workspace admin",
-    );
-    expect(readableTeams({}, asSelf)).toBe("The Teams you belong to");
+    expect(readableTeams(asSelf)).toBe("The Teams you belong to");
   });
 
   test("the access of an agent names the agent and leaves out notifications, which only people have", () => {
