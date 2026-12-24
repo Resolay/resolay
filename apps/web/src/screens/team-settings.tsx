@@ -108,7 +108,7 @@ export function ProjectSettingsScreen({
         </>
       ) : (
         <p role="alert" className="text-ink-muted">
-          Only team admins and workspace admins manage this team's settings.
+          Only team owners and workspace admins manage this team's settings.
         </p>
       )}
     </div>
@@ -205,7 +205,7 @@ function NameAndKey({ project }: { project: Project }) {
 }
 
 const roleLabels: Record<ProjectRole, string> = {
-  admin: "Team admin",
+  admin: "Team owner",
   member: "Member",
 };
 

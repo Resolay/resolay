@@ -385,6 +385,47 @@ describe("formal witness arguments and state", () => {
     );
   });
 
+  test.each([
+    ["failed-stays-claimed", 1, /(?:nextAttemptAt|token) \|-> 5, /g],
+    ["ignore-failure", 0, /(?:nextAttemptAt|token) \|-> 5, /g],
+    ["ignore-failure", 0, /(?<=(nextAttemptAt|token) \|-> )5/g, "Null"],
+    ["stale-record", 1, /^.*deliverySearch = 3\n|seq \|-> \d, /gm],
+    ["stale-record", 1, /, attempt \|-> \d/g],
+    ["retry-changes-id", 1, /id \|-> "event-3", (?=attempt)/g],
+  ] as const)(
+    "requires the compared fields in %s %#",
+    (name, attempt, fields, value: string = "") => {
+      const mutant = checks[`formal/mutants/event-log-${name}.tla.ts`];
+      const expected = { ...mutant, ...mutant.recordingWitnesses.http };
+      const row = (value: number) =>
+        `/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 5, attempt |-> ${value}]>>`;
+      const output = fixture(
+        expected,
+        expected.trace.map((call) =>
+          call.replace("(*)", "(3)").replace("*", "0"),
+        ),
+        [row(0), "/\\ deliverySearch = 3"],
+        [
+          row(attempt),
+          "/\\ deliverySearch = 3",
+          "/\\ staleRecord = [worker |-> 0, owner |-> 1]",
+          '/\\ claims = <<[token |-> 5, outcome |-> "failed"], Null>>',
+          '/\\ eventRows = <<[seq |-> 1, id |-> "event-1"], [seq |-> 3, id |-> "event-3"]>>',
+          '/\\ sent = <<[worker |-> 0, seq |-> 3, id |-> "event-3", attempt |-> 1], [worker |-> 1, seq |-> 1, id |-> "event-1", attempt |-> 2]>>',
+        ],
+      );
+      expect(
+        classifyCheck(expected, { status: 12, output }).failure,
+      ).toBeUndefined();
+      expect(
+        classifyCheck(expected, {
+          status: 12,
+          output: output.replace(fields, value),
+        }).failure,
+      ).toContain("witness did not show");
+    },
+  );
+
   test("requires expiry after renewal begins in the refused-renewal witness", () => {
     const expected = checks["formal/coverage/event-log-renewal-refused.tla.ts"];
     const witness = (renewal: string[]) =>

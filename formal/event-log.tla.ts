@@ -63,6 +63,7 @@ const eventLogOptions = {
   fullPageUsesHead: false,
   shortPageUsesLastRow: false,
   emptyPageStaysPut: false,
+  emptyPageUsesHead: false,
   fanOutStopsAtMatch: false,
   dropDelivery: false,
   useScanPredecessor: false,
@@ -71,6 +72,7 @@ const eventLogOptions = {
   dropObservation: false,
   dropPredecessorHeader: false,
   replayUsesZero: false,
+  replayKeepsLease: false,
   leaveFailedClaimed: false,
   ignoreFailure: null as Outcome | null,
   changeRetryIdentity: false,
@@ -100,6 +102,7 @@ let expectedAfter = 0;
 let expectedFanoutSeq = 0;
 let expectedLastMatchedSeq = 0;
 let after = 0;
+let skippedSeq = 0;
 const read: number[] = [];
 
 let deliverySearch: 0 | 1 | 3 = 0;
@@ -222,10 +225,19 @@ export const finishPoll = () => {
   ) {
     after = lastRow;
   } else {
-    after = Math.max(after, snapshotHead);
+    after = eventLogOptions.emptyPageUsesHead
+      ? snapshotHead
+      : Math.max(after, snapshotHead);
   }
   lastPoll = poll;
   poll = null;
+};
+
+export const skipPastHead = () => {
+  if (poll || head !== 2 || after !== head || skippedSeq) return;
+  skippedSeq = head + 1;
+  after = skippedSeq;
+  expectedAfter = skippedSeq;
 };
 
 export const beginFanOut = () => {
@@ -299,10 +311,15 @@ export const replayDelivery = () => {
     if (search === "first" || search === "later") return;
     queueDelivery(deliverySearch, null);
     replay = "inserted";
-  } else if (row.state === "succeeded") {
+  } else if (
+    row.state === "succeeded" ||
+    (liveOwner === 0 && fanoutSeq === head)
+  ) {
+    if (liveOwner === 0) now += 1;
+    liveOwner = null;
     row.state = "pending";
     row.attempt = 0;
-    row.nextAttemptAt = now;
+    if (!eventLogOptions.replayKeepsLease) row.nextAttemptAt = now;
     replay = "reset";
   }
 };
@@ -552,7 +569,9 @@ export const gaplessCommitOrder = () =>
   committed.every((seq, index) => seq === index + 1);
 
 export const pollingReadsEachEligibleEventOnce = () => {
-  const eligible = committed.filter((seq) => seq <= after && matches(seq));
+  const eligible = committed.filter(
+    (seq) => seq <= after && matches(seq) && seq !== skippedSeq,
+  );
   return (
     after === expectedAfter &&
     read.length === eligible.length &&
