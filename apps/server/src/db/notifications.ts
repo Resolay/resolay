@@ -36,7 +36,6 @@ import {
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
-import type { OutcomeReader } from "./outcome-visibility.ts";
 import {
   comment,
   notification,
@@ -181,7 +180,7 @@ export async function inboxGroups(
 async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
-  reader: OutcomeReader,
+  reader: Reader,
 ): Promise<Notification[]> {
   const commentIds = rows.flatMap((row) =>
     row.comment_id ? [row.comment_id] : [],
@@ -213,7 +212,9 @@ async function shownNotifications(
       each.deletedAt ? "" : each.body.slice(0, commentExcerptLength),
     ]),
   );
-  return rows.map((row) => {
+  return rows.flatMap((row) => {
+    const task = tasks.get(row.task_id);
+    if (!task) return [];
     const notice = Notification.parse({
       id: row.id,
       type: row.type,
@@ -224,12 +225,12 @@ async function shownNotifications(
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,
       actor: (row.actor_id && actors.get(row.actor_id)) ?? null,
-      task: tasks.get(row.task_id),
+      task,
       comment: row.comment_id
         ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
         : null,
     });
-    return { ...notice, task: withTeamId(notice.task) };
+    return [{ ...notice, task: withTeamId(notice.task) }];
   });
 }
 

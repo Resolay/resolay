@@ -158,6 +158,16 @@ The bound is one recipient, two readable tasks, up to three events, one request 
 
 The bound is one client, one approver, two agents, one approval in progress, and two grants in total. One action, `restoreApprover`, covers both reactivation and a new promotion. `reactivateAgent` and `restoreApprover` restore the account and no grant. In traces, `endedSlots` records each slot whose grant ended, apart from `grants`, `approval` is the approval in progress, and `choice` and `subject` separate what the admin chose from what the grant acts as. Exclusions include access levels and scopes, expiry, refresh token reuse, and the OAuth client policy.
 
+## Summaries
+
+| Invariant                     | Property                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| `answerNamesOnlyReadableTeam` | An answer names the team of a task only if the reader can read the task when the summary is read. |
+
+`findReadable` models the first step of a read. The graph walk marks each task it reaches as readable or not, and the Inbox lists the notifications of readable tasks. `readSummaries` models the single statement in `summaries` that reads the summaries and applies the reader's team membership again. A task that fails the check becomes a hidden node in the graph and is left out of the Inbox. `moveTask` commits a move between the team the reader is in and another team. [Graph and summaries](../apps/server/src/db/graph.ts), [notification queries](../apps/server/src/db/notifications.ts), [graph test](../apps/server/test/task-graph.test.ts), [inbox test](../apps/server/test/notifications.test.ts)
+
+Exclusions include changes in team membership and the other fields of a summary.
+
 ## Mutants
 
 Each mutant changes one modeled behavior and must report exit 12 for exactly the expected invariant. The trace must contain the listed calls in order and show the specified state evidence. An asterisk accepts any value for that argument.

@@ -145,6 +145,10 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  summaries: {
+    actions: ["moveTask", "findReadable", "readSummaries"],
+    invariants: ["answerNamesOnlyReadableTeam"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -491,6 +495,11 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
+    singleWorker: true,
+  },
+  "formal/summaries.tla.ts": {
+    inventory: inventory.summaries,
+    minimumStates: 80,
     singleWorker: true,
   },
 
@@ -1000,6 +1009,17 @@ export const checks = {
       (last) =>
         at(field(last, "grants"), 0, "choice") !== "approver" &&
         at(field(last, "grants"), 0, "subject") === "approver",
+    ),
+  ),
+  "formal/mutants/summaries-trust-earlier-check.tla.ts": mutant(
+    "summaries",
+    "answerNamesOnlyReadableTeam",
+    'findReadable(*) moveTask("other") readSummaries(*)',
+    valueIs("team", "other"),
+    describes("an answer names the team that the reader is not in", (last) =>
+      Object.values(field(last, "answers") ?? {}).some(
+        (answer) => at(answer, "names") === "other",
+      ),
     ),
   ),
 
