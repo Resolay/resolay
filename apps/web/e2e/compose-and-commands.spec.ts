@@ -638,7 +638,7 @@ test("the property chips of New task open their menus by keyboard, Escape gives 
   });
 });
 
-test("at 390 pixels the properties of New task wrap and stay inside the dialog with long values", async ({
+test("at 390 pixels the properties of New task wrap and stay inside the dialog with long values, and a chip has the full value as its title", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -690,6 +690,7 @@ test("at 390 pixels the properties of New task wrap and stay inside the dialog w
       .toBe(true);
     await menu.getByRole("menuitem", { name: choice, exact: true }).click();
     await expect(chip).toHaveAccessibleName(`${property}: ${choice}`);
+    await expect(chip).toHaveAttribute("title", choice);
   }
   await expectNoHorizontalScroll(page);
   const row = dialog.locator("form > div").first();

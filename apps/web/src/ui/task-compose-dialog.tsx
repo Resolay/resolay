@@ -62,8 +62,8 @@ import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
 import { useMentionSource } from "./markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
-import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
-import { StatusDot } from "./status-dot.tsx";
+import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
+import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { TextField } from "./text-field.tsx";
 
 function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
@@ -588,17 +588,10 @@ function PropertyRow({
           <StatusDot status={fallback ?? undefined} />
           <span className="truncate">{defaultLabel}</span>
         </MenuItem>
-        {[...statuses]
-          .sort((a, b) => a.position - b.position)
-          .map((each) => (
-            <MenuItem
-              key={each.id}
-              onSelect={() => edit({ statusId: each.id })}
-            >
-              <StatusDot status={each} />
-              <span className="truncate">{each.name}</span>
-            </MenuItem>
-          ))}
+        <StatusChoices
+          statuses={statuses}
+          onChoose={(statusId) => edit({ statusId })}
+        />
       </PropertyChip>
       <PropertyChip
         field="priority"
@@ -607,15 +600,7 @@ function PropertyRow({
         value={priorityOf(draft.priority).label}
         problem={problems.priority}
       >
-        {priorities.map((each) => (
-          <MenuItem
-            key={each.value}
-            onSelect={() => edit({ priority: each.value })}
-          >
-            <PriorityIcon priority={each.value} decorative />
-            {each.label}
-          </MenuItem>
-        ))}
+        <PriorityChoices onChoose={(priority) => edit({ priority })} />
       </PropertyChip>
       <PropertyChip
         field="assigneeId"
