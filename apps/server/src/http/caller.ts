@@ -10,6 +10,7 @@ import {
 } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
 import { holderOf, type WorkspaceAuthority } from "../auth/scopes.ts";
 import {
   type ClientInfo,
@@ -24,7 +25,8 @@ import {
   type TokenBearer,
 } from "../auth/tokens.ts";
 import { findAgent } from "../db/agents.ts";
-import type { Database, Queryable } from "../db/client.ts";
+import type { Database, Queryable, Transaction } from "../db/client.ts";
+import { holdCallerRole } from "../db/locks.ts";
 import type { EventConnection } from "../db/schema.ts";
 import { findUser } from "../db/users.ts";
 import { requestConnection } from "../events/log.ts";
@@ -254,6 +256,14 @@ export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
     return { denied: problem(c, "humans-only") } as const;
   }
   return { caller: auth.caller, user: actor } as const;
+}
+
+export async function holdScope(
+  tx: Transaction,
+  caller: Caller,
+): Promise<void> {
+  const held = await holdCallerRole(tx, { ...caller, authority: "full" });
+  if (held.authority !== "full") throw new HTTPException(403);
 }
 
 export function clientInfo(c: Context<AppEnv>): ClientInfo {

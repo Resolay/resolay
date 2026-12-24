@@ -20,6 +20,7 @@ import { startSession } from "../../auth/sessions.ts";
 import {
   applyPasswordSignIn,
   holdPasswordSignIn,
+  lockPasswordSignIn,
   noProviderEnabled,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
@@ -53,6 +54,7 @@ import {
   type AppEnv,
   authorizeHuman,
   clientInfo,
+  holdScope,
   setSessionCookie,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -128,18 +130,21 @@ export function registerUserRoutes(
       .where(eq(appUser.email, email));
     if (existing) return problem(c, "email-taken");
     const token = randomUrlToken();
-    const row = one(
-      await db
-        .insert(invite)
-        .values({
-          email,
-          role,
-          tokenHash: sha256(token),
-          createdBy: auth.user.id,
-          expiresAt: inviteLifetime,
-        })
-        .returning(),
-    );
+    const row = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return one(
+        await tx
+          .insert(invite)
+          .values({
+            email,
+            role,
+            tokenHash: sha256(token),
+            createdBy: auth.user.id,
+            expiresAt: inviteLifetime,
+          })
+          .returning(),
+      );
+    });
     const url = new URL(`/invite#token=${token}`, publicUrl).toString();
     return c.json({ ...toInvite(row), url }, 201);
   });
@@ -148,10 +153,13 @@ export function registerUserRoutes(
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    const deleted = await db
-      .delete(invite)
-      .where(and(eq(invite.id, id), isNull(invite.acceptedAt)))
-      .returning({ id: invite.id });
+    const deleted = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return tx
+        .delete(invite)
+        .where(and(eq(invite.id, id), isNull(invite.acceptedAt)))
+        .returning({ id: invite.id });
+    });
     if (deleted.length === 0) return problem(c, "not-found");
     return c.body(null, 204);
   });
@@ -339,12 +347,14 @@ export function registerUserRoutes(
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { passwordSignIn } = c.req.valid("json");
-    const settings = await db.transaction((tx) =>
-      applyPasswordSignIn(tx, passwordSignIn, {
+    const settings = await db.transaction(async (tx) => {
+      await lockPasswordSignIn(tx);
+      await holdScope(tx, auth.caller);
+      return applyPasswordSignIn(tx, passwordSignIn, {
         userId: auth.user.id,
         client: clientInfo(c),
-      }),
-    );
+      });
+    });
     if (settings === "sign-in-lockout") {
       return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
     }

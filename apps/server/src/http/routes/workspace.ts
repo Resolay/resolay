@@ -14,6 +14,7 @@ import {
   authorize,
   authorizeHuman,
   clientInfo,
+  holdScope,
 } from "../caller.ts";
 
 async function shownWorkspace(db: Queryable): Promise<Workspace> {
@@ -44,6 +45,8 @@ export function registerWorkspaceRoutes(
     const { eventRetentionDays, auditRetentionDays, ...columns } =
       c.req.valid("json");
     const updated = await db.transaction(async (tx) => {
+      await readWorkspace(tx, { lock: "update" });
+      await holdScope(tx, auth.caller);
       if (Object.keys(columns).length > 0) {
         await tx.update(workspace).set(columns);
       }

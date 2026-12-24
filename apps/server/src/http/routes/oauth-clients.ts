@@ -44,7 +44,12 @@ import {
 } from "../../auth/oauth/redirect-uri.ts";
 import { sha256 } from "../../auth/secrets.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
+import {
+  type AppEnv,
+  authorizeHuman,
+  clientInfo,
+  holdScope,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -71,9 +76,11 @@ export function registerOAuthClientRoutes(
     if ("denied" in auth) return auth.denied;
     const change = c.req.valid("json");
     const by = { userId: auth.user.id, client: clientInfo(c) };
-    const policy = await db.transaction((tx) =>
-      applyOAuthClientPolicy(tx, change, dependencies, by),
-    );
+    const policy = await db.transaction(async (tx) => {
+      await readOAuthClientPolicy(tx, { lock: "update" });
+      await holdScope(tx, auth.caller);
+      return applyOAuthClientPolicy(tx, change, dependencies, by);
+    });
     return policy === "oauth-registration-changed"
       ? problem(c, policy, {
           detail:
@@ -113,9 +120,10 @@ export function registerOAuthClientRoutes(
     );
     if (errors.length > 0) return problem(c, "validation", { errors });
     const by = { userId: auth.user.id, client: clientInfo(c) };
-    const registered = await db.transaction((tx) =>
-      registerAdminClient(tx, input, by),
-    );
+    const registered = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return registerAdminClient(tx, input, by);
+    });
     c.header("Cache-Control", "no-store");
     return c.json(registered, 201);
   });
@@ -133,7 +141,8 @@ export function registerOAuthClientRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     const by = { userId: auth.user.id, client: clientInfo(c) };
-    const client = await db.transaction((tx) => {
+    const client = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
       if ("maximumAccess" in change)
         return changeAdminClientMaximum(tx, id, change.maximumAccess, by);
       return change.disabled
@@ -148,9 +157,10 @@ export function registerOAuthClientRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const by = { userId: auth.user.id, client: clientInfo(c) };
-    const rotated = await db.transaction((tx) =>
-      rotateAdminClientSecret(tx, id, by),
-    );
+    const rotated = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return rotateAdminClientSecret(tx, id, by);
+    });
     if (rotated === null) return problem(c, "not-found");
     if (rotated === "oauth-client-public") return problem(c, rotated);
     c.header("Cache-Control", "no-store");
@@ -213,9 +223,10 @@ function registerApprovalRoutes(
     if ("denied" in auth) return auth.denied;
     const input = c.req.valid("json");
     const by = previewAdmin(c, auth.user.id);
-    const result = await db.transaction((tx) =>
-      approveDocument(tx, input, by, dependencies),
-    );
+    const result = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return approveDocument(tx, input, by, dependencies);
+    });
     if ("invalid" in result)
       return invalidApprovalField(c, "preview", result.invalid);
     return result.created
@@ -252,11 +263,12 @@ function registerApprovalRoutes(
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
-    const approval = await db.transaction((tx) =>
-      "maximumAccess" in change
+    const approval = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return "maximumAccess" in change
         ? changeApprovalMaximum(tx, id, change.maximumAccess, by)
-        : disableApproval(tx, id, by),
-    );
+        : disableApproval(tx, id, by);
+    });
     return approval ? c.json(approval, 200) : problem(c, "not-found");
   });
 }

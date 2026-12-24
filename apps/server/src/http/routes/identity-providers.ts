@@ -57,7 +57,12 @@ import {
   userIdentity,
 } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
+import {
+  type AppEnv,
+  authorizeHuman,
+  clientInfo,
+  holdScope,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
 import { urlAllowed } from "./webhooks.ts";
@@ -407,6 +412,8 @@ export function registerIdentityProviderRoutes(
     const { passwordSignIn } = request;
     try {
       const created = await db.transaction(async (tx) => {
+        if (passwordSignIn !== undefined) await lockPasswordSignIn(tx);
+        await holdScope(tx, auth.caller);
         const row = one(
           await tx
             .insert(identityProvider)
@@ -478,6 +485,7 @@ export function registerIdentityProviderRoutes(
     }
     const updated = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
+      await holdScope(tx, auth.caller);
       const [row] = await tx
         .select()
         .from(identityProvider)
@@ -570,6 +578,7 @@ export function registerIdentityProviderRoutes(
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
+      await holdScope(tx, auth.caller);
       if (!row) return "not-found" as const;
       const current = parseProviderRow(row);
       if (current.protocol !== "saml") return "not-found" as const;
@@ -612,6 +621,7 @@ export function registerIdentityProviderRoutes(
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
+      await holdScope(tx, auth.caller);
       const [row] = await tx
         .select({
           id: identityProvider.id,
