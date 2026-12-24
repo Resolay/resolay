@@ -1,3 +1,4 @@
+import { addressWhitespace, applyLinkRules } from "@resolay/schema";
 import MarkdownIt, {
   type StateCore,
   type StateInline,
@@ -116,10 +117,9 @@ function keepMentionUnderscores(state: StateInline, silent: boolean): boolean {
 
 const emptyTitle = "\0";
 
-const addressWhitespace = /[ \t\r\n]/;
-
 const tokenizer = new MarkdownIt("commonmark", { html: false, linkify: true })
   .enable(["table", "strikethrough", "linkify"])
+  .use(applyLinkRules)
   .use((md) => {
     md.core.ruler.before("text_join", "task_list_items", markTaskListItems);
     md.core.ruler.before("text_join", "mentions", markMentions);
@@ -128,9 +128,6 @@ const tokenizer = new MarkdownIt("commonmark", { html: false, linkify: true })
       "mention_underscores",
       keepMentionUnderscores,
     );
-    const { normalizeLink } = md;
-    md.normalizeLink = (url) =>
-      addressWhitespace.test(url) ? url : normalizeLink(url);
     const { parseLinkTitle } = md.helpers;
     md.helpers = {
       ...md.helpers,
@@ -143,7 +140,6 @@ const tokenizer = new MarkdownIt("commonmark", { html: false, linkify: true })
     };
   });
 tokenizer.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
-tokenizer.validateLink = (url) => safeHref(url) !== null;
 
 function listIsTight(tokens: readonly Token[], index: number): boolean {
   for (const token of tokens.slice(index + 1)) {

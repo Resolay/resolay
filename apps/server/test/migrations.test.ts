@@ -1351,14 +1351,14 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     "SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
   );
   const added: Record<string, string> = {
-    app_user: '{"email_trusted":true}',
-    task: '{"outcome_id":null}',
+    app_user:
+      "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
+    task: `'{"outcome_id":null}'::jsonb`,
   };
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
     for (const { name } of tables.rows) {
-      const addition =
-        before && added[name] ? ` || '${added[name]}'::jsonb` : "";
+      const addition = before && added[name] ? ` || ${added[name]}` : "";
       const { rows } = await pool.query<{ value: string }>(
         `SELECT (to_jsonb(t)${addition})::text AS value FROM ${name} t ORDER BY value`,
       );
@@ -1569,14 +1569,100 @@ test("the email trust migration keeps every existing account and trusts its emai
     (await pool.query("SELECT * FROM app_user ORDER BY email")).rows;
   const before = await stored();
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0041_app_user_email_trusted"),
+  });
 
   expect(await stored()).toEqual(
     before.map((account) => ({ ...account, email_trusted: true })),
   );
+  await migrate(db, { migrationsFolder });
   await addPerson("nora", "member");
   expect((await stored()).at(-1)).toMatchObject({
     email: "nora@example.test",
     email_trusted: true,
   });
+});
+
+async function databaseWithAccountsBeforeTheOwnerColumn() {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0041_app_user_email_trusted"),
+  });
+  const addAccount = async (
+    handle: string,
+    role: string,
+    suspended = false,
+  ) => {
+    const { rows } = await pool.query<{ id: string }>(
+      "INSERT INTO actor (kind, handle, display_name, deactivated_at) VALUES ('human', $1, $1, CASE WHEN $2 THEN now() END) RETURNING id",
+      [handle, suspended],
+    );
+    await pool.query(
+      "INSERT INTO app_user (actor_id, email, email_trusted, role, password_hash, break_glass) VALUES ($1, $2, true, $3, 'hash', false)",
+      [one(rows).id, `${handle}@example.test`, role],
+    );
+  };
+  await addAccount("ada", "admin");
+  await addAccount("cy", "admin", true);
+  await addAccount("dee", "member");
+  await addAccount("eli", "member", true);
+  const owners = async () =>
+    (
+      await pool.query<{ handle: string; role: string; owner: boolean }>(
+        "SELECT a.handle, u.role, u.owner FROM app_user u JOIN actor a ON a.id = u.actor_id ORDER BY a.handle",
+      )
+    ).rows;
+  return { pool, db, addAccount, owners };
+}
+
+test("the workspace owner migration makes every existing admin an owner, suspended ones included, and no member, and then refuses a write of the column", async () => {
+  const { pool, db, owners } = await databaseWithAccountsBeforeTheOwnerColumn();
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await owners()).toEqual([
+    { handle: "ada", role: "admin", owner: true },
+    { handle: "cy", role: "admin", owner: true },
+    { handle: "dee", role: "member", owner: false },
+    { handle: "eli", role: "member", owner: false },
+  ]);
+  const generatedAlways = { code: "428C9" };
+  await expect(
+    pool.query("UPDATE app_user SET owner = false"),
+  ).rejects.toMatchObject(generatedAlways);
+  await expect(
+    pool.query(
+      "INSERT INTO app_user (actor_id, email, role, owner) SELECT actor_id, 'new@example.test', 'member', true FROM app_user LIMIT 1",
+    ),
+  ).rejects.toMatchObject(generatedAlways);
+});
+
+test("after the workspace owner migration, the statements with which the previous release creates an account, changes a role and transfers break-glass succeed, and the owners are again the admins", async () => {
+  const { pool, db, addAccount, owners } =
+    await databaseWithAccountsBeforeTheOwnerColumn();
+  await migrate(db, { migrationsFolder });
+
+  await addAccount("fay", "admin");
+  await addAccount("gus", "member");
+  await pool.query(
+    "UPDATE app_user SET role = 'member' WHERE email = 'ada@example.test'",
+  );
+  await pool.query(
+    "UPDATE app_user SET role = 'admin' WHERE email = 'dee@example.test'",
+  );
+  await pool.query("UPDATE app_user SET break_glass = false WHERE break_glass");
+  await pool.query(
+    "UPDATE app_user SET break_glass = true, role = 'admin' WHERE email = 'gus@example.test'",
+  );
+
+  expect(await owners()).toEqual([
+    { handle: "ada", role: "member", owner: false },
+    { handle: "cy", role: "admin", owner: true },
+    { handle: "dee", role: "admin", owner: true },
+    { handle: "eli", role: "member", owner: false },
+    { handle: "fay", role: "admin", owner: true },
+    { handle: "gus", role: "admin", owner: true },
+  ]);
 });
