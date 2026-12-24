@@ -1405,6 +1405,34 @@ describe("pinging a chat channel", () => {
     expect(await pingsOf(workspace, channel.id)).toHaveLength(1);
   });
 
+  test.each([
+    ["paused", "UPDATE chat_integration SET disabled_reason = 'paused'", 202],
+    ["removed", "DELETE FROM chat_integration", 404],
+  ])(
+    "a ping that waits while its channel is %s queues nothing and does not count toward the limit",
+    async (_, change, status) => {
+      const { workspace } = await teamWithProject();
+      const url = "http://127.0.0.1:1/";
+      const channel = await connectProjectChannel(workspace, "ENG", url);
+      const holder = await heldTransaction(workspace);
+      await holder.query("SELECT id FROM chat_integration FOR UPDATE");
+      const queuing = ping(workspace, channel.id);
+      settledBeforeTeardown(queuing);
+      await untilWaitingOnALock(workspace, {
+        waiters: [queuing],
+        blockedBy: holder.pid,
+      });
+      await holder.query(change);
+      await holder.end("COMMIT");
+      expect((await queuing).status).toBe(status);
+      expect(await pingsOf(workspace, channel.id)).toEqual([]);
+      const { rows } = await workspace.pool.query(
+        "SELECT key FROM rate_limit_bucket WHERE key LIKE 'chat-test:%'",
+      );
+      expect(rows).toEqual([]);
+    },
+  );
+
   test("a ping to a paused channel is accepted and queues nothing", async () => {
     const { workspace } = await teamWithProject();
     const receiver = await startReceiver();
