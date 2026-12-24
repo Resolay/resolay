@@ -12,6 +12,8 @@ When you run several replicas, stop every replica older than 0.5.0 before anyone
 - SAML and Okta providers: sign-in through them fails.
 - [Custom headers](../webhooks.md#custom-headers) on a webhook: it sends deliveries without them.
 
+Stop every replica of version 0.6 or earlier before a later version starts. On the database that the later version migrated, an older replica delivers no webhook, and while any webhook is on it sends no chat notification, email or push notification either. The new replicas send all of them.
+
 1. Note the version that runs now. You need it to go back:
 
    ```sh

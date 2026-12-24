@@ -39,7 +39,10 @@ import {
   holdEmailStartup,
   lockEmailOfPerson,
 } from "../db/locks.ts";
-import { outcomeVisibility } from "../db/outcome-visibility.ts";
+import {
+  outcomeVisibility,
+  outcomeVisibilityOfTeam,
+} from "../db/outcome-visibility.ts";
 import { queryFailure } from "../db/query-failure.ts";
 import {
   actor,
@@ -99,9 +102,10 @@ import {
   chatScopeMatches,
   matchableColumns,
   shownTo,
+  shownToOwnTeam,
   subscriptionMatches,
 } from "./matching.ts";
-import { viewerOf } from "./viewer.ts";
+import { matchableOf, viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
   5, 300, 1800, 7200, 18000, 36000, 50400, 72000, 86400,
@@ -241,7 +245,8 @@ const webhookQueue: EventFedQueue = {
       SELECT 1 FROM ${webhookSubscription} s
       JOIN ${actor} owner ON owner.id = s.owner_id
       WHERE s.id = ${webhookDelivery.subscriptionId}
-        AND s.disabled_reason IS NULL AND owner.deactivated_at IS NULL)`,
+        AND s.disabled_reason IS NULL
+        AND (s.resource <> 'legacy' OR owner.deactivated_at IS NULL))`,
   prunable: finishedWithPrunedEvent(webhookDelivery),
   retryDelays: retryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
@@ -273,6 +278,7 @@ const webhookQueue: EventFedQueue = {
         .returning({
           id: webhookSubscription.id,
           ownerId: webhookSubscription.ownerId,
+          teamId: webhookSubscription.teamId,
         });
       if (!disabled) return [];
       return [
@@ -287,6 +293,7 @@ const webhookQueue: EventFedQueue = {
               disabledReason: reason,
             },
           },
+          disabled.teamId,
         ),
       ];
     },
@@ -793,6 +800,8 @@ async function fanOutSubscription(
         id: webhookSubscription.id,
         ownerId: webhookSubscription.ownerId,
         filter: webhookSubscription.filter,
+        resource: webhookSubscription.resource,
+        teamId: webhookSubscription.teamId,
         fanoutSeq: webhookSubscription.fanoutSeq,
         lastMatchedSeq: webhookSubscription.lastMatchedSeq,
       })
@@ -813,11 +822,7 @@ async function fanOutSubscription(
       .limit(fanOutBatch);
     const [first] = events;
     if (!first) return 0;
-    const matchable = {
-      id: subscription.id,
-      filter: subscription.filter,
-      owner: await viewerOf(tx, subscription.ownerId),
-    };
+    const matchable = await matchableOf(tx, subscription);
     const skippedPrunedEvents = first.seq > subscription.fanoutSeq + 1;
     let lastMatched = skippedPrunedEvents ? null : subscription.lastMatchedSeq;
     let lastRead = first.seq;
@@ -1088,15 +1093,21 @@ async function sendWebhook(
     );
     return;
   }
+  const occurred = toEvent(row);
   const body = JSON.stringify(
-    shownTo(
-      await viewerOf(db, subscription.ownerId),
-      toEvent(row),
-      await outcomeVisibility(db, {
-        actor: { id: subscription.ownerId },
-        authority: "full",
-      }),
-    ),
+    subscription.resource === "legacy"
+      ? shownTo(
+          await viewerOf(db, subscription.ownerId),
+          occurred,
+          await outcomeVisibility(db, {
+            actor: { id: subscription.ownerId },
+            authority: "full",
+          }),
+        )
+      : shownToOwnTeam(
+          occurred,
+          await outcomeVisibilityOfTeam(db, occurred.projectId),
+        ),
   );
   const sentAt = new Date();
   const previousStillSigns =
