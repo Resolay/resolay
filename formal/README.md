@@ -158,6 +158,16 @@ The bound is one recipient, two readable tasks, up to three events, one request 
 
 The bound is one client, one approver, two agents, one approval in progress, and two grants in total. One action, `restoreApprover`, covers both reactivation and a new promotion. `reactivateAgent` and `restoreApprover` restore the account and no grant. In traces, `endedSlots` records each slot whose grant ended, apart from `grants`, `approval` is the approval in progress, and `choice` and `subject` separate what the admin chose from what the grant acts as. Exclusions include access levels and scopes, expiry, refresh token reuse, and the OAuth client policy.
 
+## Team visibility
+
+| Invariant                   | Property                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| `teamPublicMatchesLogOrder` | Each event stores whether its team was public at the event's place in the log. |
+
+`lockHead` models the upsert of the head row in `appendEvents`, which a transaction holds until it commits. `readVisibility` is the statement that reads the team's visibility after that upsert. It sees only committed changes, because the write runs at read committed. `commitWrite` adds the event with the value it read and releases the head. `beginChange` starts a change of the visibility that no other transaction sees yet, `lockHeadForChange` takes the head for the event of the change, and `commitChange` publishes the new visibility and that event together. [Event log writes](../apps/server/src/events/log.ts), [visibility tests](../apps/server/test/team-visibility.test.ts)
+
+The search covers one team that starts private, two writers with one event each, and two changes, in every order. No request changes a visibility yet, so the change stands for an `UPDATE` of the team's row. Exclusions include the row lock of the team, rollbacks, and what reads the stored value.
+
 ## Mutants
 
 Each mutant changes one modeled behavior and must report exit 12 for exactly the expected invariant. The trace must contain the listed calls in order and show the specified state evidence. An asterisk accepts any value for that argument.
@@ -219,6 +229,7 @@ The event-log mutants for stale records, failed retries, and changed retry ident
 | [oauth-grant-restore-after-promote](mutants/oauth-grant-restore-after-promote.tla.ts)       | `endedGrantsStayEnded`                 | `checkApproval("coder")` → `commitApproval` → `demoteApprover` → `restoreApprover`                                                                                                                                                                                                                                                  | approver = "admin", endedSlots.0 = true, grants.0.subject = "coder"                                               |
 | [oauth-grant-no-agent-lock](mutants/oauth-grant-no-agent-lock.tla.ts)                       | `liveAgentGrantIsEntitled`             | `checkApproval("coder")` → `deactivateAgent("coder")` → `commitApproval`                                                                                                                                                                                                                                                            | agentActive.coder = false, grants.0.subject = "coder"                                                             |
 | [oauth-grant-fall-back-to-approver](mutants/oauth-grant-fall-back-to-approver.tla.ts)       | `agentGrantNeedsChoice`                | `deactivateAgent("coder")` → `checkApproval("coder")` → `commitApproval`                                                                                                                                                                                                                                                            | grants.0.choice = "coder", grants.0.subject = "approver"                                                          |
+| [visibility-read-before-head-lock](mutants/visibility-read-before-head-lock.tla.ts)         | `teamPublicMatchesLogOrder`            | `readVisibility(*)` → `beginChange` → `lockHeadForChange` → `commitChange` → `lockHead(*)` → `commitWrite(*)`                                                                                                                                                                                                                       | visibility = "public", log.0.to = "public", log.1.teamPublic = false                                              |
 
 The unrestricted runs for the five recording and retry-identity mutants reach a pre-setup refusal. Each also runs twice against the replay-inserted first event. The HTTP witness allows worker 0 through both budget checks and preserves the original failure. The post-connect witness lets setup start and spends the remaining budget before the write. Both use the same mutations and check action arguments and final state.
 
@@ -285,6 +296,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [headers.tla.ts](headers.tla.ts)                                                                                       | PASS                                                     |           4,489 |   13.66 |
 | [inbox.tla.ts](inbox.tla.ts)                                                                                           | PASS                                                     |           2,001 |   63.62 |
 | [oauth-grant.tla.ts](oauth-grant.tla.ts)                                                                               | PASS                                                     |             468 |    9.22 |
+| [visibility.tla.ts](visibility.tla.ts)                                                                                 | PASS                                                     |             123 |    5.07 |
 | [searches/inbox-alpha-beta.tla.ts](searches/inbox-alpha-beta.tla.ts)                                                   | PASS                                                     |           2,395 |   56.48 |
 | [searches/inbox-beta-alpha.tla.ts](searches/inbox-beta-alpha.tla.ts)                                                   | PASS                                                     |           3,116 |   79.81 |
 | [searches/inbox-beta-beta.tla.ts](searches/inbox-beta-beta.tla.ts)                                                     | PASS                                                     |           3,116 |   79.06 |
@@ -351,6 +363,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [mutants/oauth-grant-restore-after-promote.tla.ts](mutants/oauth-grant-restore-after-promote.tla.ts)                   | REJECTED (exit 12, endedGrantsStayEnded)                 |             114 |    2.71 |
 | [mutants/oauth-grant-no-agent-lock.tla.ts](mutants/oauth-grant-no-agent-lock.tla.ts)                                   | REJECTED (exit 12, liveAgentGrantIsEntitled)             |              47 |    1.93 |
 | [mutants/oauth-grant-fall-back-to-approver.tla.ts](mutants/oauth-grant-fall-back-to-approver.tla.ts)                   | REJECTED (exit 12, agentGrantNeedsChoice)                |              55 |    2.31 |
+| [mutants/visibility-read-before-head-lock.tla.ts](mutants/visibility-read-before-head-lock.tla.ts)                     | REJECTED (exit 12, teamPublicMatchesLogOrder)            |              84 |    4.33 |
 | [coverage/event-log-poll-full-page.tla.ts](coverage/event-log-poll-full-page.tla.ts)                                   | REACHED (exit 12, notFullPollReached)                    |             449 |    8.01 |
 | [coverage/event-log-poll-short-page.tla.ts](coverage/event-log-poll-short-page.tla.ts)                                 | REACHED (exit 12, notShortPollReached)                   |             451 |    8.56 |
 | [coverage/event-log-poll-empty-page.tla.ts](coverage/event-log-poll-empty-page.tla.ts)                                 | REACHED (exit 12, notEmptyPollReached)                   |           1,095 |   21.67 |
@@ -378,7 +391,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [coverage/oauth-grant-two-agents.tla.ts](coverage/oauth-grant-two-agents.tla.ts)                                       | REACHED (exit 12, notTwoAgentsReached)                   |             435 |    8.45 |
 | [counterexamples/event-log-pause-after-budget-check.tla.ts](counterexamples/event-log-pause-after-budget-check.tla.ts) | KNOWN VIOLATION (exit 12, deliveredOnlyWithRetry)        |           2,222 |   20.58 |
 
-The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
+The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. So do the two `visibility` entries. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
 
 The previous combined run reached the 180-second limit in both replay safety searches. The baseline below uses their completed isolated reruns. The current figures come from the single-worker replay searches within the combined run.
 
