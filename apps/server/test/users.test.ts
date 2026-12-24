@@ -350,16 +350,17 @@ describe("user administration", () => {
       { role: "admin" },
       { deactivated: false },
     ]) {
-      const sent = await send(
-        workspace.app,
-        "PATCH",
-        `/api/v1/users/${ada.id}`,
-        { as: ada.credentials, body: change },
-      );
-      expect([sent.status, sent.body]).toMatchObject([
-        403,
-        { type: "urn:resolay:problem:forbidden" },
-      ]);
+      for (const id of [ada.id, ada.id.toUpperCase()]) {
+        const sent = await send(workspace.app, "PATCH", `/api/v1/users/${id}`, {
+          as: ada.credentials,
+          body: change,
+        });
+        expect([id, sent.status, sent.body]).toMatchObject([
+          id,
+          403,
+          { type: "urn:resolay:problem:forbidden" },
+        ]);
+      }
     }
     const after = await send(workspace.app, "GET", "/api/v1/users", {
       as: workspace.admin,
