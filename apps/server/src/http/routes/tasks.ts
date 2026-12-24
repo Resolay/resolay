@@ -22,6 +22,7 @@ import {
 import { type Database, readSnapshot } from "../../db/client.ts";
 import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
+import { holdCallerRole } from "../../db/locks.ts";
 import {
   outcomeVisibility,
   showChangeOutcome,
@@ -283,7 +284,10 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => linkTasks(tx, auth.caller, ref, request.blockerId),
+      async (tx) => {
+        await holdCallerRole(tx, auth.caller);
+        return linkTasks(tx, auth.caller, ref, request.blockerId);
+      },
       ({ dependency, created }) => ({
         status: created ? 201 : 200,
         body: dependency,
@@ -321,7 +325,10 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         null,
       ),
-      (tx) => unlinkTasks(tx, auth.caller, ref, blockerRef),
+      async (tx) => {
+        await holdCallerRole(tx, auth.caller);
+        return unlinkTasks(tx, auth.caller, ref, blockerRef);
+      },
       () => ({ status: 204, body: null }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);

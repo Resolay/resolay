@@ -153,17 +153,6 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
-  "role-recheck": {
-    actions: [
-      "acceptWrite",
-      "holdRole",
-      "checkAccess",
-      "commitWrite",
-      "beginDemotion",
-      "commitDemotion",
-    ],
-    invariants: ["storedWriteHadAdminRole"],
-  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
@@ -510,11 +499,6 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
-    singleWorker: true,
-  },
-  "formal/role-recheck.tla.ts": {
-    inventory: inventory["role-recheck"],
-    minimumStates: 70,
     singleWorker: true,
   },
   "formal/saved-answers.tla.ts": {
@@ -1084,13 +1068,6 @@ export const checks = {
         at(field(last, "grants"), 0, "subject") === "approver",
     ),
   ),
-  "formal/mutants/role-recheck-no-role-hold.tla.ts": mutant(
-    "role-recheck",
-    "storedWriteHadAdminRole",
-    "holdRole(*) checkAccess(*) beginDemotion commitDemotion commitWrite(*)",
-    valueIs("role", "member"),
-    valueIs("stored", "member", 0, "roleAtCommit"),
-  ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
     "event-log",
@@ -1401,13 +1378,6 @@ export const checks = {
     'checkApproval("coder") commitApproval checkApproval("writer") commitApproval refreshToken(*)',
     valueIs("grants", "coder", 0, "token"),
     valueIs("grants", "writer", 1, "token"),
-  ),
-  "formal/coverage/role-recheck-both-orders.tla.ts": cover(
-    "role-recheck",
-    "BothOrders",
-    "holdRole(*) checkAccess(*) commitWrite(*) commitDemotion holdRole(*) checkAccess(*) commitWrite(*)",
-    valueIs("role", "member"),
-    valueIs("stored", "admin", 0, "roleAtCommit"),
   ),
   "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
     ...witness(

@@ -48,19 +48,23 @@ export function registerViewPreferencesRoutes(
     const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
-    const scope = await visibleProjectId(
-      db,
-      auth.caller,
-      "project" in request ? request.project : undefined,
-    );
-    if ("problem" in scope) return problem(c, scope.problem);
-    const saved = await saveViewPreferences(db, {
-      type: request.type,
-      viewType: request.viewType,
-      projectId: scope.projectId,
-      userId: request.type === "user" ? auth.user.id : null,
-      preferences: request.preferences,
+    const saved = await db.transaction(async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      const scope = await visibleProjectId(
+        tx,
+        auth.caller,
+        "project" in request ? request.project : undefined,
+      );
+      if ("problem" in scope) return scope;
+      return saveViewPreferences(tx, {
+        type: request.type,
+        viewType: request.viewType,
+        projectId: scope.projectId,
+        userId: request.type === "user" ? auth.user.id : null,
+        preferences: request.preferences,
+      });
     });
+    if ("problem" in saved) return problem(c, saved.problem);
     return c.json(saved, 201);
   });
 
