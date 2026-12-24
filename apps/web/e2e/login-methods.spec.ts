@@ -62,8 +62,8 @@ test("an admin turns password sign-in off, the choice survives a reload, invites
           });
           const previewed = answered(
             visitor,
-            "GET",
-            /^\/api\/v1\/invite-tokens\/[^/]+$/,
+            "POST",
+            /^\/api\/v1\/invite-preview$/,
           );
           await visitor.goto(invite.url);
           const preview = InvitePreview.parse(await (await previewed).json());
@@ -225,7 +225,7 @@ test("a break-glass link opens a page naming the admin, signs in only when its b
       await page.reload();
       await expect(signInAs).toBeVisible();
 
-      const used = answered(page, "POST", /^\/api\/v1\/sign-in-links\/[^/]+$/);
+      const used = answered(page, "POST", /^\/api\/v1\/auth\/sign-in-link$/);
       await signInAs.click();
       expect((await used).status()).toBe(200);
       await expect(

@@ -35,6 +35,8 @@ These administrative actions require a signed-in browser session and answer `403
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
 
+Every workspace admin is a workspace owner. A route that needs an owner answers `403 workspace-owner-required` to an admin who is not one: the routes under `/api/v1/admin`, the audit log, a change to the workspace other than its agent guidance, and a change to another owner's account. An owner manages every webhook under `/api/v1/webhooks`. An admin who is not an owner manages only the webhooks they created, and any other webhook answers `404 not-found`.
+
 ## Teams
 
 In API version 1, `project` names a Team. A Team owns its task identifiers, statuses, members, and settings.
@@ -115,6 +117,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `scope-exceeds-caller`       | 403    | A token cannot have scopes its creator lacks                                 |
 | `session-required`           | 403    | This needs a signed-in browser session, not a token                          |
 | `humans-only`                | 403    | Only a person can do this                                                    |
+| `workspace-owner-required`   | 403    | Only a workspace owner can do this                                           |
 | `sso-denied`                 | 403    | Single sign-on refused                                                       |
 | `not-found`                  | 404    | Not found                                                                    |
 | `handle-taken`               | 409    | Handle already in use                                                        |
@@ -232,3 +235,14 @@ Resolay does not version its API beyond `/api/v1`. An item that will be removed 
 - **Breaking.** The removal or rename of a stable item. An optional request field that becomes required. A required response field that becomes optional or nullable. An accepted type or value that becomes narrower. A new required parameter. A changed status code or problem type for an existing case. The removal of a value from a response enum.
 - **Deprecating.** The operation, parameter, or schema property carries OpenAPI's `deprecated: true`, and its description starts with the reason, as in "Deprecated: use `x` instead." A deprecated MCP tool says "Deprecated:" at the start of its description. OpenAPI has no such flag for a missing scope or a status code, so the description of the operation or the response starts with "Deprecated:" and says what changes. The release notes list each deprecation.
 - **Removing.** A breaking change is allowed only as the removal of an item that an earlier release already marked as deprecated. The release notes of that later release list the removal.
+
+### Deprecated operations
+
+A later release removes these operations. Each replacement takes the token of the link in the request body.
+
+| Deprecated                                  | Use instead                         |
+| ------------------------------------------- | ----------------------------------- |
+| `GET /api/v1/sign-in-links/{token}`         | `POST /api/v1/sign-in-link-preview` |
+| `POST /api/v1/sign-in-links/{token}`        | `POST /api/v1/auth/sign-in-link`    |
+| `GET /api/v1/invite-tokens/{token}`         | `POST /api/v1/invite-preview`       |
+| `POST /api/v1/invite-tokens/{token}/accept` | `POST /api/v1/auth/invite/accept`   |
