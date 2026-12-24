@@ -1,6 +1,7 @@
 import { ActorId, Handle, NotificationId } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
+  everyItemHasATab,
   firstWakeAt,
   type InboxCommand,
   inboxCommandOf,
@@ -9,6 +10,7 @@ import {
   newestShownId,
   snoozeChoices,
   unreadBadgeOf,
+  unreadCountOf,
 } from "./inbox.ts";
 
 function press(code: string, modifiers: Partial<KeyPress> = {}): KeyPress {
@@ -191,6 +193,35 @@ describe("unreadBadgeOf", () => {
 
   test("shows 99+ when the server says more unread follow", () => {
     expect(unreadBadgeOf({ data: rows(5), nextCursor: "next" })).toBe("99+");
+  });
+});
+
+describe("the tabs of the Inbox", () => {
+  const unread = { readAt: null, snoozedUntilAt: null };
+  const at = "2026-12-09T00:00:00Z";
+
+  test("a tab counts its own unread groups, and neither read nor snoozed ones", () => {
+    const items = [
+      { ...unread, inboxTab: "priority" as const },
+      { ...unread, inboxTab: "other" as const },
+      { ...unread, inboxTab: "other" as const },
+      { ...unread, inboxTab: "other" as const, readAt: at },
+      { ...unread, inboxTab: "other" as const, snoozedUntilAt: at },
+    ];
+    expect(unreadCountOf("priority", items)).toBe("1");
+    expect(unreadCountOf("other", items)).toBe("2");
+  });
+
+  test("a tab shows 99+ from 100 unread groups, and no count without any", () => {
+    const items = Array(100).fill({ ...unread, inboxTab: "other" });
+    expect(unreadCountOf("other", items.slice(1))).toBe("99");
+    expect(unreadCountOf("other", items)).toBe("99+");
+    expect(unreadCountOf("priority", items)).toBeNull();
+  });
+
+  test("a list with one group of an older answer has no tabs", () => {
+    expect(everyItemHasATab([{ inboxTab: "other" }])).toBe(true);
+    expect(everyItemHasATab([{ inboxTab: "other" }, {}])).toBe(false);
   });
 });
 

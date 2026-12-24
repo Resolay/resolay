@@ -22,6 +22,7 @@ import {
   inArray,
   isNull,
   lte,
+  not,
   or,
   type SQL,
   sql,
@@ -320,7 +321,23 @@ export async function archiveGroup(
   await updateInIdOrder(db, groupUpTo(reader, named), archivedNow);
 }
 
-function shownUpTo(reader: Reader, eventSeq: number): SQL | undefined {
+function inTab(tab: InboxTab, eventSeq: number): SQL {
+  const bound =
+    tab === "priority" ? sql`AND held.event_seq <= ${eventSeq}` : sql``;
+  const holdsPriority = sql`EXISTS (
+    SELECT 1 FROM ${notification} held
+    WHERE held.user_id = ${notification.userId}
+      AND held.task_id = ${notification.taskId}
+      AND held.archived_at IS NULL
+      AND ${inArray(sql.raw("held.type"), priorityTypes)} ${bound})`;
+  return tab === "priority" ? holdsPriority : not(holdsPriority);
+}
+
+function shownUpTo(
+  reader: Reader,
+  eventSeq: number,
+  tab: InboxTab | undefined,
+): SQL | undefined {
   return and(
     eq(notification.userId, reader.actor.id as ActorId),
     lte(notification.eventSeq, eventSeq),
@@ -332,6 +349,7 @@ function shownUpTo(reader: Reader, eventSeq: number): SQL | undefined {
         AND awake_row.task_id = ${notification.taskId}
         AND awake_row.archived_at IS NULL
         AND ${awake(sql.raw("awake_row.snoozed_until_at"))})`,
+    tab && inTab(tab, eventSeq),
   );
 }
 
@@ -339,10 +357,11 @@ export async function readAllUpTo(
   db: Queryable,
   reader: Reader,
   eventSeq: number,
+  tab: InboxTab | undefined,
 ): Promise<void> {
   await updateInIdOrder(
     db,
-    and(shownUpTo(reader, eventSeq), isNull(notification.readAt)),
+    and(shownUpTo(reader, eventSeq, tab), isNull(notification.readAt)),
     { readAt: sql`now()` },
   );
 }
@@ -351,11 +370,12 @@ export async function archiveReadUpTo(
   db: Queryable,
   reader: Reader,
   eventSeq: number,
+  tab: InboxTab | undefined,
 ): Promise<void> {
   await updateInIdOrder(
     db,
     and(
-      shownUpTo(reader, eventSeq),
+      shownUpTo(reader, eventSeq, tab),
       sql`NOT EXISTS (
           SELECT 1 FROM ${notification} other
           WHERE other.user_id = ${notification.userId}

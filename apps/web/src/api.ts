@@ -6,14 +6,12 @@ import {
   getAgentRoute,
   getAgentWebhookRoute,
   getAuthPolicyRoute,
-  getInviteRoute,
   getNotificationSettingsRoute,
   getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
   getOutcomeRoute,
   getProjectRoute,
-  getSignInLinkRoute,
   getTaskRoute,
   getTaskTimelineRoute,
   getTotpRoute,
@@ -59,6 +57,8 @@ import {
   type Project,
   type ProjectId,
   ProjectKey,
+  previewInviteRoute,
+  previewSignInLinkRoute,
   problemType,
   type Task,
   type TaskSort,
@@ -806,7 +806,7 @@ export function signInLinkQuery(token: string) {
   return queryOptions({
     queryKey: ["sign-in-links", token],
     queryFn: ({ signal }) =>
-      api.request(getSignInLinkRoute, { params: { token }, signal }),
+      api.request(previewSignInLinkRoute, { body: { token }, signal }),
   });
 }
 
@@ -814,7 +814,7 @@ export function inviteQuery(token: string) {
   return queryOptions({
     queryKey: ["invite-tokens", token],
     queryFn: ({ signal }) =>
-      api.request(getInviteRoute, { params: { token }, signal }),
+      api.request(previewInviteRoute, { body: { token }, signal }),
   });
 }
 
