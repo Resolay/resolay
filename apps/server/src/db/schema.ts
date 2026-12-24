@@ -735,6 +735,10 @@ export const webhookSubscription = pgTable(
     url: text().notNull(),
     description: text().notNull().default(""),
     filter: jsonb().notNull().$type<WebhookFilter>(),
+    customHeaders: jsonb()
+      .notNull()
+      .default([])
+      .$type<{ name: string; sealedValue: string }[]>(),
     signingSecret: bytea().notNull(),
     previousSecret: bytea(),
     secretRotatedAt: instant(),

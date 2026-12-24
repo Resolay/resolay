@@ -201,9 +201,15 @@ test("released response schemas parse live Team fields and webhook subscriptions
   expect(rotated.secret).toBeTypeOf("string");
   expect(rotated.secret).not.toBe(hook.secret);
 
+  const customHeaders = [{ name: "X-Released", value: "header-value" }];
+  await check("PATCH", hookPath, 200, { url: receiver.url, customHeaders });
+  await check("GET", hookPath, 200);
+  await check("GET", "/webhooks", 200);
+
   const agentWebhook = `/agents/${agent.id}/webhook`;
   await check("PUT", agentWebhook, 201, { url: receiver.url });
   await check("PUT", agentWebhook, 200, { url: receiver.url });
+  await check("PUT", agentWebhook, 200, { url: receiver.url, customHeaders });
   await check("GET", agentWebhook, 200);
   await check("GET", "/events?limit=500", 200);
 }, 30_000);
