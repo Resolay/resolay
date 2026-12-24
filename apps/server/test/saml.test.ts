@@ -17,7 +17,9 @@ import {
   User,
   ValidationProblem,
 } from "@resolay/schema";
+import { eq, sql } from "drizzle-orm";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { identityProvider } from "../src/db/schema.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import {
@@ -28,6 +30,7 @@ import {
   send,
   type TestApp,
 } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   emailNameIdFormat,
   encoded,
@@ -1256,6 +1259,53 @@ describe("every check on a SAML response refuses before account resolution", () 
       "provider-disabled",
     );
   });
+
+  test.each([
+    {
+      change: "disabled",
+      set: { enabled: false },
+      denied: "provider-disabled",
+      audited: "provider-disabled",
+    },
+    {
+      change: "given another IdP entity ID",
+      set: {
+        config: sql`jsonb_set(${identityProvider.config}, '{idpEntityId}', '"https://other-idp.example.test/saml"')`,
+      },
+      denied: "response-refused",
+      audited: "provider-changed",
+    },
+  ])(
+    "a sign-in whose provider is $change after its response was checked is refused, and stores nothing",
+    async ({ set, denied, audited }) => {
+      const workspace = await workspaceWithSaml();
+      const before = await accountRows(workspace);
+      const flow = await startSignIn(workspace.app);
+      const response = workspace.idp.response({
+        ...nora,
+        inResponseTo: flow.requestId,
+      });
+      const provider = eq(identityProvider.id, workspace.providerId);
+      const posted = await requestDuringChange(workspace, {
+        lock: (tx) =>
+          tx
+            .select({ id: identityProvider.id })
+            .from(identityProvider)
+            .where(provider)
+            .for("no key update"),
+        request: () => postResponse(workspace.app, response, [flow.flowCookie]),
+        beforeCommit: (tx) =>
+          tx.update(identityProvider).set(set).where(provider),
+      });
+      expectDenied(posted, denied);
+      expect(await accountRows(workspace)).toEqual(before);
+      expect(await lastAttempt(workspace)).toMatchObject({
+        action: "ssoLogin",
+        outcome: "denied",
+        detail: { reason: audited },
+      });
+    },
+  );
 });
 
 describe("the Origin check and the ACS", () => {
