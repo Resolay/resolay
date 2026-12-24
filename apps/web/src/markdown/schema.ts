@@ -129,14 +129,10 @@ export const schema: Schema = new Schema({
       parseDOM: [{ tag: "s" }, { tag: "del" }, { tag: "strike" }],
       toDOM: () => ["s", 0],
     })
-    .addBefore("code", "escaped_underscore", {
+    .addToEnd("escaped_underscore", {
       inclusive: false,
       parseDOM: [{ tag: "span[data-escaped-underscore]" }],
       toDOM: () => ["span", { "data-escaped-underscore": "" }, 0],
-    })
-    .update("code", {
-      ...commonMark.spec.marks.get("code"),
-      excludes: "code escaped_underscore",
     }),
 });
 
@@ -177,4 +173,5 @@ export const marks = {
   strike: markType("strike"),
   code: markType("code"),
   link: markType("link"),
+  escapedUnderscore: markType("escaped_underscore"),
 };
