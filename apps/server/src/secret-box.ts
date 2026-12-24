@@ -11,6 +11,7 @@ export type SecretKey = Buffer & { readonly __brand: "SecretKey" };
 const keyLength = 32;
 const ivLength = 12;
 const tagLength = 16;
+export const minSealedLength = ivLength + tagLength;
 
 export function parseSecretKey(base64: string): SecretKey | null {
   const key = Buffer.from(base64, "base64");

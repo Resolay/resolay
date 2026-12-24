@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   ChatIntegrationId,
   ChatTarget,
@@ -8,6 +9,7 @@ import type {
 import {
   and,
   asc,
+  DrizzleQueryError,
   eq,
   gt,
   inArray,
@@ -81,6 +83,7 @@ import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
 import {
   isSecretAuthenticationFailure,
+  minSealedLength,
   open,
   type SecretKey,
 } from "../secret-box.ts";
@@ -125,6 +128,12 @@ const fanOutBatch = 500;
 const sendBatch = 100;
 const secretOverlapHours = 24;
 const chatUserAgent = "Resolay-Chat/1";
+const internalError =
+  "An internal error stopped this attempt. The server log has the details.";
+const unreadableSigningSecret =
+  "The signing secret does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or rotate the signing secret.";
+const unreadableCustomHeader =
+  "A custom header does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or enter the custom headers again.";
 
 export type DispatcherDependencies = {
   db: Database;
@@ -182,6 +191,7 @@ type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 type Receiver = {
   table: PgTable & { id: PgColumn };
   disabledColumn: PgColumn | null;
+  destination?: Record<string, PgColumn>;
   disable(
     tx: Transaction,
     ownerId: string,
@@ -244,6 +254,11 @@ const webhookQueue: EventFedQueue = {
   receiver: {
     table: webhookSubscription,
     disabledColumn: webhookSubscription.disabledReason,
+    destination: {
+      url: webhookSubscription.url,
+      signingSecret: webhookSubscription.signingSecret,
+      customHeaders: webhookSubscription.customHeaders,
+    },
     disable: async (tx, ownerId, reason) => {
       const [disabled] = await tx
         .update(webhookSubscription)
@@ -940,26 +955,51 @@ async function sendDueOf(
     claimed.map((delivery) =>
       batch
         .then((send) => send(delivery))
-        .catch((error: unknown) =>
-          record(pass, queue, delivery, delivery.attempt + 1, {
+        .catch(async (error: unknown) => {
+          if (queue === webhookQueue) {
+            process.stderr.write(
+              `dispatcher: webhook ${delivery.owner_id}, event ${delivery.key}: ${String(error instanceof DrizzleQueryError ? error.cause : error)}\n`,
+            );
+            await setDelivery(pass.db, queue, delivery, {
+              attempt: delivery.attempt,
+              lastStatus: null,
+              lastError: internalError,
+            });
+            return;
+          }
+          await record(pass, queue, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
             error: `dispatcher: ${String(error)}`,
             retryAfterSeconds: null,
-          }),
-        ),
+          });
+        }),
     ),
   );
   return claimed.length;
 }
 
 function openedOrNull(key: SecretKey, sealed: Buffer): string | null {
+  if (sealed.length < minSealedLength) return null;
   try {
     return open(key, sealed);
   } catch (error) {
     if (isSecretAuthenticationFailure(error)) return null;
     throw error;
   }
+}
+
+function openedHeadersOrNull(
+  key: SecretKey,
+  sealed: (typeof webhookSubscription.$inferSelect)["customHeaders"],
+): Record<string, string> | null {
+  const opened: [string, string][] = [];
+  for (const { name, sealedValue } of sealed) {
+    const value = openedOrNull(key, Buffer.from(sealedValue, "base64"));
+    if (value === null) return null;
+    opened.push([name, value]);
+  }
+  return Object.fromEntries(opened);
 }
 
 async function sendWebhook(
@@ -981,6 +1021,38 @@ async function sendWebhook(
     });
     return;
   }
+  const destination = {
+    url: subscription.url,
+    signingSecret: subscription.signingSecret,
+    customHeaders: subscription.customHeaders,
+  };
+  const signingSecret = openedOrNull(
+    deps.secretKey,
+    subscription.signingSecret,
+  );
+  const customHeaders = openedHeadersOrNull(
+    deps.secretKey,
+    subscription.customHeaders,
+  );
+  if (signingSecret === null || customHeaders === null) {
+    await record(
+      deps,
+      webhookQueue,
+      delivery,
+      attempt,
+      {
+        kind: "failed",
+        status: null,
+        error:
+          signingSecret === null
+            ? unreadableSigningSecret
+            : unreadableCustomHeader,
+        retryAfterSeconds: null,
+      },
+      destination,
+    );
+    return;
+  }
   const body = JSON.stringify(
     shownTo(
       await viewerOf(db, subscription.ownerId),
@@ -997,19 +1069,13 @@ async function sendWebhook(
     sentAt.getTime() - subscription.secretRotatedAt.getTime() <
       secretOverlapHours * 60 * 60 * 1000;
   const signatures = [
-    open(deps.secretKey, subscription.signingSecret),
+    signingSecret,
     previousStillSigns && subscription.previousSecret !== null
       ? openedOrNull(deps.secretKey, subscription.previousSecret)
       : null,
   ]
     .filter((secret) => secret !== null)
     .map((secret) => new Webhook(secret).sign(row.id, sentAt, body));
-  const customHeaders = Object.fromEntries(
-    subscription.customHeaders.map(({ name, sealedValue }) => [
-      name,
-      open(deps.secretKey, Buffer.from(sealedValue, "base64")),
-    ]),
-  );
   const headers: Record<string, string> = {
     ...customHeaders,
     "content-type": "application/json",
@@ -1054,7 +1120,7 @@ async function sendWebhook(
                 ? result.retryAfterSeconds
                 : null,
             };
-  await record(deps, webhookQueue, delivery, attempt, outcome);
+  await record(deps, webhookQueue, delivery, attempt, outcome, destination);
 }
 
 async function sendChatNotice(
@@ -1116,6 +1182,7 @@ async function record(
   delivery: ClaimedDelivery,
   attempt: number,
   outcome: Outcome,
+  destination?: Record<string, unknown>,
 ): Promise<void> {
   if (outcome.kind === "succeeded") {
     await setDelivery(deps.db, queue, delivery, {
@@ -1153,20 +1220,30 @@ async function record(
     rejected: null,
   };
   const reason = reasonByOutcome[outcome.kind];
+  const last = {
+    lastStatus: "status" in outcome ? outcome.status : null,
+    lastError: "error" in outcome ? outcome.error : null,
+  };
   await transactWithEvents(deps.db, async (tx) => {
     const receiver = queue.receiver;
     if (reason && receiver) {
-      await tx
-        .select({ id: receiver.table.id })
+      const [locked] = await tx
+        .select(receiver.destination ?? { id: receiver.table.id })
         .from(receiver.table)
         .where(eq(receiver.table.id, delivery.owner_id))
         .for("update");
+      if (locked && destination && !isDeepStrictEqual(locked, destination)) {
+        await setDelivery(tx, queue, delivery, {
+          attempt: delivery.attempt,
+          ...last,
+        });
+        return { result: undefined, events: [] };
+      }
     }
     const recorded = await setDelivery(tx, queue, delivery, {
       state: "dead",
       attempt,
-      lastStatus: "status" in outcome ? outcome.status : null,
-      lastError: "error" in outcome ? outcome.error : null,
+      ...last,
     });
     return {
       result: undefined,
