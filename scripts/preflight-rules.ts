@@ -11,7 +11,6 @@ export const checkOrder = [
   "api-check",
   "tests",
   "docs",
-  "build",
   "e2e",
   "e2e-browsers",
   "authentik-checklist",
@@ -36,11 +35,6 @@ export type Check = {
 
 export const vitestOptions = ["--maxWorkers=3"];
 
-const builtApp = {
-  check: "build",
-  because: "the browser tests serve the built app",
-} as const;
-
 const pnpmIn = (workspacePackage: string) => [
   "pnpm",
   "--filter",
@@ -48,21 +42,15 @@ const pnpmIn = (workspacePackage: string) => [
   "--fail-if-no-match",
 ];
 
-const browserRun = (browser: string) => [
-  "node",
-  "scripts/clean-run.ts",
-  ...pnpmIn("@resolay/web"),
-  "exec",
-  "playwright",
-  "test",
-  "--project",
-  browser,
-];
-
 const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
-const browserSetup = "scripts/install-browsers-without-root.sh";
-const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
+const browserRun = [
+  "scripts/e2e.sh",
+  "docker/e2e.*",
+  "scripts/clean-run.ts",
+  ".dockerignore",
+  "apps/web/scripts/failure-artifacts.ts",
+];
 const checklistSpec = "apps/web/e2e/authentik-checklist.spec.ts";
 const agentRuns = [
   ...productSources,
@@ -145,46 +133,36 @@ export const checks: Record<CheckId, Check> = {
     local: [["pnpm", "docs:build"]],
     inputs: ["scripts/deploy-docs.sh"],
   },
-  build: {
-    cost: "heavy",
-    ciCommands: ["pnpm build"],
-    local: [["pnpm", "build"]],
-    inputs: [],
-  },
   e2e: {
     cost: "heavy",
     ciCommands: [
-      'RESOLAY_E2E_PORT=$((4318 + $1)) pnpm e2e --shard="$1/2" --output "test-results/shard-$1" 2>&1 | sed -u "s|^|[shard $1] |"',
+      'exec scripts/e2e.sh --project="first run" --project=workspace --project=acceptance',
     ],
-    local: [["pnpm", "e2e"]],
-    inputs: [migrationFiles, browserSetup, failureArtifacts],
-    needs: builtApp,
+    local: [
+      [
+        "scripts/e2e.sh",
+        "--project=first run",
+        "--project=workspace",
+        "--project=acceptance",
+      ],
+    ],
+    inputs: [migrationFiles, ...browserRun],
   },
   "e2e-browsers": {
     cost: "heavy",
-    ciCommands: [
-      `node scripts/clean-run.ts pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
-    ],
-    local: [browserRun("firefox"), browserRun("webkit")],
-    inputs: [
-      migrationFiles,
-      browserSetup,
-      failureArtifacts,
-      "scripts/clean-run.ts",
-    ],
-    needs: builtApp,
+    ciCommands: [`exec scripts/e2e.sh --project=\${{ matrix.browser }}`],
+    local: [["scripts/e2e.sh", "--project=firefox", "--project=webkit"]],
+    inputs: [migrationFiles, ...browserRun],
   },
   "authentik-checklist": {
     cost: "heavy",
-    ciCommands: ["pnpm --filter @resolay/web authentik-checklist"],
-    local: [[...pnpmIn("@resolay/web"), "authentik-checklist"]],
+    ciCommands: ['exec scripts/e2e.sh --project="authentik checklist"'],
+    local: [["scripts/e2e.sh", "--project=authentik checklist"]],
     inputs: [
-      browserSetup,
-      failureArtifacts,
+      ...browserRun,
       "scripts/authentik-checklist*.ts",
       "apps/server/test/fake-*.ts",
     ],
-    needs: builtApp,
   },
   formal: {
     cost: "heavy",
@@ -256,31 +234,6 @@ const runnerSetup = [
   "pnpm install --frozen-lockfile",
 ];
 
-const browserInstalls = [
-  String.raw`sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true`,
-  "pnpm --filter @resolay/web exec playwright install --with-deps chromium",
-  'scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium',
-  `pnpm --filter @resolay/web exec playwright install --with-deps chromium \${{ matrix.browser }}`,
-  `scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium \${{ matrix.browser }}`,
-];
-
-const shardedE2e = [
-  "set -o pipefail",
-  "run_shard() {",
-  "}",
-  "run_shard 1 & first=$!",
-  "run_shard 2 & second=$!",
-  "failed=",
-  'wait "$first" || failed="$failed 1"',
-  'wait "$second" || failed="$failed 2"',
-  '[ -z "$failed" ] || { echo "::error::Failed shards:$failed"; exit 1; }',
-];
-
-const failureUploadScreening = [
-  "if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi",
-  "node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results",
-];
-
 const upgradeRegistrySignInKeptInTheJob = [
   "job_config=$RUNNER_TEMP/upgrade-docker-config",
   `shared_config=\${DOCKER_CONFIG:-$HOME/.docker}`,
@@ -314,10 +267,9 @@ const documentationDeploy = [
 ];
 
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
+  'rm -r -- "$RESULTS"',
+  "rmdir test-results 2>/dev/null || true",
   ...runnerSetup,
-  ...browserInstalls,
-  ...shardedE2e,
-  ...failureUploadScreening,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
   ...shellBlockEnds,
@@ -662,7 +614,7 @@ export type Plan = {
 };
 
 const narrowable = /\.(?:ts|tsx)$/;
-const specThatPnpmE2eRuns =
+const specThatE2eRuns =
   /^apps\/web\/e2e\/(?!.*captures\.spec\.ts$).+\.spec\.ts$/;
 
 export function plan(
@@ -725,7 +677,7 @@ export function plan(
   const e2eSpecs =
     everything.length === 0 &&
     e2eWhy.length > 0 &&
-    e2eWhy.every((path) => specThatPnpmE2eRuns.test(path)) &&
+    e2eWhy.every((path) => specThatE2eRuns.test(path)) &&
     changes.every(
       (change) =>
         !e2eWhy.includes(change.path) ||

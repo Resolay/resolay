@@ -203,27 +203,25 @@ test("every product source path selects the CI-only image, compose smoke, and ag
   }
 });
 
-test("a change to the MCP or CLI package selects the browser checks and the build they need", () => {
+test("a change to the MCP or CLI package selects the browser checks", () => {
   for (const path of [
     "packages/mcp/src/tools.ts",
     "packages/cli/src/main.ts",
   ]) {
     expect(selectedIn(modified(path)), path).toEqual(
-      expect.arrayContaining(["build", "e2e", "e2e-browsers"]),
+      expect.arrayContaining(["e2e", "e2e-browsers"]),
     );
   }
 });
 
-test("the authentik checklist scripts and spec select their own heavy check and not e2e, because pnpm e2e does not run them", () => {
+test("the authentik checklist scripts and spec select their own heavy check and not e2e, which does not run them", () => {
   for (const path of [
     "scripts/authentik-checklist.ts",
     "scripts/authentik-checklist-login.ts",
     "apps/web/e2e/authentik-checklist.spec.ts",
   ]) {
     const selected = selectedIn(modified(path));
-    expect(selected, path).toEqual(
-      expect.arrayContaining(["build", "authentik-checklist"]),
-    );
+    expect(selected, path).toContain("authentik-checklist");
     expect(selected, path).not.toContain("e2e");
   }
   expect(selectedIn(modified("scripts/push-latency.ts"))).not.toContain("e2e");
@@ -294,12 +292,18 @@ test("a file that a check runs or reads selects that check", () => {
   expect(selectedBy("apps/server/drizzle/meta/_journal.json")).toEqual(
     expect.arrayContaining(["migrations", "e2e", "e2e-browsers", "image"]),
   );
-  expect(selectedBy("apps/web/scripts/failure-artifacts.ts")).toContain("e2e");
   for (const path of [
-    "scripts/install-browsers-without-root.sh",
+    "scripts/e2e.sh",
+    "docker/e2e.sh",
+    "docker/e2e.Dockerfile",
+    "docker/e2e.Dockerfile.dockerignore",
+    "scripts/clean-run.ts",
+    ".dockerignore",
     "apps/web/scripts/failure-artifacts.ts",
   ]) {
-    expect(selectedBy(path), path).toContain("authentik-checklist");
+    expect(selectedBy(path), path).toEqual(
+      expect.arrayContaining(["e2e", "e2e-browsers", "authentik-checklist"]),
+    );
   }
   expect(selectedBy("scripts/formal-checks.ts")).toContain("formal");
   expect(selectedBy("scripts/compose-smoke.sh")).toContain("compose-smoke");
@@ -420,7 +424,7 @@ test("an edited e2e spec narrows e2e to that spec, and a renamed spec runs the w
   ).toBeUndefined();
 });
 
-test("a captures spec runs the whole e2e suite, because pnpm e2e does not run the captures project", () => {
+test("a captures spec runs the whole e2e suite, because e2e does not run the captures project", () => {
   expect(
     plan(modified("apps/web/e2e/captures.spec.ts"), formalPaths).e2eSpecs,
   ).toBeUndefined();
@@ -520,6 +524,81 @@ const workflows: Workflow[] = [
   return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
 });
 
+test("local and CI browser commands select the intended projects and CI shards", () => {
+  expect(checks.e2e.local).toEqual([
+    [
+      "scripts/e2e.sh",
+      "--project=first run",
+      "--project=workspace",
+      "--project=acceptance",
+    ],
+  ]);
+  expect(checks["e2e-browsers"].local).toEqual([
+    ["scripts/e2e.sh", "--project=firefox", "--project=webkit"],
+  ]);
+  expect(checks["authentik-checklist"].local).toEqual([
+    ["scripts/e2e.sh", "--project=authentik checklist"],
+  ]);
+  const jobs = Object.assign({}, ...workflows.map((workflow) => workflow.jobs));
+  expect(jobs.e2e.steps).toContainEqual(
+    expect.objectContaining({ id: "e2e", env: { E2E_SHARDS: "2" } }),
+  );
+  expect(jobs["authentik-checklist"].steps).toContainEqual(
+    expect.objectContaining({
+      id: "e2e",
+      run: 'exec scripts/e2e.sh --project="authentik checklist"',
+    }),
+  );
+  for (const id of ["e2e", "e2e-browsers", "authentik-checklist"]) {
+    expect(jobs[id].steps).toContainEqual(
+      expect.objectContaining({
+        uses: "actions/upload-artifact@v7",
+        if: "failure() && !cancelled() && steps.e2e.outputs.results != ''",
+        with: expect.objectContaining({
+          path: `\${{ steps.e2e.outputs.results }}`,
+        }),
+      }),
+    );
+  }
+});
+
+test.for(["missing", "offline", "ready"])(
+  "browser checks distinguish Docker being %s from a failing run",
+  async (state) => {
+    const directory = temporaryDirectory("docker-probe-");
+    const context = {
+      ...checkContext(),
+      root: directory,
+      env: { PATH: directory },
+    };
+    writeFileSync(join(directory, "package.json"), "{}");
+    mkdirSync(join(directory, "scripts"));
+    writeFileSync(join(directory, "scripts/e2e.sh"), "#!/bin/sh\nexit 7\n", {
+      mode: 0o755,
+    });
+    if (state !== "missing")
+      writeFileSync(
+        join(directory, "docker"),
+        `#!/bin/sh\n[ "$1" = info ] || exit 1\nexit ${state === "ready" ? 0 : 1}\n`,
+        { mode: 0o755 },
+      );
+    const selection = plan(modified("scripts/e2e.sh"), formalPaths);
+    const ids = ["e2e", "e2e-browsers", "authentik-checklist"];
+    const results = await runChecks(
+      selection,
+      options("--only", ids.join(",")),
+      checkRunner(selection, context, () => true),
+      () => {},
+    );
+    expect(
+      results.filter(({ id }) => ids.includes(id)).map(({ status }) => status),
+    ).toEqual(
+      ids.map(() => (state === "ready" ? "failed" : "not run: unavailable")),
+    );
+    expect(exitCodeOf(results)).toBe(state === "ready" ? 1 : 3);
+  },
+);
+
 function runLinesOf({ jobs }: Workflow): string[] {
   return Object.values(jobs).flatMap(({ steps = [] }) =>
     steps.flatMap(({ run = "" }) =>
@@ -579,10 +658,7 @@ test("every script file that a run step of those workflows names is an input of 
     ),
   ];
   expect(scripts).toEqual(
-    expect.arrayContaining([
-      "scripts/compose-smoke.sh",
-      "apps/web/scripts/failure-artifacts.ts",
-    ]),
+    expect.arrayContaining(["scripts/compose-smoke.sh", "scripts/e2e.sh"]),
   );
   expect(scripts.filter((path) => !existsSync(join(root, path)))).toEqual([]);
   expect(
@@ -853,14 +929,13 @@ test("a heavy check that did not run gives exit code 3, and --heavy runs it", as
   });
   expect(fast.exitCode).toBe(3);
   expect(fast.summary).toBe(
-    "Incomplete: 3 of 6 selected checks did not run: build, e2e, e2e-browsers. The other 3 passed.",
+    "Incomplete: 2 of 5 selected checks did not run: e2e, e2e-browsers. The other 3 passed.",
   );
   const heavy = await runStubs([helper], ["--heavy"]);
   expect(heavy.ran).toEqual([
     "lint",
     "typecheck",
     "tests",
-    "build",
     "e2e",
     "e2e-browsers",
   ]);
@@ -959,11 +1034,11 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).toMatch(/^ {2}e2e +heavy +apps\/web\/e2e\/inbox\.spec\.ts$/m);
   expect(stdout).toContain(
-    String.raw`runs pnpm e2e '(^|/)e2e/inbox\.spec\.ts$'`,
+    String.raw`--project=acceptance '(^|/)e2e/inbox\.spec\.ts$'`,
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
-    "Planned 11 checks: 4 fast, 3 heavy, 4 CI only. Nothing ran.",
+    "Planned 10 checks: 4 fast, 2 heavy, 4 CI only. Nothing ran.",
   );
 });
 
@@ -1079,25 +1154,6 @@ test("a change that selects every test runs CI's test command", () => {
   ]);
 });
 
-test("the browser matrix runs CI's playwright command once per browser", () => {
-  const selection = plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths);
-  expect(commandsFor("e2e-browsers", selection, () => true)).toEqual(
-    ["firefox", "webkit"].map((browser) => [
-      "node",
-      "scripts/clean-run.ts",
-      "pnpm",
-      "--filter",
-      "@resolay/web",
-      "--fail-if-no-match",
-      "exec",
-      "playwright",
-      "test",
-      "--project",
-      browser,
-    ]),
-  );
-});
-
 test("every pnpm --filter command that preflight runs fails when the filter matches no package", () => {
   const filtered = checkOrder
     .flatMap((id) => checks[id].local)
@@ -1134,46 +1190,31 @@ function workspaceFixture(packages: Record<string, string>): string {
 test("a check whose pnpm --filter names no workspace package, also inside a root script it runs, is not run and names the package, never passed", {
   timeout: 60_000,
 }, async () => {
-  const renamedWeb = workspaceFixture({
+  const renamed = workspaceFixture({
     "apps/server": "@resolay/server",
     "apps/web": "@resolay/web-app",
-    "packages/schema": "@resolay/schema",
+    "packages/schema": "@resolay/api-schema",
     "packages/sdk": "@resolay/sdk",
     "packages/mcp": "@resolay/mcp",
     "packages/cli": "@resolay/cli",
   });
-  const browserChecks: CheckId[] = ["build", "e2e", "e2e-browsers"];
-  const selection = plan(modified("apps/web/src/main.tsx"), formalPaths);
-  const runner = checkRunner(
-    selection,
-    { ...checkContext(), root: renamedWeb },
-    () => true,
-  );
-  expect(await runner("e2e")).toMatchObject({ outcome: "unavailable" });
+  const selection = plan(modified("packages/schema/openapi.json"), formalPaths);
   const results = await runChecks(
     selection,
-    options("--only", browserChecks.join(",")),
-    runner,
+    options("--only", "openapi"),
+    checkRunner(selection, { ...checkContext(), root: renamed }, () => true),
     () => {},
   );
-  expect(results.filter(({ id }) => browserChecks.includes(id))).toEqual(
-    browserChecks.map((id) =>
-      expect.objectContaining({
-        id,
-        status: "not run: unavailable",
-        reason: expect.stringContaining(
-          "no package in pnpm-workspace.yaml is named @resolay/web,",
-        ),
-      }),
+  expect(results.find(({ id }) => id === "openapi")).toMatchObject({
+    status: "not run: unavailable",
+    reason: expect.stringContaining(
+      "no package in pnpm-workspace.yaml is named @resolay/schema,",
     ),
-  );
-  expect(missingFilterPackages(renamedWeb, [["pnpm", "build"]])).toEqual([
+  });
+  expect(missingFilterPackages(renamed, [["pnpm", "build"]])).toEqual([
     "@resolay/web",
   ]);
-  expect(missingFilterPackages(renamedWeb, [["pnpm", "e2e"]])).toEqual([
-    "@resolay/web",
-  ]);
-  expect(missingFilterPackages(renamedWeb, checks.lint.local)).toEqual([]);
+  expect(missingFilterPackages(renamed, checks.lint.local)).toEqual([]);
   expect(
     missingFilterPackages(
       root,
@@ -1189,7 +1230,7 @@ test("a check whose pnpm --filter names no workspace package, also inside a root
     join(nested, "pnpm-workspace.yaml"),
     "packages:\n  - apps/*\n  - packages/**\n  - '!apps/web'\n",
   );
-  expect(missingFilterPackages(nested, [["pnpm", "e2e"]])).toEqual([
+  expect(missingFilterPackages(nested, [["pnpm", "build"]])).toEqual([
     "@resolay/web",
   ]);
   expect(missingFilterPackages(nested, checks.openapi.local)).toEqual([]);
@@ -1670,6 +1711,32 @@ setInterval(() => {}, 1000);`,
   expect(gone(grandchild)).toBe(true);
   expect(existsSync(context.scratch)).toBe(false);
   await first;
+});
+
+test("a second interrupt lets the Docker wrapper finish cleanup after one second", async () => {
+  const directory = temporaryDirectory("docker-stop-");
+  mkdirSync(join(directory, "scripts"));
+  writeFileSync(
+    join(directory, "scripts/e2e.sh"),
+    `#!/bin/sh
+trap 'sleep 1.3; echo cleaned; exit 130' INT
+echo ready
+while true; do sleep 0.1; done
+`,
+    { mode: 0o755 },
+  );
+  const context = checkContext();
+  const child = spawn("scripts/e2e.sh", [], { cwd: directory, detached: true });
+  context.children.add(child);
+  const closed = once(child, "close");
+  await once(child.stdout, "data");
+  const cleaned = once(child.stdout, "data");
+  await Promise.all([
+    stopRun(context, "SIGINT", 5000),
+    stopRun(context, "SIGINT", 5000),
+  ]);
+  expect(await closed).toEqual([130, null]);
+  expect(String((await cleaned)[0])).toBe("cleaned\n");
 });
 
 function preflightTemporaryDirectories(): string[] {

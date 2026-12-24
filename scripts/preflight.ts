@@ -629,6 +629,7 @@ export type Context = {
   echo: (text: string) => void;
   children: Set<ChildProcess>;
   stopping: boolean;
+  dockerStop?: Promise<void>;
 };
 
 type Exit = {
@@ -1099,6 +1100,11 @@ export function checkRunner(
     if (id === "migrations") return checkMigrations(context);
     if (id === "api-check") return checkApi(context);
     const commands = commandsFor(id, selection, exists);
+    if (commands[0]?.[0] === "scripts/e2e.sh") {
+      const probe = await runCommands([["docker", "info"]], context);
+      if (probe.outcome !== "passed")
+        return { ...probe, outcome: "unavailable" };
+    }
     const run = await runCommands(commands, context);
     const onlyRelated = commands.length === 1 && commands[0]?.[3] === "related";
     return run.outcome === "passed" &&
@@ -1157,11 +1163,18 @@ export async function stopRun(
 ): Promise<void> {
   const again = context.stopping;
   context.stopping = true;
-  await stopChildren(context.children, signal, again ? 1000 : graceMs);
+  if (
+    [...context.children].some((child) => child.spawnfile === "scripts/e2e.sh")
+  ) {
+    context.dockerStop ??= stopChildren(context.children, signal, graceMs);
+    await context.dockerStop;
+  } else {
+    await stopChildren(context.children, signal, again ? 1000 : graceMs);
+  }
   rmSync(context.scratch, { recursive: true, force: true });
 }
 
-const stopGraceMs = 5000;
+const stopGraceMs = 20_000;
 
 const signalExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 

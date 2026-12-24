@@ -235,7 +235,7 @@ Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the scr
 
 `apps/web/e2e/authentik-checklist.spec.ts` runs the script against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
 
-These tests do not run on pull requests. The release workflow runs them before it publishes, and a failure stops the release. Before you merge the version pull request of a release, start them on `main` with `gh workflow run authentik-checklist.yml --ref main`, or run `pnpm build` and `pnpm --filter @resolay/web authentik-checklist` on your machine.
+These tests do not run on pull requests. The release workflow runs them before it publishes, and a failure stops the release. Before you merge the version pull request of a release, start them on `main` with `gh workflow run authentik-checklist.yml --ref main`, or run `scripts/e2e.sh --project="authentik checklist"` on your machine.
 
 ## Upgrade test
 
