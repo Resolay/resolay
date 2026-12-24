@@ -478,7 +478,7 @@ export const checks = {
   },
   "formal/in-flight.tla.ts": {
     inventory: inventory["in-flight"],
-    minimumStates: 100,
+    minimumStates: 1000,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
