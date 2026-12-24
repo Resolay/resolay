@@ -15,6 +15,7 @@ import {
 } from "@resolay/schema";
 import { and, asc, eq, gt, type SQL } from "drizzle-orm";
 import { one, type Queryable } from "../../db/client.ts";
+import { holdCallerRole } from "../../db/locks.ts";
 import { projectFor, projectKeyIs } from "../../db/projects.ts";
 import {
   chatDelivery,
@@ -116,18 +117,19 @@ export function registerChatIntegrationRoutes(
   { db, secretKey, egressAllow, now }: AppDependencies,
 ): void {
   async function insert(
+    on: Queryable,
     values: Omit<
       typeof chatIntegration.$inferInsert,
       "url" | "urlHint" | "fanoutSeq"
     > & { url: string },
   ): Promise<ChatIntegration> {
     const row = one(
-      await db
+      await on
         .insert(chatIntegration)
         .values({
           ...values,
           ...sealedUrl(secretKey, values.url),
-          fanoutSeq: await headSeq(db),
+          fanoutSeq: await headSeq(on),
         })
         .returning(),
     );
@@ -179,13 +181,25 @@ export function registerChatIntegrationRoutes(
       if (!(await urlAllowed(egressAllow, request.url))) {
         return problem(c, "egress-blocked");
       }
-      const created = await insert({
-        target: request.target,
-        url: request.url,
-        types: request.types,
-        projectId: lookup.found.row.id,
-        createdById: actor.id,
+      const projectId = lookup.found.row.id;
+      const created = await db.transaction(async (tx) => {
+        await holdCallerRole(tx, auth.caller);
+        const held = await projectFor(
+          tx,
+          auth.caller,
+          eq(project.id, projectId),
+          "manage",
+        );
+        if ("problem" in held) return held;
+        return insert(tx, {
+          target: request.target,
+          url: request.url,
+          types: request.types,
+          projectId,
+          createdById: actor.id,
+        });
       });
+      if ("problem" in created) return problem(c, created.problem);
       return c.json(created, 201);
     },
   );
@@ -212,7 +226,7 @@ export function registerChatIntegrationRoutes(
     if (!(await urlAllowed(egressAllow, request.url))) {
       return problem(c, "egress-blocked");
     }
-    const created = await insert({
+    const created = await insert(db, {
       target: request.target,
       url: request.url,
       mentions: request.mentions,
@@ -253,6 +267,8 @@ export function registerChatIntegrationRoutes(
     }
     const { url, ...columns } = change;
     const updated = await db.transaction(async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      if (!(await managedBy(tx, auth.caller, id))) return null;
       const [locked] = await tx
         .select({ disabledReason: chatIntegration.disabledReason })
         .from(chatIntegration)
@@ -295,8 +311,13 @@ export function registerChatIntegrationRoutes(
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    if (!(await managedBy(db, auth.caller, id))) return problem(c, "not-found");
-    await db.delete(chatIntegration).where(eq(chatIntegration.id, id));
+    const deleted = await db.transaction(async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      if (!(await managedBy(tx, auth.caller, id))) return false;
+      await tx.delete(chatIntegration).where(eq(chatIntegration.id, id));
+      return true;
+    });
+    if (!deleted) return problem(c, "not-found");
     return c.body(null, 204);
   });
 
@@ -304,8 +325,10 @@ export function registerChatIntegrationRoutes(
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    if (!(await managedBy(db, auth.caller, id))) return problem(c, "not-found");
     const unsent = await db.transaction(async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      if (!(await managedBy(tx, auth.caller, id)))
+        return problem(c, "not-found");
       const [locked] = await tx
         .select({ disabledReason: chatIntegration.disabledReason })
         .from(chatIntegration)
