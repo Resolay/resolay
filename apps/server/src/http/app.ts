@@ -9,6 +9,7 @@ import { HTTPException } from "hono/http-exception";
 import type pg from "pg";
 import type { Database } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
+import { queryFailure } from "../db/query-failure.ts";
 import type { EgressAllowList } from "../events/egress.ts";
 import type { SecretKey } from "../secret-box.ts";
 import {
@@ -78,7 +79,7 @@ export function createApp(dependencies: AppDependencies) {
         errors: [{ in: "body", pointer: "", detail: error.message }],
       });
     }
-    process.stderr.write(`${error.stack ?? error}\n`);
+    process.stderr.write(`${queryFailure(error) ?? error.stack ?? error}\n`);
     return problem(c, "internal");
   });
 
