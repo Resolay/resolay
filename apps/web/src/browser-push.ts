@@ -1,11 +1,16 @@
+import {
+  deletePushSubscriptionRoute,
+  type PushSubscription,
+} from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
-import { apiFetch, instanceQuery } from "./api.ts";
+import { api, apiFetch, instanceQuery } from "./api.ts";
 import {
   type BrowserPushManager,
   inPushOrder,
   isIosOutsideTheApp,
   type PushRegistration,
   pushChannelOf,
+  pushRequestDeadline,
   registerSubscription,
   renewUnderTheCurrentKey,
   subscribeAndRegister,
@@ -16,7 +21,10 @@ export const serviceWorkerOn =
   import.meta.env.PROD && "serviceWorker" in navigator;
 
 export const pushManagerOn =
-  serviceWorkerOn && "PushManager" in window && "Notification" in window;
+  serviceWorkerOn &&
+  "PushManager" in window &&
+  "Notification" in window &&
+  "locks" in navigator;
 
 export function iosOutsideTheApp(): boolean {
   return isIosOutsideTheApp(navigator, {
@@ -59,16 +67,31 @@ export async function renewPushAtStart(
   queryClient: QueryClient,
 ): Promise<void> {
   if (!pushManagerOn) return;
-  const registration = await navigator.serviceWorker.getRegistration();
-  if (registration === undefined) return;
-  await inPushOrder(() =>
-    renewUnderTheCurrentKey(
+  await inPushOrder(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (registration === undefined) return;
+    await renewUnderTheCurrentKey(
       registrationThrough(queryClient, registration.pushManager),
-    ),
-  );
+    );
+  }).catch(() => {});
 }
 
-export async function unsubscribeThisBrowser(): Promise<void> {
-  const registration = await navigator.serviceWorker.getRegistration();
-  await inPushOrder(() => unsubscribe(registration?.pushManager));
+export async function removeDevice({
+  id,
+  current,
+}: Pick<PushSubscription, "id" | "current">): Promise<void> {
+  const removeFromTheServer = () =>
+    api.request(deletePushSubscriptionRoute, {
+      params: { id },
+      signal: pushRequestDeadline(),
+    });
+  if (!current || !pushManagerOn) {
+    await removeFromTheServer();
+    return;
+  }
+  await inPushOrder(async () => {
+    await removeFromTheServer();
+    const registration = await navigator.serviceWorker.getRegistration();
+    await unsubscribe(registration?.pushManager);
+  });
 }

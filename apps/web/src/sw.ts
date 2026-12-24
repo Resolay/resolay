@@ -128,7 +128,7 @@ self.addEventListener("pushsubscriptionchange", (event) => {
         },
         register: (subscription) => registerSubscription(fetch, subscription),
       }),
-    ),
+    ).catch(() => {}),
   );
 });
 
@@ -145,12 +145,25 @@ async function openAt(url: string): Promise<void> {
 
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
   const response = await fromTheNetwork(event.request);
-  session += 1;
-  event.waitUntil(
-    inPushOrder(() => unsubscribe(self.registration.pushManager)),
-  );
-  event.waitUntil(afterPendingWrites(forgetThePerson));
+  endSession(event);
   return response;
+}
+
+function endSession(event: FetchEvent): void {
+  session += 1;
+  event.waitUntil(endPushIf(Promise.resolve(true)));
+  event.waitUntil(afterPendingWrites(forgetThePerson));
+}
+
+async function endPushIf(sessionEnded: Promise<boolean>): Promise<void> {
+  let started = false;
+  const endPush = async () => {
+    started = true;
+    if (await sessionEnded) await unsubscribe(self.registration.pushManager);
+  };
+  await inPushOrder(endPush)
+    .catch(() => (started ? undefined : endPush()))
+    .catch(() => {});
 }
 
 async function fromPrecache(request: Request | string): Promise<Response> {
@@ -176,23 +189,15 @@ async function networkFirst(
       }),
   );
   if (savable && startedIn === session) {
-    const saved = save(request, response.clone(), rule, startedIn);
-    event.waitUntil(saved);
-    if (rule.kind === "owner") {
-      event.waitUntil(unsubscribeIfTheSessionChanged(saved, startedIn));
+    if (rule.kind !== "owner") {
+      event.waitUntil(save(request, response.clone(), rule, startedIn));
+    } else if (response.status === 401) {
+      endSession(event);
+    } else if (response.ok) {
+      saveSignedInUser(event, response.clone(), startedIn);
     }
   }
   return response;
-}
-
-function unsubscribeIfTheSessionChanged(
-  saved: Promise<void>,
-  startedIn: number,
-): Promise<void> {
-  return inPushOrder(async () => {
-    await saved.catch(() => {});
-    if (startedIn !== session) await unsubscribe(self.registration.pushManager);
-  });
 }
 
 function save(
@@ -202,39 +207,42 @@ function save(
   startedIn: number,
 ): Promise<void> {
   return afterPendingWrites(async (cache) => {
-    if (startedIn !== session) return;
-    if (rule.kind === "owner") {
-      await saveSignedInUser(request, cache, response);
-      return;
-    }
-    if (!response.ok) return;
+    if (startedIn !== session || !response.ok) return;
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
     await cache.put(request, response);
   });
 }
 
-async function saveSignedInUser(
-  request: Request,
-  cache: Cache,
+function saveSignedInUser(
+  event: FetchEvent,
   response: Response,
-): Promise<void> {
-  if (response.status === 401) {
-    session += 1;
-    await forgetThePerson(cache);
-    return;
-  }
-  if (!response.ok) return;
-  const user: { id: string; kind: string } = await response.clone().json();
-  const saved = await cache.match(request);
-  const anotherPerson =
-    user.kind !== "human" ||
-    (saved !== undefined && (await saved.json()).id !== user.id);
-  let liveCache = cache;
-  if (anotherPerson) {
-    session += 1;
-    liveCache = await forgetThePerson(cache);
-  }
-  if (user.kind === "human") await liveCache.put(request, response);
+  startedIn: number,
+): void {
+  const { request } = event;
+  let anotherPerson = false;
+  const saved = afterPendingWrites(async (cache) => {
+    if (startedIn !== session) return;
+    const user: { id: string; kind: string } = await response.clone().json();
+    const owner = await cache.match(request);
+    anotherPerson =
+      user.kind !== "human" ||
+      (owner !== undefined && (await owner.json()).id !== user.id);
+    let liveCache = cache;
+    if (anotherPerson) {
+      session += 1;
+      liveCache = await forgetThePerson(cache);
+    }
+    if (user.kind === "human") await liveCache.put(request, response);
+  });
+  event.waitUntil(saved);
+  event.waitUntil(
+    endPushIf(
+      saved.then(
+        () => anotherPerson,
+        () => anotherPerson,
+      ),
+    ),
+  );
 }
 
 function forgetThePerson(cache: Cache): Promise<Cache> {

@@ -169,6 +169,7 @@ describe("changesSession", () => {
     "/api/v1/auth/sso/okta/callback?code=abc",
     "/api/v1/setup",
     "/api/v1/invite-tokens/abc/accept",
+    "/api/v1/sign-in-links/abc",
   ])(
     "%s may sign a different person in or out, so the person's saved data is forgotten",
     (path) => {
@@ -179,6 +180,7 @@ describe("changesSession", () => {
   test.each([
     "/api/v1/me",
     "/api/v1/invite-tokens/abc",
+    "/api/v1/sign-in-links/abc",
     "/api/v1/tasks/ENG-7",
     "/sign-in",
   ])("%s keeps the session", (path) => {

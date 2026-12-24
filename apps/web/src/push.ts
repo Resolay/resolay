@@ -84,8 +84,22 @@ export type BrowserPushManager = {
   }): Promise<BrowserSubscription>;
 };
 
-export function inPushOrder(work: () => Promise<void>): Promise<void> {
-  return navigator.locks.request("resolay-push", work);
+export async function inPushOrder(work: () => Promise<void>): Promise<void> {
+  await navigator.locks.request("resolay-push", work);
+}
+
+export function pushRequestDeadline(): AbortSignal {
+  return AbortSignal.timeout(30_000);
+}
+
+function beforeTheDeadline<T>(answer: Promise<T>): Promise<T> {
+  const deadline = pushRequestDeadline();
+  return Promise.race([
+    answer,
+    new Promise<never>((_, reject) => {
+      deadline.addEventListener("abort", () => reject(deadline.reason));
+    }),
+  ]);
 }
 
 export async function unsubscribe(
@@ -115,6 +129,7 @@ export async function registerSubscription(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(subscription),
+    signal: pushRequestDeadline(),
   });
   if (response.ok) return "registered";
   const problem: Partial<Problem> = await response.json().catch(() => ({}));
@@ -151,7 +166,7 @@ export async function subscribeAndRegister({
   register,
 }: PushRegistration): Promise<void> {
   for (const fresh of [false, true]) {
-    const key = await vapidPublicKey(fresh);
+    const key = await beforeTheDeadline(vapidPublicKey(fresh));
     if (key === null) return;
     const subscription = await subscriptionUnder(pushManager, key);
     const answer = await register(
@@ -169,7 +184,7 @@ export async function renewUnderTheCurrentKey(
 ): Promise<void> {
   const subscription = await registration.pushManager.getSubscription();
   if (subscription === null) return;
-  const key = await registration.vapidPublicKey(false);
+  const key = await beforeTheDeadline(registration.vapidPublicKey(false));
   if (key === null || sameKey(subscription.options.applicationServerKey, key)) {
     return;
   }
