@@ -193,14 +193,11 @@ export function shownToOwnTeam(
     event,
     visibleOutcome,
   );
-  const elsewhere = (id: string | null) => id !== null && id !== teamId;
   const withoutMove = <Change extends Pick<TaskChange, "changes">>(
     change: Change,
   ): Change => {
     const { projectId, identifier: _, ...changes } = change.changes;
-    return projectId && (elsewhere(projectId.from) || elsewhere(projectId.to))
-      ? { ...change, changes }
-      : change;
+    return projectId ? { ...change, changes } : change;
   };
   const withoutMoves = <
     Carrier extends {
@@ -229,7 +226,7 @@ export function shownToOwnTeam(
   };
   switch (shown.type) {
     case "task.updated": {
-      if (!elsewhere(shown.data.previous.projectId ?? null)) return shown;
+      if (shown.data.previous.projectId === undefined) return shown;
       const previous = Object.fromEntries(
         Object.entries(shown.data.previous).filter(
           ([field]) => !placeFields.has(field),

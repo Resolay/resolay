@@ -288,104 +288,110 @@ describe("which events a team or workspace webhook receives", () => {
 });
 
 type Step =
-  | { kind: "role"; role: "admin" | "member" }
-  | { kind: "status"; deactivated: boolean }
-  | { kind: "membership"; team: "ENG" | "OPS"; member: boolean }
-  | { kind: "task"; team: "ENG" | "OPS" }
-  | { kind: "label" };
+  | { kind: "role" | "status" | "label" }
+  | { kind: "membership" | "task"; team: "eng" | "ops" };
 
-const aTeam = fc.constantFrom("ENG" as const, "OPS" as const);
+const aTeam = fc.constantFrom("eng" as const, "ops" as const);
 const aStep: fc.Arbitrary<Step> = fc.oneof(
   fc.record({
-    kind: fc.constant("role" as const),
-    role: fc.constantFrom("admin" as const, "member" as const),
+    kind: fc.constantFrom("role" as const, "status" as const, "label" as const),
   }),
   fc.record({
-    kind: fc.constant("status" as const),
-    deactivated: fc.boolean(),
-  }),
-  fc.record({
-    kind: fc.constant("membership" as const),
+    kind: fc.constantFrom("membership" as const, "task" as const),
     team: aTeam,
-    member: fc.boolean(),
   }),
-  fc.record({ kind: fc.constant("task" as const), team: aTeam }),
-  fc.record({ kind: fc.constant("label" as const) }),
 );
 
 describe("the creator of a team or workspace webhook", () => {
-  test("random changes of the creator's role, teams and status between writes: a team webhook delivers exactly its team's events and a workspace webhook exactly the public team's and the workspace's, and a replay sends each of them once more", {
+  test("random changes of the creator's role, teams and status between writes, each on a new workspace: a team webhook delivers exactly its team's events and a workspace webhook exactly the public team's and the workspace's, and a replay sends each of them once more", {
     timeout: 300_000,
   }, async () => {
-    const workspace = await setUpWorkspace();
-    const { app, admin } = workspace;
-    const teams = await twoTeams(workspace);
-    await setVisibility(workspace, teams.ops, "public");
-    const noa = await addUser(workspace, "noa", "admin");
-    const ofTeam = await hookOf(
-      workspace,
-      { teamId: teams.eng.id },
-      noa.credentials,
-    );
-    const ofWorkspace = await hookOf(workspace, "workspace", noa.credentials);
-    let labels = 0;
-    const perform = (step: Step) => {
-      switch (step.kind) {
-        case "role":
-          return send(app, "PATCH", `/api/v1/users/${noa.id}`, {
-            as: admin,
-            body: { role: step.role },
-          });
-        case "status":
-          return send(app, "PATCH", `/api/v1/users/${noa.id}`, {
-            as: admin,
-            body: { deactivated: step.deactivated },
-          });
-        case "membership":
-          return send(
-            app,
-            step.member ? "PUT" : "DELETE",
-            `/api/v1/projects/${step.team}/members/${noa.id}`,
-            { as: admin, ...(step.member && { body: { role: "member" } }) },
-          );
-        case "task":
-          return send(app, "POST", "/api/v1/tasks", {
-            as: admin,
-            body: {
-              projectId: step.team === "ENG" ? teams.eng.id : teams.ops.id,
-              title: "Write",
-            },
-          });
-        case "label":
-          labels += 1;
-          return send(app, "POST", "/api/v1/labels", {
-            as: admin,
-            body: { name: `label ${labels}`, color: "#eb5757" },
-          });
-      }
-    };
-
     await fc.assert(
       fc.asyncProperty(
         fc.array(aStep, { minLength: 1, maxLength: 8 }),
         async (steps) => {
+          const workspace = await setUpWorkspace();
+          const { app, admin } = workspace;
+          const teams = await twoTeams(workspace);
+          await setVisibility(workspace, teams.ops, "public");
+          const noa = await addUser(workspace, "noa", "admin");
+          const hooks = {
+            ofTeam: await hookOf(
+              workspace,
+              { teamId: teams.eng.id },
+              noa.credentials,
+            ),
+            ofWorkspace: await hookOf(workspace, "workspace", noa.credentials),
+          };
+          const creator = {
+            role: "admin",
+            deactivated: false,
+            member: { eng: false, ops: false },
+          };
+          const change = async (body: Record<string, unknown>) => {
+            const sent = await send(app, "PATCH", `/api/v1/users/${noa.id}`, {
+              as: admin,
+              body,
+            });
+            expect([sent.status, sent.body]).toEqual([
+              200,
+              expect.objectContaining({
+                role: creator.role,
+                deactivatedAt: creator.deactivated ? expect.any(String) : null,
+              }),
+            ]);
+          };
           const from = await lastSeq(workspace);
-          for (const step of steps) {
-            const sent = await perform(step);
-            expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(
-              step.kind === "task" || step.kind === "label" ? 300 : 500,
-            );
+          for (const [index, step] of steps.entries()) {
+            switch (step.kind) {
+              case "role":
+                creator.role = creator.role === "admin" ? "member" : "admin";
+                await change({ role: creator.role });
+                break;
+              case "status":
+                creator.deactivated = !creator.deactivated;
+                await change({ deactivated: creator.deactivated });
+                break;
+              case "membership": {
+                const joins = !creator.member[step.team];
+                if (joins && creator.deactivated) break;
+                creator.member[step.team] = joins;
+                const sent = await send(
+                  app,
+                  joins ? "PUT" : "DELETE",
+                  `/api/v1/projects/${teams[step.team].key}/members/${noa.id}`,
+                  { as: admin, ...(joins && { body: { role: "member" } }) },
+                );
+                expect(sent.status, JSON.stringify(sent.body)).toBe(
+                  joins ? 201 : 204,
+                );
+                break;
+              }
+              case "task":
+                await newTask(workspace, admin, {
+                  projectId: teams[step.team].id,
+                  title: "Write",
+                });
+                break;
+              case "label":
+                await addLabel(workspace, `label ${index}`);
+                break;
+            }
           }
           const all = await eventsAfter(workspace, from, "*");
-          const expected = new Map([
-            [ofTeam, all.filter((e) => e.projectId === teams.eng.id)],
+          const expected = [
             [
-              ofWorkspace,
+              hooks.ofTeam,
+              all.filter((event) => event.projectId === teams.eng.id),
+            ],
+            [
+              hooks.ofWorkspace,
               all.filter(
-                (e) => e.projectId === null || e.projectId === teams.ops.id,
+                (event) =>
+                  event.projectId === null || event.projectId === teams.ops.id,
               ),
             ],
-          ]);
+          ] as const;
           for (const [hook, events] of expected) {
             const sent = named(events);
             const received = async () =>
@@ -460,7 +466,7 @@ describe("what a team or workspace webhook shows", () => {
         assigned: only(events, "task.assigned"),
       });
     }
-    return { eng, item, created, moved, mia, hooks, sent };
+    return { eng, ops, item, created, moved, mia, hooks, sent };
   }
 
   test("a parent, a child, a blocker and a blocked task of another team are placeholders, also when that team is public, and a child of the event's team is shown", async () => {
@@ -551,26 +557,49 @@ describe("what a team or workspace webhook shows", () => {
 
   test("the earlier team, identifier and number of a task that moved in are left out of the previous values and of the history", async () => {
     const workspace = await setUpWorkspace();
-    const { eng, created, sent } = await movedIntoOps(workspace);
-    for (const { updated, assigned } of sent) {
+    const { admin } = workspace;
+    const { eng, ops, created, hooks, sent } = await movedIntoOps(workspace);
+    const coder = await addAgent(workspace, "coder");
+    await setMember(workspace, "OPS", coder.id);
+    const other = await newTask(workspace, admin, {
+      projectId: eng.id,
+      title: "Plan",
+    });
+    const from = await lastSeq(workspace);
+    written(
+      await patchTask(workspace, admin, other.id, {
+        projectId: ops.id,
+        delegateId: coder.id,
+      }),
+    );
+    await commentOn(workspace, admin, created.id, "Over to @mia");
+    for (const [index, { updated, assigned }] of sent.entries()) {
       expect(Object.keys(updated.data.previous).sort()).toEqual([
         "assigneeId",
         "holderId",
         "outcomeId",
         "statusId",
       ]);
-      const history = [
-        assigned.data.change,
-        ...assigned.data.context.relayTrail.map(({ change }) => change),
-      ];
-      expect(history).toHaveLength(3);
-      for (const { changes } of history) {
+      const later = (
+        await delivered(workspace, hooks[index] as Hook, from)
+      ).filter((event) => event.projectId === ops.id);
+      const delegated = only(later, "task.delegated");
+      const commented = only(later, "comment.created");
+      const histories = [assigned, delegated, commented].map((event) => [
+        ...(event.data.change ? [event.data.change] : []),
+        ...event.data.context.relayTrail.map(({ change }) => change),
+      ]);
+      expect(histories.map((history) => history.length)).toEqual([3, 2, 2]);
+      for (const { changes } of histories.flat()) {
         expect(changes).not.toHaveProperty("projectId");
         expect(changes).not.toHaveProperty("identifier");
       }
-      const body = updated.body + assigned.body;
+      const body = [updated, assigned, delegated, commented]
+        .map((event) => event.body)
+        .join();
       expect(body).not.toContain(eng.id);
       expect(body).not.toContain(created.identifier);
+      expect(body).not.toContain(other.identifier);
     }
   });
 
