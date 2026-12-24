@@ -15,7 +15,6 @@ import {
   Outlet,
   type ParsedLocation,
   useMatch,
-  useNavigate,
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
@@ -29,7 +28,6 @@ import {
 } from "react";
 import {
   api,
-  endSession,
   instanceQuery,
   managesProject,
   meQuery,
@@ -38,6 +36,7 @@ import {
   unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
+import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
@@ -527,14 +526,9 @@ function SettingsSection({
 
 function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const signOut = useMutation({
     mutationFn: () => api.request(logoutRoute),
-    onSuccess: async () => {
-      endSession(queryClient);
-      await navigate({ to: "/sign-in" });
-    },
+    onSuccess: () => startOverInEveryTab("/sign-in"),
   });
   return (
     <Menu>
