@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import { api, captureSession, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -88,6 +88,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
   const followingFocus = useRef<MutationObserver | null>(null);
+  const followFocus = (task: ListedTask) => {
+    followingFocus.current?.disconnect();
+    followingFocus.current = focusAfterTheListMoves(region, task);
+  };
   const write = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
@@ -98,7 +102,8 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       }),
     onSuccess: ({ task }, _, session) => {
       if (!session?.isCurrent()) return;
-      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+      showSavedTask(queryClient, task, session);
+      followFocus(task);
       setProblem(null);
     },
     onError: (error, { task }, session) => {
@@ -113,8 +118,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       if (!session?.isCurrent()) return;
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
-      followingFocus.current?.disconnect();
-      followingFocus.current = focusAfterTheListMoves(region, task);
+      followFocus(task);
     },
   });
   return {
