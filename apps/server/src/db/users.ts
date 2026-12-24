@@ -17,6 +17,7 @@ export const userColumns = {
   email: appUser.email,
   role: appUser.role,
   breakGlass: appUser.breakGlass,
+  owner: appUser.owner,
 };
 
 export type UserRow = {
@@ -28,6 +29,7 @@ export type UserRow = {
   email: string;
   role: WorkspaceRole;
   breakGlass: boolean;
+  owner: boolean;
 };
 
 export function toUser(row: UserRow): User {
@@ -46,11 +48,19 @@ export function usersQuery(db: Queryable) {
     .innerJoin(actor, eq(actor.id, appUser.actorId));
 }
 
+export async function findUserRow(
+  db: Queryable,
+  id: string,
+): Promise<UserRow | null> {
+  const [row] = await usersQuery(db).where(eq(appUser.actorId, id));
+  return row ?? null;
+}
+
 export async function findUser(
   db: Queryable,
   id: string,
 ): Promise<User | null> {
-  const [row] = await usersQuery(db).where(eq(appUser.actorId, id));
+  const row = await findUserRow(db, id);
   return row ? toUser(row) : null;
 }
 
