@@ -102,7 +102,7 @@ The server sends these headers itself, so the proxy does not need to add them:
 | HTML pages outside `/oauth/` | `Content-Security-Policy: script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` |
 | All under `/oauth/`          | `Content-Security-Policy: frame-ancestors 'none'`                                                        |
 
-Do not replace `Referrer-Policy` with `no-referrer`: the browser would then send `Origin: null` with the form of the consent page for [MCP clients](../mcp.md), and the server would refuse the answer. No other site can show Resolay in a frame, and an inline script that the proxy adds to a page does not run.
+Do not send `Referrer-Policy: no-referrer` from the proxy. The `add_header` of nginx does not replace the server's header but adds a second one after it, and the browser follows the last. With `no-referrer`, the browser would send `Origin: null` with the form of the consent page for [MCP clients](../mcp.md), and the server would refuse the answer. No other site can show Resolay in a frame. An inline script that the proxy adds to an HTML page outside `/oauth/` does not run. The policy under `/oauth/` sets no rule for scripts.
 
 ## 6. Check the result
 
