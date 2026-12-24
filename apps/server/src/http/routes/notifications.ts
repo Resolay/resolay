@@ -110,26 +110,20 @@ export function registerNotificationRoutes(
   app.openapi(readAllNotificationsRoute, async (c) => {
     const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const seq = await ownNotificationSeq(
-      db,
-      auth.user,
-      c.req.valid("json").upToId,
-    );
+    const { upToId, inboxTab } = c.req.valid("json");
+    const seq = await ownNotificationSeq(db, auth.user, upToId);
     if (seq === null) return problem(c, "not-found");
-    await readAllUpTo(db, auth.caller, seq);
+    await readAllUpTo(db, auth.caller, seq, inboxTab);
     return c.body(null, 204);
   });
 
   app.openapi(archiveReadNotificationsRoute, async (c) => {
     const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const seq = await ownNotificationSeq(
-      db,
-      auth.user,
-      c.req.valid("json").upToId,
-    );
+    const { upToId, inboxTab } = c.req.valid("json");
+    const seq = await ownNotificationSeq(db, auth.user, upToId);
     if (seq === null) return problem(c, "not-found");
-    await archiveReadUpTo(db, auth.caller, seq);
+    await archiveReadUpTo(db, auth.caller, seq, inboxTab);
     return c.body(null, 204);
   });
 
