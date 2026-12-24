@@ -865,6 +865,27 @@ describe("a send re-reads the notifications", () => {
     expect(receiver.dataAttempts()).toBe(0);
   });
 
+  test("a digest whose send fails on a query stores the statement, code and constraint without the values or a stack", async () => {
+    const team = await emailTeam();
+    const { workspace, dispatcher } = team;
+    await assignToBob(team, "Alpha");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    await workspace.pool.query(`
+      UPDATE notification SET read_at = now();
+      ALTER TABLE notification_email ADD CONSTRAINT refuse_empty_digest
+        CHECK (last_error <> 'nothing-to-send');`);
+
+    expect(await sendDue(deps)).toBe(1);
+    const [row] = await digestRows(workspace);
+    expect(row).toMatchObject({ state: "pending", attempt: 1 });
+    expect(row?.lastError).toMatch(
+      /^dispatcher: Failed query: update "notification_email" .*\$1.*\ncode: 23514\nconstraint: refuse_empty_digest$/,
+    );
+    expect(row?.lastError).not.toContain("nothing-to-send");
+  });
+
   test("a digest queued before the person turned the email switch off sends nothing", async () => {
     const { workspace, project, ada, bob, receiver, dispatcher } =
       await emailTeam();
