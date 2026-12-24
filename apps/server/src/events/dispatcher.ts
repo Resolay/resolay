@@ -45,6 +45,7 @@ import {
   chatDelivery,
   chatIntegration,
   chatPing,
+  connectionEvent,
   event,
   notification,
   notificationEmail,
@@ -1179,6 +1180,9 @@ async function record(
 
 export async function pruneExpired(db: Database): Promise<void> {
   await db.delete(authAudit).where(lt(authAudit.at, auditCutoff));
+  await db
+    .delete(connectionEvent)
+    .where(lt(connectionEvent.occurredAt, auditCutoff));
   const workspace = await readWorkspace(db);
   if (!workspace) return;
   await db.delete(event).where(

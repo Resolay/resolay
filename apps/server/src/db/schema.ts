@@ -67,6 +67,13 @@ import {
 
 export type NotificationRecipient = { userId: ActorId; type: NotificationType };
 
+export type EventConnection = {
+  grantId: string;
+  approvedBy: string;
+  clientId: string;
+  clientName: string;
+};
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
 });
@@ -719,6 +726,28 @@ export const event = pgTable(
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
     index("event_task")
+      .on(table.taskId, table.seq)
+      .where(sql`${table.taskId} IS NOT NULL`),
+  ],
+);
+
+export const connectionEvent = pgTable(
+  "connection_event",
+  {
+    seq: seq().primaryKey(),
+    eventId: uuid().notNull().unique("connection_event_event_id_unique"),
+    type: text().notNull(),
+    occurredAt: instant().notNull().defaultNow(),
+    actorId: uuid().notNull(),
+    actorKind: actorKind().notNull(),
+    subjectType: text().notNull().$type<SubjectType>(),
+    subjectId: uuid().notNull(),
+    taskId: uuid(),
+    connection: jsonb().notNull().$type<EventConnection>(),
+  },
+  (table) => [
+    index("connection_event_occurred_at").on(table.occurredAt),
+    index("connection_event_task")
       .on(table.taskId, table.seq)
       .where(sql`${table.taskId} IS NOT NULL`),
   ],

@@ -66,6 +66,18 @@ The server also writes `oauthRevoke` when it ends a grant because the client pre
 
 The admin is the actor in each entry. A maximum access change counts the grants it narrowed and their distinct people. Raising the maximum records zero for both counts.
 
+## Changes made through an app connection
+
+When someone approves an MCP client in the browser, every event written through that connection stores a copy of the connection's ID, the person who approved it, the app's client ID, and the app's name. The copy stays readable after the connection ends or the app is deleted, for as long as an audit entry. See [Retention](#retention). **Event retention** doesn't apply to the copy, so the list can include an event that the event API no longer returns.
+
+`GET /api/v1/connection-events` lists these events newest first, for the same callers as the audit log and with the same `limit` and `cursor`. `taskId` keeps the events of one task. In each item, `connection` has `grantId`, `approvedBy`, `clientId`, `clientName`, and `active`, which is `false` once the connection has ended. Workspace admins see the same list on the task page under **App connections**.
+
+`clientName` is the name that Resolay had on file when the change was made. Unless an admin registered the app, the app chose that name itself, so check `clientId` to tell apart two apps with the same name.
+
+The list leaves out changes made in the web app, with a personal API key or an agent's client credentials, by the server CLI, or by the server itself, and changes made before the server recorded connections. Adding a task to a Project or removing it from one is listed, but editing the Project itself writes no event, so that isn't.
+
+Events that members, webhooks, chat channels, notifications, and MCP clients receive don't include the connection.
+
 ## Retention
 
-The API never lists entries older than 90 days (2,160 hours). A server running the `all` or `worker` role periodically deletes them. If every server runs the `api` role, expired entries remain in the database.
+The API never lists audit entries, or changes made through an app connection, that are older than 90 days (2,160 hours). A server running the `all` or `worker` role periodically deletes them. If every server runs the `api` role, expired entries remain in the database.

@@ -544,6 +544,7 @@ export const accessContract = defineAccessContract({
     "post /api/v1/admin/identity-providers/{id}/refresh-metadata",
     admin,
   ),
+  listConnectionEvents: operation("get /api/v1/connection-events", admin),
   listAuditEntries: operation("get /api/v1/audit-entries", admin),
   listAuditEntryTypes: operation("get /api/v1/audit-entry-types", admin),
 });
@@ -591,7 +592,7 @@ type AdministrativeOperationId = {
 }[OperationId];
 
 const adminPath =
-  /^\/api\/v1\/(invites|users|admin|webhooks|agents|audit-entries|audit-entry-types)(\/|$)/;
+  /^\/api\/v1\/(invites|users|admin|webhooks|agents|connection-events|audit-entries|audit-entry-types)(\/|$)/;
 
 export function administrativePathScope({
   method,
@@ -682,6 +683,7 @@ export const validBodies = {
   getAgentWebhook: undefined,
   setAgentWebhook: { url: "https://services.example.test/agent" },
   deleteAgentWebhook: undefined,
+  listConnectionEvents: undefined,
   listAuditEntries: undefined,
   listAuditEntryTypes: undefined,
 } satisfies {
@@ -1634,6 +1636,7 @@ function requestFixtures(
     },
     refreshIdentityProviderMetadata: { params: { id: r.saml.id } },
     deleteIdentityProvider: { params: { id: r.providerToDelete.id } },
+    listConnectionEvents: { query: {} },
     listAuditEntries: { query: {} },
     listAuditEntryTypes: {},
   } satisfies RequestFixtures;

@@ -6,6 +6,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { Label, LabelGroup } from "./labels.ts";
+import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import {
   ProjectId,
@@ -28,6 +29,7 @@ import {
   TaskChange,
   TaskId,
 } from "./tasks.ts";
+import { adminOnlyResponse } from "./users.ts";
 
 export const EventSeq = z.number().int().min(1).openapi("EventSeq");
 export type EventSeq = z.infer<typeof EventSeq>;
@@ -546,5 +548,61 @@ export const listEventsRoute = createRoute({
     410: problemResponse(
       "Retention already pruned events after `after`. The problem's `oldestSeq` is the oldest event kept.",
     ),
+  },
+});
+
+export const ConnectionEvent = z
+  .object({
+    id: envelopeFields.id,
+    type: z.string().openapi({ example: "task.updated" }),
+    occurredAt: envelopeFields.occurredAt,
+    actor: envelopeFields.actor,
+    subject: envelopeFields.subject,
+    taskId: z.union([TaskId, z.null()]),
+    connection: z.object({
+      grantId: z.uuid(),
+      approvedBy: ActorId.openapi({
+        description: "The person who approved the connection.",
+      }),
+      clientId: z.string().openapi({
+        description:
+          "The app's registered client ID or the URL of its metadata document.",
+      }),
+      clientName: z.string().openapi({
+        description:
+          "The app's name that Resolay had on file when the change was made.",
+      }),
+      active: z.boolean().openapi({
+        description: "False once the connection has ended.",
+      }),
+    }),
+  })
+  .openapi("ConnectionEvent", {
+    description:
+      "An event written through an app connection that a person approved in the browser.",
+  });
+export type ConnectionEvent = z.infer<typeof ConnectionEvent>;
+
+export const listConnectionEventsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/connection-events",
+  operationId: "listConnectionEvents",
+  security: authenticated,
+  request: {
+    query: PageQuery.extend({
+      taskId: TaskId.optional().openapi({
+        description: "Keeps the events of this task.",
+      }),
+    }),
+  },
+  responses: {
+    200: {
+      description:
+        "The events written through app connections in the last 90 days, newest first. Older events are left out.",
+      content: { "application/json": { schema: page(ConnectionEvent) } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
   },
 });

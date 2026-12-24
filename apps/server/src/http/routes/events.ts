@@ -1,8 +1,30 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { listEventsRoute } from "@resolay/schema";
-import { and, asc, gt, min } from "drizzle-orm";
+import {
+  ConnectionEvent,
+  listConnectionEventsRoute,
+  listEventsRoute,
+} from "@resolay/schema";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  isNotNull,
+  lt,
+  min,
+  sql,
+} from "drizzle-orm";
+import { auditCutoff } from "../../auth/audit.ts";
+import { liveGrant } from "../../auth/oauth/grant-access.ts";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
-import { event, eventLogHead } from "../../db/schema.ts";
+import {
+  connectionEvent,
+  event,
+  eventLogHead,
+  oauthGrant,
+} from "../../db/schema.ts";
 import { toEvent } from "../../events/log.ts";
 import {
   shownTo,
@@ -11,7 +33,8 @@ import {
 } from "../../events/matching.ts";
 import { viewerOf } from "../../events/viewer.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import { decodeCursor, pageOf, unknownCursor } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
 export function prunedPast(
@@ -76,6 +99,71 @@ export function registerEventRoutes(
         data: page.data,
         lastSeq,
       },
+      200,
+    );
+  });
+
+  app.openapi(listConnectionEventsRoute, async (c) => {
+    const auth = authorizeHuman(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { taskId, cursor, limit } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const { after } = start;
+    const [last] =
+      after === null
+        ? []
+        : await db
+            .select({ seq: connectionEvent.seq })
+            .from(connectionEvent)
+            .where(
+              and(
+                eq(connectionEvent.eventId, after),
+                gte(connectionEvent.occurredAt, auditCutoff),
+              ),
+            );
+    if (after !== null && !last) {
+      return problem(c, "validation", { errors: [unknownCursor] });
+    }
+    const rows = await db
+      .select({
+        id: connectionEvent.eventId,
+        type: connectionEvent.type,
+        occurredAt: connectionEvent.occurredAt,
+        actor: { id: connectionEvent.actorId, kind: connectionEvent.actorKind },
+        subject: {
+          type: connectionEvent.subjectType,
+          id: connectionEvent.subjectId,
+        },
+        taskId: connectionEvent.taskId,
+        connection: connectionEvent.connection,
+        active: isNotNull(oauthGrant.id),
+      })
+      .from(connectionEvent)
+      .leftJoin(
+        oauthGrant,
+        and(
+          sql`${oauthGrant.id} = (${connectionEvent.connection}->>'grantId')::uuid`,
+          liveGrant,
+        ),
+      )
+      .where(
+        and(
+          gte(connectionEvent.occurredAt, auditCutoff),
+          taskId === undefined ? undefined : eq(connectionEvent.taskId, taskId),
+          last && lt(connectionEvent.seq, last.seq),
+        ),
+      )
+      .orderBy(desc(connectionEvent.seq))
+      .limit(limit + 1);
+    return c.json(
+      pageOf(rows, limit, ({ active, ...row }) =>
+        ConnectionEvent.parse({
+          ...row,
+          occurredAt: row.occurredAt.toISOString(),
+          connection: { ...row.connection, active },
+        }),
+      ),
       200,
     );
   });

@@ -45,7 +45,7 @@ import {
   updateCommentRoute,
 } from "./comments.ts";
 import { getActorRoute, listActorsRoute } from "./directory.ts";
-import { listEventsRoute } from "./events.ts";
+import { listConnectionEventsRoute, listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
 import { JitProvisioningInput, OidcScopesInput } from "./identity-providers.ts";
 import {
@@ -400,6 +400,7 @@ export const contractRoutes = [
   updateViewPreferencesRoute,
   deleteViewPreferencesRoute,
   listEventsRoute,
+  listConnectionEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,
   getWebhookRoute,
