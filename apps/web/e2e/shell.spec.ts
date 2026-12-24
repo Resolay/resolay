@@ -190,6 +190,17 @@ test("a direct task link opens the task after signing in, and Sign out in the wo
   await expect(page).toHaveURL("/sign-in");
 });
 
+test("signing in with a return path that names another site opens the start page of this site", async ({
+  page,
+}) => {
+  await page.goto("/sign-in?redirect=%2F%09%2Fother.example.test%2Fx");
+  await page.getByLabel("Email").fill(admin.email);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+});
+
 test("signing out in one tab takes the other tab from its task to the sign-in page, and signing in as another person there opens the task again for that person", async ({
   page,
   context,
@@ -309,6 +320,11 @@ for (const [how, leave, arrive] of [
   [
     "signs out, the next person, who signed in elsewhere and goes back,",
     signOut,
+    signInElsewhereAndGoBack,
+  ],
+  [
+    "loses the session, the next person, who signed in elsewhere and goes back,",
+    loseTheSession,
     signInElsewhereAndGoBack,
   ],
 ] as const) {

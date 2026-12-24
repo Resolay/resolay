@@ -54,6 +54,7 @@ const aborted = { name: "AbortError" };
 let requested: string[];
 let reported: unknown[];
 let openChannels: (BroadcastChannel & { heard: unknown[] })[];
+let signedIn: typeof ada;
 let reload: Mock;
 let replace: Mock;
 let answersMayArrive: Promise<void>;
@@ -62,6 +63,7 @@ beforeEach(() => {
   requested = [];
   reported = [];
   openChannels = [];
+  signedIn = grace;
   reload = vi.fn();
   replace = vi.fn();
   answersMayArrive = Promise.resolve();
@@ -106,7 +108,7 @@ beforeEach(() => {
     await answersMayArrive;
     if (method !== "GET") return new Response(null, { status: 204 });
     return Response.json(
-      pathname === "/api/v1/me" ? grace : { data: [], nextCursor: null },
+      pathname === "/api/v1/me" ? signedIn : { data: [], nextCursor: null },
     );
   });
 });
@@ -268,7 +270,7 @@ test("several messages in a row reload a tab once", async () => {
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
-test("a tab that loaded its destination does not reload when it is told afterwards", async () => {
+test("a document that is being replaced does not reload when it is told afterwards", async () => {
   const other = await openTab();
   const tab = await openTab();
   signOut(tab);
@@ -278,6 +280,37 @@ test("a tab that loaded its destination does not reload when it is told afterwar
   expect(replace.mock.calls).toEqual([["/sign-in"], ["/tasks/ENG-2"]]);
   expect(reload).toHaveBeenCalledTimes(1);
 });
+
+const fresh = { staleTime: 0, retry: false };
+
+const readMe = (tab: Tab) =>
+  tab.client.fetchQuery({ ...tab.meQuery, ...fresh });
+
+const readHasPassword = (tab: Tab) =>
+  tab.client.fetchQuery({ ...tab.hasPasswordQuery, ...fresh });
+
+for (const [query, read] of [
+  ["meQuery", readMe],
+  ["hasPasswordQuery", readHasPassword],
+] as const) {
+  test(`a page stays while /me names the same person, and starts over without its page, data and compose draft before ${query} gets an answer that names another`, async () => {
+    const tab = await openTab();
+    await expect(readMe(tab)).resolves.toEqual(grace);
+    await expect(readMe(tab)).resolves.toEqual(grace);
+    expect(reload).not.toHaveBeenCalled();
+    expect(tab.unmount).not.toHaveBeenCalled();
+    signedIn = ada;
+    await expect(read(tab)).rejects.toBeDefined();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+    expect(tab.unmount).toHaveBeenCalledTimes(1);
+    expect(tab.client.getQueryCache().getAll()).toEqual([]);
+    expect(draftTitle(tab)).toBe("");
+    expect(staysOpen(tab)).toBe(false);
+    await expect(write(tab)).rejects.toMatchObject(aborted);
+    expect(requested).toEqual(Array(3).fill("GET /api/v1/me"));
+  });
+}
 
 test("a tab whose cleanup throws still reloads and does not ask to stay open", async () => {
   const other = await openTab();
