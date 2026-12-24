@@ -5,6 +5,7 @@ import {
   endGrant,
   type IssuedPair,
   type LockedRefresh,
+  lockCodeGrant,
   lockGrantOfToken,
   lockRefresh,
   spendCode,
@@ -100,10 +101,14 @@ async function oauthRevokes(workspace: Pick<Workspace, "pool">) {
   return rows;
 }
 
+const adminClient = { ip: "192.0.2.7", user_agent: "admin-browser/1.0" };
+
 async function change(workspace: Workspace, path: string, body: object) {
   const sent = await send(workspace.app, "PATCH", `/api/v1/${path}`, {
     as: workspace.admin,
     body,
+    peer: adminClient.ip,
+    headers: { "user-agent": adminClient.user_agent },
   });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
 }
@@ -683,7 +688,7 @@ describe("a grant approved for an agent", () => {
   ];
 
   test.each(endings)(
-    "$ending ends it for good, records oauthRevoke with the grant, the approver, the agent and who made the change for each live grant of an agent it ends, and leaves the other grants working",
+    "$ending ends it for good, records oauthRevoke with the grant, the approver, the agent, who made the change and from where for each live grant of an agent it ends, and leaves the other grants working",
     async ({ ends, by, reason, end, undo }) => {
       const team = await agentTeam();
       const { workspace, app, mia, coder, client, approvedFor, connect } = team;
@@ -735,6 +740,12 @@ describe("a grant approved for an agent", () => {
             },
           })),
       );
+      const { rows } = await workspace.pool.query(
+        "SELECT DISTINCT host(ip) AS ip, user_agent FROM auth_audit WHERE action = 'oauthRevoke'",
+      );
+      expect(rows).toEqual([
+        by === "admin" ? adminClient : { ip: null, user_agent: null },
+      ]);
     },
   );
 
@@ -773,7 +784,7 @@ describe("a grant approved for an agent", () => {
           hold: async (tx: Transaction) => {
             const locked = await lockRefresh(tx, tokens.refresh_token);
             if (!locked) throw new Error("The refresh token is gone");
-            await applyRefresh(tx, locked, { kind: "rotate" }, "full");
+            return () => applyRefresh(tx, locked, { kind: "rotate" }, "full");
           },
         };
       },
@@ -791,7 +802,10 @@ describe("a grant approved for an agent", () => {
               400,
               "invalid_grant",
             ),
-          hold: (tx: Transaction) => spendCode(tx, code),
+          hold: async (tx: Transaction) => {
+            const held = await lockCodeGrant(tx, code);
+            return () => spendCode(tx, code, held);
+          },
         };
       },
     },
@@ -832,9 +846,13 @@ describe("a grant approved for an agent", () => {
     async ({ apply, prepare, entries }) => {
       const team = await agentTeam();
       const { hold } = await prepare(team);
+      let finish: (() => Promise<unknown>) | undefined;
       await requestDuringChange(team.workspace, {
-        lock: hold,
+        lock: async (tx) => {
+          finish = await hold(tx);
+        },
         request: () => apply(team),
+        beforeCommit: () => finish?.(),
       });
       expect(await grantRows(team.workspace)).toEqual({ grants: 0, tokens: 0 });
       expect(await oauthRevokes(team.workspace)).toHaveLength(entries);
