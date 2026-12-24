@@ -123,6 +123,10 @@ export const inventory = {
       "snoozedGroupsFollowAwakeRows",
     ],
   },
+  "link-token": {
+    actions: ["findLink", "deleteLink"],
+    invariants: ["linkSignsInOnce"],
+  },
   "oauth-grant": {
     actions: [
       "checkApproval",
@@ -486,6 +490,11 @@ export const checks = {
     inventory: inventory.inbox,
     minimumStates: 2000,
     search: { model: "inbox", branch: "beta-beta" },
+    singleWorker: true,
+  },
+  "formal/link-token.tla.ts": {
+    inventory: inventory["link-token"],
+    minimumStates: 12,
     singleWorker: true,
   },
   "formal/oauth-grant.tla.ts": {
@@ -958,6 +967,13 @@ export const checks = {
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
   ),
+  "formal/mutants/link-token-answer-from-earlier-read.tla.ts": mutant(
+    "link-token",
+    "linkSignsInOnce",
+    "findLink(*) findLink(*) deleteLink(*) deleteLink(*)",
+    valueIs("answers", "signed-in", "path"),
+    valueIs("answers", "signed-in", "body"),
+  ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
     "tokenActsAsGrantSubject",
@@ -1297,6 +1313,13 @@ export const checks = {
         return at(viewed, "read") === true && at(newer, "read") === false;
       },
     ),
+  ),
+  "formal/coverage/link-token-second-use-refused.tla.ts": cover(
+    "link-token",
+    "SecondUseRefused",
+    'findLink(*) findLink(*) deleteLink("body") deleteLink("path")',
+    valueIs("answers", "signed-in", "body"),
+    valueIs("answers", "refused", "path"),
   ),
   "formal/coverage/oauth-grant-two-agents.tla.ts": cover(
     "oauth-grant",
