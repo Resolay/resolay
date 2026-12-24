@@ -574,6 +574,7 @@ describe("SSO completion refuses what changed while it waited", () => {
         await tx.delete(userIdentity).where(eq(userIdentity.userId, mia.id));
         await createUser(tx, {
           email: Email.parse(nora.email),
+          emailTrusted: true,
           handle: Handle.parse("nora"),
           displayName: "Nora",
           role: "member",
@@ -687,6 +688,7 @@ describe("SSO completion refuses what changed while it waited", () => {
         });
         await createUser(tx, {
           email: Email.parse(nora.email),
+          emailTrusted: true,
           handle: Handle.parse("nora"),
           displayName: "Nora",
           role: "member",

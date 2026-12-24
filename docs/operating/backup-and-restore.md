@@ -113,10 +113,10 @@ The steps restore the dump into a second database first. The working database st
    docker compose exec -T db psql -U resolay -d resolay_restore -c '\dt'
    ```
 
-5. Close Resolay to everyone but you, and keep it closed until step 9. Stop the reverse proxy, or limit it to your own address. Check that the server's port is published on the loopback interface only, as [Put a reverse proxy with TLS in front](../install/reverse-proxy.md) describes. The first command works whether the server runs or not, and the filter keeps the secrets of the configuration off the terminal. It must print `host_ip: 127.0.0.1` and `published: "3000"`. Without a `host_ip` line, the port is published on every interface. Then stop the server, and leave the database running:
+5. Close Resolay to everyone but you, and keep it closed until step 9. Stop the reverse proxy, or limit it to your own address. Check that the server's port is published on the loopback interface only, as [Put a reverse proxy with TLS in front](../install/reverse-proxy.md) describes. The first command works whether the server runs or not, and prints only the port bindings of the `resolay` service. Each line that starts with `-` begins one binding. Every binding must have `host_ip: 127.0.0.1`, and one of them `published: "3000"`. By default, Docker publishes a binding without `host_ip` on every interface, and it chooses the host port of a binding without `published`. Then stop the server, and leave the database running. If a separate service runs the worker, name it in the `stop` command too:
 
    ```sh
-   docker compose config | grep -E 'host_ip|published'
+   docker compose config | sed -n '/^  resolay:$/,/^  [^ ]/p' | sed -n '/^    ports:$/,/^    [^ ]/p' | grep '^      '
    docker compose stop resolay
    ```
 
@@ -130,15 +130,24 @@ The steps restore the dump into a second database first. The working database st
 
    A rename fails while another session is connected to the database. Close any `psql` session that you left open, and run the command again.
 
-7. Check the `image` of the `resolay` service in `compose.yaml`. The server migrates the database when it starts, so the image must be the version that wrote the dump, or a later one that you intend to run. Then start the server with the same `RESOLAY_SECRET_KEY` and the same `RESOLAY_PUBLIC_URL` as before, and with `RESOLAY_ROLE=api`. In that role the server answers requests and sends nothing: no webhook, chat message, push notification, or email goes out from the restored data.
-
-   First check the role that Compose will use. A `RESOLAY_ROLE` written into `compose.override.yaml` wins over the shell:
+7. Check the version that will run. The server migrates the database when it starts, so the image must be the version that wrote the dump, or a later one that you intend to run. The first command prints the image, and the second the version of your local copy of it. Put the printed image in place of `ghcr.io/resolay/resolay:X.Y.Z`:
 
    ```sh
-   RESOLAY_ROLE=api docker compose config | grep RESOLAY_ROLE
+   docker compose config | sed -n '/^  resolay:$/,/^  [^ ]/p' | grep -E '^    (image|pull_policy):'
+   docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' ghcr.io/resolay/resolay:X.Y.Z
    ```
 
-   Every line must read `RESOLAY_ROLE: api`. If one does not, change it in the file that sets it, for the time of the restore. Then start the `resolay` service alone, which also starts `db`. Leave every other service that you added stopped:
+   If the local copy is missing or has another version, fetch the image with `docker pull` and its name, and check again. With `pull_policy: never`, `docker compose pull` fetches nothing and still succeeds.
+
+   Then start the server with the same `RESOLAY_SECRET_KEY` and the same `RESOLAY_PUBLIC_URL` as before, and with `RESOLAY_ROLE=api`. In that role the server answers requests and sends nothing: no webhook, chat message, push notification, or email goes out from the restored data.
+
+   First check the role that Compose will use for the `resolay` service. A `RESOLAY_ROLE` written into `compose.override.yaml` wins over the shell:
+
+   ```sh
+   RESOLAY_ROLE=api docker compose config | sed -n '/^  resolay:$/,/^  [^ ]/p' | grep '^      RESOLAY_ROLE:'
+   ```
+
+   It must print `RESOLAY_ROLE: api`. If it does not, change it in the file that sets it, for the time of the restore. Then start the `resolay` service alone, which also starts `db`. Leave every other service that you added stopped:
 
    ```sh
    RESOLAY_ROLE=api docker compose up --detach --no-build resolay
@@ -156,12 +165,12 @@ The steps restore the dump into a second database first. The working database st
 9. Start the server in its normal role, then open Resolay again: start the reverse proxy, or remove its limit. If you changed a `RESOLAY_ROLE` in a file for step 7, change it back first. Check the role before and after the start:
 
    ```sh
-   docker compose config | grep RESOLAY_ROLE
+   docker compose config | sed -n '/^  resolay:$/,/^  [^ ]/p' | grep '^      RESOLAY_ROLE:'
    docker compose up --detach --no-build
    docker compose exec resolay printenv RESOLAY_ROLE
    ```
 
-   Neither check may print `api`. They print your usual role, or nothing when you set none, which means `all`.
+   Both checks must show your usual role. When you set none, the first prints `null`, `""`, or no line, the second prints nothing or an empty line, and the server runs as `all`. The role `api` is right only when a separate service runs the worker. Then repeat both checks with the name of that service in place of `resolay`: they must show `worker`.
 
    From this start on, the server sends what is pending, to the webhooks and integrations as step 8 left them. That includes the events of step 8, and deliveries that were pending at the time of the backup, so a receiver can get an event a second time.
 
@@ -187,7 +196,7 @@ A restore puts the whole database back to the moment of the backup. That include
 
 Resolay has no restore mode. It keeps no list of what changed after the backup, it undoes nothing for you, and it has no command that ends every session or revokes every token at once. Treat everything that was done after the backup as not done, and do again what matters. You need your own record for that: who left, which credentials leaked, and what was rotated since the time in the dump's name.
 
-One rule makes this safe. Until you have finished, Resolay stays closed and sends nothing: the server runs in the `api` role of step 7, and the reverse proxy is stopped or limited. Do not start the normal role earlier. Some changes only the person concerned can make, such as their personal chat channel. Let that person in through the limited proxy while the server is still in the `api` role.
+One rule makes this safe. Until you have finished, Resolay stays closed and sends nothing: the server runs in the `api` role of step 7, and the reverse proxy is stopped or limited. Do not start the normal role or a separate worker earlier. Some changes only the person concerned can make, such as their personal chat channel. Let that person in through the limited proxy while the server is still in the `api` role.
 
 While Resolay is closed, use the `resolay-server admin` [commands](server-commands.md) through `docker compose exec resolay`, and the API on the host at `http://127.0.0.1:3000` with an admin's personal access token that has full access.
 
@@ -198,7 +207,7 @@ The table lists the kinds of change that are known to matter. It is not complete
 | A person was deactivated                                                            | Deactivate them again with `resolay-server admin deactivate --email E`, or `PATCH /api/v1/users/{id}` and `{ "deactivated": true }`. Both end their sessions, tokens, and the app connections they approved.                                                                                                                                                                                                                           |
 | A workspace role or a project role changed                                          | Set the workspace role with `PATCH /api/v1/users/{id}` and `{ "role": "member" }`, and a project role with `PUT /api/v1/projects/{key}/members/{actorId}` and `{ "role": "member" }`. They are separate. Taking the workspace admin role also ends the app connections that the person approved for an agent.                                                                                                                          |
 | The break-glass admin was transferred                                               | Transfer it again with `resolay-server admin transfer-break-glass --to E`. Do this first when the former holder must also lose the admin role, because the API refuses to change the break-glass admin.                                                                                                                                                                                                                                |
-| A person changed their password, signed out, or revoked a token                     | Run `resolay-server admin reset-password --email E`. It sets a new password, ends their sessions and the app connections they approved, and revokes their personal access tokens, and the account stays active.                                                                                                                                                                                                                        |
+| A person changed their password, signed out, or revoked a token                     | Run `resolay-server admin reset-password --email E`. It sets a new password, ends their sessions and the app connections they approved, and revokes their personal access tokens. A deactivated account stays deactivated.                                                                                                                                                                                                             |
 | A person unlinked a single sign-on identity                                         | The identity signs in again, and a password reset does not remove it. Only the person can unlink it, under **Security & access**. An unlink alone is not enough: while the provider still sends the member's trusted email, the next sign-in links the identity again. Keep the account deactivated, or the provider disabled under **Settings > Administration > Security**, until the provider itself no longer lets that person in. |
 | An invite was withdrawn or accepted                                                 | The invite is pending again, with its first role, and an account that was created from it is gone. Withdraw the invite with `DELETE /api/v1/invites/{id}`, and invite the person again if they should join.                                                                                                                                                                                                                            |
 | A person or an agent left a project                                                 | Remove them again with `DELETE /api/v1/projects/{key}/members/{actorId}`. Deliveries that were queued for their webhook or chat channel at the backup are still sent, so pause or delete that webhook or channel as well.                                                                                                                                                                                                              |

@@ -1,5 +1,5 @@
 {
-  "id": "62de8613-8611-4d4f-b3e9-245b4b8eece7",
+  "id": "d5f4eb72-08f5-4263-9d7e-ba5d1fe83bd6",
   "prevId": "1408ab1d-1089-48a9-8016-097cba22689c",
   "version": "7",
   "dialect": "postgresql",
@@ -436,6 +436,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "email_trusted": {
+          "name": "email_trusted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "role": {
           "name": "role",
           "type": "text",
@@ -450,13 +457,6 @@
         },
         "break_glass": {
           "name": "break_glass",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "owner": {
-          "name": "owner",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -533,10 +533,6 @@
         "app_user_break_glass_is_password_admin": {
           "name": "app_user_break_glass_is_password_admin",
           "value": "NOT \"app_user\".\"break_glass\" OR (\"app_user\".\"role\" = 'admin' AND \"app_user\".\"password_hash\" IS NOT NULL)"
-        },
-        "app_user_owner": {
-          "name": "app_user_owner",
-          "value": "\"app_user\".\"owner\" = (\"app_user\".\"role\" = 'admin')"
         }
       },
       "isRLSEnabled": false

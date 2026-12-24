@@ -1174,6 +1174,63 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     },
   );
 
+  test.each([
+    { emailTrust: "claim", emailVerified: true, linked: true },
+    { emailTrust: "claim", emailVerified: false, linked: false },
+    { emailTrust: "always", emailVerified: false, linked: true },
+    { emailTrust: "never", emailVerified: true, linked: false },
+  ] as const)(
+    "a trusted email at a second provider links an account that JIT created under emailTrust $emailTrust with email_verified $emailVerified: $linked",
+    async ({ emailTrust, emailVerified, linked }) => {
+      const workspace = await workspaceWithSso({ ...jitForAll, emailTrust });
+      await addProvider(workspace, "corp-two", jitForAll);
+      idp.signInAs({ ...nora, email_verified: emailVerified });
+      const created = await signedInUser(
+        workspace.app,
+        await ssoRoundTrip(workspace.app),
+      );
+      const before = await accountRowCounts(workspace);
+      idp.signInAs({ ...nora, sub: "idp-nora-two" });
+      const attempt = await ssoRoundTrip(workspace.app, { slug: "corp-two" });
+      if (linked) {
+        expect((await signedInUser(workspace.app, attempt)).id).toBe(
+          created.id,
+        );
+        return;
+      }
+      expectDenied(attempt, "email-in-use");
+      expect(await accountRowCounts(workspace)).toEqual(before);
+      expect((await ssoAttempts(workspace)).at(-1)).toEqual({
+        action: "ssoLogin",
+        outcome: "denied",
+        user_id: created.id,
+        provider_id: await providerIdOf(workspace, "corp-two"),
+        detail: {
+          subject: "idp-nora-two",
+          email: "nora@example.com",
+          reason: "email-in-use",
+        },
+      });
+    },
+  );
+
+  test("a trusted email at a second provider links a member whose invite was accepted through SSO", async () => {
+    const workspace = await workspaceWithSso();
+    await addProvider(workspace, "corp-two");
+    await invite(workspace, "nora@example.com", "member");
+    idp.signInAs(nora);
+    const accepted = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    idp.signInAs({ ...nora, sub: "idp-nora-two" });
+    const linked = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app, { slug: "corp-two" }),
+    );
+    expect(linked.id).toBe(accepted.id);
+  });
+
   test("emailTrust never ignores a pending invite but still lets JIT create new people", async () => {
     const workspace = await workspaceWithSso({ emailTrust: "never" });
     await invite(workspace, "ivy@example.com", "member");

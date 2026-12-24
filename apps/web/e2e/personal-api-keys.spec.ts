@@ -77,7 +77,9 @@ test("a personal API key shows its secret once, works with the API, is stored no
   page,
 }) => {
   await page.goto("/sign-in");
-  await page.waitForFunction("navigator.serviceWorker.controller !== null");
+  await expect
+    .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
+    .toBe(true);
   await signIn(page, admin);
   const keys = await openApiKeys(page);
   await expect(keys.getByText("No API keys.")).toBeVisible();

@@ -59,7 +59,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(rateLimitBucketTable);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
-    "ALTER TABLE app_user ADD COLUMN owner boolean NOT NULL DEFAULT false",
+    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean NOT NULL DEFAULT false",
   );
   return previous;
 }
@@ -69,7 +69,9 @@ async function migrateToThisRelease({
 }: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE app_user DROP COLUMN owner");
+  await pool.query(
+    "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
+  );
   await migrate(drizzle({ client: pool }), { migrationsFolder });
 }
 
@@ -1342,7 +1344,9 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   });
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE app_user DROP COLUMN owner");
+  await pool.query(
+    "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
+  );
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1350,15 +1354,15 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const tables = await pool.query<{ name: string }>(
     "SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
   );
-  const columnsOfThisRelease: Record<string, string> = {
+  const added: Record<string, string> = {
+    app_user:
+      "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
     task: `'{"outcome_id":null}'::jsonb`,
-    app_user: "jsonb_build_object('owner', t.role = 'admin')",
   };
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
     for (const { name } of tables.rows) {
-      const added = before ? columnsOfThisRelease[name] : undefined;
-      const addition = added ? ` || ${added}` : "";
+      const addition = before && added[name] ? ` || ${added[name]}` : "";
       const { rows } = await pool.query<{ value: string }>(
         `SELECT (to_jsonb(t)${addition})::text AS value FROM ${name} t ORDER BY value`,
       );
@@ -1547,11 +1551,47 @@ test("the grant subject migration keeps every grant of a person and its tokens a
   ).toEqual([{ actor_id: coder }]);
 });
 
-test("the workspace owner migration makes every existing admin an owner, suspended ones included, and no member, and then refuses an admin who is not an owner and an owner who is not an admin", async () => {
+test("the email trust migration keeps every existing account and trusts its email, and trusts the email of an account written without the column", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0040_oauth_grant_subject"),
+  });
+  const addPerson = async (handle: string, role: string) => {
+    const { rows } = await pool.query<{ id: string }>(
+      "INSERT INTO actor (kind, handle, display_name) VALUES ('human', $1, $1) RETURNING id",
+      [handle],
+    );
+    await pool.query(
+      "INSERT INTO app_user (actor_id, email, role) VALUES ($1, $2, $3)",
+      [one(rows).id, `${handle}@example.test`, role],
+    );
+  };
+  await addPerson("ada", "admin");
+  await addPerson("mia", "member");
+  const stored = async () =>
+    (await pool.query("SELECT * FROM app_user ORDER BY email")).rows;
+  const before = await stored();
+
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0041_app_user_email_trusted"),
+  });
+
+  expect(await stored()).toEqual(
+    before.map((account) => ({ ...account, email_trusted: true })),
+  );
+  await addPerson("nora", "member");
+  expect((await stored()).at(-1)).toMatchObject({
+    email: "nora@example.test",
+    email_trusted: true,
+  });
+});
+
+test("the workspace owner migration makes every existing admin an owner, suspended ones included, and no member, and then refuses an admin who is not an owner and an owner who is not an admin", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0041_app_user_email_trusted"),
   });
   const personOf = async (
     handle: string,

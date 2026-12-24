@@ -169,6 +169,7 @@ async function createAdmin(db: Database, values: Values): Promise<void> {
     async (tx) => {
       const created = await createUser(tx, {
         email,
+        emailTrusted: true,
         handle,
         displayName,
         role: "admin",

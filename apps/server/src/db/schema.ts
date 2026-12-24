@@ -161,6 +161,7 @@ export const appUser = pgTable(
     actorId: uuid().primaryKey(),
     kind: actorKind().notNull().default("human"),
     email: text().notNull().unique(uniqueConstraint.userEmail).$type<Email>(),
+    emailTrusted: boolean().notNull().default(true),
     role: text().notNull().$type<WorkspaceRole>(),
     passwordHash: text(),
     breakGlass: boolean().notNull().default(false),

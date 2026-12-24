@@ -56,6 +56,7 @@ export async function findUser(
 
 export type NewUser = {
   email: Email;
+  emailTrusted: boolean;
   handle: Handle;
   displayName: string;
   role: WorkspaceRole;
@@ -86,6 +87,7 @@ export async function createUser(
       await tx.insert(appUser).values({
         actorId: id,
         email: newUser.email,
+        emailTrusted: newUser.emailTrusted,
         role: newUser.role,
         owner: newUser.role === "admin",
         passwordHash: newUser.passwordHash,
