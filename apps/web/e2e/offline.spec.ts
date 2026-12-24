@@ -32,7 +32,9 @@ function skipWhereTheWorkerCannotGoOffline(browserName: string) {
 }
 
 function untilControlled(page: Page) {
-  return page.waitForFunction("navigator.serviceWorker.controller !== null");
+  return expect
+    .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
+    .toBe(true);
 }
 
 async function signInWithTheWorker(

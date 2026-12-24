@@ -19,6 +19,7 @@ const account: fc.Arbitrary<Account> = fc.record({
   role: fc.constantFrom(...WorkspaceRole.options),
   breakGlass: fc.boolean(),
   active: fc.boolean(),
+  emailTrusted: fc.boolean(),
 });
 
 const domainOfEmail: Record<string, string> = {
@@ -131,6 +132,7 @@ describe("account resolution", () => {
       role: "admin",
       breakGlass: true,
       active: true,
+      emailTrusted: true,
     };
     const base: ResolutionInput = {
       intent: { kind: "sign-in" },
@@ -174,7 +176,7 @@ describe("account resolution", () => {
     });
   });
 
-  test("an email never links an admin or a deactivated account", () => {
+  test("an email never links an admin, a deactivated account, or an account whose own email is not trusted", () => {
     property((given, decision) => {
       if (decision.kind !== "link-by-email") return;
       expect(given.emailOwner).toMatchObject({
@@ -182,6 +184,7 @@ describe("account resolution", () => {
         role: "member",
         breakGlass: false,
         active: true,
+        emailTrusted: true,
       });
     });
   });
@@ -228,6 +231,7 @@ describe("account resolution", () => {
       const { jit } = given.provider;
       expect(jit.enabled).toBe(true);
       expect(decision.email).toBe(given.claims.email);
+      expect(decision.emailTrusted).toBe(emailIsTrusted(given));
       expect(given.emailOwner).toBeNull();
       if (jit.allowedDomains.length === 0) return;
       expect(emailIsTrusted(given)).toBe(true);
@@ -271,7 +275,7 @@ describe("account resolution", () => {
     const address = "eve@example.com";
     expect(
       resolveAccount(newcomer(address, "always", ["example.com"])),
-    ).toEqual({ kind: "provision", email: address });
+    ).toEqual({ kind: "provision", email: address, emailTrusted: true });
     expect(resolveAccount(newcomer(address, "claim", ["example.com"]))).toEqual(
       { kind: "deny", reason: "invite-required", userId: null },
     );
@@ -281,6 +285,7 @@ describe("account resolution", () => {
     expect(resolveAccount(newcomer(address, "never", []))).toEqual({
       kind: "provision",
       email: address,
+      emailTrusted: false,
     });
   });
 
