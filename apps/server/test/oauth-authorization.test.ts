@@ -595,6 +595,50 @@ describe("the authorization request", () => {
     ]);
   });
 
+  test("a redirect URI with an apostrophe in its path gets the answer on that path as written", async () => {
+    const { app, mia } = await team();
+    const own = "https://client.example.test/o'neil/cb";
+    const client = await registered(app, "none", { redirect_uris: [own] });
+    const { code, back } = await approvedCode(
+      app,
+      mia.credentials,
+      client.client_id,
+      { redirect_uri: own },
+    );
+    expect(back.href).toBe(
+      `${own}?${new URLSearchParams({ code, state: "state-1", iss: issuer })}`,
+    );
+  });
+
+  test("a redirect URI with LOCALHOST in capitals gets the answer on localhost in lowercase, takes no other port, and its code is exchanged with the URI as written", async () => {
+    const { app, mia } = await team();
+    const own = "http://LOCALHOST:33418/cb";
+    const client = await registered(app, "none", { redirect_uris: [own] });
+    const { code, verifier, back } = await approvedCode(
+      app,
+      mia.credentials,
+      client.client_id,
+      { redirect_uri: own },
+    );
+    expect(back.href).toBe(
+      `http://localhost:33418/cb?${new URLSearchParams({ code, state: "state-1", iss: issuer })}`,
+    );
+    refusalPage(
+      await authorize(
+        app,
+        mia.credentials,
+        authorizeQuery(client.client_id, pkce().challenge, {
+          redirect_uri: "http://LOCALHOST:53111/cb",
+        }),
+      ),
+    );
+    issued(
+      await exchange(app, client.client_id, code, verifier, {
+        redirect_uri: own,
+      }),
+    );
+  });
+
   test("the consent page shows on every request, also when the person already granted the client as much on that resource, and whatever prompt says", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);

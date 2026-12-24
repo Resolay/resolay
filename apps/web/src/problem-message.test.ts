@@ -37,6 +37,17 @@ test("team problem codes use team wording even when a detail is present", () => 
   }
 });
 
+test("a refused chat test message says that there were too many requests", () => {
+  expect(
+    problemMessage(
+      new ProblemError({
+        type: problemType("rate-limited"),
+        ...problemCatalog["rate-limited"],
+      }),
+    ),
+  ).toBe("Too many requests");
+});
+
 test("other errors keep their original message", () => {
   expect(problemMessage(new Error("Offline"))).toBe("Offline");
   expect(
