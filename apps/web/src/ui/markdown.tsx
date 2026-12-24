@@ -39,7 +39,7 @@ function useMentionsOf(
 }
 
 export function useMentionSource(project: Project): MentionSource {
-  const { data: members } = useSuspenseQuery(membersQuery(project.key));
+  const { data: members = [] } = useQuery(membersQuery(project.key));
   const { data: tasks = [] } = useQuery(
     projectTasksQuery(project.key, "priority"),
   );

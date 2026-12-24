@@ -28,6 +28,7 @@ import {
   isCrossCutting,
   type Plan,
   plan,
+  planForMerged,
   planForUnknownChange,
   readFormalPaths,
   vitestOptions,
@@ -45,6 +46,8 @@ change is unknown and every check is selected; name another base with
 
 Options:
   --plan          print the plan and run nothing
+  --merged        only run pnpm typecheck on HEAD with the last fetched
+                  origin/main merged into it, in a temporary folder
   --heavy         also run the heavy checks
   --only a,b      run only these checks, heavy ones included
   --skip a,b      do not run these checks
@@ -63,6 +66,7 @@ Exit codes: 0 every selected check ran and passed, 1 a check failed,
 export type Options = {
   help: boolean;
   planOnly: boolean;
+  merged: boolean;
   paths: string[];
   base: string | undefined;
   heavy: boolean;
@@ -73,12 +77,13 @@ export type Options = {
   json: boolean;
 };
 
-type Switch = "help" | "planOnly" | "heavy" | "failFast" | "verbose" | "json";
+type Switch = Exclude<keyof Options, "paths" | "base" | "only" | "skip">;
 
 const switches = new Map<string, Switch>([
   ["--help", "help"],
   ["-h", "help"],
   ["--plan", "planOnly"],
+  ["--merged", "merged"],
   ["--heavy", "heavy"],
   ["--fail-fast", "failFast"],
   ["--verbose", "verbose"],
@@ -95,6 +100,7 @@ export function parseArguments(
   const options: Options = {
     help: false,
     planOnly: false,
+    merged: false,
     paths: [],
     base: undefined,
     heavy: false,
@@ -144,12 +150,16 @@ export function parseArguments(
       error: "--base picks the commits to compare with, so it takes no paths.",
     };
   }
+  if (options.merged && (options.base ?? options.paths[0]) !== undefined) {
+    return { error: "--merged takes no --base and no paths." };
+  }
   return options;
 }
 
 export type ChangeSet =
   | { source: "arguments"; changes: Change[] }
   | { source: "git"; base: string; behind: number; changes: Change[] }
+  | { source: "merged" }
   | { source: "unknown"; reason: string };
 
 export function parseNameStatus(output: string): Change[] {
@@ -208,13 +218,26 @@ function gitIn(root: string, env: NodeJS.ProcessEnv) {
     });
 }
 
+function gitOutputIn(root: string, env: NodeJS.ProcessEnv) {
+  const git = gitIn(root, env);
+  return (...args: string[]) => {
+    const result = git(...args);
+    if (result.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+    }
+    return result.stdout;
+  };
+}
+
+const mainRef = "refs/remotes/origin/main";
+
 export function collectChangeSet(
   root: string,
   base: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): ChangeSet {
   const git = gitIn(root, env);
-  const ref = base ?? "refs/remotes/origin/main";
+  const ref = base ?? mainRef;
   const name = base ?? "origin/main";
   if (git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).status !== 0) {
     return {
@@ -229,13 +252,7 @@ export function collectChangeSet(
       reason: `git diff ${name}...HEAD failed: ${committed.stderr.trim()}`,
     };
   }
-  const output = (...args: string[]) => {
-    const result = git(...args);
-    if (result.status !== 0) {
-      throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
-    }
-    return result.stdout;
-  };
+  const output = gitOutputIn(root, env);
   const untracked = output("ls-files", "--others", "--exclude-standard", "-z")
     .split("\0")
     .filter((path) => path !== "")
@@ -500,6 +517,8 @@ function describeChangeSet(changeSet: ChangeSet): string {
   switch (changeSet.source) {
     case "unknown":
       return `The change set is unknown, so every check is selected: ${changeSet.reason}.`;
+    case "merged":
+      return "Checking HEAD with origin/main merged into it.";
     case "arguments":
       return `Change set: ${plural(changeSet.changes.length, "path")} given on the command line.`;
     case "git":
@@ -943,6 +962,74 @@ export async function checkMigrations(
   };
 }
 
+function migrationsIn(files: string[], journal: string): string[] {
+  const { entries } = JSON.parse(journal);
+  return files
+    .filter((file) => file.endsWith(".sql"))
+    .map((file) => {
+      const tag = basename(file, ".sql");
+      const entry = entries.find((each: { tag: string }) => each.tag === tag);
+      return `${tag} (${entry ? new Date(entry.when).toISOString() : "not in the journal"})`;
+    });
+}
+
+export function reusedMigrationNumbers(
+  root: string,
+  env: NodeJS.ProcessEnv,
+): string[] {
+  const git = gitOutputIn(root, env);
+  const folder = "apps/server/drizzle";
+  const journal = `${folder}/meta/_journal.json`;
+  const onMain = migrationsIn(
+    lines(git("ls-tree", "--name-only", mainRef, `${folder}/`)),
+    git("show", `${mainRef}:${journal}`),
+  );
+  const number = (migration: string) => Number.parseInt(migration, 10);
+  return migrationsIn(
+    readdirSync(join(root, folder)),
+    readFileSync(join(root, journal), "utf8"),
+  ).flatMap((here) =>
+    onMain
+      .filter((main) => number(main) === number(here) && main !== here)
+      .map((main) => `${here} has the number of ${main} on origin/main`),
+  );
+}
+
+export async function checkMerged(context: Context): Promise<CheckRun> {
+  const { root, scratch, env } = context;
+  const merged = join(scratch, "merged");
+  const mergeEnv = { ...env, GIT_INDEX_FILE: join(scratch, "merged.index") };
+  const { status, stdout, stderr } = gitIn(root, mergeEnv)(
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "-z",
+    "HEAD",
+    mainRef,
+  );
+  const [tree = "", ...conflicts] = stdout.split("\0").filter(Boolean);
+  if (status !== 0) {
+    const reason = `origin/main does not merge into HEAD: ${conflicts.join(", ") || stderr.trim()}`;
+    return { outcome: "failed", output: "", reason };
+  }
+  const git = gitOutputIn(root, mergeEnv);
+  git("read-tree", tree);
+  git("checkout-index", "--all", `--prefix=${merged}/`);
+  const store = await runCommand(["pnpm", "store", "path"], root, context);
+  const install = [
+    "pnpm",
+    "install",
+    "--frozen-lockfile",
+    "--prefer-offline",
+    `--store-dir=${store.output.trim()}`,
+  ];
+  const run = runOf(install, await runCommand(install, merged, context));
+  if (run.outcome !== "passed") return run;
+  const typecheck = ["pnpm", "typecheck"];
+  return runOf(typecheck, await runCommand(typecheck, merged, context));
+}
+
 function lines(output: string): string[] {
   return output.split("\n").filter((line) => line !== "");
 }
@@ -1097,7 +1184,20 @@ export function checkRunner(
     if (id === "openapi" || id === "mcp-tools") {
       return checkGeneratedFile(id, context);
     }
-    if (id === "migrations") return checkMigrations(context);
+    if (id === "merged" || id === "migrations") {
+      const git = gitIn(context.root, context.env);
+      if (git("rev-parse", "--verify", mainRef).status !== 0) {
+        const reason = "origin/main did not resolve; run git fetch origin main";
+        return { outcome: "unavailable", output: "", reason };
+      }
+    }
+    if (id === "merged") return checkMerged(context);
+    if (id === "migrations") {
+      const reused = reusedMigrationNumbers(context.root, context.env);
+      return reused.length === 0
+        ? checkMigrations(context)
+        : { outcome: "failed", output: "", reason: reused.join("; ") };
+    }
     if (id === "api-check") return checkApi(context);
     const commands = commandsFor(id, selection, exists);
     if (commands[0]?.[0] === "scripts/e2e.sh") {
@@ -1205,11 +1305,15 @@ async function main(): Promise<void> {
             return { path, kind };
           }),
         }
-      : collectChangeSet(root, parsed.base);
+      : parsed.merged
+        ? { source: "merged" }
+        : collectChangeSet(root, parsed.base);
   const selection =
     changeSet.source === "unknown"
       ? planForUnknownChange(changeSet.reason)
-      : plan(changeSet.changes, readFormalPaths(root));
+      : changeSet.source === "merged"
+        ? planForMerged
+        : plan(changeSet.changes, readFormalPaths(root));
   const echo = (text: string) => {
     (parsed.json ? process.stderr : process.stdout).write(text);
   };

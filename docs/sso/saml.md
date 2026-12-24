@@ -158,7 +158,7 @@ Resolay then finds the account as described in [How a sign-in finds its account]
 SAML has no verified-email flag, so `emailTrust` takes `never` or `always`. `claim` is not available for SAML.
 
 - `never` is the default. Resolay does not link an existing account by email and does not match invites by email. JIT provisioning without `jit.allowedDomains` still creates accounts.
-- `always` trusts every address the identity provider sends. Resolay links existing members by email, accepts invites, and applies `jit.allowedDomains`.
+- `always` trusts every address the identity provider sends. Resolay accepts invites, applies `jit.allowedDomains`, and links a member by email when the account was created with a [trusted email](index.md#how-a-sign-in-finds-its-account). When members move here from a provider that did not trust their email, keep that provider enabled until each of them has signed in through it and linked this one from **Settings > Security & access**.
 
 With either setting, Resolay never links an admin account by email. An admin signs in another way and links the provider from **Settings > Security & access**. The break-glass admin never signs in through single sign-on.
 

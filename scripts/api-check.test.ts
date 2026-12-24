@@ -260,6 +260,11 @@ const created = eventOf("task.created");
 const closed = eventOf("task.closed");
 const handle = { type: "string", pattern: "^[a-z]+$" };
 const narrowerHandle = { type: "string", pattern: "^[a-f]+$" };
+const anyArray = { type: "array" };
+const labelLists = {
+  type: "array",
+  items: { type: "array", items: { type: "string" } },
+};
 const cursorHeader = {
   headers: { "x-cursor": { schema: { type: "string" } } },
 };
@@ -561,6 +566,26 @@ describe("the OpenAPI check", () => {
       "optional-response-header-removed",
     ],
     [
+      "a response header becomes an integer",
+      answering(created, cursorHeader),
+      answering(created, {
+        headers: { "x-cursor": { schema: { type: "integer" } } },
+      }),
+      "response-header-type-compatible",
+    ],
+    [
+      "a response array loses the schema of its items",
+      answering(object({ labels: labelLists })),
+      answering(object({ labels: { type: "array", items: anyArray } })),
+      "response-property-type-changed",
+    ],
+    [
+      "a nullable response array loses the schema of its items",
+      answering({ ...labelLists, type: ["array", "null"] }),
+      answering({ type: ["array", "null"] }),
+      "response-property-type-changed",
+    ],
+    [
       "a response's media type is renamed",
       answering(created),
       {
@@ -734,6 +759,152 @@ describe("the OpenAPI check", () => {
           ),
         ),
       ).not.toEqual([]);
+    },
+  );
+});
+
+test(
+  "fails when a header of a shared response becomes an integer",
+  startingOasdiff,
+  () => {
+    const sharing = (type: string) => ({
+      ...eventsDocument({
+        responses: { 429: { $ref: "#/components/responses/Limited" } },
+      }),
+      components: {
+        responses: {
+          Limited: {
+            description: "A refusal.",
+            headers: { "x-window": { schema: { type } } },
+          },
+        },
+      },
+    });
+    expect(ids(sharing("string"), sharing("integer"))).toEqual([
+      "response-header-type-compatible",
+    ]);
+  },
+);
+
+describe("a response union whose released variants write a shared guarantee differently", () => {
+  const text = { type: "string" };
+  const integer = { type: "integer" };
+  const number = { type: "number" };
+
+  function gaining(released: [Schema, Schema], added: Schema): string[] {
+    const variants = [
+      eventOf("task.created", { value: released[0] }),
+      eventOf("task.closed", { value: released[1] }),
+      eventOf("task.exported", { value: added }),
+    ].map((variant) => ({ ...variant, required: ["type", "value"] }));
+    return ids(
+      eventsDocument(answering(eventUnion(...variants.slice(0, 2)))),
+      eventsDocument(answering(eventUnion(...variants))),
+    );
+  }
+
+  test.each<[string, [Schema, Schema], Schema]>([
+    ["a string beside an integer and a number", [integer, number], text],
+    [
+      "a number beside a nullable string and a string",
+      [{ type: ["string", "null"] }, text],
+      number,
+    ],
+    [
+      "zero beside a minimum of one and an exclusive minimum of zero",
+      [
+        { ...integer, minimum: 1 },
+        { ...integer, exclusiveMinimum: 0 },
+      ],
+      { ...integer, minimum: 0 },
+    ],
+    [
+      "no maximum beside a maximum and an exclusive maximum",
+      [
+        { ...number, maximum: 9 },
+        { ...number, exclusiveMaximum: 10 },
+      ],
+      number,
+    ],
+    [
+      "the exclusive maximum itself beside a lower maximum",
+      [
+        { ...number, maximum: 9 },
+        { ...number, exclusiveMaximum: 10 },
+      ],
+      { ...number, maximum: 10 },
+    ],
+    [
+      "a higher maximum beside a maximum and a lower exclusive maximum",
+      [
+        { ...number, maximum: 9 },
+        { ...number, exclusiveMaximum: 8 },
+      ],
+      { ...number, maximum: 10 },
+    ],
+    [
+      "another value beside a constant and an enum that holds it",
+      [
+        { ...text, const: "main" },
+        { ...text, enum: ["main", "side"] },
+      ],
+      { ...text, enum: ["other"] },
+    ],
+    [
+      "string items beside integer and number items",
+      [
+        { type: "array", items: integer },
+        { type: "array", items: number },
+      ],
+      { type: "array", items: text },
+    ],
+  ])(
+    "fails when a new variant allows %s",
+    startingOasdiff,
+    (_change, released, added) => {
+      expect(gaining(released, added)).toEqual(["response-body-one-of-added"]);
+    },
+  );
+
+  test.each<[string, [Schema, Schema], Schema]>([
+    ["a number beside an integer and a number", [integer, number], number],
+    [
+      "a minimum of one beside an exclusive minimum of zero and a higher minimum",
+      [
+        { ...number, exclusiveMinimum: 0 },
+        { ...number, minimum: 5 },
+      ],
+      { ...number, minimum: 1 },
+    ],
+    [
+      "a lower exclusive maximum beside a maximum and an exclusive maximum",
+      [
+        { ...number, maximum: 9 },
+        { ...number, exclusiveMaximum: 8 },
+      ],
+      { ...number, exclusiveMaximum: 9 },
+    ],
+    [
+      "its own value beside two different values",
+      [
+        { ...text, enum: ["main"] },
+        { ...text, enum: ["side"] },
+      ],
+      { ...text, enum: ["other"] },
+    ],
+    [
+      "its own annotation beside two different annotations",
+      [
+        { ...text, "x-label": "Created" },
+        { ...text, "x-label": "Closed" },
+      ],
+      { ...text, "x-label": "Exported" },
+    ],
+  ])(
+    "passes when a new variant has %s",
+    startingOasdiff,
+    (_change, released, added) => {
+      expect(gaining(released, added)).toEqual([]);
     },
   );
 });
@@ -1128,6 +1299,47 @@ describe("a request schema, compared beyond what oasdiff reports", () => {
   ])("passes when %s", startingOasdiff, (_change, head) => {
     expect(ids(releasedProject, head)).toEqual([]);
   });
+
+  test(
+    "passes when an annotation changes with a new value of a request enum",
+    startingOasdiff,
+    () => {
+      const kindOf = (kinds: string[], labels: string[]) =>
+        creatingProjectNamed(projectName, {
+          kind: { type: "string", enum: kinds, "x-labels": labels },
+        });
+      expect(
+        ids(
+          kindOf(["bug"], ["Bug"]),
+          kindOf(["bug", "chore"], ["Bug", "Chore"]),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  test(
+    "fails when a new optional property accepts less than the map that covered its name",
+    startingOasdiff,
+    () => {
+      const fields = {
+        type: "object",
+        additionalProperties: { type: "string", maxLength: 100 },
+      };
+      const naming = (issuer: Schema) =>
+        creatingProjectNamed(projectName, {
+          fields: { ...fields, properties: { issuer } },
+        });
+      const released = creatingProjectNamed(projectName, { fields });
+      expect(ids(released, naming({ type: "string", maxLength: 100 }))).toEqual(
+        [],
+      );
+      expect(
+        found(released, naming({ type: "string", maxLength: 50 })),
+      ).toEqual([
+        "request-input-constraint-tightened at POST /api/v1/projects: the `application/json` request body/properties/fields/properties/issuer: `maxLength` is `50`, and was `100`",
+      ]);
+    },
+  );
 
   test(
     "reports nothing of its own when a schema is rewritten as an intersection that accepts the same inputs, which oasdiff still fails",
@@ -1694,6 +1906,22 @@ describe("the MCP check", () => {
     ],
   ])("fails when %s", (_change, head, change) => {
     expect(changes(head)).toEqual([change]);
+  });
+
+  test("fails when a new optional parameter accepts less than the map that covered its name", () => {
+    const labels = {
+      type: "object",
+      additionalProperties: { type: ["string", "integer"] },
+    };
+    const label = (color: Schema) =>
+      mcpToolBreakingChanges(
+        toolTaking("save_label", labels),
+        toolTaking("save_label", { ...labels, properties: { color } }),
+      ).map(({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`);
+    expect(label({ type: ["string", "integer", "null"] })).toEqual([]);
+    expect(label({ type: "string" })).toEqual([
+      "mcp-type-narrowed at save_label/properties/color: no longer accepts the type `integer`",
+    ]);
   });
 
   test("fails when one of three alternatives is removed", () => {
