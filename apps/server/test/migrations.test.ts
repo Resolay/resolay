@@ -1775,7 +1775,7 @@ test("the team visibility migration makes every existing team private and no sto
   ).rejects.toMatchObject({ code: "23514", constraint: "project_visibility" });
 });
 
-test("after the team visibility migration, the statements with which the previous release creates a team, appends an event and writes each of its audit actions succeed, and the team is private and the event is not public", async () => {
+test("after the team visibility migration, statements written for the schema before it still create a team, append an event and write each earlier audit action, and the team is private and the event is not public", async () => {
   const {
     db,
     earlierAuditActions,
