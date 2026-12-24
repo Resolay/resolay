@@ -262,8 +262,7 @@ export const removeProjectMemberRoute = createRoute({
   request: { params: memberParams },
   responses: {
     204: {
-      description:
-        "The actor left the project. Any member may remove themself.",
+      description: "The actor left the team. Any member may remove themself.",
     },
     400: validationResponse,
     401: unauthenticatedResponse,

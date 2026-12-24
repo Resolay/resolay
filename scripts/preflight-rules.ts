@@ -130,7 +130,7 @@ export const checks: Record<CheckId, Check> = {
       "scripts/api-check.ts",
       "packages/schema/openapi.json",
       "packages/schema/api-breaking-acknowledged.json",
-      "packages/mcp/tools*.json",
+      "packages/mcp/tools.json",
     ],
   },
   tests: {
@@ -257,6 +257,7 @@ const runnerSetup = [
 ];
 
 const browserInstalls = [
+  String.raw`sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true`,
   "pnpm --filter @resolay/web exec playwright install --with-deps chromium",
   'scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium',
   `pnpm --filter @resolay/web exec playwright install --with-deps chromium \${{ matrix.browser }}`,
@@ -492,7 +493,6 @@ export const areas: Area[] = [
     tests: {
       projects: ["@resolay/mcp", "@resolay/server"],
       related: true,
-      pinned: ["scripts/api-check.test.ts"],
     },
   },
   {

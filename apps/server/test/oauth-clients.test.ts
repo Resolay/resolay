@@ -159,7 +159,7 @@ async function tableLock({ pool }: Workspace, statement: string) {
   };
 }
 
-test("dynamic client registration is off by default and accepts only on or off in the environment", () => {
+test("dynamic client registration is off by default or when empty and accepts only on or off in the environment", () => {
   const environment = {
     DATABASE_URL: "postgres://db.example.test/resolay",
     RESOLAY_PUBLIC_URL: "https://server.example.test",
@@ -167,6 +167,7 @@ test("dynamic client registration is off by default and accepts only on or off i
   };
   expect(parseConfig(environment).oauthClientRegistration).toBe(false);
   for (const [value, enabled] of [
+    ["", false],
     ["off", false],
     ["on", true],
   ] as const) {
@@ -175,11 +176,12 @@ test("dynamic client registration is off by default and accepts only on or off i
         .oauthClientRegistration,
     ).toBe(enabled);
   }
-  for (const value of ["", "invalid"]) {
-    expect(() =>
-      parseConfig({ ...environment, RESOLAY_OAUTH_CLIENT_REGISTRATION: value }),
-    ).toThrow("RESOLAY_OAUTH_CLIENT_REGISTRATION");
-  }
+  expect(() =>
+    parseConfig({
+      ...environment,
+      RESOLAY_OAUTH_CLIENT_REGISTRATION: "invalid",
+    }),
+  ).toThrow("RESOLAY_OAUTH_CLIENT_REGISTRATION");
 });
 
 test("dynamic registration stays closed until setup creates the workspace", async () => {

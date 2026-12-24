@@ -92,6 +92,15 @@ export const inventory = {
       "topologicalOrderCoversTasks",
     ],
   },
+  headers: {
+    actions: [
+      "requestUpdate",
+      "commitUpdate",
+      "readSubscription",
+      "sendRequest",
+    ],
+    invariants: ["headersMatchRequestUrl"],
+  },
   inbox: {
     actions: [
       "appendEvent",
@@ -425,6 +434,11 @@ export const checks = {
   "formal/graph.tla.ts": {
     inventory: inventory.graph,
     minimumStates: 900,
+    singleWorker: true,
+  },
+  "formal/headers.tla.ts": {
+    inventory: inventory.headers,
+    minimumStates: 1500,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
@@ -805,6 +819,13 @@ export const checks = {
     ),
   ),
 
+  "formal/mutants/headers-compare-url-at-request.tla.ts": mutant(
+    "headers",
+    "headersMatchRequestUrl",
+    "commitUpdate(*) commitUpdate(*) readSubscription sendRequest",
+    valueIs("sent", "old", 0, "url"),
+    valueIs("sent", "new", 0, "headersFor"),
+  ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
     "newArrivalsStayUnread",
@@ -1165,6 +1186,14 @@ export const checks = {
         JSON.stringify(field(last, "parents")) ===
         JSON.stringify(field(before, "parents")),
     ),
+  ),
+  "formal/coverage/headers-retry-after-move.tla.ts": cover(
+    "headers",
+    "RetryAfterMove",
+    "readSubscription commitUpdate(*) sendRequest readSubscription sendRequest",
+    valueIs("sent", "old", 0, "headersFor"),
+    valueIs("sent", "new", 1, "url"),
+    valueIs("sent", null, 1, "headersFor"),
   ),
   "formal/coverage/inbox-stale-snooze.tla.ts": cover(
     "inbox",

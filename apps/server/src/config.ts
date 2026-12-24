@@ -45,7 +45,9 @@ const Environment = z.object({
       .optional(),
   ),
   RESOLAY_EMAIL_FROM: unsetWhenEmpty(z.string().trim().min(1).optional()),
-  RESOLAY_OAUTH_CLIENT_REGISTRATION: z.enum(["on", "off"]).default("off"),
+  RESOLAY_OAUTH_CLIENT_REGISTRATION: unsetWhenEmpty(
+    z.enum(["on", "off"]).default("off"),
+  ),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 });
 

@@ -1,11 +1,13 @@
 import type { AuditEntryType } from "@resolay/schema";
 import { type SQL, sql } from "drizzle-orm";
 import type { Queryable } from "../db/client.ts";
-import { authAudit } from "../db/schema.ts";
+import { authAudit, workspace } from "../db/schema.ts";
+import { defaultWorkspaceSettings } from "../db/workspace.ts";
 import type { ClientInfo } from "./sessions.ts";
 
-const auditRetentionHours = 90 * 24;
-export const auditCutoff = sql`now() - make_interval(hours => ${auditRetentionHours})`;
+export const auditCutoff = sql`now() - make_interval(hours => 24 * coalesce(
+  (SELECT (${workspace.settings} ->> 'auditRetentionDays')::int FROM ${workspace}),
+  ${defaultWorkspaceSettings.auditRetentionDays}))`;
 
 export type AuditRecord = {
   action: AuditEntryType;

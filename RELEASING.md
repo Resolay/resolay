@@ -1,6 +1,6 @@
 # Releasing Resolay
 
-A release is a `vX.Y.Z` git tag on the head of `main`. Pushing the tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which publishes the image and creates the GitHub release.
+A release is a `vX.Y.Z` git tag on the commit on `main` that changes the version to `X.Y.Z`. After CI succeeds on that commit, [`.github/workflows/tag.yml`](.github/workflows/tag.yml) creates the tag and starts [`.github/workflows/release.yml`](.github/workflows/release.yml), which publishes the image and creates the GitHub release.
 
 ## Versions
 
@@ -15,27 +15,20 @@ The root `package.json` holds the version. Every workspace package carries the s
 
 ## Cut a release
 
-1. Open a pull request that sets the version:
+1. Merge everything the release contains. What is merged after the version pull request is not in the release.
+2. Open a pull request that sets the version:
 
    ```sh
    node scripts/set-version.ts X.Y.Z
    ```
 
-2. Merge it once CI is green.
-3. Tag the merge commit, which is the head of `main`, and push the tag:
-
-   ```sh
-   git fetch origin main
-   git tag -a vX.Y.Z -m vX.Y.Z origin/main
-   git push origin vX.Y.Z
-   ```
-
-4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs and the [Authentik checklist tests](TESTING.md#the-tests-of-the-script), then publishes. It pushes the image for both platforms without a tag and saves the digest in a workflow-run artifact. It checks the SBOMs and that both platforms' provenance names the tagged commit, then signs the image and verifies the signature. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
+3. Merge it once CI is green. Until the tag exists, merge no pull request that changes a file under `.github/workflows`, because GitHub can then [refuse the tag](#when-a-release-run-fails).
+4. Watch the **CI**, **Release tag**, and **Release** workflow runs in the Actions tab, or with `gh run watch`. CI runs on the merge commit, **Release tag** creates `vX.Y.Z` on that commit, and **Release** publishes it. **Release** checks that the tag is a `0.x` version that equals `package.json`, is on the commit on `main` that changes the version to it, and is the highest release tag, runs the CI jobs and the [Authentik checklist tests](TESTING.md#the-tests-of-the-script), then publishes. It pushes the image for both platforms without a tag and saves the digest in a workflow-run artifact. It checks the SBOMs and that both platforms' provenance names the tagged commit, then signs the image and verifies the signature. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
 5. Check the result:
    - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…` and the command that verifies its signature.
    - `docker run --rm ghcr.io/resolay/resolay:X.Y.Z version` prints `X.Y.Z`.
    - From a machine that did not build the image, the commands in [Verifying images](https://docs.resolay.com/verifying-images) pass.
-6. Add an `## API` section before the `## Image` heading in the release notes. On rerun, the release workflow keeps the notes before `## Image` and rewrites the image block with the current image reference, the cosign signature verification command, and a link to the verifying-images guide at the release tag. List every item the release deprecates or removes, and every entry that `packages/schema/api-breaking-acknowledged.json` holds for the previous release tag. Those entries no longer apply after this release, and the API check fails until the next pull request deletes them. After the first release that contains `packages/mcp/tools.json`, also delete `packages/mcp/tools.v0.4.0.json`, its fallback entry in `scripts/api-check.ts`, the test of that pinned fallback in `scripts/api-check.test.ts`, and the snapshot's exclusion in `biome.json`. [API stability](https://docs.resolay.com/api-stability) describes the rules.
+6. Add an `## API` section before the `## Image` heading in the release notes. On rerun, the release workflow keeps the notes before `## Image` and rewrites the image block with the current image reference, the cosign signature verification command, and a link to the verifying-images guide at the release tag. List every item the release deprecates or removes, and every entry that `packages/schema/api-breaking-acknowledged.json` holds for the previous release tag. Those entries no longer apply after this release, and the API check fails until the next pull request deletes them. [API stability](https://docs.resolay.com/api-stability) describes the rules.
 
 Publishing runs one job at a time, with room for up to 100 pending publish jobs. The highest release tag check decides which job can move the image tags.
 
@@ -57,6 +50,19 @@ Pin `X.Y.Z`, or `X.Y` to take patches, rather than `latest`. A new minor version
 
 Never move, delete, or re-push a tag once it is pushed. Someone may already have pulled what it named.
 
+When there is no tag or no **Release** run after the version pull request is merged:
+
+- **CI failed on the merge commit**: re-run its failed jobs. The tag is created once that run succeeds.
+- **Release tag failed because GitHub refused the tag**: the workflow's token cannot tag a commit when `main` has since changed a workflow file. Push the tag to the commit that the error names, then re-run the failed job, which keeps the tag and starts the release:
+
+  ```sh
+  git fetch origin main
+  git push origin <commit>:refs/tags/vX.Y.Z
+  ```
+
+- **Release tag failed because the tag is on another commit**: release the next patch version.
+- **Release tag failed for another reason**: re-run its failed job. It keeps a tag that is already on the commit and starts the release if it has not started.
+
 Do not re-run release workflows for tags published before the first signed release. The old publish job writes unsigned image tags, including `latest`.
 
 - **A transient failure**, such as a timeout or a network, registry, or signing service error during cosign verification, calls for re-running the failed jobs from the Actions tab. What the re-run does depends on how far the failed run got:
@@ -66,5 +72,5 @@ Do not re-run release workflows for tags published before the first signed relea
 
   Once the image tags verify, the workflow publishes the GitHub release and updates its image reference.
 - **Cosign rejected the signature**. Fix the cause on `main` and release the next patch version.
-- **Anything else failed**, such as a version mismatch, a tag that is not on `main`, or a failing test: fix the cause on `main` and release the next patch version. The failed tag stays without a release.
+- **Anything else failed**, such as a tag that is not on the commit that changes the version to it, or a failing test: fix the cause on `main` and release the next patch version. The failed tag stays without a release.
 - **A published release is broken**: fix it on `main` and release the next patch version.

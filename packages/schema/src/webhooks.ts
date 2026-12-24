@@ -57,6 +57,84 @@ export const SubscriptionFilter = WebhookFilter.extend({
 }).openapi("SubscriptionFilter");
 export type SubscriptionFilter = z.infer<typeof SubscriptionFilter>;
 
+const reservedHeaderNames = [
+  "connection",
+  "content-encoding",
+  "content-length",
+  "content-type",
+  "expect",
+  "host",
+  "keep-alive",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "user-agent",
+];
+const reservedHeaderPrefixes = ["proxy-", "resolay-", "webhook-"];
+
+const WebhookCustomHeaderName = z
+  .string()
+  .max(128)
+  .regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/, {
+    error: "Use only letters, digits, and !#$%&'*+-.^_`|~ in a header name.",
+  })
+  .refine(
+    (name) => {
+      const lower = name.toLowerCase();
+      return !(
+        reservedHeaderNames.includes(lower) ||
+        reservedHeaderPrefixes.some((prefix) => lower.startsWith(prefix))
+      );
+    },
+    { error: "This header name is reserved." },
+  )
+  .openapi({
+    description: `The header's name. Reserved, in any case: ${reservedHeaderNames.join(", ")}, and names that start with ${reservedHeaderPrefixes.join(", ")}.`,
+    example: "Authorization",
+  });
+
+const WebhookCustomHeaderValue = z
+  .string()
+  .max(4096)
+  .regex(/^[!-~]([ -~]*[!-~])?$/, {
+    error:
+      "Use only printable ASCII characters in a header value, with no space at either end.",
+  })
+  .openapi({
+    description: "The header's value. No response returns it.",
+  });
+
+export const WebhookCustomHeadersInput = z
+  .array(
+    z.strictObject({
+      name: WebhookCustomHeaderName,
+      value: WebhookCustomHeaderValue,
+    }),
+  )
+  .max(20)
+  .superRefine((headers, context) => {
+    const seen = new Set<string>();
+    for (const [index, { name }] of headers.entries()) {
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) {
+        context.addIssue({
+          code: "custom",
+          message: "Another header already has this name.",
+          path: [index, "name"],
+        });
+      }
+      seen.add(lower);
+    }
+  })
+  .openapi("WebhookCustomHeadersInput", {
+    description:
+      "Secret headers to send with every delivery. The list replaces every stored header, and an empty list removes them all. Without this field, the stored headers stay, unless the request changes `url`, which removes them.",
+  });
+export type WebhookCustomHeadersInput = z.infer<
+  typeof WebhookCustomHeadersInput
+>;
+
 export const WebhookSubscription = z
   .object({
     id: WebhookId,
@@ -64,6 +142,10 @@ export const WebhookSubscription = z
     url: z.url(),
     description: z.string(),
     filter: SubscriptionFilter,
+    customHeaders: z.array(z.object({ name: z.string() })).openapi({
+      description:
+        "The names of the secret headers sent with every delivery. No response returns their values.",
+    }),
     disabledReason: z.nullable(DisabledReason).openapi({
       description:
         "Null while the subscription sends. `paused` is set by the owner, `gone` and `failing` by the server.",
@@ -80,6 +162,7 @@ export const CreateWebhook = z
     url: WebhookUrl,
     description: z.string().max(500).default(""),
     filter: WebhookFilterInput.default({ types: [], projectIds: [] }),
+    customHeaders: WebhookCustomHeadersInput.optional(),
   })
   .openapi("CreateWebhook");
 export type CreateWebhook = z.infer<typeof CreateWebhook>;
@@ -89,12 +172,18 @@ export const UpdateWebhook = z
     url: WebhookUrl,
     description: z.string().max(500),
     filter: WebhookFilterInput,
+    customHeaders: WebhookCustomHeadersInput,
     disabledReason: z.enum(["paused"]).nullable().openapi({
       description:
         "`paused` stops sending. `null` resumes from where fan-out stopped.",
     }),
   })
   .partial()
+  .refine(
+    ({ url, customHeaders }) =>
+      url !== undefined || customHeaders === undefined,
+    { error: "Send the URL together with customHeaders.", path: ["url"] },
+  )
   .openapi("UpdateWebhook");
 export type UpdateWebhook = z.infer<typeof UpdateWebhook>;
 

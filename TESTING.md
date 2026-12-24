@@ -13,7 +13,7 @@ The server test suite keeps an access contract for every REST operation. Add an 
 
 ## Formal models
 
-Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, and inbox updates. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
+Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, webhook headers, and inbox updates. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
 
 ## Agent end-to-end test across two hosts
 
@@ -235,7 +235,7 @@ Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the scr
 
 `apps/web/e2e/authentik-checklist.spec.ts` runs the script against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
 
-These tests do not run on pull requests. The release workflow runs them before it publishes, and a failure stops the release. Before you push a release tag, start them on `main` with `gh workflow run authentik-checklist.yml --ref main`, or run `pnpm build` and `pnpm --filter @resolay/web authentik-checklist` on your machine.
+These tests do not run on pull requests. The release workflow runs them before it publishes, and a failure stops the release. Before you merge the version pull request of a release, start them on `main` with `gh workflow run authentik-checklist.yml --ref main`, or run `pnpm build` and `pnpm --filter @resolay/web authentik-checklist` on your machine.
 
 ## Upgrade test
 

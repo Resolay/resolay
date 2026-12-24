@@ -5,6 +5,8 @@ import {
   type EventType,
   type Project,
   ProjectId,
+  type UpdateWebhook,
+  type WebhookCustomHeadersInput,
   type WebhookDelivery,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
@@ -60,8 +62,12 @@ export function projectOptionsWith(
   ];
 }
 
-export function webhookBodyOf(form: FormData): CreateWebhook {
+export function webhookBodyOf(
+  form: FormData,
+  customHeaders?: WebhookCustomHeadersInput,
+): CreateWebhook {
   return {
+    customHeaders,
     description: textOf(form, "description"),
     url: textOf(form, "url"),
     filter: {
@@ -69,6 +75,14 @@ export function webhookBodyOf(form: FormData): CreateWebhook {
       projectIds: form.getAll("projectIds").map((id) => ProjectId.parse(id)),
     },
   };
+}
+
+export function webhookChangeOf(
+  savedUrl: string,
+  body: CreateWebhook,
+): UpdateWebhook {
+  const { url, ...settings } = body;
+  return url === savedUrl && body.customHeaders === undefined ? settings : body;
 }
 
 export type WebhookStatus = {

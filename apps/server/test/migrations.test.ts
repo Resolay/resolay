@@ -1445,7 +1445,7 @@ test("the grant subject migration keeps every grant of a person and its tokens a
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0037_connection_event"),
+    migrationsFolder: migrationsUpTo("0039_audit_retention_change"),
   });
   const actorOf = async (kind: string, handle: string) => {
     const { rows } = await pool.query<{ id: string }>(

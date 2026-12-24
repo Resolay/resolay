@@ -40,7 +40,12 @@ import {
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
-import { insertSubscription, toSubscription, urlAllowed } from "./webhooks.ts";
+import {
+  destinationUpdate,
+  insertSubscription,
+  toSubscription,
+  urlAllowed,
+} from "./webhooks.ts";
 
 export function registerAgentRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -182,7 +187,7 @@ export function registerAgentRoutes(
   app.openapi(setAgentWebhookRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const { url } = c.req.valid("json");
+    const { url, customHeaders } = c.req.valid("json");
     if (!(await urlAllowed(egressAllow, url))) {
       return problem(c, "egress-blocked");
     }
@@ -192,7 +197,7 @@ export function registerAgentRoutes(
       const [changed] = await tx
         .update(webhookSubscription)
         .set({
-          url,
+          ...destinationUpdate(secretKey, url, customHeaders),
           disabledReason: sql`CASE WHEN ${webhookSubscription.disabledReason} = 'paused' THEN 'paused' END`,
         })
         .where(eq(webhookSubscription.ownerId, found.id))
@@ -204,6 +209,7 @@ export function registerAgentRoutes(
         url,
         description: "",
         filter: { types: [], projectIds: [] },
+        customHeaders,
       });
       return { created };
     });

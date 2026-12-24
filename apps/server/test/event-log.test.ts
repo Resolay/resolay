@@ -510,51 +510,76 @@ describe("GET /connection-events", () => {
     }
   });
 
-  test("a change of 89 days ago is listed and kept, and one older than 90 days is not listed before it is deleted, and pruning deletes its record while a longer event retention keeps its event", async () => {
-    const { workspace, project, grant } = await connectedTeam();
-    const { app, admin, pool } = workspace;
-    await send(app, "PATCH", "/api/v1/workspace", {
-      as: admin,
-      body: { eventRetentionDays: 365 },
-    });
-    const start = await lastSeq(workspace);
-    for (const title of ["Old", "Recent"]) {
-      await callTool(workspace, grant, "save_task", {
-        projectId: project.id,
-        title,
-      });
-    }
-    for (const table of ["event", "connection_event"]) {
-      await pool.query(
-        `UPDATE ${table} SET occurred_at = now() - CASE seq WHEN $1 THEN interval '2160 hours 1 minute' ELSE interval '89 days' END WHERE seq >= $1`,
-        [start + 1],
+  test.each([
+    {
+      setting: { eventRetentionDays: 365 },
+      ages: ["2160 hours 1 minute", "89 days"],
+      records: ["Recent"],
+      events: ["Old", "Recent"],
+    },
+    {
+      setting: { auditRetentionDays: 30 },
+      ages: ["721 hours", "0 hours"],
+      records: ["Recent"],
+      events: ["Old", "Recent"],
+    },
+    {
+      setting: { eventRetentionDays: 1 },
+      ages: ["721 hours", "0 hours"],
+      records: ["Old", "Recent"],
+      events: ["Recent"],
+    },
+  ])(
+    "with the setting $setting and the other retention at 90 days, of an old and a recent change from $ages ago $records are listed before and after pruning, which keeps the events $events",
+    async ({ setting, ages, records, events }) => {
+      const { workspace, project, grant } = await connectedTeam();
+      const { app, admin, pool } = workspace;
+      const start = await lastSeq(workspace);
+      for (const title of ["Old", "Recent"]) {
+        const args = { projectId: project.id, title };
+        await callTool(workspace, grant, "save_task", args);
+      }
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT id FROM event WHERE seq > $1 ORDER BY seq",
+        [start],
       );
-    }
-    const { rows } = await pool.query<{ id: string }>(
-      "SELECT id FROM event WHERE seq = $1",
-      [start + 2],
-    );
-    const kept = async (table: string) =>
-      (
+      const titleOf = ({ id }: { id: string }) =>
+        ["Old", "Recent"][rows.findIndex((row) => row.id === id)];
+      for (const table of ["event", "connection_event"]) {
         await pool.query(
-          `SELECT seq::int FROM ${table} WHERE seq > $1 ORDER BY seq`,
-          [start],
-        )
-      ).rows.map(({ seq }) => seq);
-    const both = [start + 1, start + 2];
-    const { body } = await send(app, "GET", "/api/v1/connection-events", {
-      as: admin,
-    });
-    expect(
-      page(ConnectionEvent)
-        .parse(body)
-        .data.map(({ id }) => ({ id })),
-    ).toEqual(rows);
-    expect(await kept("connection_event")).toEqual(both);
-    await pruneExpired(database(pool));
-    expect(await kept("connection_event")).toEqual([start + 2]);
-    expect(await kept("event")).toEqual(both);
-  });
+          `UPDATE ${table} SET occurred_at = now() - ($2::interval[])[(seq - $1)::int] WHERE seq > $1`,
+          [start, ages],
+        );
+      }
+      await send(app, "PATCH", "/api/v1/workspace", {
+        as: admin,
+        body: setting,
+      });
+      const listed = async () => {
+        const { body } = await send(app, "GET", "/api/v1/connection-events", {
+          as: admin,
+        });
+        const { data } = page(ConnectionEvent).parse(body);
+        return data.map(titleOf).reverse();
+      };
+      const kept = async (table: string, id: string) =>
+        (
+          await pool.query<{ id: string }>(
+            `SELECT ${id} AS id FROM ${table} WHERE seq > $1 ORDER BY seq`,
+            [start],
+          )
+        ).rows.map(titleOf);
+      expect(await listed()).toEqual(records);
+      expect(await kept("connection_event", "event_id")).toEqual([
+        "Old",
+        "Recent",
+      ]);
+      await pruneExpired(database(pool));
+      expect(await listed()).toEqual(records);
+      expect(await kept("connection_event", "event_id")).toEqual(records);
+      expect(await kept("event", "id")).toEqual(events);
+    },
+  );
 
   test("the connection stays out of the tool answer, the events, the webhook, the task's history and the notification", async () => {
     const { workspace, project, grant } = await connectedTeam();
