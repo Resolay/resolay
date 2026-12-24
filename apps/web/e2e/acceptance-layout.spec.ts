@@ -20,6 +20,7 @@ import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
+import { propertyChip } from "./property-chips.ts";
 import { expect, type Locator, test } from "./test.ts";
 
 let world: World;
@@ -673,7 +674,7 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       const create = dialog.getByRole("button", { name: "Create task" });
       await expect(title).toBeFocused();
       await expect(description).toBeVisible();
-      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await expect(propertyChip(dialog, "Status")).toBeEnabled();
       await page.keyboard.press("Tab");
       await expect(description).toBeFocused();
       await page.keyboard.type("Step 1: check the hero images");
@@ -725,9 +726,9 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await expect(projectField).toBeEnabled();
       for (const field of [
         description,
-        dialog.getByLabel("Status", { exact: true }),
-        dialog.getByLabel("Priority", { exact: true }),
-        dialog.getByLabel("Assignee", { exact: true }),
+        propertyChip(dialog, "Status"),
+        propertyChip(dialog, "Priority"),
+        propertyChip(dialog, "Assignee"),
         projectField,
         ...footer,
       ]) {
@@ -760,7 +761,7 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
       const title = dialog.getByRole("textbox", { name: "Title" });
       const description = dialog.getByRole("textbox", { name: "Description" });
       await expect(title).toBeFocused();
-      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await expect(propertyChip(dialog, "Status")).toBeEnabled();
       let attempts = 0;
       await page.context().route("**/api/v1/tasks", (route) => {
         if (route.request().method() !== "POST") return route.fallback();

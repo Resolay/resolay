@@ -3,12 +3,10 @@ import {
   type CreateTask,
   createTaskRoute,
   type OutcomeId,
-  type Priority,
   type Project,
   type ProjectId,
   type ProjectMember,
   type Status,
-  type StatusId,
 } from "@resolay/schema";
 import {
   type QueryClient,
@@ -20,6 +18,7 @@ import {
 } from "@tanstack/react-query";
 import {
   type FormEvent,
+  type ReactNode,
   Suspense,
   useEffect,
   useId,
@@ -56,12 +55,15 @@ import {
   missingFields,
   refusedFields,
 } from "../compose-draft.ts";
+import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
 import { useMentionSource } from "./markdown.tsx";
-import { priorities } from "./priority.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
+import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
+import { StatusDot } from "./status-dot.tsx";
 import { TextField } from "./text-field.tsx";
 
 function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
@@ -198,7 +200,7 @@ export function TaskComposeDialog({
     formRef.current
       ?.closest('[role="dialog"]')
       ?.querySelector<HTMLElement>(
-        `[data-field="${field}"] :is(input, select, [role="textbox"])`,
+        `[data-field="${field}"] :is(input, select, [role="textbox"], [aria-haspopup="menu"])`,
       )
       ?.focus();
   }
@@ -403,7 +405,7 @@ export function TaskComposeDialog({
               )}
             </Suspense>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex flex-wrap items-start gap-2">
             <PropertyRow
               statuses={statuses?.data ?? []}
               members={members?.data ?? []}
@@ -415,7 +417,7 @@ export function TaskComposeDialog({
               retryStatuses={() => void statuses?.refetch()}
               retryMembers={() => void members?.refetch()}
             />
-            <div data-field="outcomeId" className="min-w-0">
+            <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
               <SelectField
                 label="Project"
                 value={eligibleOutcomeId(draft, eligibleOutcomes ?? []) ?? ""}
@@ -565,91 +567,147 @@ function PropertyRow({
   retryMembers: () => void;
 }) {
   const fallback = defaultStatusOf(statuses);
-  const active = members.filter(({ actor }) => actor.deactivatedAt === null);
+  const defaultLabel =
+    fallback === null ? "Default" : `Default (${fallback.name})`;
+  const status = statuses.find(({ id }) => id === draft.statusId);
+  const active = members
+    .map(({ actor }) => actor)
+    .filter(({ deactivatedAt }) => deactivatedAt === null);
   return (
     <>
-      <div data-field="statusId">
-        <SelectField
-          label="Status"
-          value={draft.statusId ?? ""}
-          disabled={statusError || statuses.length === 0}
-          error={
-            problems.statusId ??
-            (statusError ? "Couldn't load options." : undefined)
-          }
-          onChange={(event) =>
-            edit({
-              statusId:
-                event.target.value === ""
-                  ? null
-                  : (event.target.value as StatusId),
-            })
-          }
-        >
-          <option value="">
-            {fallback === null ? "Default" : `Default (${fallback.name})`}
-          </option>
-          {[...statuses]
-            .sort((a, b) => a.position - b.position)
-            .map((status) => (
-              <option key={status.id} value={status.id}>
-                {status.name}
-              </option>
-            ))}
-        </SelectField>
-        {statusError ? (
-          <Button variant="ghost" className="mt-1" onClick={retryStatuses}>
-            Retry
-          </Button>
-        ) : null}
-      </div>
-      <div data-field="priority">
-        <SelectField
-          label="Priority"
-          value={String(draft.priority)}
-          error={problems.priority}
-          onChange={(event) =>
-            edit({ priority: Number(event.target.value) as Priority })
-          }
-        >
-          {priorities.map((priority) => (
-            <option key={priority.value} value={priority.value}>
-              {priority.label}
-            </option>
+      <PropertyChip
+        field="statusId"
+        label="Status"
+        icon={<StatusDot status={status ?? fallback ?? undefined} />}
+        value={status?.name ?? defaultLabel}
+        disabled={statusError || statuses.length === 0}
+        problem={problems.statusId}
+        retry={statusError ? retryStatuses : undefined}
+      >
+        <MenuItem onSelect={() => edit({ statusId: null })}>
+          <StatusDot status={fallback ?? undefined} />
+          <span className="truncate">{defaultLabel}</span>
+        </MenuItem>
+        {[...statuses]
+          .sort((a, b) => a.position - b.position)
+          .map((each) => (
+            <MenuItem
+              key={each.id}
+              onSelect={() => edit({ statusId: each.id })}
+            >
+              <StatusDot status={each} />
+              <span className="truncate">{each.name}</span>
+            </MenuItem>
           ))}
-        </SelectField>
-      </div>
-      <div data-field="assigneeId">
-        <SelectField
-          label="Assignee"
-          value={draft.assigneeId ?? ""}
-          disabled={membersError || members.length === 0}
-          error={
-            problems.assigneeId ??
-            (membersError ? "Couldn't load options." : undefined)
-          }
-          onChange={(event) =>
-            edit({
-              assigneeId:
-                event.target.value === ""
-                  ? null
-                  : (event.target.value as ActorId),
-            })
-          }
-        >
-          <option value="">No assignee</option>
-          {active.map(({ actor }) => (
-            <option key={actor.id} value={actor.id}>
-              {actor.displayName}
-            </option>
-          ))}
-        </SelectField>
-        {membersError ? (
-          <Button variant="ghost" className="mt-1" onClick={retryMembers}>
-            Retry
-          </Button>
-        ) : null}
-      </div>
+      </PropertyChip>
+      <PropertyChip
+        field="priority"
+        label="Priority"
+        icon={<PriorityIcon priority={draft.priority} decorative />}
+        value={priorityOf(draft.priority).label}
+        problem={problems.priority}
+      >
+        {priorities.map((each) => (
+          <MenuItem
+            key={each.value}
+            onSelect={() => edit({ priority: each.value })}
+          >
+            <PriorityIcon priority={each.value} decorative />
+            {each.label}
+          </MenuItem>
+        ))}
+      </PropertyChip>
+      <PropertyChip
+        field="assigneeId"
+        label="Assignee"
+        icon={
+          <svg
+            viewBox="0 0 16 16"
+            aria-hidden
+            className="size-4 shrink-0 text-ink-muted"
+          >
+            <path
+              d="M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8Zm-5 5.5c.5-2.25 2.5-3.5 5-3.5s4.5 1.25 5 3.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        }
+        value={
+          active.find(({ id }) => id === draft.assigneeId)?.displayName ??
+          "No assignee"
+        }
+        disabled={membersError || members.length === 0}
+        problem={problems.assigneeId}
+        retry={membersError ? retryMembers : undefined}
+      >
+        <ActorChoices
+          actors={active}
+          emptyLabel="No assignee"
+          onChoose={(assigneeId) => edit({ assigneeId })}
+        />
+      </PropertyChip>
     </>
+  );
+}
+
+function PropertyChip({
+  field,
+  label,
+  icon,
+  value,
+  disabled = false,
+  problem,
+  retry,
+  children,
+}: {
+  field: ComposeField;
+  label: string;
+  icon: ReactNode;
+  value: string;
+  disabled?: boolean;
+  problem: string | undefined;
+  retry?: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  const messageId = useId();
+  const message = problem ?? (retry ? "Couldn't load options." : undefined);
+  return (
+    <div
+      data-field={field}
+      className="flex max-w-56 flex-col items-start gap-1"
+    >
+      <Menu>
+        <MenuTrigger
+          disabled={disabled}
+          aria-label={`${label}: ${value}`}
+          aria-invalid={message === undefined ? undefined : true}
+          aria-describedby={message === undefined ? undefined : messageId}
+          className="flex h-9 max-w-full items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm hover:bg-hover disabled:opacity-50 aria-invalid:border-danger"
+        >
+          {icon}
+          <span className="truncate">{value}</span>
+        </MenuTrigger>
+        <MenuContent
+          align="start"
+          collisionPadding={8}
+          className="max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
+        >
+          {children}
+        </MenuContent>
+      </Menu>
+      {message === undefined ? null : (
+        <p id={messageId} className="text-xs text-danger">
+          {message}
+        </p>
+      )}
+      {retry ? (
+        <Button variant="ghost" onClick={retry}>
+          Retry
+        </Button>
+      ) : null}
+    </div>
   );
 }
