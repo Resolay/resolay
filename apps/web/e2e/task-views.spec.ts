@@ -4,6 +4,7 @@ import {
   createTaskRoute,
   createViewPreferencesRoute,
   listStatusesRoute,
+  listTasksRoute,
   listViewPreferencesRoute,
   type Priority,
   type Project,
@@ -1104,6 +1105,48 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
     taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
   ).toBeDisabled();
   await context.setOffline(false);
+});
+
+test("a changed status moves its task and the focus before the list is read again", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Smithy");
+  const reader = await newReader(api, project);
+  const nail = await newTask(api, project, `Forge the nail ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const statusPicker = taskItem(page, nail).getByRole("button", {
+    name: "Status: Backlog",
+  });
+  await expect(statusPicker).toBeVisible();
+
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === listTasksRoute.path,
+    async (route) => {
+      await released;
+      await route.fallback();
+    },
+  );
+  await statusPicker.press("Enter");
+  await page
+    .getByRole("menu", { name: "Status" })
+    .getByRole("menuitem", { name: "In Progress" })
+    .press("Enter");
+  const moved = page
+    .getByRole("region", { name: "In Progress" })
+    .getByRole("link", { name: nail.identifier });
+  await expect(moved).toBeFocused();
+  const read = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === listTasksRoute.path,
+  );
+  release();
+  await (await read).finished();
+  await expect(moved).toBeFocused();
 });
 
 test("a Display change made offline applies to the open page only, and the menu says it was not saved", async ({

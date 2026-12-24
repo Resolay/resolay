@@ -10,10 +10,6 @@ random_hex() {
   head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'
 }
 
-free_port() {
-  node --eval 'const probe = require("node:net").createServer(); probe.listen(0, () => { console.log(probe.address().port); probe.close(); });'
-}
-
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   : "${UPGRADE_IMAGE_UNDER_TEST_ID:?In GitHub Actions, set UPGRADE_IMAGE_UNDER_TEST_ID to the image ID or digest that the build step reported.}"
   run=resolay-upgrade-$GITHUB_RUN_ID
@@ -26,7 +22,7 @@ project=$run-$attempt-$(random_hex 4)
 compose_files=(--file "$root/docker/compose.yaml" --file "$root/docker/compose.upgrade.yaml")
 compose=(docker compose --project-name "$project" "${compose_files[@]}")
 
-receiver_port=$(free_port)
+receiver_port=4402
 export RESOLAY_PUBLIC_URL=http://localhost:3000
 export RESOLAY_EGRESS_ALLOW=host.docker.internal
 export UPGRADE_IMAGE=$UPGRADE_IMAGE_UNDER_TEST

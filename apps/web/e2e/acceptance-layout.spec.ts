@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveOutcomeRoute,
   createCommentRoute,
   createOutcomeRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  getProjectRoute,
   listNotificationsRoute,
   type Notification,
   setProjectMemberRoute,
@@ -23,6 +25,7 @@ import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
+import { propertyChip } from "./property-chips.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 let world: World;
@@ -661,6 +664,16 @@ function uncoveredWhole(element: Element): string | null {
 test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enough to scroll shows each focused field and the title error whole and uncovered, and the footer stays in view and in place", async ({
   browser,
 }) => {
+  const { api } = await workspace();
+  const team = await api.request(getProjectRoute, {
+    params: { key: world.project.key },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: "Website delivery for every regional storefront",
+      leadTeamId: team.id,
+    },
+  });
   await showScreen(
     browser,
     { ...zoomedWindows["1280x800"], colorScheme: "light" },
@@ -676,7 +689,7 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       const create = dialog.getByRole("button", { name: "Create task" });
       await expect(title).toBeFocused();
       await expect(description).toBeVisible();
-      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await expect(propertyChip(dialog, "Status")).toBeEnabled();
       await page.keyboard.press("Tab");
       await expect(description).toBeFocused();
       await page.keyboard.type("Step 1: check the hero images");
@@ -728,9 +741,9 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await expect(projectField).toBeEnabled();
       for (const field of [
         description,
-        dialog.getByLabel("Status", { exact: true }),
-        dialog.getByLabel("Priority", { exact: true }),
-        dialog.getByLabel("Assignee", { exact: true }),
+        propertyChip(dialog, "Status"),
+        propertyChip(dialog, "Priority"),
+        propertyChip(dialog, "Assignee"),
         projectField,
         ...footer,
       ]) {
@@ -748,6 +761,7 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await expectShownAboveTheFooter(error);
     },
   );
+  await api.request(archiveOutcomeRoute, { params: { id: outcome.id } });
 });
 
 test("at 200% zoom of a 1280x800 window, when the server fails to create a New task draft long enough to scroll, Enter in Title shows the reason as an alert whole, uncovered and in view beside the footer, and keeps the typed text", async ({
@@ -763,7 +777,7 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
       const title = dialog.getByRole("textbox", { name: "Title" });
       const description = dialog.getByRole("textbox", { name: "Description" });
       await expect(title).toBeFocused();
-      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await expect(propertyChip(dialog, "Status")).toBeEnabled();
       let attempts = 0;
       await page.context().route("**/api/v1/tasks", (route) => {
         if (route.request().method() !== "POST") return route.fallback();
@@ -783,6 +797,7 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
         "Step 1: check the hero images",
         "Step 2: compress them",
         "Step 3: compare the page weight",
+        "Step 4: check the pages on a phone",
       ];
       await page.keyboard.type(typedTitle);
       await page.keyboard.press("Tab");
