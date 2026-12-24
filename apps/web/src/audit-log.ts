@@ -167,7 +167,12 @@ export function outcomeOf(
   return auditOutcomes.find((outcome) => outcome === metadata.outcome) ?? null;
 }
 
-const keysNamingSomeone = new Set(["userId", "providerId"]);
+const keysNamingSomeone = new Set([
+  "userId",
+  "providerId",
+  "agentId",
+  "approvedBy",
+]);
 
 function shownValueOf(value: unknown): string {
   if (typeof value === "string") return value;

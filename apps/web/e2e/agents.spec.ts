@@ -4,15 +4,19 @@ import {
   createCommentRoute,
   createTaskRoute,
   listAgentTokensRoute,
+  listOAuthGrantsRoute,
   listStatusesRoute,
   meRoute,
   setAgentWebhookRoute,
   setProjectMemberRoute,
+  updateAgentRoute,
   updateTaskRoute,
+  updateUserRoute,
 } from "@resolay/schema";
-import { moveFocusTo } from "./acceptance/keyboard.ts";
+import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
+import { withDatabase } from "./acceptance/world.ts";
 import { agentApi, answered, signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, serverUrl } from "./instance.ts";
 import {
   cellsOf,
   expectExplicitRoles,
@@ -24,6 +28,7 @@ import {
   stacked,
 } from "./key-tables.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
+import { callMcp, testClient } from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -161,7 +166,7 @@ test("rotating the secret revokes every listed token and the old secret stops wo
   await clientIdRegion.getByRole("button", { name: "Rotate secret" }).click();
   const dialog = page.getByRole("dialog", { name: "Rotate secret" });
   await expect(dialog).toContainText(
-    "The current secret stops working at once, and every access token the agent holds is revoked.",
+    "The current secret stops working at once, and every access token the agent got with it is revoked. App connections that act as the agent keep working.",
   );
   await dialog.getByRole("button", { name: "Rotate secret" }).click();
   await expect(dialog).toBeHidden();
@@ -572,4 +577,166 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
   await expect(closed.getByText("Drafting the plan.")).toBeHidden();
   await closed.getByText(`${planner} posted a progress update`).click();
   await expect(closed.getByText("Waiting for review.")).toBeVisible();
+});
+
+test("an agent's page lists the app connections that act as the agent with their approver, access and last use, a revoke there or under Authorized applications shows on both pages at once, and App connections on a task and the audit log name the agent after its deactivation", async ({
+  page,
+}) => {
+  const { api, agent } = await newAgent("Coder");
+  const { project } = await workspace();
+  const reader = await newReader(api, project);
+  await api.request(updateUserRoute, {
+    params: { id: reader.user.id },
+    body: { role: "admin" },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
+  const connections = page.getByRole("region", { name: "App connections" });
+  await expect(connections.getByText("No app connections.")).toBeVisible();
+
+  const tokens = new Map<string, string>();
+  for (const name of ["Release helper", "Report writer", "Own client"]) {
+    const client = await testClient(name);
+    const connected = await client.connect(page).finally(client.close);
+    tokens.set(name, connected.access_token);
+  }
+  await withDatabase((database) =>
+    database.query(
+      `WITH acting AS (
+        UPDATE oauth_grant SET agent_id = $1 FROM oauth_client
+        WHERE oauth_client.id = client_id AND user_id = $2 AND name <> 'Own client'
+        RETURNING oauth_grant.id
+      )
+      UPDATE api_token SET kind = 'agent', actor_id = $1 FROM acting WHERE grant_id = acting.id`,
+      [agent.id, reader.user.id],
+    ),
+  );
+  const call = (name: string, tool?: Parameters<typeof callMcp>[2]) =>
+    callMcp(
+      new URL("/mcp", serverUrl).href,
+      `Bearer ${tokens.get(name)}`,
+      tool,
+    );
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Draft the release notes" },
+  });
+  const saved = await call("Release helper", {
+    name: "save_comment",
+    arguments: { taskId: task.id, body: "Drafted" },
+  });
+  expect(saved.status).toBe(200);
+  const { data: grants } = await reader.api.request(listOAuthGrantsRoute);
+  const approver = reader.user.displayName;
+  const rowOf = (name: string) => {
+    const grant = grants.find(({ client }) => client.name === name);
+    if (!grant) throw new Error(`${name} is connected`);
+    return [
+      `${name} registered /mcp`,
+      approver,
+      "Full access",
+      time.format(new Date(grant.createdAt)),
+      grant.lastUsedAt ? time.format(new Date(grant.lastUsedAt)) : "Not yet",
+      "Revoke",
+    ];
+  };
+
+  await page.goto(`/settings/admin/agents/${agent.id}`);
+  const rows = keyRows(connections.getByRole("table"));
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).getByRole("cell")).toHaveText(
+    rowOf("Report writer"),
+    { useInnerText: true },
+  );
+  await expect(rows.nth(1).getByRole("cell")).toHaveText(
+    rowOf("Release helper"),
+    { useInnerText: true },
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await page
+    .getByRole("navigation", { name: "Settings", exact: true })
+    .getByRole("link", { name: "Security & access" })
+    .click();
+  const applications = page
+    .getByRole("region", { name: "Authorized applications" })
+    .getByRole("listitem");
+  await expect(applications).toHaveCount(3);
+  await expect(applications.filter({ hasText: "Report writer" })).toContainText(
+    `Acts as ${agent.displayName} (@${agent.handle})`,
+  );
+  await expect(
+    applications.filter({ hasText: "Own client" }),
+  ).not.toContainText("Acts as");
+  await applications
+    .getByRole("button", {
+      name: `Revoke access for Release helper on /mcp as @${agent.handle}, authorized`,
+    })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Revoke access" })
+    .getByRole("button", { name: "Revoke access" })
+    .click();
+  await expect(applications).toHaveCount(2);
+  expect((await call("Release helper")).status).toBe(401);
+  expect((await call("Report writer")).status).toBe(200);
+  await withDatabase((database) =>
+    database.query(
+      "UPDATE oauth_client SET registration = 'admin', created_by = $1, disabled_at = now() WHERE id = (SELECT client_id FROM oauth_grant JOIN oauth_client ON oauth_client.id = client_id WHERE user_id = $1 AND name = 'Report writer')",
+      [reader.user.id],
+    ),
+  );
+
+  await page.goBack();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Report writer");
+  await expect(rows).toContainText(
+    "A workspace admin does not allow this app now.",
+  );
+  await page.route(/\/oauth-grants\?/, (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await rows
+    .getByRole("button", {
+      name: `Revoke Report writer on /mcp, approved by ${approver}, authorized`,
+    })
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("dialog", { name: "Revoke app connection" }),
+  ).toContainText(
+    `Report writer can no longer act as ${agent.displayName} on /mcp`,
+  );
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(connections.getByText("No app connections.")).toBeVisible();
+  await expectFocusShown(
+    page,
+    connections.getByRole("heading", { name: "App connections" }),
+  );
+  await page.goForward();
+  await expect(applications).toHaveCount(1);
+  await expect(applications).toContainText("Own client");
+
+  await api.request(updateAgentRoute, {
+    params: { id: agent.id },
+    body: { deactivated: true },
+  });
+  await page.goto(`/tasks/${task.identifier}`);
+  const changes = page
+    .getByRole("group")
+    .filter({ hasText: "App connections" });
+  await changes.getByText("App connections").click();
+  await expect(changes.getByRole("listitem")).toContainText(
+    `Release helper as ${agent.displayName}, approved by ${approver} (ended)`,
+  );
+  await page.goto("/settings/admin/audit-log?type=oauthRevoke");
+  await expect(page.getByRole("table")).toContainText(
+    `agentId: ${agent.displayName} (@${agent.handle})`,
+  );
 });

@@ -564,6 +564,10 @@ export const ConnectionEvent = z
       approvedBy: ActorId.openapi({
         description: "The person who approved the connection.",
       }),
+      agentId: z.union([ActorId, z.null()]).openapi({
+        description:
+          "The agent the connection acts as, or `null` when it acts as the person who approved it.",
+      }),
       clientId: z.string().openapi({
         description:
           "The app's registered client ID or the URL of its metadata document.",

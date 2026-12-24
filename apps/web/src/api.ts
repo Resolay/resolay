@@ -23,6 +23,7 @@ import {
   listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
+  listAgentOAuthGrantsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   listAuditEntriesRoute,
@@ -455,6 +456,7 @@ export const personalApiKeysQuery = queryOptions({
 
 export const oauthGrantsQuery = queryOptions({
   queryKey: ["me", "oauth-grants"],
+  refetchOnMount: "always",
   queryFn: async ({ signal }) =>
     (await api.request(listOAuthGrantsRoute, { signal })).data,
 });
@@ -662,6 +664,19 @@ export function agentTokensQuery(id: ActorId) {
     queryKey: ["agents", id, "tokens"],
     queryFn: ({ signal }) =>
       api.requestAll(listAgentTokensRoute, {
+        params: { id },
+        query: { limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export function agentOAuthGrantsQuery(id: ActorId) {
+  return queryOptions({
+    queryKey: ["agents", id, "oauth-grants"],
+    refetchOnMount: "always",
+    queryFn: ({ signal }) =>
+      api.requestAll(listAgentOAuthGrantsRoute, {
         params: { id },
         query: { limit: 200 },
         signal,

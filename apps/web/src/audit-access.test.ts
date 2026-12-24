@@ -2,6 +2,7 @@ import { ProblemError } from "@resolay/sdk";
 import { QueryCache, QueryClient } from "@tanstack/react-query";
 import { expect, test, vi } from "vitest";
 import {
+  agentsQuery,
   api,
   auditEntriesQuery,
   auditEntryTypesQuery,
@@ -166,6 +167,7 @@ test("a different user clears failed supporting queries after an audit denial", 
   client.setQueryData(auditAccessDeniedKey, { userId: "first" });
   const deniedQueryKeys = [
     auditEntryTypesQuery.queryKey,
+    agentsQuery.queryKey,
     usersQuery.queryKey,
     identityProvidersQuery.queryKey,
   ];

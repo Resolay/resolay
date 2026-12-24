@@ -187,7 +187,7 @@ test("suspending a person says what it ends and signs them out at once, and unsu
   await chooseAction(page, row, name, "Suspend user…");
   const suspend = page.getByRole("dialog", { name: "Suspend user" });
   await expect(suspend).toContainText(
-    `${name} loses access immediately. Their sessions and personal API keys end, and tasks delegated to them return to their assignees.`,
+    `${name} loses access immediately. Their sessions, personal API keys, and app connections end, including the connections they approved for agents, and tasks delegated to them return to their assignees.`,
   );
   await suspend.getByRole("button", { name: "Suspend", exact: true }).click();
   await expect(suspend).toHaveCount(0);
@@ -232,6 +232,9 @@ test("changing a member's role to Admin lists them as an admin", async ({
 
   await chooseAction(page, row, reader.user.displayName, "Change role…");
   const dialog = page.getByRole("dialog", { name: "Change role" });
+  await expect(dialog).toContainText(
+    "When an admin becomes a member, the app connections they approved for agents end.",
+  );
   const role = dialog.getByLabel("Role", { exact: true });
   await expect(role).toHaveValue("member");
   await role.selectOption({ label: "Admin" });

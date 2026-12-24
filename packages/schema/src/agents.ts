@@ -1,6 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ActorId, Agent, DisplayName, Handle } from "./actors.ts";
 import { authenticated, sessionOnly, unauthenticatedResponse } from "./auth.ts";
+import { AgentOAuthGrant, OAuthGrantId } from "./oauth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { AgentToken, TokenId } from "./tokens.ts";
@@ -181,6 +182,43 @@ export const rotateAgentSecretRoute = createRoute({
     401: unauthenticatedResponse,
     403: adminSessionOnlyResponse,
     404: noAgentResponse,
+  },
+});
+
+export const listAgentOAuthGrantsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/agents/{id}/oauth-grants",
+  operationId: "listAgentOAuthGrants",
+  security: sessionOnly,
+  request: { params: agentParams, query: PageQuery },
+  responses: {
+    200: {
+      description:
+        "The live grants whose tokens act as the agent, newest first, whoever approved them. A person's own grants are not listed.",
+      content: { "application/json": { schema: page(AgentOAuthGrant) } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminSessionOnlyResponse,
+    404: noAgentResponse,
+  },
+});
+
+export const revokeAgentOAuthGrantRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/agents/{id}/oauth-grants/{grantId}",
+  operationId: "revokeAgentOAuthGrant",
+  security: sessionOnly,
+  request: { params: agentParams.extend({ grantId: OAuthGrantId }) },
+  responses: {
+    204: {
+      description:
+        "The grant is ended with every code and token of it, and `oauthRevoke` is recorded.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminSessionOnlyResponse,
+    404: problemResponse("No such live grant acts as the agent."),
   },
 });
 

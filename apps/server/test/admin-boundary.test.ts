@@ -36,7 +36,9 @@ import {
 } from "./fixtures.ts";
 
 const adminSessionOperations = new Set([
+  "listAgentOAuthGrants",
   "resetUserTotp",
+  "revokeAgentOAuthGrant",
   "revokeAgentToken",
   "rotateAgentSecret",
 ]);
@@ -208,7 +210,8 @@ test("REST enforces each admin and webhook route's scope, and session-only route
     const webhookRoute = path.startsWith("/api/v1/webhooks");
     const target = path
       .replace("{id}", resourceIdOf(path))
-      .replace("{tokenId}", randomUUID());
+      .replace("{tokenId}", randomUUID())
+      .replace("{grantId}", randomUUID());
     const body = adminRequestBodies[operationId];
     const denied = await send(app, method.toUpperCase(), target, {
       as: webhookRoute ? asAdmin : readOnly,
@@ -463,7 +466,8 @@ test("forwarded MCP requests and the MCP client header deny every admin and webh
   for (const { method, path, operationId } of adminRoutes) {
     const target = path
       .replace("{id}", userId)
-      .replace("{tokenId}", randomUUID());
+      .replace("{tokenId}", randomUUID())
+      .replace("{grantId}", randomUUID());
     for (const [name, options] of Object.entries(callers)) {
       const sent = await send(app, method.toUpperCase(), target, {
         ...options,
@@ -1124,7 +1128,8 @@ test("member sessions, member keys, admin keys without admin, and agents get rou
   for (const route of adminRoutes) {
     const path = route.path
       .replace("{id}", coder.id)
-      .replace("{tokenId}", randomUUID());
+      .replace("{tokenId}", randomUUID())
+      .replace("{grantId}", randomUUID());
     for (const [caller, as] of Object.entries(callers)) {
       const sent = await send(workspace.app, route.method.toUpperCase(), path, {
         as,

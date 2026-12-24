@@ -59,6 +59,7 @@ import {
   createProject,
   invite,
   memberPassword,
+  oauthToken,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -323,6 +324,14 @@ export const accessContract = defineAccessContract({
   updateAgent: operation("patch /api/v1/agents/{id}", admin),
   rotateAgentSecret: operation(
     "post /api/v1/agents/{id}/rotate-secret",
+    sessionAdmin,
+  ),
+  listAgentOAuthGrants: operation(
+    "get /api/v1/agents/{id}/oauth-grants",
+    sessionAdmin,
+  ),
+  revokeAgentOAuthGrant: operation(
+    "delete /api/v1/agents/{id}/oauth-grants/{grantId}",
     sessionAdmin,
   ),
   listAgentTokens: operation("get /api/v1/agents/{id}/tokens", admin),
@@ -677,6 +686,8 @@ export const validBodies = {
   createAgent: { handle: "spawned", displayName: "Spawned" },
   getAgent: undefined,
   updateAgent: { displayName: "Renamed" },
+  listAgentOAuthGrants: undefined,
+  revokeAgentOAuthGrant: undefined,
   listAgentTokens: undefined,
   revokeAgentToken: undefined,
   rotateAgentSecret: undefined,
@@ -795,6 +806,10 @@ async function seedAccessResources(
   const [managedToken] = page(AgentToken).parse(agentTokenList.body).data;
   if (!managedToken)
     throw new Error("Expected a live token on the managed agent");
+
+  const agentGrant = await oauthToken(workspace, await adminId(workspace), {
+    agentId: managedAgent.id,
+  });
 
   const project = await createProject(workspace, admin, "ACCESS");
   await setMember(workspace, project.key, member.id);
@@ -1120,6 +1135,7 @@ async function seedAccessResources(
     userToPromote,
     memberToRemove,
     managedAgent,
+    agentGrant,
     rotatingAgent,
     agentCredential,
     managedToken,
@@ -1463,6 +1479,10 @@ function requestFixtures(
     getAgent: { params: agent },
     updateAgent: { params: agent, body: validBodies.updateAgent },
     rotateAgentSecret: { params: { id: r.rotatingAgent.id } },
+    listAgentOAuthGrants: { params: agent, query: {} },
+    revokeAgentOAuthGrant: {
+      params: { ...agent, grantId: r.agentGrant.grantId },
+    },
     listAgentTokens: { params: agent, query: {} },
     revokeAgentToken: { params: { ...agent, tokenId: r.managedToken.id } },
     getAgentWebhook: { params: agent },

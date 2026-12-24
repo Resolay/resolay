@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorSummary, clientIdPattern } from "./actors.ts";
+import { ActorId, ActorSummary, clientIdPattern } from "./actors.ts";
 import {
   authenticated,
   sessionOnly,
@@ -583,6 +583,16 @@ export const OAuthGrant = z
     id: OAuthGrantId,
     client: OAuthClientSummary,
     clientAllowed: z.boolean(),
+    actingAs: ActorSummary.pick({
+      id: true,
+      handle: true,
+      displayName: true,
+    })
+      .nullable()
+      .openapi({
+        description:
+          "The agent the grant's tokens act as, or `null` when they act as the person who approved it.",
+      }),
     resource: z.enum(mcpEndpoints).openapi({
       description: "The MCP endpoint the grant's tokens work on.",
     }),
@@ -601,9 +611,21 @@ export const OAuthGrant = z
   })
   .openapi("OAuthGrant", {
     description:
-      "An MCP client's access to the person's account, from one approval of OAuth sign-in.",
+      "An MCP client's access to Resolay as the person who approved it or as an agent, from one approval of OAuth sign-in.",
   });
 export type OAuthGrant = z.infer<typeof OAuthGrant>;
+
+export const AgentOAuthGrant = OAuthGrant.omit({ actingAs: true })
+  .extend({
+    approvedBy: ActorId.openapi({
+      description: "The person who approved the connection.",
+    }),
+  })
+  .openapi("AgentOAuthGrant", {
+    description:
+      "An MCP client's access to Resolay as an agent, from one approval of OAuth sign-in.",
+  });
+export type AgentOAuthGrant = z.infer<typeof AgentOAuthGrant>;
 
 export const listOAuthGrantsRoute = createRoute({
   method: "get",
@@ -651,7 +673,7 @@ const OAuthConnections = z.object({
 const OAuthClientConnections = OAuthConnections.extend({
   writable: OAuthConnections.openapi({
     description:
-      "Live grants with write access and the distinct people who hold them.",
+      "Live grants with write access and the distinct people who approved them.",
   }),
 });
 
