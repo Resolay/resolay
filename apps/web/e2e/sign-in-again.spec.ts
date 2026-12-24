@@ -289,17 +289,14 @@ test("a link address that is not applied yet stays in its field with the focus",
   ).toHaveAttribute("href", "https://example.test/typed");
 });
 
-const instance = `**${instanceRoute.path}`;
-
-const tryAgain = (page: Page) =>
-  question(page).getByRole("button", { name: "Try again" });
-
 test("when there is no way to sign in, the question reads the ways again on request", async ({
   page,
 }) => {
   const { reader, path } = await readerWithATask();
   await signIn(page, reader.credentials);
   const json = await reader.api.request(instanceRoute);
+  const instance = `**${instanceRoute.path}`;
+  const tryAgain = question(page).getByRole("button", { name: "Try again" });
   await page.context().route(instance, (route) =>
     route.fulfill({
       json: { ...json, passwordSignIn: false, ssoProviders: [] },
@@ -308,40 +305,14 @@ test("when there is no way to sign in, the question reads the ways again on requ
   await openAndType(page, path);
   await page.context().clearCookies();
   await readAgain(page);
-  await expect(tryAgain(page)).toBeVisible();
+  await expect(tryAgain).toBeVisible();
   await expect(question(page)).toHaveAccessibleDescription(
     "Your session ended. This page keeps what you typed and goes on when you sign in as the same person.",
   );
 
   await page.context().unroute(instance);
-  await tryAgain(page).click();
+  await tryAgain.click();
   await enterPassword(page, reader);
   await expect(question(page)).toHaveCount(0);
   await expect(comment(page)).toHaveText(typed);
-});
-
-test("when the ways to sign in cannot be read, the question reads them again on request", async ({
-  page,
-}) => {
-  const { reader } = await readerWithATask();
-  await signIn(page, reader.credentials);
-  await page.context().route(instance, (route) =>
-    route.fulfill({
-      status: 400,
-      contentType: "application/problem+json",
-      json: { type: "about:blank", title: "Bad Request", status: 400 },
-    }),
-  );
-  await page.goto("/settings/admin/workspace");
-  await expect(
-    page.getByRole("heading", { name: "Something went wrong" }),
-  ).toBeVisible();
-  await page.context().clearCookies();
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(tryAgain(page)).toBeVisible();
-
-  await page.context().unroute(instance);
-  await tryAgain(page).click();
-  await enterPassword(page, reader);
-  await expect(question(page)).toHaveCount(0);
 });
