@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   authenticated,
   humansOnlyResponse,
+  sessionOnly,
   unauthenticatedResponse,
 } from "./auth.ts";
 import {
@@ -78,7 +79,7 @@ export const linkIdentityRoute = createRoute({
   method: "post",
   path: "/api/v1/me/identities/{slug}/link",
   operationId: "startIdentityLink",
-  security: authenticated,
+  security: sessionOnly,
   request: { params: providerParams },
   responses: {
     200: {
@@ -144,7 +145,7 @@ export const unlinkIdentityRoute = createRoute({
   method: "delete",
   path: "/api/v1/me/identities/{id}",
   operationId: "unlinkIdentity",
-  security: authenticated,
+  security: sessionOnly,
   request: { params: z.object({ id: LinkedIdentityId }) },
   responses: {
     204: { description: "The identity is unlinked." },
