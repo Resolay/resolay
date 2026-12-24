@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
   listStatusesRoute,
   listViewPreferencesRoute,
   type Priority,
@@ -466,6 +467,159 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
   await elsewhere.close();
 });
 
+test("Show empty groups is off for the list and on for the board, each layout keeps its own choice after a reload and in another browser, and it works with the keyboard at 320 pixels", async ({
+  page,
+  browser,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Cellar");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  const shelf = await newTask(api, project, `Clean the shelf ${suffix()}`, {
+    statusId: status("Todo"),
+  });
+  const crate = await newTask(api, project, `Move the crate ${suffix()}`, {
+    statusId: status("Done"),
+  });
+  const filled = [/^Todo\s*1$/, /^Done\s*1$/];
+  const everyStatus = [
+    /^Backlog\s*0$/,
+    /^Todo\s*1$/,
+    /^In Progress\s*0$/,
+    /^Done\s*1$/,
+    /^Canceled\s*0$/,
+  ];
+  await signIn(page, reader.credentials);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(`/projects/${project.key}`);
+  const headings = main(page).locator("h2");
+  await expect(headings).toHaveText(filled);
+
+  await page.getByRole("button", { name: "Display options" }).focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Display options" });
+  const showEmpty = menu.getByRole("menuitemcheckbox", {
+    name: "Show empty groups",
+  });
+  await expect(showEmpty).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("End");
+  await expect(
+    menu.getByRole("menuitem", { name: "Set as default" }),
+  ).toBeFocused();
+  for (const name of ["Assignee", "Priority", "Show empty groups"]) {
+    await page.keyboard.press("ArrowUp");
+    await expect(
+      menu.getByRole("menuitemcheckbox", { name, exact: true }),
+    ).toBeFocused();
+  }
+  await expect(showEmpty).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Space");
+  await expect(showEmpty).toHaveAttribute("aria-checked", "true");
+  await expect(headings).toHaveText(everyStatus);
+  await expect(
+    main(page)
+      .getByRole("region", { name: "Backlog", exact: true })
+      .getByRole("list"),
+  ).toHaveCount(0);
+  const faults = await page.evaluate(reflowFaults);
+  expect(
+    faults["sideways overflow stays inside a region that scrolls"],
+  ).toEqual([]);
+
+  await option(menu, "Grouping", "No grouping").click();
+  await expect(showEmpty).toHaveCount(0);
+  await option(menu, "Grouping", "Status").click();
+  await option(menu, "Layout", "Board").click();
+  await expect(showEmpty).toHaveAttribute("aria-checked", "true");
+  await expect(headings).toHaveText(everyStatus);
+  await showEmpty.click();
+  await expect(showEmpty).toHaveAttribute("aria-checked", "false");
+  await expect(headings).toHaveText(filled);
+  await option(menu, "Layout", "List").click();
+  await expect(headings).toHaveText(everyStatus);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({
+      layout: "list",
+      taskGrouping: "status",
+      showEmptyGroupsList: true,
+      showEmptyGroupsBoard: false,
+    });
+
+  await page.keyboard.press("j");
+  await expect(
+    page.getByRole("link", { name: shelf.identifier }),
+  ).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(
+    page.getByRole("link", { name: crate.identifier }),
+  ).toBeFocused();
+
+  await page.reload();
+  await expect(headings).toHaveText(everyStatus);
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  const other = await elsewhere.newPage();
+  await signIn(other, reader.credentials);
+  await other.goto(`/projects/${project.key}`);
+  await expect(main(other).locator("h2")).toHaveText(everyStatus);
+  await other.goto(`/projects/${project.key}?view=board`);
+  await expect(board(other).locator("h2")).toHaveText(filled);
+  await elsewhere.close();
+});
+
+test("a board without empty groups drops a column when its last task leaves, keeps the focus on the task, and shows the empty message without tasks", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Harbor");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  await reader.api.request(createViewPreferencesRoute, {
+    body: {
+      type: "user",
+      viewType: "allTasks",
+      project: project.key,
+      preferences: { layout: "board", showEmptyGroupsBoard: false },
+    },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects/${project.key}`);
+  await expect(page.getByText("No tasks yet")).toBeVisible();
+  await expect(board(page)).toHaveCount(0);
+
+  const rope = await newTask(api, project, `Coil the rope ${suffix()}`, {
+    statusId: status("Todo"),
+  });
+  const anchor = await newTask(api, project, `Paint the anchor ${suffix()}`, {
+    statusId: status("In Progress"),
+  });
+  await page.reload();
+  const headings = board(page).locator("h2");
+  await expect(headings).toHaveText([/^Todo\s*1$/, /^In Progress\s*1$/]);
+  await taskItem(page, rope)
+    .getByRole("button", { name: /^Status:/ })
+    .focus();
+  await page.keyboard.press("Enter");
+  const statusMenu = page.getByRole("menu", { name: "Status" });
+  await expect(statusMenu).toBeVisible();
+  await page.keyboard.type("In");
+  await expect(
+    statusMenu.getByRole("menuitem", { name: "In Progress" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(headings).toHaveText([/^In Progress\s*2$/]);
+  await expect(page.getByRole("link", { name: rope.identifier })).toBeFocused();
+  const [upper, lower] = await identifiersOf(board(page));
+  expect([upper, lower].sort()).toEqual(
+    [rope.identifier, anchor.identifier].sort(),
+  );
+  await page.keyboard.press(upper === rope.identifier ? "j" : "k");
+  await expect(
+    page.getByRole("link", { name: anchor.identifier }),
+  ).toBeFocused();
+});
+
 test("Set as default gives another member without options of their own the same view, and Reset to default drops a person's own options for the shared default", async ({
   page,
   browser,
@@ -491,6 +645,8 @@ test("Set as default gives another member without options of their own the same 
       viewOrdering: "priority",
       fieldPriority: true,
       fieldAssignee: true,
+      showEmptyGroupsList: false,
+      showEmptyGroupsBoard: true,
     });
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });

@@ -14,12 +14,9 @@ import {
   TaskRef,
 } from "./tasks.ts";
 
-export const CommentBody = z
-  .string()
-  .trim()
-  .min(1)
-  .max(20_000)
-  .openapi({ description: "Markdown. `@handle` mentions an actor." });
+export const CommentBody = z.string().trim().min(1).max(20_000).openapi({
+  description: "Markdown. `@handle` outside code mentions an actor.",
+});
 
 export const CreateComment = z
   .strictObject({

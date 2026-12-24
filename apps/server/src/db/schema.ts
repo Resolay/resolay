@@ -165,6 +165,7 @@ export const appUser = pgTable(
     role: text().notNull().$type<WorkspaceRole>(),
     passwordHash: text(),
     breakGlass: boolean().notNull().default(false),
+    owner: boolean().notNull().generatedAlwaysAs(sql`role = 'admin'`),
   },
   (table) => [
     check("app_user_is_human", sql`${table.kind} = 'human'`),
