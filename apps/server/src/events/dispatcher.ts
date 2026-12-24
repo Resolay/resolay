@@ -120,7 +120,7 @@ const sendBudgetMs =
 export const pollIntervalMs = 5_000;
 const pruneIntervalMs = 60 * 60 * 1000;
 const fanOutBatch = 500;
-const sendBatch = 100;
+export const maxInFlightPerQueue = 100;
 const secretOverlapHours = 24;
 const chatUserAgent = "Resolay-Chat/1";
 const internalError =
@@ -153,6 +153,7 @@ export function nextAttemptDelaySeconds(
 
 type ClaimedDelivery = {
   owner_id: string;
+  limit_key: string;
   key: string;
   prev_seq: string | null;
   attempt: number;
@@ -181,6 +182,10 @@ type DeliveryColumns = {
 
 type SendOne = (delivery: ClaimedDelivery) => Promise<void>;
 
+export type InFlight = Map<Promise<void>, { queue: Queue; limitKey: string }>;
+
+type Started = (sent: Promise<void>) => void;
+
 type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 
 type Receiver = {
@@ -200,6 +205,7 @@ type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   keyColumn: PgColumn;
   prevSeqColumn: SQL;
   sendable: SQL;
+  limitKey?: SQL;
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
@@ -296,6 +302,10 @@ function sendableToChat(integrationId: PgColumn): SQL {
         AND (i.user_id IS NULL OR recipient.deactivated_at IS NULL))`;
 }
 
+function ownerOfChannel(integrationId: PgColumn): SQL {
+  return sql`(SELECT coalesce(i.user_id, i.project_id) FROM ${chatIntegration} i WHERE i.id = ${integrationId})`;
+}
+
 const chatRules = {
   prevSeqColumn: sql.raw("NULL"),
   retryDelays: chatRetryDelaysSeconds,
@@ -322,6 +332,7 @@ const chatQueue: EventFedQueue = {
   ownerIdColumn: chatDelivery.integrationId,
   keyColumn: chatDelivery.eventSeq,
   sendable: sendableToChat(chatDelivery.integrationId),
+  limitKey: ownerOfChannel(chatDelivery.integrationId),
   prunable: finishedWithPrunedEvent(chatDelivery),
   fanOutOne: fanOutChatIntegration,
   readBatch: async (deps, claimed) => {
@@ -352,6 +363,7 @@ const chatPingQueue: Queue = {
   ownerIdColumn: chatPing.integrationId,
   keyColumn: chatPing.id,
   sendable: sendableToChat(chatPing.integrationId),
+  limitKey: ownerOfChannel(chatPing.integrationId),
   prunable: sql`${chatPing.state} <> 'pending'`,
   readBatch: async (deps, claimed) => {
     const senders = await chatSendersOf(deps.db, claimed);
@@ -889,23 +901,27 @@ async function claimDue(
   db: Database,
   queue: Queue,
   limit: number,
+  busy: readonly string[],
 ): Promise<ClaimedDelivery[]> {
   const owner = queue.ownerIdColumn;
   const key = queue.keyColumn;
   const state = queue.deliveries.state;
+  const limitKey = queue.limitKey ?? sql`${owner}`;
   const claim = sql`
     WITH ranked AS (
       SELECT ${owner} AS owner_id, ${key} AS key, next_attempt_at,
-        row_number() OVER (PARTITION BY ${owner} ORDER BY ${key}) AS rank
+        ${limitKey}::text AS limit_key,
+        row_number() OVER (PARTITION BY ${limitKey} ORDER BY ${key}) AS rank
       FROM ${queue.deliveries}
       WHERE ${queue.sendable}
         AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
+        AND ${limitKey}::text <> ALL(${sql.param(busy)}::text[])
     ), chosen AS (
-      SELECT ${owner} AS owner_id, ${key} AS key
+      SELECT ${owner} AS owner_id, ${key} AS key, r.limit_key
       FROM ${queue.deliveries}
       JOIN ranked r ON r.owner_id = ${owner} AND r.key = ${key}
       WHERE r.rank <= ${maxInFlightPerReceiver}
-      ORDER BY r.next_attempt_at, r.key
+      ORDER BY r.rank, r.next_attempt_at, r.key
       LIMIT ${limit}
       FOR UPDATE OF ${queue.deliveries} SKIP LOCKED
     )
@@ -914,7 +930,7 @@ async function claimDue(
     FROM chosen
     WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
       AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
-    RETURNING ${owner} AS owner_id, ${key} AS key,
+    RETURNING ${owner} AS owner_id, ${key} AS key, chosen.limit_key,
       ${queue.prevSeqColumn} AS prev_seq, attempt,
       next_attempt_at::text AS claimed_until`;
   const result =
@@ -928,49 +944,83 @@ async function claimDue(
 }
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
+  const sends: Promise<void>[] = [];
+  try {
+    return await startDue(deps, new Map(), (sent) => sends.push(sent));
+  } finally {
+    await Promise.all(sends);
+  }
+}
+
+export async function startDue(
+  deps: DispatcherDependencies,
+  inFlight: InFlight,
+  started: Started,
+  mayClaim: () => boolean = () => true,
+): Promise<number> {
   const prepared = await Promise.all(
     queues.map(async (queue) => ({ queue, pass: await queue.prepare(deps) })),
   );
-  const claimed = await Promise.all(
+  if (!mayClaim()) return 0;
+  const claims = await Promise.allSettled(
     prepared.map(({ queue, pass }) =>
-      pass === null ? 0 : sendDueOf(pass, queue),
+      pass === null ? 0 : startDueOf(pass, queue, inFlight, started),
     ),
   );
-  return claimed.reduce((total, count) => total + count, 0);
+  let total = 0;
+  for (const claim of claims) {
+    if (claim.status === "rejected") throw claim.reason;
+    total += claim.value;
+  }
+  return total;
 }
 
-async function sendDueOf(
+async function startDueOf(
   pass: DispatcherDependencies,
   queue: Queue,
+  inFlight: InFlight,
+  started: Started,
 ): Promise<number> {
-  const claimed = await claimDue(pass.db, queue, sendBatch);
+  const busy = [...inFlight.values()]
+    .filter((sending) => sending.queue === queue)
+    .map(({ limitKey }) => limitKey);
+  const places = queue === emailQueue ? 1 : maxInFlightPerQueue;
+  if (busy.length >= places) return 0;
+  const claimed = await claimDue(
+    pass.db,
+    queue,
+    maxInFlightPerQueue - busy.length,
+    busy,
+  );
   if (claimed.length === 0) return 0;
   const batch = queue.readBatch(pass, claimed);
-  await Promise.all(
-    claimed.map((delivery) =>
-      batch
-        .then((send) => send(delivery))
-        .catch(async (error: unknown) => {
-          if (queue === webhookQueue) {
-            process.stderr.write(
-              `dispatcher: webhook ${delivery.owner_id}, event ${delivery.key}: ${queryFailure(error) ?? error}\n`,
-            );
-            await setDelivery(pass.db, queue, delivery, {
-              attempt: delivery.attempt,
-              lastStatus: null,
-              lastError: internalError,
-            });
-            return;
-          }
-          await record(pass, queue, delivery, delivery.attempt + 1, {
-            kind: "failed",
-            status: null,
-            error: `dispatcher: ${queryFailure(error, { frames: false }) ?? error}`,
-            retryAfterSeconds: null,
+  for (const delivery of claimed) {
+    const sent = batch
+      .then((send) => send(delivery))
+      .catch(async (error: unknown) => {
+        if (queue === webhookQueue) {
+          process.stderr.write(
+            `dispatcher: webhook ${delivery.owner_id}, event ${delivery.key}: ${queryFailure(error) ?? error}\n`,
+          );
+          await setDelivery(pass.db, queue, delivery, {
+            attempt: delivery.attempt,
+            lastStatus: null,
+            lastError: internalError,
           });
-        }),
-    ),
-  );
+          return;
+        }
+        await record(pass, queue, delivery, delivery.attempt + 1, {
+          kind: "failed",
+          status: null,
+          error: `dispatcher: ${queryFailure(error, { frames: false }) ?? error}`,
+          retryAfterSeconds: null,
+        });
+      });
+    inFlight.set(sent, { queue, limitKey: delivery.limit_key });
+    const finished = () => inFlight.delete(sent);
+    sent.then(finished, finished);
+    started(sent);
+  }
   return claimed.length;
 }
 
@@ -1285,12 +1335,17 @@ export async function pruneExpired(db: Database): Promise<void> {
 
 export async function dispatchOnce(
   deps: DispatcherDependencies,
+  send: (deps: DispatcherDependencies) => Promise<number> = sendDue,
 ): Promise<void> {
   await fanOut(deps.db);
   if (deps.email) await queueEmailDigests(deps.db, deps.email);
-  while ((await sendDue(deps)) > 0) {
+  while ((await send(deps)) > 0) {
     await fanOut(deps.db);
   }
+}
+
+function logFailure(error: unknown): void {
+  process.stderr.write(`dispatcher: ${queryFailure(error) ?? error}\n`);
 }
 
 export async function startDispatcher(
@@ -1320,6 +1375,14 @@ export async function startDispatcher(
   await listen();
   let running = true;
   let lastPrune = 0;
+  const inFlight: InFlight = new Map();
+  const startDueNow = () =>
+    startDue(
+      deps,
+      inFlight,
+      (sent) => void sent.catch(logFailure).then(() => wake()),
+      () => running,
+    );
   const loop = (async () => {
     while (running) {
       notified = false;
@@ -1329,9 +1392,9 @@ export async function startDispatcher(
           await pruneExpired(deps.db);
           lastPrune = Date.now();
         }
-        await dispatchOnce(deps);
+        await dispatchOnce(deps, startDueNow);
       } catch (error) {
-        process.stderr.write(`dispatcher: ${queryFailure(error) ?? error}\n`);
+        logFailure(error);
       }
       if (notified || !running) continue;
       await new Promise<void>((resolve) => {
@@ -1351,5 +1414,6 @@ export async function startDispatcher(
     wake();
     await loop;
     listener?.release();
+    await Promise.allSettled(inFlight.keys());
   };
 }

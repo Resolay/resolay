@@ -8,7 +8,11 @@ import {
   chatMaxAttempts,
   chatRetryDelaysSeconds,
   dispatchOnce,
+  fanOut,
+  type InFlight,
+  maxInFlightPerReceiver,
   pruneExpired,
+  startDue,
 } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import { readResponseBytes } from "../src/events/http-post.ts";
@@ -957,6 +961,38 @@ describe("chat delivery", () => {
     }
     return { workspace, receiver, channel };
   }
+
+  test("the channels of one Team have at most four deliveries in flight together", async () => {
+    const { workspace, project, ada } = await teamWithProject();
+    const receiver = await startReceiver();
+    const gate = Promise.withResolvers<void>();
+    const channels = maxInFlightPerReceiver + 1;
+    receiver.respondWith(
+      Array.from({ length: channels }, () => ({
+        status: 204,
+        beforeReplying: () => gate.promise,
+      })),
+    );
+    for (let index = 0; index < channels; index += 1) {
+      await connectProjectChannel(workspace, "ENG", receiver.url);
+    }
+    await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Export",
+    });
+    const deps = dispatcherFor(workspace);
+    const inFlight: InFlight = new Map();
+    const sends: Promise<void>[] = [];
+    const start = () => startDue(deps, inFlight, (sent) => sends.push(sent));
+    await fanOut(deps.db);
+    expect(await start()).toBe(maxInFlightPerReceiver);
+    expect(await start()).toBe(0);
+    gate.resolve();
+    await Promise.all(sends);
+    expect(await start()).toBe(1);
+    await Promise.all(sends);
+    expect(receiver.received).toHaveLength(channels);
+  });
 
   test.each(["chat_delivery", "chat_ping"] as const)(
     "a 410 locks the receiver then %s and ignores a lease that expired while blocked",

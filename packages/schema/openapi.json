@@ -5880,6 +5880,12 @@
           },
           "fieldAssignee": {
             "type": "boolean"
+          },
+          "showEmptyGroupsList": {
+            "type": "boolean"
+          },
+          "showEmptyGroupsBoard": {
+            "type": "boolean"
           }
         },
         "description": "The keys and values the record's view type takes. A stored key or value the view type no longer takes is left out."
@@ -5935,6 +5941,12 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
                     "type": "boolean"
                   }
                 },
@@ -6262,6 +6274,12 @@
                 "type": "boolean"
               },
               "fieldAssignee": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
                 "type": "boolean"
               }
             },
