@@ -34,6 +34,7 @@ import {
   type TaskChangeId,
   type TaskChanges,
   type TaskId,
+  TeamVisibility,
   type ViewPreferencesId,
   ViewPreferencesType,
   ViewType,
@@ -220,6 +221,8 @@ export const agent = pgTable(
   ],
 );
 
+export const sessionOrigins = ["password", "sso", "link"] as const;
+
 export const webSession = pgTable(
   "web_session",
   {
@@ -231,8 +234,15 @@ export const webSession = pgTable(
     expiresAt: instant().notNull(),
     ip: inet(),
     userAgent: text(),
+    openedWith: text({ enum: sessionOrigins }),
   },
-  (table) => [index("web_session_user").on(table.userId)],
+  (table) => [
+    index("web_session_user").on(table.userId),
+    check(
+      "web_session_opened_with",
+      sql`${table.openedWith} IN (${literalList(sessionOrigins)})`,
+    ),
+  ],
 );
 
 export const oauthClientAuthMethods = [
@@ -726,6 +736,7 @@ export const event = pgTable(
       .notNull()
       .default([])
       .$type<NotificationRecipient[]>(),
+    teamPublic: boolean().notNull().default(false),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
@@ -949,9 +960,14 @@ export const project = pgTable(
     nextNumber: integer().notNull().default(1),
     agentGuidance: text(),
     createdAt: instant().notNull().defaultNow(),
+    visibility: text().notNull().default("private").$type<TeamVisibility>(),
   },
   (table) => [
     check("project_key_format", matches(table.key, projectKeyPattern)),
+    check(
+      "project_visibility",
+      sql`${table.visibility} IN (${literalList(TeamVisibility.options)})`,
+    ),
     check("project_next_number_positive", sql`${table.nextNumber} >= 1`),
     foreignKey({
       name: "project_current_key_reserved",

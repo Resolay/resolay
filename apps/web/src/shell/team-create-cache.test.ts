@@ -92,6 +92,49 @@ test("a saved list does not restore a removed team that this tab did not create"
   expect(await client.fetchQuery(projectsQuery)).toEqual([]);
 });
 
+test("a cold start reads a team list that was saved without a visibility as private teams, keeps a saved visibility, and refuses a current list without one", async () => {
+  vi.stubGlobal("location", {
+    href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
+  });
+  vi.stubGlobal("navigator", {
+    onLine: false,
+    serviceWorker: { controller: {} },
+  });
+  const savedEarlier = {
+    id: "00000000-0000-4000-8000-000000000001",
+    key: "OLD",
+    name: "Saved by an earlier version",
+    agentGuidance: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    myRole: "member",
+  };
+  const savedNow = {
+    ...savedEarlier,
+    id: "00000000-0000-4000-8000-000000000002",
+    key: "NEW",
+    visibility: "public",
+  };
+  const page = { data: [savedEarlier, savedNow], nextCursor: null };
+  for (const reason of ["network", "server"]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(page, { headers: { "resolay-saved-answer": reason } }),
+      ),
+    );
+    expect(await new QueryClient().fetchQuery(projectsQuery)).toEqual([
+      { ...savedEarlier, visibility: "private" },
+      savedNow,
+    ]);
+  }
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(page)),
+  );
+  await expect(new QueryClient().fetchQuery(projectsQuery)).rejects.toThrow();
+});
+
 test("mixed current and saved pages do not restore a removed team", async () => {
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
@@ -107,6 +150,7 @@ test("mixed current and saved pages do not restore a removed team", async () => 
     name: `Team ${index}`,
     agentGuidance: null,
     createdAt: "2026-01-01T00:00:00.000Z",
+    visibility: "private",
     myRole: "member",
   }));
   const lastTeam = {

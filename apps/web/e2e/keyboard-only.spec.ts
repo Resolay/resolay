@@ -28,6 +28,7 @@ import {
 } from "./acceptance/world.ts";
 import { workspaceName } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
+import { propertyChip } from "./property-chips.ts";
 import { test as base, expect, type Locator, type Page } from "./test.ts";
 
 type TabScope = { kind: "page" } | { kind: "dialog"; name: string };
@@ -589,7 +590,7 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   await keys.press("c");
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
   await keys.expectFocusOn(composer.getByRole("textbox", { name: "Title" }));
-  await expect(composer.getByLabel("Status", { exact: true })).toBeEnabled();
+  await expect(propertyChip(composer, "Status")).toBeEnabled();
   await expect(
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeVisible();
@@ -602,9 +603,9 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   await keys.type(title);
   await keys.tabThrough([
     composer.getByRole("textbox", { name: "Description" }),
-    composer.getByLabel("Status", { exact: true }),
-    composer.getByLabel("Priority", { exact: true }),
-    composer.getByLabel("Assignee", { exact: true }),
+    propertyChip(composer, "Status"),
+    propertyChip(composer, "Priority"),
+    propertyChip(composer, "Assignee"),
     projectField,
     composer.getByRole("button", { name: "Discard" }),
     composer.getByRole("button", { name: "Cancel" }),
@@ -628,7 +629,7 @@ test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it on
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
   const title = composer.getByRole("textbox", { name: "Title" });
   await keys.expectFocusOn(title);
-  await expect(composer.getByLabel("Status", { exact: true })).toBeEnabled();
+  await expect(propertyChip(composer, "Status")).toBeEnabled();
   await expect(
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeVisible();

@@ -1,8 +1,10 @@
 import {
   archiveNotificationRoute,
   archiveReadNotificationsRoute,
+  type InboxTab,
   type Notification,
   type NotificationId,
+  type NotificationsUpTo,
   readAllNotificationsRoute,
   type UpdateNotification,
   updateNotificationRoute,
@@ -23,17 +25,23 @@ import {
 import { api, inboxQuery } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
+  everyItemHasATab,
   firstWakeAt,
   type InboxCommand,
   inboxCommandOf,
   inboxSentence,
   newestShownId,
   snoozeChoices,
+  unreadCountOf,
 } from "../inbox.ts";
+import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
+import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { NotificationIcon } from "../ui/icons.tsx";
+import { Menu, MenuContent } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
@@ -65,14 +73,10 @@ function useInboxChanges() {
       change.mutate(() =>
         api.request(archiveNotificationRoute, { params: { id } }),
       ),
-    readAll: (upToId: NotificationId) =>
-      change.mutate(() =>
-        api.request(readAllNotificationsRoute, { body: { upToId } }),
-      ),
-    archiveRead: (upToId: NotificationId) =>
-      change.mutate(() =>
-        api.request(archiveReadNotificationsRoute, { body: { upToId } }),
-      ),
+    readAll: (body: NotificationsUpTo) =>
+      change.mutate(() => api.request(readAllNotificationsRoute, { body })),
+    archiveRead: (body: NotificationsUpTo) =>
+      change.mutate(() => api.request(archiveReadNotificationsRoute, { body })),
   };
 }
 
@@ -96,12 +100,40 @@ type Focused = {
   neighbor: HTMLElement | null;
 };
 
-export function InboxScreen() {
+const inboxTabs = [
+  {
+    tab: "priority",
+    label: "Priority",
+    search: {},
+    empty: "Nothing needs you",
+    lists: "Assignments, hand-offs and mentions show up here.",
+  },
+  {
+    tab: "other",
+    label: "Other",
+    search: { tab: "other" },
+    empty: "No other notifications",
+    lists: "Other activity on tasks you're subscribed to shows up here.",
+  },
+] as const;
+
+const wholeInbox = {
+  empty: "No notifications",
+  lists: "Activity on tasks you're subscribed to shows up here.",
+};
+
+export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
-  const items = showSnoozed
-    ? everyGroup
-    : everyGroup.filter((item) => item.snoozedUntilAt === null);
+  const inboxTab = everyItemHasATab(everyGroup) ? tab : undefined;
+  const items = everyGroup.filter(
+    (item) =>
+      (showSnoozed || item.snoozedUntilAt === null) &&
+      (inboxTab === undefined || item.inboxTab === inboxTab),
+  );
+  const unreadInOther = unreadCountOf("other", everyGroup);
+  const otherTab = useRef<HTMLAnchorElement>(null);
+  const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
   const rememberOpened = useReturnFocus(listRef);
   const inbox = useInboxChanges();
@@ -125,9 +157,9 @@ export function InboxScreen() {
     };
   }
 
-  function upToNewestShown(act: (upToId: NotificationId) => void) {
+  function upToNewestShown(act: (body: NotificationsUpTo) => void) {
     const upToId = newestShownId(items);
-    if (upToId !== null) act(upToId);
+    if (upToId !== null) act({ upToId, inboxTab });
   }
 
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
@@ -168,24 +200,67 @@ export function InboxScreen() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <div className="flex items-baseline gap-2 px-2">
-        <h1 className="text-base font-semibold">Inbox</h1>
-        <span className="text-ink-muted">{items.length}</span>
-        <label className="ml-auto flex min-h-6 items-center gap-2 text-[13px] text-ink-muted">
-          <input
-            type="checkbox"
-            checked={showSnoozed}
-            onChange={(event) => setShowSnoozed(event.currentTarget.checked)}
-          />
-          Show snoozed
-        </label>
-      </div>
+      <ListHeader
+        title="Inbox"
+        note={null}
+        controls={
+          <Menu modal={false}>
+            <DisplayTrigger />
+            <MenuContent align="end">
+              <CheckChoice
+                label="Show snoozed"
+                checked={showSnoozed}
+                onChange={setShowSnoozed}
+              />
+            </MenuContent>
+          </Menu>
+        }
+        links={
+          inboxTab &&
+          inboxTabs.map(({ tab, label, search }) => {
+            const unread = unreadCountOf(tab, everyGroup);
+            return (
+              <Link
+                key={tab}
+                ref={tab === "other" ? otherTab : undefined}
+                to="/inbox"
+                search={search}
+                activeOptions={{ exact: true }}
+                className={headerLink}
+              >
+                {label}
+                {unread === null ? null : (
+                  <span className="tabular-nums">
+                    {" "}
+                    {unread}
+                    <span className="sr-only"> unread</span>
+                  </span>
+                )}
+              </Link>
+            );
+          })
+        }
+      />
       <div className="mt-2 empty:hidden">
         <ErrorAlert error={inbox.error} />
       </div>
       {items.length === 0 ? (
-        <EmptyState title="No notifications">
-          Activity on tasks you're subscribed to shows up here.
+        <EmptyState
+          title={view.empty}
+          action={
+            inboxTab === "priority" && unreadInOther !== null ? (
+              <Link
+                to="/inbox"
+                search={{ tab: "other" }}
+                onClick={() => otherTab.current?.focus()}
+                className="font-medium underline"
+              >
+                {unreadInOther} unread in Other
+              </Link>
+            ) : null
+          }
+        >
+          {view.lists}
         </EmptyState>
       ) : (
         <ul ref={listRef} aria-label="Notifications" className={`mt-4 ${rows}`}>
@@ -250,6 +325,7 @@ function InboxRow({
             </>
           ) : null}
         </span>
+        <NotificationIcon type={item.type} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
           <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
             {item.task.title}
