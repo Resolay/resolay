@@ -596,7 +596,7 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
                     type="button"
                     aria-label={`Remove ${team.name}`}
                     disabled={disabled || team.id === outcome.leadTeamId}
-                    className="shrink-0 disabled:opacity-40"
+                    className="hit-area shrink-0 disabled:opacity-40"
                     onClick={() =>
                       update({
                         teamIds: visibleIds.filter((id) => id !== team.id),

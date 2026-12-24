@@ -118,7 +118,7 @@ function ChannelPreferences() {
                       },
                     })
                   }
-                  className="inline-flex items-center gap-2 rounded-md px-1 font-medium"
+                  className="hit-area inline-flex items-center gap-2 rounded-md px-1 font-medium"
                 >
                   {channel.label}
                   <SwitchTrack on={channelOn[channel.key]} />
