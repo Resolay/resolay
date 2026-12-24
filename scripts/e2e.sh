@@ -52,8 +52,8 @@ finish() {
     if [ "$active_kind" = run ] && owned_container && [ "$running" = true ]; then
       docker kill "$id" >/dev/null || problem "stop $container"
     fi
-    for ((i=0; i<50; i++)); do
-      kill -0 "$active_pid" 2>/dev/null || break
+    local deadline=$((SECONDS + 5))
+    while (( SECONDS < deadline )) && kill -0 "$active_pid" 2>/dev/null; do
       sleep 0.1
     done
     kill -KILL "$active_pid" 2>/dev/null

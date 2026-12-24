@@ -96,6 +96,7 @@ esac
       GITHUB_OUTPUT: output,
       E2E_TIMEOUT: timeout ?? "30m",
       E2E_CPUS: "",
+      NODE: process.execPath,
     },
   });
   const closed = once(child, "close");
@@ -217,7 +218,10 @@ test.for(["build", "run"])(
   { timeout: 15000 },
   async (phase) => {
     const result = await runWith({
-      [phase]: phase === "build" ? `trap '' TERM; ${block}` : block,
+      [phase]:
+        phase === "build"
+          ? `exec "$NODE" -e 'process.on("SIGTERM", () => {}); setTimeout(() => {}, 30000)'`
+          : block,
       timeout: "2s",
     });
     expect(result.calls).toContain(`${phase} --`);
@@ -283,6 +287,7 @@ function shards(count: string, scan = 0) {
   writeFileSync(
     join(dir, "node"),
     `#!/usr/bin/env bash
+[ "$GIO_USE_NETWORK_MONITOR" = base ] || exit 1
 echo "$*" >> calls
 if [ "$1" = scripts/failure-artifacts.ts ]; then
   [ -z "$(find test-results -name error-context.md -o -name '*.log')" ] || exit 1

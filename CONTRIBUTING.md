@@ -23,7 +23,7 @@ The browser tests need Docker with CPU and memory limits. Rootless Docker requir
 scripts/e2e.sh
 ```
 
-The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-run` runs one file and `scripts/e2e.sh --project=firefox` one browser. It builds an image from your working tree, uncommitted changes included, with the browsers and the built app, and runs the tests in one container on a private internal network with no outbound route. It exits with the exit code of the tests. Whether they pass, fail or are interrupted, it removes the container, network and image, and fails when it cannot. A failed local run leaves its logs and traces in a new folder under `test-results`, which its last line names. Docker keeps the build cache.
+The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-run` runs one file and `scripts/e2e.sh --project=firefox` one browser. It builds an image from your working tree, uncommitted changes included, with the browsers and the built app, and runs the tests in one container on a private internal network with no outbound route. The container uses GLib's base network monitor so WebKit starts online and Playwright can switch it offline and back. The script returns the exit code of the tests. Whether they pass, fail or are interrupted, it removes the container, network and image, and fails when it cannot. A failed local run leaves its logs and traces in a new folder under `test-results`, which its last line names. Docker keeps the build cache.
 
 | Variable      | Default | Sets                                                           |
 | ------------- | ------- | -------------------------------------------------------------- |
