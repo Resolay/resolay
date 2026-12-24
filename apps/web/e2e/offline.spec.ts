@@ -505,6 +505,26 @@ async function signOutLeavingNothingOfThePersonSaved(page: Page) {
   return title;
 }
 
+test("a page whose list is refused because the session ended clears the person's saved data", async ({
+  page,
+}) => {
+  const reader = await readerHolding("Sweep the porch");
+  await page.clock.setFixedTime(Date.now());
+  await signInWithTheWorker(page, reader.credentials);
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toContain("/api/v1/me");
+
+  await page.context().clearCookies();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Sign in again" }),
+  ).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(["/api/v1/instance"]);
+});
+
 test("signing out clears the person's saved data", async ({ page }) => {
   await signOutLeavingNothingOfThePersonSaved(page);
 });

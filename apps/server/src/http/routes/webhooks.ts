@@ -40,7 +40,7 @@ import {
   matchableColumns,
   subscriptionMatches,
 } from "../../events/matching.ts";
-import { viewerOf } from "../../events/viewer.ts";
+import { matchableOf } from "../../events/viewer.ts";
 import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
@@ -318,11 +318,7 @@ export function registerWebhookRoutes(
     if (oldest?.seq == null || fromSeq < oldest.seq) {
       return problem(c, "events-pruned", { oldestSeq: oldest?.seq ?? null });
     }
-    const matchable = {
-      id,
-      filter: subscription.filter,
-      owner: await viewerOf(db, subscription.ownerId),
-    };
+    const matchable = await matchableOf(db, subscription);
     let queued = 0;
     let after = fromSeq - 1;
     for (;;) {
