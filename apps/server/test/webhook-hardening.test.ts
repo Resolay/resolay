@@ -3,16 +3,23 @@ import { setGlobalProxyFromEnv } from "node:http";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { createSecureContext } from "node:tls";
 import { WebhookWithSecret } from "@resolay/schema";
+import { type SQL, sql } from "drizzle-orm";
+import type pg from "pg";
 import { Webhook, WebhookVerificationError } from "standardwebhooks";
 import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
   fanOut,
+  type InFlight,
   maxAttempts,
+  maxInFlightPerQueue,
+  maxInFlightPerReceiver,
   pruneExpired,
   retryDelaysSeconds,
   sendDue,
+  startDispatcher,
+  startDue,
 } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import { httpPost, readResponseBytes } from "../src/events/http-post.ts";
@@ -38,6 +45,7 @@ import {
 import { closePool } from "./database.ts";
 import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
 import { stubLookup } from "./dns.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import {
   heldTransaction,
@@ -937,6 +945,244 @@ describe("webhook hardening", () => {
       as: workspace.admin,
     });
     expect(pulled.status).toBe(410);
+  });
+});
+
+describe("deliveries in flight", () => {
+  function heldReplies(count: number) {
+    const gate = Promise.withResolvers<void>();
+    const replies = Array.from({ length: count }, () => ({
+      status: 204,
+      beforeReplying: () => gate.promise,
+    }));
+    return { replies, release: gate.resolve };
+  }
+
+  async function oneSlowAndOneQuietWebhook() {
+    const workspace = await setUpWorkspace();
+    const slow = await startReceiver();
+    const quiet = await startReceiver();
+    const held = heldReplies(maxInFlightPerReceiver);
+    slow.respondWith(held.replies);
+    const hook = await subscribe(workspace, slow.url);
+    await subscribe(workspace, quiet.url);
+    return { workspace, slow, quiet, held, hook };
+  }
+
+  async function startFannedOut(
+    workspace: Workspace,
+    inFlight: InFlight,
+  ): Promise<Promise<void>[]> {
+    const deps = dispatcherFor(workspace);
+    const sends: Promise<void>[] = [];
+    await fanOut(deps.db);
+    await startDue(deps, inFlight, (sent) => sends.push(sent));
+    return sends;
+  }
+
+  async function takePlaces(taken: number) {
+    const workspace = await setUpWorkspace();
+    const busy = await startReceiver();
+    const held = heldReplies(taken);
+    busy.respondWith(held.replies);
+    const partly = taken % maxInFlightPerReceiver;
+    for (
+      let places = partly;
+      places < taken;
+      places += maxInFlightPerReceiver
+    ) {
+      await subscribe(workspace, busy.url);
+    }
+    if (partly > 0) {
+      await appendEvents(workspace, maxInFlightPerReceiver - partly);
+      await subscribe(workspace, busy.url);
+    }
+    await appendEvents(workspace, partly || maxInFlightPerReceiver);
+    const inFlight: InFlight = new Map();
+    const sends = await startFannedOut(workspace, inFlight);
+    expect(sends).toHaveLength(taken);
+    const quiet = await startReceiver();
+    const hook = await subscribe(workspace, quiet.url);
+    return { workspace, inFlight, sends, held, quiet, hook };
+  }
+
+  test("the running dispatcher delivers a later event while an earlier delivery waits for its receiver", async () => {
+    const { workspace, slow, quiet, held } = await oneSlowAndOneQuietWebhook();
+    const stop = await startDispatcher(
+      workspace.pool,
+      dispatcherFor(workspace),
+    );
+    onTestFinished(async () => {
+      held.release();
+      await stop();
+    });
+    await appendEvents(workspace, 1);
+    await slow.waitFor(1);
+    await appendEvents(workspace, 1);
+    await quiet.waitFor(2);
+    expect(quiet.received).toHaveLength(2);
+  });
+
+  test("a webhook gets its next deliveries after the ones in flight finish", async () => {
+    const { workspace, slow, quiet, held } = await oneSlowAndOneQuietWebhook();
+    const inFlight: InFlight = new Map();
+    await appendEvents(workspace, 1);
+    const first = await startFannedOut(workspace, inFlight);
+    expect(first).toHaveLength(2);
+    await vi.waitFor(() => expect(inFlight.size).toBe(1));
+    await appendEvents(workspace, 1);
+    const second = await startFannedOut(workspace, inFlight);
+    expect(second).toHaveLength(1);
+    await Promise.all(second);
+    expect(quiet.received).toHaveLength(2);
+    expect(slow.requestsStarted).toBe(1);
+    held.release();
+    await Promise.all(first);
+    const third = await startFannedOut(workspace, inFlight);
+    expect(third).toHaveLength(1);
+    await Promise.all(third);
+    expect(inFlight.size).toBe(0);
+    const [earlier, later] = slow.received;
+    expect(later?.headers["resolay-prev-seq"]).toBe(
+      earlier?.headers["resolay-event-seq"],
+    );
+  });
+
+  test("a webhook paused while its deliveries are in flight gets no further one", async () => {
+    const { workspace, slow, held, hook } = await oneSlowAndOneQuietWebhook();
+    const inFlight: InFlight = new Map();
+    await appendEvents(workspace, maxInFlightPerReceiver + 1);
+    const first = await startFannedOut(workspace, inFlight);
+    await send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
+      as: workspace.admin,
+      body: { disabledReason: "paused" },
+    });
+    held.release();
+    await Promise.all(first);
+    expect(slow.received).toHaveLength(maxInFlightPerReceiver);
+    await Promise.all(await startFannedOut(workspace, inFlight));
+    expect(slow.received).toHaveLength(maxInFlightPerReceiver);
+  });
+
+  test("a queue with every place taken starts no further delivery until one finishes", async () => {
+    const { workspace, inFlight, sends, held, quiet } =
+      await takePlaces(maxInFlightPerQueue);
+    await appendEvents(workspace, 1);
+    expect(await startFannedOut(workspace, inFlight)).toHaveLength(0);
+    held.release();
+    await Promise.all(sends);
+    await Promise.all(await startFannedOut(workspace, inFlight));
+    expect(quiet.received).toHaveLength(1);
+  }, 30_000);
+
+  test("with one place free a webhook gets its earliest due delivery, also when a later one has been due for longer", async () => {
+    const { workspace, inFlight, sends, held, quiet, hook } = await takePlaces(
+      maxInFlightPerQueue - 1,
+    );
+    await appendEvents(workspace, 2);
+    await fanOut(database(workspace.pool));
+    await workspace.pool.query(
+      `UPDATE webhook_delivery SET next_attempt_at = now() - interval '1 hour'
+       WHERE subscription_id = $1 AND event_seq =
+         (SELECT max(event_seq) FROM webhook_delivery WHERE subscription_id = $1)`,
+      [hook.id],
+    );
+    const next = await startFannedOut(workspace, inFlight);
+    expect(next).toHaveLength(1);
+    await Promise.all(next);
+    const { rows } = await workspace.pool.query(
+      "SELECT state FROM webhook_delivery WHERE subscription_id = $1 ORDER BY event_seq",
+      [hook.id],
+    );
+    expect(rows).toEqual([{ state: "succeeded" }, { state: "pending" }]);
+    expect(quiet.received).toHaveLength(1);
+    held.release();
+    await Promise.all(sends);
+  }, 30_000);
+
+  test("a claim that fails is reported after the other claims have started their deliveries", async () => {
+    const { workspace, held } = await oneSlowAndOneQuietWebhook();
+    onTestFinished(() => held.release());
+    await appendEvents(workspace, 1);
+    const deps = dispatcherFor(workspace);
+    await fanOut(deps.db);
+    await workspace.pool.query("ALTER TABLE chat_ping RENAME TO renamed_away");
+    const claimFailed = Promise.withResolvers<void>();
+    const db = new Proxy(deps.db, {
+      get: (target, key) =>
+        key === "execute"
+          ? (query: SQL) => {
+              const result = Promise.resolve(target.execute(query));
+              result.catch(() => claimFailed.resolve());
+              return result;
+            }
+          : Reflect.get(target, key),
+    });
+    const sends: Promise<void>[] = [];
+    const startedWhenReported = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(sql`LOCK TABLE webhook_delivery IN ACCESS EXCLUSIVE MODE`),
+      beforeCommit: () => claimFailed.promise,
+      request: () =>
+        startDue({ ...deps, db }, new Map(), (sent) => sends.push(sent)).then(
+          () => null,
+          () => sends.length,
+        ),
+    });
+    expect(startedWhenReported).toBe(2);
+    held.release();
+    await Promise.all(sends);
+  });
+
+  test("a dispatcher that is asked to stop claims nothing more", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
+    await appendEvents(workspace, 1);
+    let stop: (() => Promise<void>) | undefined;
+    let stopped: Promise<void> | undefined;
+    stop = await startDispatcher(workspace.pool, {
+      ...dispatcherFor(workspace),
+      get email() {
+        stopped ??= stop?.();
+        return null;
+      },
+    });
+    await vi.waitFor(() => expect(stopped).toBeDefined());
+    await stopped;
+    expect(receiver.requestsStarted).toBe(0);
+    const { rows } = await workspace.pool.query(
+      "SELECT count(*)::integer AS due FROM webhook_delivery WHERE state = 'pending' AND next_attempt_at <= now()",
+    );
+    expect(rows).toEqual([{ due: 1 }]);
+  });
+
+  test("stopping the dispatcher waits until the delivery in flight is recorded", async () => {
+    const { workspace, slow, held, hook } = await oneSlowAndOneQuietWebhook();
+    const loopEnded = Promise.withResolvers<void>();
+    const pool: pg.Pool = Object.assign(Object.create(workspace.pool), {
+      connect: async () => {
+        const listener = await workspace.pool.connect();
+        const release = listener.release.bind(listener);
+        listener.release = (error) => {
+          release(error);
+          loopEnded.resolve();
+        };
+        return listener;
+      },
+    });
+    const stop = await startDispatcher(pool, dispatcherFor(workspace));
+    await appendEvents(workspace, 1);
+    await slow.waitFor(1);
+    const stopped = stop();
+    await loopEnded.promise;
+    held.release();
+    await stopped;
+    const { rows } = await workspace.pool.query(
+      "SELECT state FROM webhook_delivery WHERE subscription_id = $1",
+      [hook.id],
+    );
+    expect(rows).toEqual([{ state: "succeeded" }]);
   });
 });
 
