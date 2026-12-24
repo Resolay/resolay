@@ -190,25 +190,29 @@ describe("the known browser cookie of a password sign-in", () => {
     ]);
   });
 
-  test(`two sign-ins at the same time at ${knownBrowsersPerAccount} rows leave ${knownBrowsersPerAccount} rows`, async () => {
+  test(`at ${knownBrowsersPerAccount - 1} rows, a password sign-in and a sign-in link of the account at the same time wait for the lock on the account's failure limit and leave ${knownBrowsersPerAccount} rows`, async () => {
     const workspace = await setUpWorkspace();
     const rootId = await adminId(workspace);
-    await storeBrowsers(workspace, rootId, knownBrowsersPerAccount - 1);
-    const signIn = () =>
-      passwordSignIn(workspace, "root@example.com", adminPassword);
-    let signIns: Promise<Sent>[] = [];
-    await database(workspace.pool).transaction(async (tx) => {
+    await storeBrowsers(workspace, rootId, knownBrowsersPerAccount - 2);
+    const link = await issueSignInLink(database(workspace.pool), rootId);
+    const signIns = await database(workspace.pool).transaction(async (tx) => {
       await lockAccountFailureLimit(tx, rootId);
-      signIns = [signIn(), signIn()];
-      signIns.forEach(settledBeforeTeardown);
-      await untilWaitingOnALock(workspace, { waiters: signIns, atLeast: 2 });
+      const waiting = [
+        passwordSignIn(workspace, "root@example.com", adminPassword),
+        send(workspace.app, "POST", `/api/v1/sign-in-links/${link}`),
+      ] as const;
+      waiting.forEach(settledBeforeTeardown);
+      await untilWaitingOnALock(workspace, {
+        waiters: [...waiting],
+        atLeast: 2,
+      });
+      return waiting;
     });
-    const issued = (await Promise.all(signIns)).map((sent) =>
-      hashOf(issuedValue(sent, rootId)),
-    );
+    const [withPassword, withLink] = await Promise.all(signIns);
+    expect(withLink.status).toBe(200);
     const stored = await storedHashes(workspace, rootId);
     expect(stored).toHaveLength(knownBrowsersPerAccount);
-    expect(stored).toEqual(expect.arrayContaining(issued));
+    expect(stored).toContain(hashOf(issuedValue(withPassword, rootId)));
   });
 });
 
