@@ -14,7 +14,14 @@ if [[ ! $version =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
 fi
 
 tag=v$version
-tagged=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+tagged=$(
+  git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" \
+    | awk -F '\t' -v ref="refs/tags/$tag" '
+      $2 == ref && !sha { sha = $1 }
+      $2 == ref "^{}" { sha = $1 }
+      END { if (sha) print sha }
+    '
+)
 if [ -z "$tagged" ]; then
   if ! git push origin "$commit:refs/tags/$tag"; then
     echo "::error::$tag was not created. If main changed a workflow file after $commit, push the tag as RELEASING.md describes, then re-run this job." >&2
@@ -27,5 +34,5 @@ fi
 
 runs=$(gh run list --workflow release.yml --branch "$tag" --commit "$commit" --json databaseId --jq length)
 if [ "$runs" -eq 0 ]; then
-  gh workflow run release.yml --ref "$tag"
+  gh workflow run release.yml --ref "refs/tags/$tag"
 fi

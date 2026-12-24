@@ -56,6 +56,7 @@ When there is no tag or no **Release** run after the version pull request is mer
 - **Release tag failed because GitHub refused the tag**: the workflow's token cannot tag a commit when `main` has since changed a workflow file. Push the tag to the commit that the error names, then re-run the failed job, which keeps the tag and starts the release:
 
   ```sh
+  git fetch origin main
   git push origin <commit>:refs/tags/vX.Y.Z
   ```
 

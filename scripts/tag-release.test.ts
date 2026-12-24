@@ -24,7 +24,7 @@ const verifyTag = release.jobs.verify.steps.find(
 
 const fakeGh = `#!/usr/bin/env bash
 case "$1 $2" in
-  "run list") grep --count --line-regexp --fixed-strings -- "$6 $8" "$RELEASE_RUNS" || true ;;
+  "run list") grep --count --line-regexp --fixed-strings -- "refs/tags/$6 $8" "$RELEASE_RUNS" || true ;;
   "workflow run") echo "$5 $(git rev-parse HEAD)" >>"$RELEASE_RUNS" ;;
   *) exit 1 ;;
 esac
@@ -102,7 +102,7 @@ test("the commit that changes the version is tagged and released once, whatever 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     expect(repo.tagRelease(versionCommit).status).toBe(0);
     expect(repo.tags()).toBe(`${versionCommit} refs/tags/v0.6.0`);
-    expect(repo.releases()).toBe(`v0.6.0 ${versionCommit}`);
+    expect(repo.releases()).toBe(`refs/tags/v0.6.0 ${versionCommit}`);
   }
 });
 
@@ -135,10 +135,25 @@ test.each([
     expect(elsewhere.output).toContain(`already points at ${versionCommit}`);
     expect(repo.releases()).toBe("");
     expect(repo.tagRelease(versionCommit).status).toBe(0);
-    expect(repo.releases()).toBe(`v0.6.0 ${versionCommit}`);
+    expect(repo.releases()).toBe(`refs/tags/v0.6.0 ${versionCommit}`);
     expect(repo.tags()).toBe(tags);
   },
 );
+
+test("a branch ending with refs/tags/<tag> does not block creating the release tag", () => {
+  const repo = repositoryAtVersion("0.5.0");
+  const initialCommit = repo.git("rev-parse", "HEAD");
+  repo.git(
+    "push",
+    "--quiet",
+    "origin",
+    `${initialCommit}:refs/heads/archive/refs/tags/v0.6.0`,
+  );
+  const versionCommit = repo.commit("0.6.0");
+  expect(repo.tagRelease(versionCommit).status).toBe(0);
+  expect(repo.tags()).toBe(`${versionCommit} refs/tags/v0.6.0`);
+  expect(repo.releases()).toBe(`refs/tags/v0.6.0 ${versionCommit}`);
+});
 
 test("a tag that the remote refuses starts no release", () => {
   const repo = repositoryAtVersion("0.5.0");
