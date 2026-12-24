@@ -2,7 +2,9 @@ import {
   createCommentRoute,
   createTaskRoute,
   listNotificationsRoute,
+  Notification,
   type NotificationType,
+  page as pageOf,
   updateTaskRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
@@ -10,6 +12,8 @@ import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+
+const NotificationPage = pageOf(Notification);
 
 async function setUp() {
   const { api, project } = await workspace();
@@ -24,7 +28,16 @@ async function setUp() {
     });
     return task;
   }
-  return { api, project, reader, assign };
+  async function commentOnTaskOfReader(title: string) {
+    const { task } = await reader.api.request(createTaskRoute, {
+      body: { projectId: project.id, title },
+    });
+    await api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body: "Any news?" },
+    });
+  }
+  return { api, project, reader, assign, commentOnTaskOfReader };
 }
 
 function inboxOf(reader: Reader) {
@@ -257,6 +270,119 @@ test("Shift+Backspace archives the read notifications and keeps the unread ones"
   await page.reload();
   await expect(row("Sign the vendor contract")).toHaveCount(0);
   await expect(row("Plan the offsite")).toContainText("Unread");
+});
+
+for (const width of [1280, 390]) {
+  test(`at ${width} pixels the Priority and Other tabs each list their own notifications, keep the tab in the address, and Alt+U marks only the open tab read`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const { reader, assign, commentOnTaskOfReader } = await setUp();
+    await assign("Sign the lease");
+    await commentOnTaskOfReader("Paint the lobby");
+    await untilInbox(reader, [
+      { title: "Paint the lobby", type: "taskNewComment" },
+      { title: "Sign the lease", type: "taskAssignedToYou" },
+    ]);
+
+    const row = await openInbox(page, reader);
+    const tabs = page.getByRole("navigation", { name: "Inbox" });
+    const priority = tabs.getByRole("link", { name: /^Priority/ });
+    const other = tabs.getByRole("link", { name: /^Other/ });
+    await expect(priority).toHaveAccessibleName("Priority 1 unread");
+    await expect(other).toHaveAccessibleName("Other 1 unread");
+    await expect(priority).toHaveAttribute("aria-current", "page");
+    await expect(other).not.toHaveAttribute("aria-current");
+    expect((await priority.boundingBox())?.y).toBe(
+      (await other.boundingBox())?.y,
+    );
+    await expect(row("Sign the lease")).toBeVisible();
+    await expect(row("Paint the lobby")).toHaveCount(0);
+
+    await other.press("Enter");
+    await expect(page).toHaveURL("/inbox?tab=other");
+    await expect(other).toHaveAttribute("aria-current", "page");
+    await expect(priority).not.toHaveAttribute("aria-current");
+    await expect(other).toBeFocused();
+    await expect(row("Sign the lease")).toHaveCount(0);
+    await page.keyboard.press("j");
+    await expect(row("Paint the lobby")).toBeFocused();
+
+    const markedAllRead = answered(
+      page,
+      "POST",
+      /^\/api\/v1\/notifications\/read-all$/,
+    );
+    await page.keyboard.press("Alt+KeyU");
+    expect((await markedAllRead).status()).toBe(204);
+    await expect(other).toHaveAccessibleName("Other");
+    await expect(priority).toHaveAccessibleName("Priority 1 unread");
+    await page.reload();
+    await expect(row("Paint the lobby")).not.toContainText("Unread");
+
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+    await expect(row("Sign the lease")).toContainText("Unread");
+  });
+}
+
+test("an empty Priority tab links to the unread notifications in Other, and an empty Other tab says so", async ({
+  page,
+}) => {
+  const { reader, commentOnTaskOfReader } = await setUp();
+  await commentOnTaskOfReader("Water the plants");
+  await untilInbox(reader, [
+    { title: "Water the plants", type: "taskNewComment" },
+  ]);
+
+  const row = await openInbox(page, reader);
+  const other = page
+    .getByRole("navigation", { name: "Inbox" })
+    .getByRole("link", { name: /^Other/ });
+  await expect(page.getByText("Nothing needs you")).toBeVisible();
+  await page.getByRole("link", { name: "1 unread in Other" }).click();
+  await expect(page).toHaveURL("/inbox?tab=other");
+  await expect(other).toBeFocused();
+  await row("Water the plants").focus();
+  await page.keyboard.press("Backspace");
+  await expect(page.getByText("No other notifications")).toBeVisible();
+});
+
+test.describe("while the server's answer names no tab", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("the Inbox shows one list without tabs, and Alt+U marks all of it read", async ({
+    page,
+  }) => {
+    const { reader, assign, commentOnTaskOfReader } = await setUp();
+    await assign("Sign the lease");
+    await commentOnTaskOfReader("Paint the lobby");
+    await untilInbox(reader, [
+      { title: "Paint the lobby", type: "taskNewComment" },
+      { title: "Sign the lease", type: "taskAssignedToYou" },
+    ]);
+    await page.route("**/api/v1/notifications?*", async (route) => {
+      const response = await route.fetch();
+      const body = NotificationPage.parse(await response.json());
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          data: body.data.map(({ inboxTab, ...item }) => item),
+        },
+      });
+    });
+
+    const row = await openInbox(page, reader);
+    await expect(row("Sign the lease")).toContainText("Unread");
+    await expect(row("Paint the lobby")).toContainText("Unread");
+    await expect(page.getByRole("navigation", { name: "Inbox" })).toHaveCount(
+      0,
+    );
+    await page.keyboard.press("Alt+KeyU");
+    await expect(row("Sign the lease")).not.toContainText("Unread");
+    await expect(row("Paint the lobby")).not.toContainText("Unread");
+  });
 });
 
 test("opening a notification opens its task and marks it read", async ({

@@ -1,6 +1,8 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  type AcceptInvite,
   acceptInviteRoute,
+  acceptInviteWithTokenRoute,
   createInviteRoute,
   deleteInviteRoute,
   getAuthPolicyRoute,
@@ -8,11 +10,13 @@ import {
   Invite,
   listInvitesRoute,
   listUsersRoute,
+  previewInviteRoute,
   type User,
   updateAuthPolicyRoute,
   updateUserRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import { endAgentGrants } from "../../auth/oauth/grant-access.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
@@ -41,7 +45,7 @@ import {
 import { lockWindowKey } from "../../db/sliding-window.ts";
 import {
   createUser,
-  findUser,
+  findUserRow,
   toUser,
   userColumns,
   usersQuery,
@@ -52,6 +56,7 @@ import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
   authorizeHuman,
+  authorizeOwner,
   clientInfo,
   setSessionCookie,
 } from "../caller.ts";
@@ -156,8 +161,7 @@ export function registerUserRoutes(
     return c.body(null, 204);
   });
 
-  app.openapi(getInviteRoute, async (c) => {
-    const { token } = c.req.valid("param");
+  const previewInvite = async (c: Context<AppEnv>, token: string) => {
     const [[row], passwordSignIn] = await Promise.all([
       pendingInviteByToken(db, token),
       passwordSignInOf(db),
@@ -165,11 +169,19 @@ export function registerUserRoutes(
     if (!row) return problem(c, "not-found");
     const { email, role, expiresAt } = toInvite(row);
     return c.json({ email, role, expiresAt, passwordSignIn }, 200);
-  });
+  };
+  app.openapi(getInviteRoute, (c) =>
+    previewInvite(c, c.req.valid("param").token),
+  );
+  app.openapi(previewInviteRoute, (c) =>
+    previewInvite(c, c.req.valid("json").token),
+  );
 
-  app.openapi(acceptInviteRoute, async (c) => {
-    const { token } = c.req.valid("param");
-    const account = c.req.valid("json");
+  const acceptInvite = async (
+    c: Context<AppEnv>,
+    token: string,
+    account: AcceptInvite,
+  ) => {
     const client = clientInfo(c);
     const { result } = await transactWithEvents<AcceptOutcome>(
       db,
@@ -236,6 +248,13 @@ export function registerUserRoutes(
     if (result.outcome !== "accepted") return problem(c, result.outcome);
     setSessionCookie(c, result.sessionId, publicUrl);
     return c.json(result.user, 201);
+  };
+  app.openapi(acceptInviteRoute, (c) =>
+    acceptInvite(c, c.req.valid("param").token, c.req.valid("json")),
+  );
+  app.openapi(acceptInviteWithTokenRoute, (c) => {
+    const { token, ...account } = c.req.valid("json");
+    return acceptInvite(c, token, account);
   });
 
   app.openapi(listUsersRoute, async (c) => {
@@ -270,13 +289,23 @@ export function registerUserRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     const { result } = await transactWithEvents<
-      | { outcome: "not-found" | "forbidden" | "break-glass-protected" }
+      | {
+          outcome:
+            | "not-found"
+            | "forbidden"
+            | "workspace-owner-required"
+            | "break-glass-protected";
+        }
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
       await lockAccountForChange(tx, id, "human");
-      const target = await findUser(tx, id);
-      if (!target) return { result: { outcome: "not-found" }, events: [] };
+      const row = await findUserRow(tx, id);
+      if (!row) return { result: { outcome: "not-found" }, events: [] };
+      if (row.owner && !auth.caller.owner) {
+        return { result: { outcome: "workspace-owner-required" }, events: [] };
+      }
+      const target = toUser(row);
       const changesOwnRoleOrSuspension =
         target.id === auth.user.id &&
         (change.role !== undefined || change.deactivated !== undefined);
@@ -335,13 +364,13 @@ export function registerUserRoutes(
   });
 
   app.openapi(getAuthPolicyRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     return c.json({ passwordSignIn: await passwordSignInOf(db) }, 200);
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { passwordSignIn } = c.req.valid("json");
     const settings = await db.transaction((tx) =>
