@@ -169,7 +169,7 @@ test("entering started fills a missing UTC start date and validates the resultin
   ).toMatchObject({ startOn: null, targetOn: null });
 });
 
-test("visible team replacements preserve hidden teams and leave the version, timestamp and ETag unchanged", async () => {
+test("visible team replacements preserve hidden teams and advance the version only when the teams change", async () => {
   const { workspace, input, lead, other, api } = await setup();
   const third = await createProject(workspace, workspace.admin, "UX");
   const sam = await person(workspace, "sam");
@@ -177,17 +177,30 @@ test("visible team replacements preserve hidden teams and leave the version, tim
     await setMember(workspace, team.key, sam.id);
   const member = outcomes(workspace, sam.credentials);
   const item = result(await api.create({ ...input, teamIds: [other.id] }), 201);
-  const before = result(await member.get(item.id));
-  for (const teamIds of [[lead.id, third.id], [lead.id, third.id], [lead.id]]) {
-    const after = result(await member.edit(item.id, { teamIds }, '"1"'));
-    expect(after.teams.map((t) => t.id)).toEqual(teamIds);
-    expect(after.version).toBe(before.version);
-    expect(after.updatedAt).toBe(before.updatedAt);
+  let before = result(await member.get(item.id));
+  for (const [teamIds, version] of [
+    [[lead.id, third.id], 2],
+    [[third.id, lead.id, third.id], 2],
+    [[lead.id], 3],
+  ] as const) {
+    const after = result(
+      await member.edit(item.id, { teamIds }, `"${before.version}"`),
+    );
+    expect(after.teams.map((t) => t.id)).toEqual([...new Set(teamIds)].sort());
+    expect(after.version).toBe(version);
+    expect(after.updatedAt === before.updatedAt).toBe(
+      version === before.version,
+    );
     expect(result(await api.get(item.id)).teams.map((t) => t.id)).toContain(
       other.id,
     );
+    before = after;
   }
-  expect(result(await api.get(item.id))).toEqual(item);
+  expect(result(await api.get(item.id))).toEqual({
+    ...item,
+    version: before.version,
+    updatedAt: before.updatedAt,
+  });
   refused(
     await member.edit(item.id, { teamIds: [third.id] }),
     "lead-team-required",
@@ -199,7 +212,7 @@ test("visible team replacements preserve hidden teams and leave the version, tim
   const changed = result(
     await member.edit(item.id, { leadTeamId: third.id, teamIds: [third.id] }),
   );
-  expect(changed).toMatchObject({ leadTeamId: third.id, version: 2 });
+  expect(changed).toMatchObject({ leadTeamId: third.id, version: 4 });
   expect(result(await api.get(item.id)).teams.map((t) => t.id)).toEqual([
     other.id,
     third.id,
@@ -344,16 +357,45 @@ test("concurrent team replacements apply each caller's additions and removals on
     item.id,
   ]);
   const edits = [[lead.id], [lead.id, other.id, third.id]].map((teamIds) =>
-    api.edit(item.id, { teamIds }, '"1"'),
+    api.edit(item.id, { teamIds }),
   );
   for (const edit of edits) settledBeforeTeardown(edit);
   await untilWaitingOnALock(workspace, { waiters: edits, atLeast: 2 });
   await gate.end("COMMIT");
-  for (const response of await Promise.all(edits))
-    expect(result(response).version).toBe(1);
+  const versions = (await Promise.all(edits)).map(
+    (response) => result(response).version,
+  );
+  expect(versions.sort()).toEqual([2, 3]);
   expect(result(await api.get(item.id)).teams.map((team) => team.id)).toEqual([
     lead.id,
     third.id,
+  ]);
+}, 30000);
+
+test("concurrent team additions with the same version keep the first and refuse the second", async () => {
+  const { workspace, lead, other, api, input } = await setup();
+  const third = await createProject(workspace, workspace.admin, "UX");
+  const item = result(await api.create(input), 201);
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT id FROM outcome WHERE id = $1 FOR UPDATE", [
+    item.id,
+  ]);
+  const edits = [other.id, third.id].map((id) =>
+    api.edit(item.id, { teamIds: [lead.id, id] }, '"1"'),
+  );
+  for (const edit of edits) settledBeforeTeardown(edit);
+  await untilWaitingOnALock(workspace, { waiters: edits, atLeast: 2 });
+  await gate.end("COMMIT");
+  const answers = await Promise.all(edits);
+  const saved = answers.filter(({ status }) => status === 200);
+  const conflicts = answers.filter(({ status }) => status !== 200);
+  expect(saved).toHaveLength(1);
+  for (const conflict of conflicts)
+    expect(refused(conflict, "precondition-failed")).toMatchObject({
+      version: 2,
+    });
+  expect(saved.map((sent) => result(sent))).toEqual([
+    result(await api.get(item.id)),
   ]);
 }, 30000);
 
