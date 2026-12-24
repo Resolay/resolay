@@ -5,13 +5,13 @@ type Grant = Approval & {
   entitledAtCommit: boolean;
   phase: "code" | "exchanged" | "refreshed";
   token: Actor | null;
-  ended: boolean;
 };
 
 const mutation = {};
 const grantOptions = {
   lockAgent: true,
   endOnDemotion: true,
+  restoreOnPromotion: false,
   issueForSubject: true,
   refuseUnavailableAgent: true,
   ...mutation,
@@ -22,6 +22,8 @@ const agentActive: Record<AgentId, boolean> = { coder: true, writer: true };
 let clientEnabled = true;
 let approval: Approval | null = null;
 const grants: (Grant | null)[] = [];
+const endedSlots = [false, false];
+const demotedGrants: (Grant | null)[] = [];
 let usedAsAnother = false;
 
 function isEntitled(subject: Actor): boolean {
@@ -36,7 +38,8 @@ function endGrants(
 ) {
   for (const [slot, grant] of grants.entries()) {
     if (!grant || !affected(grant, slot)) continue;
-    grants[slot] = remove ? null : { ...grant, ended: true };
+    endedSlots[slot] = true;
+    if (remove) grants[slot] = null;
   }
 }
 
@@ -65,7 +68,6 @@ export const commitApproval = () => {
     entitledAtCommit: isEntitled(approval.subject),
     phase: "code",
     token: null,
-    ended: false,
   });
   approval = null;
 };
@@ -110,6 +112,9 @@ export const deactivateApprover = () => {
 export const demoteApprover = () => {
   if (approval || approver !== "admin") return;
   approver = "member";
+  if (grantOptions.restoreOnPromotion) {
+    for (const grant of grants) demotedGrants.push(grant);
+  }
   endGrants(
     (grant) => grant.subject !== "approver",
     grantOptions.endOnDemotion,
@@ -117,7 +122,9 @@ export const demoteApprover = () => {
 };
 
 export const restoreApprover = () => {
-  if (!approval) approver = "admin";
+  if (approval) return;
+  approver = "admin";
+  for (const [slot, grant] of demotedGrants.entries()) grants[slot] = grant;
 };
 
 export const disableClient = () => {
@@ -131,7 +138,7 @@ export const tokenActsAsGrantSubject = () =>
   grants.every((grant) => !grant?.token || grant.token === grant.subject);
 
 export const endedGrantsStayEnded = () =>
-  grants.every((grant) => !grant?.ended);
+  grants.every((grant, slot) => !grant || !endedSlots[slot]);
 
 export const liveAgentGrantIsEntitled = () =>
   grants.every((grant) => !grant || isEntitled(grant.subject));

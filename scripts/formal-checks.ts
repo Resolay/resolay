@@ -962,7 +962,19 @@ export const checks = {
     "endedGrantsStayEnded",
     "checkApproval(*) commitApproval demoteApprover",
     valueIs("approver", "member"),
-    valueIs("grants", true, 0, "ended"),
+    valueIs("endedSlots", true, 0),
+    describes(
+      "the ended grant is still in its slot",
+      (last) => at(field(last, "grants"), 0) !== null,
+    ),
+  ),
+  "formal/mutants/oauth-grant-restore-after-promote.tla.ts": mutant(
+    "oauth-grant",
+    "endedGrantsStayEnded",
+    'checkApproval("coder") commitApproval demoteApprover restoreApprover',
+    valueIs("approver", "admin"),
+    valueIs("endedSlots", true, 0),
+    valueIs("grants", "coder", 0, "subject"),
   ),
   "formal/mutants/oauth-grant-no-agent-lock.tla.ts": mutant(
     "oauth-grant",

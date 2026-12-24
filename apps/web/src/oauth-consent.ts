@@ -15,7 +15,8 @@ export function chosenSubject(
   { agents = [] }: Pick<OAuthConsent, "agents">,
   chosen: string | null,
 ): ConsentSubject | null {
-  if (agents.length === 0 || chosen === "self") return self;
+  if (chosen === "self") return self;
+  if (chosen === null && agents.length === 0) return self;
   const agent = agents.find(({ id }) => id === chosen);
   return agent === undefined ? null : { kind: "agent", agent };
 }
@@ -23,8 +24,9 @@ export function chosenSubject(
 export function approvalOf(
   { agents = [] }: Pick<OAuthConsent, "agents">,
   subject: ConsentSubject | null,
-): { decision: OAuthDecision; label: string } {
-  if (subject?.kind === "agent") {
+): { decision?: OAuthDecision; label: string } {
+  if (subject === null) return { label: "Approve" };
+  if (subject.kind === "agent") {
     return {
       decision: "approve-as-agent",
       label: `Approve as @${subject.agent.handle}`,
@@ -32,11 +34,15 @@ export function approvalOf(
   }
   return {
     decision: "approve",
-    label:
-      subject === null || agents.length === 0
-        ? "Approve"
-        : "Approve as yourself",
+    label: agents.length === 0 ? "Approve" : "Approve as yourself",
   };
+}
+
+export function selectedAccess(
+  offered: OAuthAccess,
+  selected: OAuthAccess,
+): OAuthAccess {
+  return offered === "read" ? "read" : selected;
 }
 
 export function readableTeams(

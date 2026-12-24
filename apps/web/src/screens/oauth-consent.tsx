@@ -15,10 +15,11 @@ import {
   approvalOf,
   chosenSubject,
   readableTeams,
+  selectedAccess,
 } from "../oauth-consent.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button } from "../ui/button.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 
 type Access = OAuthConsent["access"];
 
@@ -70,7 +71,7 @@ function ConsentRequest({ request }: { request: string }) {
       </AuthCard>
     );
   }
-  return <Consent request={request} consent={consent.data} />;
+  return <Consent key={request} request={request} consent={consent.data} />;
 }
 
 function Consent({
@@ -82,6 +83,9 @@ function Consent({
 }) {
   const { agents = [], client } = consent;
   const [chosen, setChosen] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Access>("read");
+  const selectedNow = selectedAccess(consent.access, selected);
+  if (selectedNow !== selected) setSelected(selectedNow);
   const subject = chosenSubject(consent, chosen);
   const approval = approvalOf(consent, subject);
   return (
@@ -92,7 +96,7 @@ function Consent({
         className="grid gap-6"
       >
         <input type="hidden" name="request" value={request} />
-        {agents.length > 0 && (
+        {(agents.length > 0 || chosen !== null) && (
           <fieldset className="grid gap-2">
             <legend className="mb-1.5 text-[13px] font-medium">
               Connect as
@@ -119,6 +123,12 @@ function Consent({
               </Choice>
             ))}
           </fieldset>
+        )}
+        {chosen !== null && subject === null && (
+          <FormAlert>
+            The agent you chose is no longer available. Choose Yourself to
+            connect the app as you, or start connecting again from the app.
+          </FormAlert>
         )}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
           <dt className="text-ink-muted">App</dt>
@@ -166,7 +176,8 @@ function Consent({
               key={access}
               name="access"
               value={access}
-              defaultChecked={access === "read"}
+              checked={access === selectedNow}
+              onChange={() => setSelected(access)}
               hint={subject === null ? "" : accessHint(access, subject)}
             >
               {accessLabels[access]}

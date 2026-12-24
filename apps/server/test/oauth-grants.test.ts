@@ -49,6 +49,7 @@ import {
   decide,
   exchange,
   issued,
+  locationOf,
   redirectUri,
   refresh,
   registered,
@@ -614,7 +615,8 @@ describe("approving a client for an agent", () => {
         `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
         { as },
       );
-      return OAuthConsent.parse(body).agents;
+      OAuthConsent.parse(body);
+      return (body as { agents?: unknown }).agents;
     };
 
     const shown = ({ id, handle, displayName, description }: typeof coder) => ({
@@ -662,6 +664,57 @@ describe("approving a client for an agent", () => {
       },
       { actor_id: mia.id, user_id: mia.id, detail: granted },
     ]);
+  });
+
+  test("approve with an empty agent, as the form sends it for Yourself, connects the client as the admin", async () => {
+    const { app, mia, client } = await agentTeam();
+    const { request, verifier } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+
+    const back = locationOf(
+      await decide(app, mia.credentials, {
+        request,
+        decision: "approve",
+        agent: "",
+      }),
+    );
+
+    const tokens = issued(
+      await exchange(
+        app,
+        client.client_id,
+        back.searchParams.get("code") ?? "",
+        verifier,
+      ),
+    );
+    expect(await whoamiOver(app, "/mcp", bearerOf(tokens))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+  });
+
+  test("cancel with an agent chosen sends access_denied to the client and connects nothing", async () => {
+    const { workspace, app, mia, coder, client } = await agentTeam();
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+
+    const back = locationOf(
+      await decide(app, mia.credentials, {
+        request,
+        decision: "cancel",
+        agent: coder.id,
+      }),
+    );
+
+    expect(back.searchParams.get("error")).toBe("access_denied");
+    expect(back.searchParams.get("code")).toBeNull();
+    expect(await grantRows(workspace)).toEqual({ grants: 0, tokens: 0 });
   });
 
   type Answer = Record<string, string>;

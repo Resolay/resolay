@@ -6,6 +6,7 @@ import {
   approvalOf,
   chosenSubject,
   readableTeams,
+  selectedAccess,
 } from "./oauth-consent.ts";
 
 const coder = OAuthConsentAgent.parse({
@@ -36,7 +37,7 @@ describe("who the app acts as", () => {
   test("an admin who can choose an agent starts with nothing chosen, and the approval names the choice", () => {
     const consent = { agents: [coder] };
     expect(chosenSubject(consent, null)).toBeNull();
-    expect(approvalOf(consent, null).label).toBe("Approve");
+    expect(approvalOf(consent, null)).toEqual({ label: "Approve" });
     expect(chosenSubject(consent, "self")).toEqual(asSelf);
     expect(approvalOf(consent, asSelf)).toEqual({
       decision: "approve",
@@ -49,16 +50,36 @@ describe("who the app acts as", () => {
     });
   });
 
-  test("a chosen agent that is no longer offered leaves nothing chosen, not the person", () => {
-    const other = OAuthConsentAgent.parse({
-      ...coder,
-      id: "0199a0d2-0000-7000-8000-000000000004",
-    });
-    expect(chosenSubject({ agents: [other] }, coder.id)).toBeNull();
+  const other = OAuthConsentAgent.parse({
+    ...coder,
+    id: "0199a0d2-0000-7000-8000-000000000004",
   });
+  const refetches = [
+    { offers: "another agent", consent: { agents: [other] } },
+    { offers: "no agent", consent: { agents: [] } },
+    { offers: "no list of agents", consent: {} },
+  ];
+
+  test.each(refetches)(
+    "a chosen agent that is gone once the page offers $offers leaves nothing to approve, also with full access, until the person chooses themselves",
+    ({ consent }) => {
+      const subject = chosenSubject(consent, coder.id);
+      expect(subject).toBeNull();
+      expect(approvalOf(consent, subject).decision).toBeUndefined();
+      const self = chosenSubject(consent, "self");
+      expect(self).toEqual(asSelf);
+      expect(approvalOf(consent, self).decision).toBe("approve");
+    },
+  );
 });
 
 describe("what the app can do", () => {
+  test("full access that is no longer offered falls back to read only", () => {
+    expect(selectedAccess("full", "full")).toBe("full");
+    expect(selectedAccess("full", "read")).toBe("read");
+    expect(selectedAccess("read", "full")).toBe("read");
+  });
+
   test("the Teams are the agent's own, every Team for an admin, and the joined ones for a member", () => {
     const admin = { agents: [coder] };
     expect(readableTeams(admin, asCoder)).toBe("Eng (ENG), Ops (OPS)");
