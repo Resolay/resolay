@@ -1161,7 +1161,7 @@ export async function stopRun(
   rmSync(context.scratch, { recursive: true, force: true });
 }
 
-const stopGraceMs = 5000;
+const stopGraceMs = 20_000;
 
 const signalExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 

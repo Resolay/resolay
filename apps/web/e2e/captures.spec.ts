@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claimCapturesFolder, claimedPath } from "../scripts/capture-folder.ts";
@@ -59,9 +58,7 @@ test.afterAll(() => {
           .map(({ path }) => path)
           .filter((path) => existsSync(join(capturesDir, path))),
       ),
-      commit: execFileSync("git", ["rev-parse", "HEAD"], {
-        encoding: "utf8",
-      }).trim(),
+      commit: process.env.E2E_COMMIT ?? "unknown",
       date: new Date().toISOString().slice(0, 10),
     }),
   );

@@ -37,11 +37,11 @@ finish() {
 }
 
 set -m
-mkdir -p "$results"
 trap finish EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+mkdir -p "$results"
 
 docker build --tag "$image" --file docker/e2e.Dockerfile . &
 wait $!

@@ -50,85 +50,37 @@ jobs:
         run: pnpm docs:build
 
   e2e:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - run: npm install --global pnpm@12.26.0
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - name: Install Chromium and its system libraries
-        if: runner.environment == 'github-hosted'
-        timeout-minutes: 15
-        run: |
-          sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true
-          pnpm --filter @resolay/web exec playwright install --with-deps chromium
-      - name: Install Chromium and its system libraries without root
-        if: runner.environment != 'github-hosted'
-        run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium
       - name: Run the Chromium tests as two shards at the same time
-        run: |
-          set -o pipefail
-          run_shard() {
-            RESOLAY_E2E_PORT=$((4318 + $1)) pnpm e2e --shard="$1/2" --output "test-results/shard-$1" 2>&1 | sed -u "s|^|[shard $1] |"
-          }
-          run_shard 1 & first=$!
-          run_shard 2 & second=$!
-          failed=
-          wait "$first" || failed="$failed 1"
-          wait "$second" || failed="$failed 2"
-          [ -z "$failed" ] || { echo "::error::Failed shards:$failed"; exit 1; }
-      - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
-        id: failure-files
-        if: failure()
-        run: |
-          if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi
-          node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results
+        timeout-minutes: 40
+        env:
+          E2E_SHARDS: "2"
+        run: exec scripts/e2e.sh --project="first run" --project=workspace --project=acceptance
       - uses: actions/upload-artifact@v7
-        if: failure() && steps.failure-files.outcome == 'success'
+        if: failure()
         with:
           name: e2e-failures
-          path: apps/web/test-results
+          path: test-results
           retention-days: 14
 
   e2e-browsers:
     name: e2e (${{ matrix.browser }})
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         browser: [firefox, webkit]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - run: npm install --global pnpm@12.26.0
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - name: Install Chromium, ${{ matrix.browser }}, and their system libraries
-        if: runner.environment == 'github-hosted'
-        timeout-minutes: 15
-        run: |
-          sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true
-          pnpm --filter @resolay/web exec playwright install --with-deps chromium ${{ matrix.browser }}
-      - name: Install Chromium, ${{ matrix.browser }}, and their system libraries without root
-        if: runner.environment != 'github-hosted'
-        run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium ${{ matrix.browser }}
-      - run: node scripts/clean-run.ts pnpm --filter @resolay/web exec playwright test --project ${{ matrix.browser }}
-      - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
-        id: failure-files
-        if: failure()
-        run: |
-          if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi
-          node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results
+      - run: exec scripts/e2e.sh --project=${{ matrix.browser }}
+        timeout-minutes: 40
       - uses: actions/upload-artifact@v7
-        if: failure() && steps.failure-files.outcome == 'success'
+        if: failure()
         with:
           name: e2e-failures-${{ matrix.browser }}
-          path: apps/web/test-results
+          path: test-results
           retention-days: 14
 
   image:
