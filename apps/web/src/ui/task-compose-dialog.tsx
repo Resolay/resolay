@@ -683,6 +683,7 @@ function PropertyChip({
         <MenuTrigger
           disabled={disabled}
           aria-label={`${label}: ${value}`}
+          title={value}
           aria-invalid={message === undefined ? undefined : true}
           aria-describedby={message === undefined ? undefined : messageId}
           className="flex h-9 max-w-full items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm hover:bg-hover disabled:opacity-50 aria-invalid:border-danger"
