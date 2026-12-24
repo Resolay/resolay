@@ -186,12 +186,15 @@ export function registerNotificationRoutes(
     const { ref, userId } = c.req.valid("param");
     const located = await locateTask(db, auth.caller, ref);
     if (!located) return problem(c, "not-found");
+    if (personNamed(userId, caller).toLowerCase() !== caller.id) {
+      return problem(c, "forbidden");
+    }
     await db
       .delete(taskSubscriber)
       .where(
         and(
           eq(taskSubscriber.taskId, located.id),
-          eq(taskSubscriber.userId, personNamed(userId, caller)),
+          eq(taskSubscriber.userId, caller.id),
         ),
       );
     return c.body(null, 204);
