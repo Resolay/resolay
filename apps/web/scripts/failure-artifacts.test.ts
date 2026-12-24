@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { passphrases } from "../e2e/passphrases.ts";
@@ -134,8 +136,11 @@ describe("the failure artifact check", () => {
     for (const [index, [kind, text]] of samples.entries()) {
       const file = put(`sample-${index}/page.txt`, `before ${text} after`);
       const findings = keyMaterialIn([file]);
+      expect(
+        JSON.stringify(findings).includes(text),
+        `${kind}, sample ${index} is quoted`,
+      ).toBe(false);
       expect(findings, `${kind}, sample ${index}`).toEqual([{ file, kind }]);
-      expect(JSON.stringify(findings)).not.toContain(text);
     }
   });
 
@@ -222,7 +227,7 @@ describe("the failure artifact check", () => {
   test("a label loses each kind of key material to the name of its kind, a whole key with it, before it is cut to its length", () => {
     for (const [kind, text] of samples) {
       const label = withoutKeyMaterial(`Revoke ${text} now`, 500);
-      expect(label, kind).toContain(`[${kind}]`);
+      expect(label.includes(`[${kind}]`), kind).toBe(true);
       expect(
         keyMaterial
           .filter(({ pattern }) => pattern.test(label))
@@ -262,5 +267,34 @@ describe("the failure artifact check", () => {
       },
     ]);
     expect(keyMaterialIn([published])).toHaveLength(2);
+  });
+
+  test("run as a command, fails for files that hold a seeded passphrase, names the file and the kind without quoting it, and passes them once they are published or clean", () => {
+    const run = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("failure-artifacts.ts", import.meta.url)),
+          ...args,
+        ],
+        { encoding: "utf8" },
+      );
+    const results = join(scratch, "test-results");
+    const page = put("test-results/a-test/page.txt", passphrases.admin);
+    const refused = run(results);
+    expect(refused.status).toBe(1);
+    expect(
+      (refused.stdout + refused.stderr).includes(passphrases.admin),
+      "the output quotes the passphrase",
+    ).toBe(false);
+    expect(
+      refused.stderr.includes(`${page} holds a seeded test passphrase`),
+      "the output names the file and the kind",
+    ).toBe(true);
+    const dist = join(scratch, "dist");
+    put("dist/page.txt", passphrases.admin);
+    expect(run("--public", dist, results).status).toBe(0);
+    put("test-results/a-test/page.txt", "Create task");
+    expect(run(results).status).toBe(0);
   });
 });
