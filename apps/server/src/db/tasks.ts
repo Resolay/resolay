@@ -1404,12 +1404,22 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
-function searchCondition(q: string): SQL {
-  const words = sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${q})`;
+function searchCondition(q: string): SQL | undefined {
+  const text = sql`${task.title} || ' ' || ${task.description}`;
+  const hasOperator = /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+  const patterns = q
+    .replace(/[\\%_]/g, "\\$&")
+    .split(/\s+/)
+    .map((term) => `%${term}%`)
+    .join(" ");
   const identifier = TaskIdentifier.safeParse(q);
-  return identifier.success
-    ? sql`(${words} or ${refCondition(identifier.data)})`
-    : words;
+  return or(
+    hasOperator
+      ? undefined
+      : sql`lower(${text}) like all (string_to_array(lower(${patterns}), ' '))`,
+    sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`,
+    identifier.success ? refCondition(identifier.data) : undefined,
+  );
 }
 
 function descendantsOf(ancestorId: TaskId): SQL {

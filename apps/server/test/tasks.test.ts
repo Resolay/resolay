@@ -1454,6 +1454,74 @@ describe("listing tasks", () => {
     ).toEqual(["ENG-3"]);
   });
 
+  test("q finds every term inside the title or the description, and keeps the operators of the word search", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const titles = {
+      meeting: "会議の資料を準備する",
+      merge: "PRのMergeを直す",
+      percent: "Reach 100% coverage",
+      number: "Reach 1000 users",
+      snake: "Rename user_id",
+      camel: "Rename userXid",
+      path: "Open C:\\temp",
+      export: "Export tasks as CSV",
+      exporter: "CSV exporter drops rows",
+      flags: "Pass -exporter, (-exporter or <-exporter to the CSV job",
+      code: "Follow up on ABC-12",
+    };
+    const names = new Map<string, string>();
+    for (const [name, title] of Object.entries(titles)) {
+      const { identifier } = await newTask(workspace, as, {
+        projectId: eng.id,
+        title,
+        description: name === "meeting" ? "来週の月曜日まで" : "",
+      });
+      names.set(identifier, name);
+    }
+    for (const [q, expected] of [
+      ["資料", ["meeting"]],
+      ["資料 会議", ["meeting"]],
+      ["資料　月曜", ["meeting"]],
+      ["資料 merge", []],
+      ["merge", ["merge"]],
+      ["%", ["percent"]],
+      ["100%", ["percent"]],
+      ["r_i", ["snake"]],
+      ["\\", ["path"]],
+      ["c:\\t", ["path"]],
+      ["export", ["export", "exporter", "flags"]],
+      ["csv tasks", ["export"]],
+      ["csv, tasks!", ["export"]],
+      ["ABC-12", ["code"]],
+      ['"tasks as"', ["export"]],
+      ['"as tasks"', []],
+      ["csv -exporter", ["export"]],
+      ["csv (-exporter", ["export"]],
+      ["csv <-exporter", ["export"]],
+      ["直す -merge", []],
+      ["exporter OR users", ["exporter", "flags", "number"]],
+      ["export OR(users", ["export", "number"]],
+    ] as const) {
+      const found = await listed(workspace, as, `q=${encodeURIComponent(q)}`);
+      expect([q, found.map((id) => names.get(id)).sort()]).toEqual([
+        q,
+        [...expected].sort(),
+      ]);
+    }
+    for (const q of ["", " ", "　"]) {
+      refused(
+        await send(
+          workspace.app,
+          "GET",
+          `/api/v1/tasks?q=${encodeURIComponent(q)}`,
+          { as },
+        ),
+        "validation",
+      );
+    }
+  });
+
   test("updatedAfter takes Z or a UTC offset as the same instant, and refuses an unencoded offset sign, a local time, a date, and a duration", async () => {
     const { workspace, alice } = await listingWorkspace();
     const as = alice.credentials;
