@@ -294,7 +294,7 @@ async function signInOnThePage(page: Page, { credentials }: Reader) {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
-async function signInElsewhereAndGoBack(page: Page, { credentials }: Reader) {
+async function signInElsewhere(page: Page, { credentials }: Reader) {
   const status = await page.evaluate(
     `fetch(${JSON.stringify(loginRoute.path)}, {
       method: "POST",
@@ -303,6 +303,10 @@ async function signInElsewhereAndGoBack(page: Page, { credentials }: Reader) {
     }).then((answer) => answer.status)`,
   );
   expect(status).toBe(200);
+}
+
+async function signInElsewhereAndGoBack(page: Page, reader: Reader) {
+  await signInElsewhere(page, reader);
   await page.goBack();
 }
 
@@ -370,6 +374,33 @@ for (const [how, leave, arrive] of [
     expect(await savedDescription()).toBe("");
   });
 }
+
+test("a description typed on a page that shows one person after another person signed in elsewhere is not saved, and the page loads again for that person", async ({
+  page,
+}) => {
+  const { first, second, title, savedDescription, path } =
+    await twoPeopleAndATaskOfTheSecond();
+  await signIn(page, first.credentials);
+  await page.goto(path);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await signInElsewhere(page, second);
+
+  const asked = questionsBeforeLeaving(page);
+  const loadedAgain = page.waitForEvent("load");
+  const description = page.getByRole("region", { name: "Description" });
+  await description.getByRole("textbox").click();
+  await page.keyboard.type("Typed by the first person.");
+  await loadedAgain;
+
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(description).not.toContainText("Typed by the first person.");
+  await expect(await openWorkspaceMenu(page)).toContainText(
+    second.credentials.email,
+  );
+  expect(asked).toEqual([]);
+  expect(await savedDescription()).toBe("");
+});
 
 test("a description typed just before signing out is saved", async ({
   page,

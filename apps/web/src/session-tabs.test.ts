@@ -1,4 +1,10 @@
-import { listProjectsRoute, updateWorkspaceRoute } from "@resolay/schema";
+import {
+  listProjectsRoute,
+  problemCatalog,
+  problemMediaType,
+  problemType,
+  updateWorkspaceRoute,
+} from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, type Mock, test, vi } from "vitest";
@@ -51,7 +57,14 @@ const grace = {
 const teams = ["projects"];
 const aborted = { name: "AbortError" };
 
+const expectedUser = "Resolay-Expected-User";
+const anotherPerson = {
+  type: problemType("session-user-changed"),
+  ...problemCatalog["session-user-changed"],
+};
+
 let requested: string[];
+let pagesOf: (string | null)[];
 let reported: unknown[];
 let openChannels: (BroadcastChannel & { heard: unknown[] })[];
 let signedIn: typeof ada;
@@ -61,6 +74,7 @@ let answersMayArrive: Promise<void>;
 
 beforeEach(() => {
   requested = [];
+  pagesOf = [];
   reported = [];
   openChannels = [];
   signedIn = grace;
@@ -102,13 +116,22 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal("fetch", async ({ method, url }: Request) => {
+  vi.stubGlobal("fetch", async ({ method, url, headers }: Request) => {
     const { pathname } = new URL(url);
+    const session = signedIn;
+    const page = headers.get(expectedUser);
     requested.push(`${method} ${pathname}`);
+    pagesOf.push(page);
     await answersMayArrive;
+    if (page !== null && page !== session.id) {
+      return Response.json(anotherPerson, {
+        status: 409,
+        headers: { "content-type": problemMediaType },
+      });
+    }
     if (method !== "GET") return new Response(null, { status: 204 });
     return Response.json(
-      pathname === "/api/v1/me" ? signedIn : { data: [], nextCursor: null },
+      pathname === "/api/v1/me" ? session : { data: [], nextCursor: null },
     );
   });
 });
@@ -308,9 +331,70 @@ for (const [query, read] of [
     expect(draftTitle(tab)).toBe("");
     expect(staysOpen(tab)).toBe(false);
     await expect(write(tab)).rejects.toMatchObject(aborted);
-    expect(requested).toEqual(Array(3).fill("GET /api/v1/me"));
+    expect(requested).toEqual(Array(4).fill("GET /api/v1/me"));
+    expect(pagesOf).toEqual([null, grace.id, grace.id, null]);
   });
 }
+
+test("a request names the person once /me has named one", async () => {
+  const tab = await openTab();
+  await readTeams(tab);
+  await readMe(tab);
+  await readTeams(tab);
+  await write(tab);
+  expect(pagesOf).toEqual([null, null, grace.id, grace.id]);
+});
+
+test("a write and a read refused for another person start the page over once without its page, data and compose draft", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  const release = holdAnswers();
+  const dropped = Promise.all([
+    expect(write(tab)).rejects.toMatchObject(aborted),
+    expect(readTeams(tab)).rejects.toMatchObject(aborted),
+  ]);
+  await vi.waitFor(() => expect(requested).toHaveLength(3));
+  release();
+  await dropped;
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(replace).not.toHaveBeenCalled();
+  expect(tab.unmount).toHaveBeenCalledTimes(1);
+  expect(tab.client.getQueryCache().getAll()).toEqual([]);
+  expect(draftTitle(tab)).toBe("");
+  expect(staysOpen(tab)).toBe(false);
+  await expect(write(tab)).rejects.toMatchObject(aborted);
+  expect(requested).toEqual([
+    "GET /api/v1/me",
+    "PATCH /api/v1/workspace",
+    "GET /api/v1/projects",
+    "GET /api/v1/me",
+    "GET /api/v1/me",
+  ]);
+  expect(pagesOf).toEqual([null, grace.id, grace.id, null, null]);
+});
+
+test("a refusal that arrives when the session is the shown person's again fails the request and leaves the page, its data and its compose draft", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  const release = holdAnswers();
+  const refused = expect(write(tab)).rejects.toMatchObject({
+    slug: "session-user-changed",
+  });
+  await vi.waitFor(() => expect(requested).toHaveLength(2));
+  signedIn = grace;
+  release();
+  await refused;
+  expect(requested.at(-1)).toBe("GET /api/v1/me");
+  expect(reload).not.toHaveBeenCalled();
+  expect(tab.unmount).not.toHaveBeenCalled();
+  expect(tab.client.getQueryData(teams)).toEqual(["Ada's team"]);
+  expect(draftTitle(tab)).toBe("Unsaved");
+  expect(staysOpen(tab)).toBe(true);
+  await write(tab);
+  expect(requested.at(-1)).toBe("PATCH /api/v1/workspace");
+});
 
 test("a tab whose cleanup throws still reloads and does not ask to stay open", async () => {
   const other = await openTab();

@@ -58,6 +58,7 @@ import {
   type Project,
   type ProjectId,
   ProjectKey,
+  problemType,
   type Task,
   type TaskSort,
   type User,
@@ -86,7 +87,11 @@ import {
   readOutcome,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import { confirmThePerson, startingOver } from "./session-tabs.ts";
+import {
+  confirmedPerson,
+  confirmThePerson,
+  startingOver,
+} from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -114,6 +119,9 @@ function controllingWorker(): ServiceWorker | null {
 export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const request = requestAsSent(input, init);
+  const person = confirmedPerson();
+  if (person !== undefined)
+    request.headers.set("Resolay-Expected-User", person);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
     throw new Error(offlineMessage);
@@ -138,6 +146,18 @@ export const apiFetch: typeof fetch = async (input, init) => {
     }),
   );
   startingOver.signal.throwIfAborted();
+  if (response.status === 409) {
+    const refusal: { type?: string } = await response
+      .clone()
+      .json()
+      .catch(() => ({}));
+    if (refusal.type === problemType("session-user-changed")) {
+      const me = await fetch(requestAsSent(meRoute.path, undefined)).catch(
+        () => response,
+      );
+      if (me.ok) confirmThePerson((await me.json()).id);
+    }
+  }
   return response;
 };
 

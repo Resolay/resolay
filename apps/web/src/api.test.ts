@@ -1,3 +1,4 @@
+import { problemCatalog, problemMediaType, problemType } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -289,6 +290,48 @@ describe("apiFetch", () => {
     );
     expect(connectivity.current()).toBe("online");
   });
+
+  const refusedAs = (slug: "session-user-changed" | "name-taken") =>
+    Response.json(
+      { type: problemType(slug), ...problemCatalog[slug] },
+      { status: 409, headers: { "content-type": problemMediaType } },
+    );
+
+  test.each([
+    ["names another conflict", () => refusedAs("name-taken")],
+    ["carries no problem", () => new Response("Conflict", { status: 409 })],
+  ])(
+    "a 409 that %s is returned without asking who is signed in",
+    async (_, conflict) => {
+      inABrowser();
+      const send = theNetwork(async () => conflict());
+      expect((await apiFetch(tasksUrl, comment)).status).toBe(409);
+      expect(send).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each([
+    ["cannot be reached", () => Promise.reject(networkError)],
+    ["answers 401", async () => new Response(null, { status: 401 })],
+  ])(
+    "a refusal for another person is returned as it is when /me %s",
+    async (_, me) => {
+      inABrowser();
+      const asked: string[] = [];
+      vi.stubGlobal("fetch", ({ url }: Request) => {
+        asked.push(new URL(url).pathname);
+        return asked.length === 1
+          ? Promise.resolve(refusedAs("session-user-changed"))
+          : me();
+      });
+      const answer = await apiFetch(tasksUrl, comment);
+      expect(await answer.json()).toMatchObject({
+        type: problemType("session-user-changed"),
+      });
+      expect(asked).toEqual(["/api/v1/tasks", "/api/v1/me"]);
+      expect(connectivity.current()).toBe("online");
+    },
+  );
 
   test("a saved answer that arrives after a later request got an answer from the network does not count as offline", async () => {
     inABrowser();
