@@ -127,6 +127,7 @@ function grantOf({
 export async function lockGrant(
   tx: Transaction,
   grantId: string,
+  holder?: SQL,
 ): Promise<HeldGrant | null> {
   const [row] = await tx
     .select({
@@ -135,7 +136,7 @@ export async function lockGrant(
     })
     .from(oauthGrant)
     .innerJoin(actor, eq(actor.id, oauthGrant.userId))
-    .where(eq(oauthGrant.id, grantId))
+    .where(and(eq(oauthGrant.id, grantId), holder))
     .for("update", { of: oauthGrant });
   if (!row) return null;
   const { personActive, ...grant } = row;
@@ -461,13 +462,12 @@ export function revokeGrant(
   ending: GrantEnding,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const [found] = await tx
+    const held = await lockGrant(tx, id, holder);
+    const [live] = await tx
       .select({ id: oauthGrant.id })
       .from(oauthGrant)
-      .where(and(eq(oauthGrant.id, id), holder, liveGrant))
-      .for("update");
-    const held = found && (await lockGrant(tx, found.id));
-    if (!held) return false;
+      .where(and(eq(oauthGrant.id, id), liveGrant));
+    if (!held || !live) return false;
     await endGrant(tx, held.grant, ending);
     return true;
   });

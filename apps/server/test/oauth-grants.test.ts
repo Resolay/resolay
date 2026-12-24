@@ -931,6 +931,17 @@ describe("a grant approved for an agent", () => {
     },
   );
 
+  test("an admin's revoke that waits for a code exchange that spends the code and issues nothing answers 404 and records nothing", async () => {
+    const { workspace, app, mia, coder, approvedFor } = await agentTeam();
+    const { code, grantId } = await approvedFor(mia.credentials);
+    const revoked = await requestDuringChange(workspace, {
+      lock: (tx) => spendCode(tx, code),
+      request: () => revokeOfAgent(app, workspace.admin, coder.id, grantId),
+    });
+    refused(revoked, "not-found");
+    expect(await oauthRevokes(workspace)).toEqual([]);
+  });
+
   test.each(
     changes.flatMap((ending) =>
       holders.map((holder) => ({ ...ending, ...holder })),
