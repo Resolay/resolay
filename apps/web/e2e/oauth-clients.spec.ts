@@ -205,7 +205,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
 
     await page.goto("/settings/admin/oauth-clients");
     const row = page.getByRole("row").filter({ hasText: name });
-    await expect(row).toContainText("1 grants, 1 approvers");
+    await expect(row).toContainText("1 grant, 1 approver");
     await row.getByRole("link", { name }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
     const counts = answered(page, "GET", clientEndpoint);
@@ -213,7 +213,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
     expect((await counts).status()).toBe(200);
     const disable = page.getByRole("dialog", { name: `Disable ${name}?` });
     await expect(disable).toContainText(
-      "1 grants of 1 approvers end at once, and their tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.",
+      "1 grant of 1 approver ends at once, and its tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.",
     );
     await expect(disable.getByRole("button", { name: "Cancel" })).toBeFocused();
     const disabled = answered(page, "PATCH", clientEndpoint);

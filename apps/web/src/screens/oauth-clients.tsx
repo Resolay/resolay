@@ -75,10 +75,6 @@ const secretMethodLabels = {
   client_secret_post: "Request body",
 } as const;
 
-function connectionCount({ grants, people }: AdminOAuthClient["connections"]) {
-  return `${grants} grants, ${people} approvers`;
-}
-
 function typeOf(client: AdminOAuthClient) {
   return client.tokenEndpointAuthMethod === "none" ? "Public" : "Confidential";
 }
@@ -158,7 +154,7 @@ function OAuthClients() {
                 {client.disabled ? "Disabled" : "Enabled"}
               </KeyCell>
               <KeyCell column="Connections">
-                {connectionCount(client.connections)}
+                {grantCount(client.connections, ", ")}
               </KeyCell>
               <KeyCell column="Added by" wrap="anywhere">
                 {client.createdBy.displayName}
@@ -598,7 +594,7 @@ function OAuthClientDetail({ client }: { client: AdminOAuthClient }) {
           <When at={client.createdAt} />
         </dd>
         <dt>Connections</dt>
-        <dd>{connectionCount(client.connections)}</dd>
+        <dd>{grantCount(client.connections, ", ")}</dd>
         <dt>Last used</dt>
         <dd>{client.lastUsedAt ? <When at={client.lastUsedAt} /> : "Never"}</dd>
       </dl>
@@ -703,7 +699,7 @@ function ClientStatus({ client }: { client: AdminOAuthClient }) {
       ? undefined
       : current.grants === 0
         ? "Nobody is connected with this client. Nobody can connect with it while it is disabled."
-        : `${current.grants} grants of ${current.people} approvers end at once, and their tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.`;
+        : `${grantCount(current)} ${current.grants === 1 ? "ends at once, and its" : "end at once, and their"} tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.`;
   return (
     <Dialog
       open={open}

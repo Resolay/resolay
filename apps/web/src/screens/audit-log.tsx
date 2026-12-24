@@ -22,7 +22,7 @@ import {
   useState,
 } from "react";
 import {
-  actorsQuery,
+  agentsQuery,
   auditEntriesQuery,
   auditEntryTypesQuery,
   identityProvidersQuery,
@@ -89,7 +89,7 @@ export async function loadAuditLog(
     }
     await Promise.all([
       queryClient.ensureQueryData(usersQuery),
-      queryClient.ensureQueryData(actorsQuery),
+      queryClient.ensureQueryData(agentsQuery),
       queryClient.ensureQueryData(identityProvidersQuery),
     ]);
   } catch (error) {
@@ -184,7 +184,7 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
           }),
           queryClient.fetchQuery({ ...auditEntryTypesQuery, staleTime: 0 }),
           queryClient.fetchQuery({ ...usersQuery, staleTime: 0 }),
-          queryClient.fetchQuery({ ...actorsQuery, staleTime: 0 }),
+          queryClient.fetchQuery({ ...agentsQuery, staleTime: 0 }),
           queryClient.fetchQuery({ ...identityProvidersQuery, staleTime: 0 }),
         ]);
         if (
@@ -397,10 +397,10 @@ function PersonFilter({
 
 function useNames(): ReadonlyMap<string, string> {
   const { data: users } = useSuspenseQuery(usersQuery);
-  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: agents } = useSuspenseQuery(agentsQuery);
   const { data: providers } = useSuspenseQuery(identityProvidersQuery);
   return new Map<string, string>([
-    ...[...users, ...actors].map(
+    ...[...users, ...agents].map(
       ({ id, displayName, handle }) =>
         [id, `${displayName} (@${handle})`] as const,
     ),

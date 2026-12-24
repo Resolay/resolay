@@ -68,7 +68,7 @@ The admin is the actor in each entry. A maximum access change counts the grants 
 
 ## Changes made through an app connection
 
-When someone approves an MCP client in the browser, every event written through that connection stores a copy of the connection's ID, the person who approved it, the app's client ID, and the app's name. The copy stays readable after the connection ends or the app is deleted, for as long as an audit entry. See [Retention](#retention). **Event retention** doesn't apply to the copy, so the list can include an event that the event API no longer returns.
+When someone approves an MCP client in the browser, every event written through that connection stores a copy of the connection's ID, the person who approved it, the agent it acts as if any, the app's client ID, and the app's name. The copy stays readable after the connection ends or the app is deleted, for as long as an audit entry. See [Retention](#retention). **Event retention** doesn't apply to the copy, so the list can include an event that the event API no longer returns.
 
 `GET /api/v1/connection-events` lists these events newest first, for the same callers as the audit log and with the same `limit` and `cursor`. `taskId` keeps the events of one task. In each item, `connection` has `grantId`, `approvedBy`, `agentId`, which is the agent the connection acts as or `null` when it acts as the person, `clientId`, `clientName`, and `active`, which is `false` once the connection has ended. Workspace admins see the same list on the task page under **App connections**.
 
