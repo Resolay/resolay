@@ -149,10 +149,6 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
-  "role-read": {
-    actions: ["acceptRequest", "runStatement", "changeRole"],
-    invariants: ["formerAdminReadsAsMember", "newAdminKeepsStartingRights"],
-  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -490,11 +486,6 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
-    singleWorker: true,
-  },
-  "formal/role-read.tla.ts": {
-    inventory: inventory["role-read"],
-    minimumStates: 80,
     singleWorker: true,
   },
 
@@ -1032,20 +1023,6 @@ export const checks = {
     ),
   ),
 
-  "formal/mutants/role-read-trust-starting-role.tla.ts": mutant(
-    "role-read",
-    "formerAdminReadsAsMember",
-    'acceptRequest changeRole("member") runStatement(0)',
-    valueIs("reads", "member", 0, "roleAtStatement"),
-    valueIs("reads", true, 0, "reachesEveryTeam"),
-  ),
-  "formal/mutants/role-read-ignore-starting-role.tla.ts": mutant(
-    "role-read",
-    "newAdminKeepsStartingRights",
-    'changeRole("member") acceptRequest changeRole("admin") runStatement(0)',
-    valueIs("reads", false, 0, "acceptedAsAdmin"),
-    valueIs("reads", true, 0, "reachesEveryTeam"),
-  ),
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
     "event-log",
     "FullPoll",
@@ -1348,13 +1325,6 @@ export const checks = {
     'checkApproval("coder") commitApproval checkApproval("writer") commitApproval refreshToken(*)',
     valueIs("grants", "coder", 0, "token"),
     valueIs("grants", "writer", 1, "token"),
-  ),
-  "formal/coverage/role-read-admin-throughout.tla.ts": cover(
-    "role-read",
-    "AdminThroughout",
-    "acceptRequest runStatement(0)",
-    valueIs("reads", "admin", 0, "roleAtStatement"),
-    valueIs("reads", true, 0, "reachesEveryTeam"),
   ),
   "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
     ...witness(

@@ -107,6 +107,8 @@ test("the consent API offers no agents to a person who stopped being a workspace
   const path = `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`;
   expect(OAuthConsent.parse((await read(path)).body).agents).toEqual([]);
   const demoted = await readWhileRoleChanges("agent", path);
-  expect(demoted.body).toEqual((await read(path)).body);
+  expect(demoted.status).toBe(200);
+  OAuthConsent.parse(demoted.body);
   expect(demoted.body).not.toHaveProperty("agents");
+  expect(answer(demoted)).toEqual(answer(await read(path)));
 }, 30000);

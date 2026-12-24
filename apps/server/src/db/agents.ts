@@ -26,7 +26,6 @@ import {
   projectMember,
   uniqueConstraint,
 } from "./schema.ts";
-import { holdsAdminRole } from "./users.ts";
 
 const agentColumns = {
   id: actor.id,
@@ -96,7 +95,7 @@ export async function connectableAgents(
     .leftJoin(projectMember, eq(projectMember.actorId, agent.actorId))
     .leftJoin(project, eq(project.id, projectMember.projectId))
     .rightJoin(appUser, isNull(actor.deactivatedAt))
-    .where(and(eq(appUser.actorId, approverId), holdsAdminRole(approverId)))
+    .where(and(eq(appUser.actorId, approverId), eq(appUser.role, "admin")))
     .orderBy(asc(actor.handle), asc(project.key));
   if (rows.length === 0) return undefined;
   const listed = rows.filter((row) => row.agent.id !== null);
