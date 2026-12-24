@@ -246,7 +246,8 @@ describe("SSO completion acts on the account state that holds when it commits", 
     ]);
     const finish = await authorizedAtProvider(workspace.app);
     const attempt = await requestDuringChange(workspace, {
-      lock: (tx) => deactivateActor(tx, { ...person, kind: "human" }),
+      lock: (tx) =>
+        deactivateActor(tx, { ...person, kind: "human" }, { by: null }),
       request: finish,
     });
     expectDenied(attempt, "deactivated");

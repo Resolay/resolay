@@ -9,6 +9,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
+import { one } from "../src/db/client.ts";
 import { appFor, send } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
 import {
@@ -1153,7 +1154,6 @@ test("the OAuth sign-in migration keeps every personal token and agent access to
   );
   expect(checks.map((row) => row.conname)).toEqual([
     "api_token_access_token_expires",
-    "api_token_grant_is_human",
     "api_token_known_scopes",
     "api_token_named_only_when_personal",
   ]);
@@ -1439,4 +1439,101 @@ test("maximum access defaults to full on existing clients and approvals and acce
   ).rejects.toMatchObject({
     constraint: "oauth_client_approval_maximum_access",
   });
+});
+
+test("the grant subject migration keeps every grant of a person and its tokens as they were, makes the person its subject, and then refuses a token of any actor but the subject, a change of the agent under a token, and an agent that is a person", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0039_audit_retention_change"),
+  });
+  const actorOf = async (kind: string, handle: string) => {
+    const { rows } = await pool.query<{ id: string }>(
+      "INSERT INTO actor (kind, handle, display_name) VALUES ($1, $2, $2) RETURNING id",
+      [kind, handle],
+    );
+    return one(rows).id;
+  };
+  const ada = await actorOf("human", "ada");
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [ada],
+  );
+  const coder = await actorOf("agent", "coder");
+  await pool.query(
+    "INSERT INTO agent (actor_id, owner_id, client_id, client_secret_hash) VALUES ($1, $2, $3, '\\x0a')",
+    [coder, ada, "a".repeat(32)],
+  );
+  await pool.query(
+    "INSERT INTO oauth_client (id, name, redirect_uris, auth_method, registration) VALUES ('client', 'Test client', '{http://127.0.0.1/callback}', 'none', 'dynamic')",
+  );
+  const grantOf = async (agent: string | null = null) => {
+    const { rows } = await pool.query<{ id: string }>(
+      `INSERT INTO oauth_grant (user_id, client_id, resource, scopes${agent ? ", agent_id" : ""})
+       VALUES ($1, 'client', '/mcp', '{read}'${agent ? ", $2" : ""}) RETURNING id`,
+      agent ? [ada, agent] : [ada],
+    );
+    return one(rows).id;
+  };
+  let issued = 0;
+  const tokenOf = (actor: string, kind: string, grant: string | null) => {
+    const secret = `rso_${String(issued++).repeat(base62Length)}`;
+    return pool.query(
+      `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes, expires_at, grant_id)
+       VALUES ($1, $2, $3, $4, $5, '{read}', now() + interval '1 day', $6)`,
+      [
+        actor,
+        kind,
+        kind === "human" && grant === null ? "cli" : null,
+        secret.slice(0, 12),
+        sha256(secret),
+        grant,
+      ],
+    );
+  };
+  const held = await grantOf();
+  await tokenOf(ada, "human", held);
+  await tokenOf(ada, "human", null);
+  await tokenOf(coder, "agent", null);
+  const stored = async (table: string) =>
+    (await pool.query(`SELECT * FROM ${table} ORDER BY id`)).rows;
+  const grantsBefore = await stored("oauth_grant");
+  const tokensBefore = await stored("api_token");
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await stored("oauth_grant")).toEqual(
+    grantsBefore.map((grant) => ({
+      ...grant,
+      agent_id: null,
+      subject_id: ada,
+    })),
+  );
+  expect(await stored("api_token")).toEqual(tokensBefore);
+  const refusedBy = (constraint: string) => ({ constraint });
+  const subjectOnly = refusedBy("api_token_grant_held_by_subject");
+  await expect(tokenOf(coder, "agent", held)).rejects.toMatchObject(
+    subjectOnly,
+  );
+  await expect(
+    pool.query("UPDATE oauth_grant SET agent_id = $1 WHERE id = $2", [
+      coder,
+      held,
+    ]),
+  ).rejects.toMatchObject(subjectOnly);
+  await expect(grantOf(ada)).rejects.toMatchObject(
+    refusedBy("oauth_grant_agent_id_agent_actor_id_fk"),
+  );
+  const asCoder = await grantOf(coder);
+  await expect(tokenOf(ada, "human", asCoder)).rejects.toMatchObject(
+    subjectOnly,
+  );
+  await tokenOf(coder, "agent", asCoder);
+  expect(
+    (
+      await pool.query("SELECT actor_id FROM api_token WHERE grant_id = $1", [
+        asCoder,
+      ])
+    ).rows,
+  ).toEqual([{ actor_id: coder }]);
 });

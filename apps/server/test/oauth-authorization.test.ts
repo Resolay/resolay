@@ -840,15 +840,20 @@ describe("the consent page and the decision", () => {
     {
       change: "a deactivation",
       apply: (tx: Transaction, userId: string) =>
-        deactivateActor(tx, {
-          id: ActorId.parse(userId),
-          kind: "human",
-          handle: Handle.parse("mia"),
-        }),
+        deactivateActor(
+          tx,
+          {
+            id: ActorId.parse(userId),
+            kind: "human",
+            handle: Handle.parse("mia"),
+          },
+          { by: null },
+        ),
     },
     {
       change: "a password reset that ends the person's sessions",
-      apply: (tx: Transaction, userId: string) => endAccessOf(tx, userId),
+      apply: (tx: Transaction, userId: string) =>
+        endAccessOf(tx, userId, { by: null }),
     },
   ];
 
@@ -1970,7 +1975,7 @@ describe("requests that overlap on one grant", () => {
       lock: async (tx) => {
         const grant = await lockGrantOfToken(tx, tokens.refresh_token);
         if (!grant) throw new Error("The grant is gone");
-        await endGrant(tx, grant, from);
+        await endGrant(tx, grant, { by: null, from });
       },
       request: () => refresh(app, client.client_id, tokens.refresh_token),
     });
@@ -2044,7 +2049,7 @@ describe("requests that overlap on one grant", () => {
       client.client_id,
     );
     const exchanged = await requestDuringChange(workspace, {
-      lock: (tx) => endAccessOf(tx, mia.id),
+      lock: (tx) => endAccessOf(tx, mia.id, { by: null }),
       request: () => exchange(app, client.client_id, code, verifier),
     });
     oauthRefused(exchanged, 400, "invalid_grant");

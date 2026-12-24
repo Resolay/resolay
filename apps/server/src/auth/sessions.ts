@@ -12,6 +12,7 @@ import {
   oauthGrant,
   webSession,
 } from "../db/schema.ts";
+import { endAgentGrants, type GrantEnding } from "./oauth/grant-access.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
 export const sessionLifetimeDays = 30;
@@ -65,9 +66,11 @@ export async function endSessionsOf(
 export async function endAccessOf(
   tx: Transaction,
   userId: string,
+  ending: GrantEnding,
 ): Promise<void> {
   await endSessionsOf(tx, userId);
   await lockOAuthGrantsOf(tx, userId);
+  await endAgentGrants(tx, eq(oauthGrant.userId, userId), ending);
   await tx.delete(oauthGrant).where(eq(oauthGrant.userId, userId));
   await tx
     .update(apiToken)

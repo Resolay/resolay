@@ -267,10 +267,16 @@ async function storedConnections({ pool }: Workspace, after: number) {
 }
 
 function connectionOf(
-  { grantId, clientId, clientName }: OAuthToken,
+  { grantId, agentId, clientId, clientName }: OAuthToken,
   approvedBy: string,
 ) {
-  return { grantId, approvedBy, clientId, clientName };
+  return {
+    grantId,
+    approvedBy,
+    ...(agentId && { agentId }),
+    clientId,
+    clientName,
+  };
 }
 
 describe("the app connection stored with an event", () => {
@@ -336,18 +342,30 @@ describe("the app connection stored with an event", () => {
     );
   });
 
-  test("requests at the same time, two of them with grants of one person, each store their own connection", async () => {
+  test("requests at the same time, two of them with grants of one person and one with a grant that person approved for an agent, each store their own connection, and the agent is the actor of what its grant writes", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const noa = await person(workspace, "noa");
     await setMember(workspace, "ENG", noa.id);
+    const coder = await addAgentCreatedBy(workspace, mia, "coder");
+    await setMember(workspace, "ENG", coder.id);
     const second = await oauthToken(workspace, mia.id);
     const other = await oauthToken(workspace, noa.id);
+    const asAgent = await oauthToken(workspace, mia.id, { agentId: coder.id });
     const start = await lastSeq(workspace);
     const senders = [
-      { as: grant, connection: connectionOf(grant, mia.id) },
-      { as: second, connection: connectionOf(second, mia.id) },
-      { as: other, connection: connectionOf(other, noa.id) },
-      { as: workspace.admin, connection: null },
+      { as: grant, actor: mia.id, connection: connectionOf(grant, mia.id) },
+      { as: second, actor: mia.id, connection: connectionOf(second, mia.id) },
+      { as: other, actor: noa.id, connection: connectionOf(other, noa.id) },
+      {
+        as: asAgent,
+        actor: coder.id,
+        connection: connectionOf(asAgent, mia.id),
+      },
+      {
+        as: workspace.admin,
+        actor: await adminId(workspace),
+        connection: null,
+      },
     ].flatMap((sender) => [sender, sender]);
     const answers = await Promise.all(
       senders.map(({ as }, index) =>
@@ -358,14 +376,15 @@ describe("the app connection stored with an event", () => {
         }),
       ),
     );
-    expect(answers.map(({ status }) => status)).toEqual(Array(8).fill(201));
+    expect(answers.map(({ status }) => status)).toEqual(senders.map(() => 201));
     const { rows } = await workspace.pool.query(
-      "SELECT data->'object'->>'title' AS title, connection FROM event LEFT JOIN connection_event ON event_id = id WHERE event.seq > $1 ORDER BY title",
+      "SELECT data->'object'->>'title' AS title, event.actor_id AS actor, connection FROM event LEFT JOIN connection_event ON event_id = id WHERE event.seq > $1 ORDER BY title",
       [start],
     );
     expect(rows).toEqual(
-      senders.map(({ connection }, index) => ({
+      senders.map(({ actor, connection }, index) => ({
         title: `Task ${index}`,
+        actor,
         connection,
       })),
     );

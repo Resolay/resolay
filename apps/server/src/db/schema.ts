@@ -70,6 +70,7 @@ export type NotificationRecipient = { userId: ActorId; type: NotificationType };
 export type EventConnection = {
   grantId: string;
   approvedBy: string;
+  agentId?: string;
   clientId: string;
   clientName: string;
 };
@@ -336,6 +337,8 @@ export const oauthGrant = pgTable(
     userId: uuid()
       .notNull()
       .references(() => appUser.actorId, { onDelete: "cascade" }),
+    agentId: uuid().references(() => agent.actorId),
+    subjectId: uuid().generatedAlwaysAs(sql`coalesce(agent_id, user_id)`),
     clientId: text()
       .notNull()
       .references(() => oauthClient.id, { onDelete: "cascade" }),
@@ -358,8 +361,11 @@ export const oauthGrant = pgTable(
       "oauth_grant_read_only_endpoint_reads",
       sql`${table.resource} = '/mcp' OR ${table.scopes} = '{read}'`,
     ),
-    unique("oauth_grant_id_user").on(table.id, table.userId),
+    unique("oauth_grant_id_subject").on(table.id, table.subjectId),
     index("oauth_grant_user").on(table.userId, table.clientId),
+    index("oauth_grant_agent")
+      .on(table.agentId)
+      .where(sql`${table.agentId} IS NOT NULL`),
     index("oauth_grant_client").on(table.clientId),
   ],
 );
@@ -411,19 +417,15 @@ export const apiToken = pgTable(
         "api_token_access_token_expires",
         sql`(${personal}) OR ${table.expiresAt} IS NOT NULL`,
       ),
-      check(
-        "api_token_grant_is_human",
-        sql`${table.grantId} IS NULL OR ${table.kind} = 'human'`,
-      ),
       foreignKey({
         name: "api_token_actor_kind",
         columns: [table.actorId, table.kind],
         foreignColumns: [actor.id, actor.kind],
       }),
       foreignKey({
-        name: "api_token_grant_held_by_actor",
+        name: "api_token_grant_held_by_subject",
         columns: [table.grantId, table.actorId],
-        foreignColumns: [oauthGrant.id, oauthGrant.userId],
+        foreignColumns: [oauthGrant.id, oauthGrant.subjectId],
       }).onDelete("cascade"),
       index("api_token_actor").on(table.actorId),
       index("api_token_grant").on(table.grantId),
