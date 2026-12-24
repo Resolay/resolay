@@ -1,0 +1,1 @@
+ALTER TABLE "app_user" ADD COLUMN "owner" boolean GENERATED ALWAYS AS (role = 'admin') STORED NOT NULL;
