@@ -28,7 +28,7 @@ The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-r
 | Variable      | Default | Sets                                                                |
 | ------------- | ------- | ------------------------------------------------------------------- |
 | `E2E_CPUS`    | `4`     | The CPUs that the container may use                                 |
-| `E2E_MEMORY`  | `6g`    | The memory that the container may use                               |
+| `E2E_MEMORY`  | `4g`    | The memory that the container may use                               |
 | `E2E_TIMEOUT` | `30m`   | The time after which the tests are stopped and the exit code is 124 |
 | `E2E_SHARDS`  | `1`     | The parts the tests are split into, which run at the same time      |
 
