@@ -262,8 +262,15 @@ test("creation and adding a team require membership in every named team, includi
     await editor.edit(item.id, { teamIds: [other.id, extra.id] }),
   );
   expect(added.teams.map((team) => team.id)).toEqual([other.id, extra.id]);
-  result(await editor.edit(item.id, { teamIds: [other.id] }));
-  expect(result(await personal.get(item.id))).toEqual(item);
+  const { version, updatedAt } = result(
+    await editor.edit(item.id, { teamIds: [other.id] }),
+  );
+  expect(version).toBe(3);
+  expect(result(await personal.get(item.id))).toEqual({
+    ...item,
+    version,
+    updatedAt,
+  });
   const readOnly = outcomes(
     workspace,
     await personalToken(workspace, member.credentials, ["read"]),
