@@ -30,10 +30,14 @@ import {
   newestShownId,
   snoozeChoices,
 } from "../inbox.ts";
+import { ListHeader } from "../shell/list-header.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
+import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { NotificationIcon } from "../ui/icons.tsx";
+import { Menu, MenuContent } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
@@ -168,18 +172,22 @@ export function InboxScreen() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <div className="flex items-baseline gap-2 px-2">
-        <h1 className="text-base font-semibold">Inbox</h1>
-        <span className="text-ink-muted">{items.length}</span>
-        <label className="ml-auto flex min-h-6 items-center gap-2 text-[13px] text-ink-muted">
-          <input
-            type="checkbox"
-            checked={showSnoozed}
-            onChange={(event) => setShowSnoozed(event.currentTarget.checked)}
-          />
-          Show snoozed
-        </label>
-      </div>
+      <ListHeader
+        title="Inbox"
+        note={items.length}
+        controls={
+          <Menu modal={false}>
+            <DisplayTrigger />
+            <MenuContent align="end">
+              <CheckChoice
+                label="Show snoozed"
+                checked={showSnoozed}
+                onChange={setShowSnoozed}
+              />
+            </MenuContent>
+          </Menu>
+        }
+      />
       <div className="mt-2 empty:hidden">
         <ErrorAlert error={inbox.error} />
       </div>
@@ -250,6 +258,7 @@ function InboxRow({
             </>
           ) : null}
         </span>
+        <NotificationIcon type={item.type} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
           <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
             {item.task.title}

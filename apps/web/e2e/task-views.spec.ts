@@ -688,8 +688,14 @@ test("Set as default gives another member without options of their own the same 
 
 function teamTab(page: Page, name: string): Locator {
   return page
-    .getByRole("navigation", { name: "Team views" })
+    .getByRole("group", { name: "Team views" })
     .getByRole("link", { name, exact: true });
+}
+
+function layoutButton(page: Page, name: "List" | "Board"): Locator {
+  return page
+    .getByRole("group", { name: "Layout" })
+    .getByRole("button", { name, exact: true });
 }
 
 for (const width of [1280, 390]) {
@@ -740,13 +746,13 @@ for (const width of [1280, 390]) {
       mold.identifier,
       pour.identifier,
     ]);
-    await expect(header.getByText("2", { exact: true })).toBeVisible();
-    const menu = await openDisplay(page);
-    await option(menu, "Layout", "Board").click();
+    await expect(header).toHaveText(`${project.key}${project.name}2`);
+    await layoutButton(page, "Board").click();
     await expect(board(page).locator("h2")).toHaveText([
       /^Todo\s*1$/,
       /^In Progress\s*1$/,
     ]);
+    const menu = await openDisplay(page);
     await menu.getByRole("menuitem", { name: "Set as default" }).click();
     await expect(menu).toHaveCount(0);
     await expect
@@ -760,6 +766,10 @@ for (const width of [1280, 390]) {
     await teamTab(page, "Backlog").click();
     await expect(page).toHaveURL(`/teams/${project.key}/backlog`);
     await expect(board(page)).toHaveCount(0);
+    await expect(layoutButton(page, "List")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await expect
       .poll(() => identifiersOf(main(page)))
       .toEqual([idea.identifier]);
@@ -863,10 +873,9 @@ test("an empty Active or Backlog view says so, New task in Active starts with th
   await teamTab(page, "Active").click();
   await expect(page.getByText("No active tasks")).toBeVisible();
   for (const name of ["Create task", "New task"]) {
+    await page.reload();
     await main(page).getByRole("button", { name, exact: true }).click();
     await expect(chosen).toHaveAccessibleName("Status: Todo");
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
   }
 
   const key = `W${suffix().toUpperCase()}`;
@@ -938,6 +947,62 @@ test("view=board and view=list in the address override the layout for that visit
   await expect
     .poll(() => sharedOptions(reader, project))
     .toMatchObject({ layout: "list" });
+});
+
+test("List and Board next to Display show and change the layout of the Display menu, save it the same way, and drop view= from the address", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Attic");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Sort the boxes ${suffix()}`);
+  await signIn(page, reader.credentials);
+  const layout = page.getByRole("group", { name: "Layout" });
+  const list = layout.getByRole("button", { name: "List", exact: true });
+  const onBoard = layout.getByRole("button", { name: "Board", exact: true });
+  async function expectLayout(on: Locator, off: Locator) {
+    await expect(on).toHaveAttribute("aria-pressed", "true");
+    await expect(on).toHaveCSS("text-decoration-line", "underline");
+    await expect(off).toHaveAttribute("aria-pressed", "false");
+    await expect(off).toHaveCSS("text-decoration-line", "none");
+  }
+
+  await page.goto(`/teams/${project.key}`);
+  await expect(page.getByRole("link", { name: task.identifier })).toBeVisible();
+  await expectLayout(list, onBoard);
+
+  await onBoard.click();
+  await expect(board(page)).toBeVisible();
+  await expectLayout(onBoard, list);
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "board" });
+  const menu = await openDisplay(page);
+  await expect(option(menu, "Layout", "Board")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await option(menu, "Layout", "List").click();
+  await page.keyboard.press("Escape");
+  await expectLayout(list, onBoard);
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "list" });
+
+  await page.goto(`/teams/${project.key}?view=board`);
+  await expect(board(page)).toBeVisible();
+  await expectLayout(onBoard, list);
+  expect(await personalOptions(reader, "allTasks", project)).toEqual({
+    layout: "list",
+  });
+  await onBoard.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/teams/${project.key}`);
+  await expect(board(page)).toBeVisible();
+  await expect(onBoard).toBeFocused();
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "board" });
 });
 
 test("a project whose tasks span two pages lists each task once in priority order with ties by ID, a superseded ordering never replaces the current one, Back returns to the opened row and its scroll position, and each project keeps its own options", async ({

@@ -54,6 +54,11 @@ const orderings = [
   { value: "dateCreated", label: "Newest created" },
 ] as const;
 
+export const layoutChoices = [
+  { value: "list", label: "List" },
+  { value: "board", label: "Board" },
+] as const;
+
 const myTasksChoices: DisplayChoices = {
   layout: null,
   taskGrouping: [statusTypeGrouping, priorityGrouping, noGrouping],
@@ -83,10 +88,7 @@ const teamView: ViewDisplay = {
     ...commonDefaults,
   },
   choices: {
-    layout: [
-      { value: "list", label: "List" },
-      { value: "board", label: "Board" },
-    ],
+    layout: layoutChoices,
     taskGrouping: [
       { value: "status", label: "Status" },
       priorityGrouping,
