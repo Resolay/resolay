@@ -388,7 +388,7 @@ export async function bearerOfToken(
     connection: {
       grantId: current.grant.id,
       approvedBy: current.grant.approvedBy,
-      agentId: current.grant.agentId,
+      ...(current.grant.agentId && { agentId: current.grant.agentId }),
       clientId: client.id,
       clientName: client.name,
     },

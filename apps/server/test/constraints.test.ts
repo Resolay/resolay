@@ -150,7 +150,7 @@ describe("database constraints", () => {
     );
   });
 
-  test("a person's OAuth access token belongs to a grant, has no name and always expires, and an agent's token never belongs to a grant", async () => {
+  test("a person's OAuth access token belongs to a grant, has no name and always expires, and an agent's token does not belong to a person's grant", async () => {
     const workspace = await setUpWorkspace();
     const { pool } = workspace;
     const coder = await addAgent(workspace, "coder");
@@ -183,7 +183,7 @@ describe("database constraints", () => {
       /api_token_access_token_expires/,
     );
     await expect(insert(coder.id, "agent", null, true)).rejects.toThrow(
-      /api_token_grant_is_human/,
+      /api_token_grant_held_by_subject/,
     );
     await insert(person, "human", null, true);
   });
@@ -213,7 +213,7 @@ describe("database constraints", () => {
         [actorId, hash, grant.id],
       );
     await expect(insert(mia.id, "\\x01")).rejects.toThrow(
-      /api_token_grant_held_by_actor/,
+      /api_token_grant_held_by_subject/,
     );
     await insert(admin, "\\x02");
     await pool.query("DELETE FROM oauth_grant WHERE id = $1", [grant.id]);

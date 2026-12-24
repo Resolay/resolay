@@ -70,7 +70,7 @@ export type NotificationRecipient = { userId: ActorId; type: NotificationType };
 export type EventConnection = {
   grantId: string;
   approvedBy: string;
-  agentId: string | null;
+  agentId?: string;
   clientId: string;
   clientName: string;
 };
