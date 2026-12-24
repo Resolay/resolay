@@ -31,7 +31,7 @@ function SignInAgainDialog() {
     <Dialog open>
       <DialogContent
         title="Sign in again"
-        description="Your session ended. This page keeps what you typed and goes on when you sign in as the same person. Single sign-on opens in a new tab, so come back to this one afterwards."
+        description={`Your session ended. This page keeps what you typed and goes on when you sign in as the same person.${instance?.ssoProviders.length ? " Single sign-on opens in a new tab, so come back to this one afterwards." : ""}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (focusedBefore instanceof HTMLElement) focusedBefore.focus();

@@ -81,6 +81,9 @@ test("a page whose session ended asks the same person to sign in with a password
     reader.credentials.email,
   );
   await expect(question(page).getByLabel("Password")).toBeFocused();
+  await expect(question(page)).toHaveAccessibleDescription(
+    "Your session ended. This page keeps what you typed and goes on when you sign in as the same person.",
+  );
   await page.keyboard.press("Escape");
   await expect(question(page)).toBeVisible();
   const readAfterwards = answered(page, "GET", /^\/api\/v1\/tasks\/[^/]+$/);
@@ -165,6 +168,9 @@ test("a provider opens in a new tab, and the page goes on with its text when it 
       name: `Continue with ${displayName}`,
     });
     await expect(provider).toBeVisible();
+    await expect(question(page)).toHaveAccessibleDescription(
+      /Single sign-on opens in a new tab/,
+    );
     const refused = answered(page, "GET", /^\/api\/v1\/me$/);
     await comeBackTo(page);
     expect((await refused).status()).toBe(401);
