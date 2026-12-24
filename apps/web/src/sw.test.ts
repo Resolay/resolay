@@ -94,10 +94,11 @@ function savedAnswers() {
       answers.get(keyOf(request))?.clone(),
     ),
     put: vi.fn(async (request: Request | string, response: Response) => {
-      answers.set(keyOf(request), response);
+      const body = await response.blob();
+      answers.set(keyOf(request), new Response(body, response));
     }),
     keys: vi.fn(async () => [...answers.keys()].map((url) => new Request(url))),
-    delete: async (request: Request) => answers.delete(request.url),
+    delete: async (request: Request | string) => answers.delete(keyOf(request)),
     clear: () => answers.clear(),
     savedOfThePerson: () =>
       [...answers.keys()]
@@ -128,15 +129,37 @@ async function pushOrderHas(waiting: number) {
   });
 }
 
-async function browser(locks: keyof typeof lockManagers = "working") {
-  const push = browserPush();
-  const registration = { pushManager: push.pushManager };
-  const getRegistration = vi.fn(async () => registration);
+function cacheStorage() {
   const cache = savedAnswers();
   const caches = {
     open: vi.fn(async () => cache),
     delete: vi.fn(async () => cache.clear()),
   };
+  return { cache, caches };
+}
+
+function bodyThatEndsLater(text: string) {
+  let end = () => {};
+  const body = new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      end = () => {
+        end = () => {};
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      };
+    },
+  });
+  held.push(() => end());
+  return { body, end: () => end() };
+}
+
+async function browser(
+  locks: keyof typeof lockManagers = "working",
+  { cache, caches } = cacheStorage(),
+) {
+  const push = browserPush();
+  const registration = { pushManager: push.pushManager };
+  const getRegistration = vi.fn(async () => registration);
   const server: {
     signedIn: string | null;
     vapidPublicKey: string;
@@ -237,6 +260,15 @@ async function browser(locks: keyof typeof lockManagers = "working") {
   vi.stubEnv("PROD", true);
   const { pushManagerOn, removeDevice, renewPushAtStart, turnOnPush } =
     await import("./browser-push.ts");
+  const shownOffline = async (path: string) => {
+    answer.mockRejectedValueOnce(offline);
+    try {
+      return await (await send(path)).json();
+    } catch (error) {
+      expect(error).toBe(offline);
+      return null;
+    }
+  };
 
   return {
     push,
@@ -260,15 +292,9 @@ async function browser(locks: keyof typeof lockManagers = "working") {
     previewTheSignInLink: () => send("/api/v1/sign-in-links/token"),
     openTheApp: () => send("/api/v1/me"),
     openProjects: () => send("/api/v1/projects?limit=200"),
-    personShownOffline: async (): Promise<string | null> => {
-      answer.mockRejectedValueOnce(offline);
-      try {
-        return (await (await send("/api/v1/me")).json()).id;
-      } catch (error) {
-        expect(error).toBe(offline);
-        return null;
-      }
-    },
+    personShownOffline: async (): Promise<string | null> =>
+      (await shownOffline("/api/v1/me"))?.id ?? null,
+    projectsShownOffline: () => shownOffline("/api/v1/projects?limit=200"),
     turnOnPush: () => turnOnPush(new QueryClient(), Promise.resolve("granted")),
     renewPushAtStart: () => renewPushAtStart(new QueryClient()),
     removeThisDevice: () => removeDevice(thisDevice),
@@ -296,6 +322,11 @@ afterEach(() => {
 });
 
 type Device = Awaited<ReturnType<typeof browser>>;
+
+function restartTheWorker({ cache, caches }: Device): Promise<Device> {
+  vi.resetModules();
+  return browser("working", { cache, caches });
+}
 
 async function adaSignedIn(
   locks: keyof typeof lockManagers = "working",
@@ -695,10 +726,135 @@ describe.each(sessionEnds)("saved answers when $how", ({ endSession }) => {
 
     device.server.signedIn = "grace";
     await device.openTheApp();
+    await device.failures();
     expect(await device.personShownOffline()).toBe("grace");
     expect(await device.personShownOffline()).toBe("grace");
     expect(await device.failures()).toEqual([cacheUndeletable]);
   });
+
+  test("a restarted worker does not show the outgoing person's answers offline after a cleanup that failed, and deletes them", async () => {
+    const device = await adaSignedIn();
+    await device.openProjects();
+    await device.failures();
+    device.cache.keys.mockRejectedValueOnce(cacheUnavailable);
+    device.caches.delete.mockRejectedValueOnce(cacheUndeletable);
+
+    await endSession(device);
+    expect(await device.failures()).toEqual([cacheUndeletable]);
+    expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/projects"]);
+    const restarted = await restartTheWorker(device);
+
+    expect(await restarted.projectsShownOffline()).toBeNull();
+    expect(device.cache.savedOfThePerson()).toEqual([]);
+  });
+
+  test("a restarted worker does not show the outgoing person's answers offline after a cleanup that failed, when their own answer could not be saved", async () => {
+    const device = await browser();
+    await device.signIn("ada");
+    device.cache.put.mockRejectedValueOnce(cacheUnavailable);
+    await device.openTheApp();
+    expect(await device.failures()).toEqual([cacheUnavailable]);
+    await device.openProjects();
+    await device.failures();
+    expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/projects"]);
+    device.caches.open.mockRejectedValue(cacheUnavailable);
+    device.caches.delete.mockRejectedValue(cacheUndeletable);
+
+    await endSession(device);
+    await device.failures();
+    device.caches.open.mockReset();
+    device.caches.delete.mockReset();
+    const restarted = await restartTheWorker(device);
+
+    expect(await restarted.projectsShownOffline()).toBeNull();
+    expect(device.cache.savedOfThePerson()).toEqual([]);
+  });
+
+  test("a worker that restarts while the cache still cannot be opened deletes the saved answers once it can", async () => {
+    const device = await adaSignedIn();
+    await device.openProjects();
+    await device.failures();
+    device.caches.open.mockRejectedValue(cacheUnavailable);
+    device.caches.delete.mockRejectedValue(cacheUndeletable);
+
+    await endSession(device);
+    await device.failures();
+    const restarted = await restartTheWorker(device);
+    expect(await restarted.projectsShownOffline()).toBeNull();
+    device.caches.open.mockReset();
+    device.caches.delete.mockReset();
+
+    expect(await restarted.projectsShownOffline()).toBeNull();
+    expect(device.cache.savedOfThePerson()).toEqual([]);
+  });
+});
+
+test("a restarted worker shows the person and their saved answers offline", async () => {
+  const device = await adaSignedIn();
+  await device.openProjects();
+  await device.failures();
+
+  const restarted = await restartTheWorker(device);
+
+  expect(await restarted.personShownOffline()).toBe("ada");
+  expect(await restarted.projectsShownOffline()).toEqual({ items: [] });
+});
+
+test.each([
+  {
+    answer: "the person's own answer",
+    open: (device: Device) => device.openTheApp(),
+    body: { id: "ada", kind: "human" },
+  },
+  {
+    answer: "another answer",
+    open: (device: Device) => device.openProjects(),
+    body: { items: [] },
+  },
+])(
+  "$answer whose body has not ended does not hold up a saved answer",
+  async ({ open, body }) => {
+    const device = await adaSignedIn();
+    const unfinished = bodyThatEndsLater(JSON.stringify(body));
+    device.answer.mockResolvedValueOnce(new Response(unfinished.body));
+
+    await open(device);
+
+    expect(await device.personShownOffline()).toBe("ada");
+    unfinished.end();
+    expect(await device.failures()).toEqual([]);
+  },
+);
+
+test("an answer whose body ends after the next person signed in is not saved", async () => {
+  const device = await adaSignedIn();
+  const late = bodyThatEndsLater("{}");
+  device.answer.mockResolvedValueOnce(new Response(late.body));
+  await device.openProjects();
+
+  await device.signIn("grace");
+  await vi.waitFor(() => expect(device.cache.savedOfThePerson()).toEqual([]));
+  late.end();
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toEqual([]);
+});
+
+test("an answer whose body ends after a later answer to the same request does not replace it", async () => {
+  const device = await adaSignedIn();
+  const earlier = bodyThatEndsLater(JSON.stringify({ items: ["earlier"] }));
+  device.answer.mockResolvedValueOnce(new Response(earlier.body));
+  await device.openProjects();
+  device.answer.mockResolvedValueOnce(Response.json({ items: ["later"] }));
+  await device.openProjects();
+  await vi.waitFor(() =>
+    expect(device.cache.savedOfThePerson()).toContain("/api/v1/projects"),
+  );
+
+  earlier.end();
+
+  expect(await device.failures()).toEqual([]);
+  expect(await device.projectsShownOffline()).toEqual({ items: ["later"] });
 });
 
 describe.each([
@@ -963,7 +1119,7 @@ test("an answer still waiting to be saved when the session ends is not saved, ev
   write.release();
 
   expect(await device.failures()).toEqual([cacheUndeletable]);
-  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+  expect(device.cache.savedOfThePerson()).toEqual([]);
 });
 
 test("the next person's first saved answer replaces the outgoing person's answers that could not be deleted", async () => {
