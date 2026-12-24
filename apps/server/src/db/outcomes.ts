@@ -23,6 +23,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  or,
   sql,
 } from "drizzle-orm";
 import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
@@ -38,7 +39,7 @@ import {
   type Transaction,
 } from "./client.ts";
 import { lockActor, lockTaskGraph } from "./locks.ts";
-import { projectFor, projectKeyIs } from "./projects.ts";
+import { projectFor, projectKeyIs, reachesEveryTeam } from "./projects.ts";
 import {
   outcome,
   outcomeTeam,
@@ -91,7 +92,6 @@ function visibleTeams(
   column: typeof outcomeTeam.teamId | typeof project.id,
   mode: "read" | "lock" = "read",
 ) {
-  if (actsAsWorkspaceAdmin(caller)) return undefined;
   const membership = db
     .select({ id: projectMember.projectId })
     .from(projectMember)
@@ -101,7 +101,10 @@ function visibleTeams(
         eq(projectMember.projectId, column),
       ),
     );
-  return exists(mode === "lock" ? membership.for("key share") : membership);
+  return or(
+    reachesEveryTeam(caller),
+    exists(mode === "lock" ? membership.for("key share") : membership),
+  );
 }
 
 async function withTotals(
@@ -570,9 +573,12 @@ export async function updateOutcome(
       return { refusal: { problem: "outcome-team-has-tasks", ...conflict } };
   }
   await addTeams(tx, id, added);
-  const changed = Object.entries(fields).some(
-    ([key, value]) => row[key as keyof Row] !== value,
-  );
+  const changed =
+    added.size > 0 ||
+    removed.size > 0 ||
+    Object.entries(fields).some(
+      ([key, value]) => row[key as keyof Row] !== value,
+    );
   const rows = changed
     ? await tx
         .update(outcome)

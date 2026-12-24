@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Page } from "@playwright/test";
 import {
   archiveTaskRoute,
   createOutcomeRoute,
@@ -13,6 +14,12 @@ import { answered } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
+
+function returnToWindow(page: Page) {
+  return page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+}
 
 test("a member sees only the participating team and tasks available to them", async ({
   page,
@@ -95,7 +102,7 @@ async function sharedProject() {
 test("removing the last visible team clears the project before the list refreshes, even while detail reads fail", async ({
   page,
 }) => {
-  const { reader, outcome, team } = await sharedProject();
+  const { api, reader, outcome, team } = await sharedProject();
   await signIn(page, reader.credentials);
   await page.goto("/projects");
   const link = page.getByRole("link", { name: outcome.name });
@@ -121,15 +128,17 @@ test("removing the last visible team clears the project before the list refreshe
     },
   );
   const patch = answered(page, "PATCH", /\/outcomes\//);
-  const refresh = answered(page, "GET", /\/outcomes$/);
   await page.getByRole("button", { name: `Remove ${team.name}` }).click();
   expect((await patch).status()).toBe(204);
   await requested.promise;
   await expect(page).toHaveURL("/projects");
   await expect(page.getByText("No projects yet")).toBeVisible();
   await expect(link).toHaveCount(0);
+  const later = await api.request(createOutcomeRoute, {
+    body: { name: `Later ${team.key}`, leadTeamId: team.id },
+  });
   held.resolve();
-  expect((await refresh).status()).toBe(200);
+  await expect(page.getByRole("link", { name: later.name })).toBeVisible();
   await expect(link).toHaveCount(0);
 });
 
@@ -145,9 +154,7 @@ test("a refused team filter replaces previously visible projects with an error",
     params: { key: team.key, actorId: reader.user.id },
   });
   const refused = answered(page, "GET", /\/outcomes$/);
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await returnToWindow(page);
   expect((await refused).status()).toBe(404);
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(link).toHaveCount(0);
@@ -195,9 +202,7 @@ test("returning from narrowed detail hides the old team and progress while the l
     params: { key: team.key, actorId: reader.user.id },
   });
   const fresh = answered(page, "GET", new RegExp(`/outcomes/${outcome.id}$`));
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await returnToWindow(page);
   expect((await fresh).status()).toBe(200);
   await expect(removed).toHaveCount(0);
   await expect(page.getByText("0 of 1 tasks done").first()).toBeVisible();
@@ -236,21 +241,22 @@ test("a project that answered Not found stays Not found when a later read fails"
   });
   const exact = new RegExp(`/outcomes/${outcome.id}$`);
   const refused = answered(page, "GET", exact);
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await returnToWindow(page);
   expect((await refused).status()).toBe(404);
   const notFound = page.getByRole("heading", { name: "Not found" });
   await expect(notFound).toBeVisible();
+  let failedReads = 0;
   await page.route(
     (url) => url.pathname === `/api/v1/outcomes/${outcome.id}`,
-    (route) => route.fulfill({ status: 503 }),
+    (route) => {
+      failedReads++;
+      return route.fulfill({ status: 503 });
+    },
   );
-  const failed = answered(page, "GET", exact);
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
-  expect((await failed).status()).toBe(503);
+  await expect(async () => {
+    await returnToWindow(page);
+    expect(failedReads).toBeGreaterThan(1);
+  }).toPass();
   await expect(notFound).toBeVisible();
   await expect(page.getByLabel("Project name")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(outcome.name);
@@ -316,6 +322,106 @@ test("a refused team edit shows its error when the project is still visible and 
   await expect(refusedChoice).toHaveCount(0);
 });
 
+test("after a detail read fails, a new name shows at once and an added team stays while the teams wait for a read", async ({
+  page,
+}) => {
+  const { api, lead, reader, team, outcome } = await sharedProject();
+  const added = await api.request(createProjectRoute, {
+    body: { key: `A${team.key.slice(1)}`, name: `Added ${team.key}` },
+  });
+  for (const member of [lead, added])
+    await api.request(setProjectMemberRoute, {
+      params: { key: member.key, actorId: reader.user.id },
+      body: { role: "member" },
+    });
+  await signIn(page, reader.credentials);
+  await page.goto(`/project/${outcome.id}`);
+  const remove = page.getByRole("button", { name: `Remove ${team.name}` });
+  await expect(remove).toBeEnabled();
+  let failing = true;
+  const path = `/api/v1/outcomes/${outcome.id}`;
+  await page.route(
+    (url) => url.pathname === path,
+    (route) =>
+      failing && route.request().method() === "GET"
+        ? route.fulfill({ status: 503 })
+        : route.fallback(),
+  );
+  const addTeam = page.getByRole("button", { name: "Add team" });
+  await addTeam.click();
+  await page
+    .getByRole("menuitem", { name: `${added.name} (${added.key})` })
+    .click();
+  const name = page.getByLabel("Project name");
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await expect(name).toBeEnabled();
+  await expect(remove).toBeDisabled();
+  await expect(addTeam).toBeDisabled();
+  const renamed = `Renamed ${team.key}`;
+  const saved = answered(page, "PATCH", new RegExp(`${path}$`));
+  await name.fill(renamed);
+  await name.press("Enter");
+  expect((await saved).status()).toBe(200);
+  await expect(name).toBeEnabled();
+  await expect(retry).toBeVisible();
+  await expect(name).toHaveValue(renamed);
+  await expect(remove).toBeDisabled();
+  failing = false;
+  await retry.click();
+  await expect(remove).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: `Remove ${added.name}` }),
+  ).toBeEnabled();
+  await expect(name).toHaveValue(renamed);
+});
+
+test.describe("with the service worker blocked", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a team that left with its member is not offered again while the teams are read", async ({
+    page,
+  }) => {
+    const { api, lead, reader, outcome, team } = await sharedProject();
+    const spare = await api.request(createProjectRoute, {
+      body: { key: `S${team.key.slice(1)}`, name: `Spare ${team.key}` },
+    });
+    for (const member of [lead, spare])
+      await api.request(setProjectMemberRoute, {
+        params: { key: member.key, actorId: reader.user.id },
+        body: { role: "member" },
+      });
+    await signIn(page, reader.credentials);
+    await page.goto(`/project/${outcome.id}`);
+    const remove = page.getByRole("button", { name: `Remove ${team.name}` });
+    const addTeam = page.getByRole("button", { name: "Add team" });
+    await expect(remove).toBeVisible();
+    await expect(addTeam).toBeEnabled();
+    const held = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === "/api/v1/projects",
+      async (route) => {
+        await held.promise;
+        await route.fallback();
+      },
+    );
+    await api.request(removeProjectMemberRoute, {
+      params: { key: team.key, actorId: reader.user.id },
+    });
+    await returnToWindow(page);
+    await expect(remove).toHaveCount(0);
+    await expect(addTeam).toBeDisabled();
+    held.resolve();
+    await addTeam.click();
+    await expect(
+      page.getByRole("menuitem", { name: `${spare.name} (${spare.key})` }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: `${team.name} (${team.key})` }),
+    ).toHaveCount(0);
+  });
+});
+
 test("losing a team hides its removal count and tasks even while task reads are pending", async ({
   page,
 }) => {
@@ -358,9 +464,7 @@ test("losing a team hides its removal count and tasks even while task reads are 
     },
   );
   const fresh = answered(page, "GET", new RegExp(`/outcomes/${outcome.id}$`));
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await returnToWindow(page);
   expect((await fresh).status()).toBe(200);
   await expect(remove).toHaveCount(0);
   await expect(count).toHaveCount(0);

@@ -1,5 +1,5 @@
 {
-  "id": "0ac2f92c-e259-4c1b-88dd-f7d09a90709e",
+  "id": "3ea92215-b5f7-4871-8b26-9b0a2caab518",
   "prevId": "d5f4eb72-08f5-4263-9d7e-ba5d1fe83bd6",
   "version": "7",
   "dialect": "postgresql",
@@ -461,6 +461,16 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "owner": {
+          "name": "owner",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "generated": {
+            "as": "role = 'admin'",
+            "type": "stored"
+          }
         }
       },
       "indexes": {
@@ -5951,12 +5961,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "opened_with": {
-          "name": "opened_with",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -5994,12 +5998,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "web_session_opened_with": {
-          "name": "web_session_opened_with",
-          "value": "\"web_session\".\"opened_with\" IN ('password', 'sso', 'link')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.webhook_delivery": {

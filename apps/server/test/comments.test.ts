@@ -221,6 +221,22 @@ describe("comments", () => {
     }
   });
 
+  test("a handle in code is no mention until an edit moves it out of the code", async () => {
+    const { task } = await taskWithTeam();
+    const from = await lastSeq(workspace);
+    const original = await posted(task.id, { body: "Run `@bob`." });
+    expect((await edit(original.id, { body: "Run @bob." })).status).toBe(200);
+    expect(
+      (await eventsAfter(workspace, from, "comment.*")).map((event) => [
+        event.type,
+        "mentions" in event.data ? event.data.mentions : "absent",
+      ]),
+    ).toEqual([
+      ["comment.created", []],
+      ["comment.updated", [bob.id]],
+    ]);
+  });
+
   test("an edit changes the body only, sets editedAt, and emits comment.updated with the previous body and the new mentions", async () => {
     const { task } = await taskWithTeam();
     const original = await posted(task.id, { body: "First draft." });

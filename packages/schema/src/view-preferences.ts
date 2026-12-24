@@ -54,6 +54,8 @@ const preferenceValues = {
   showCompletedTasks: z.enum(["all", "none"]),
   fieldPriority: z.boolean(),
   fieldAssignee: z.boolean(),
+  showEmptyGroupsList: z.boolean(),
+  showEmptyGroupsBoard: z.boolean(),
 };
 
 const {
@@ -64,6 +66,8 @@ const {
   showCompletedTasks,
   fieldPriority,
   fieldAssignee,
+  showEmptyGroupsList,
+  showEmptyGroupsBoard,
 } = preferenceValues;
 
 const taskViewOrdering = viewOrdering.extract([
@@ -92,6 +96,8 @@ export const viewPreferencesOf = {
       viewOrderingDirection,
       fieldPriority,
       fieldAssignee,
+      showEmptyGroupsList,
+      showEmptyGroupsBoard,
     })
     .partial(),
   myTasks: myTasksTab,

@@ -246,6 +246,48 @@ test("narrow navigation and creation work with a keyboard", async ({
   await expectNoHorizontalScroll(page);
 });
 
+test("adding a team from an outdated page shows the conflict and keeps the team added elsewhere", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const first = await api.request(createProjectRoute, {
+    body: { key: `C${suffix}`, name: `Coast ${suffix}` },
+  });
+  const second = await api.request(createProjectRoute, {
+    body: { key: `D${suffix}`, name: `Harbor ${suffix}` },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: `Shared ${suffix}`, leadTeamId: project.id },
+  });
+  await signIn(page, admin);
+  await page.goto(`/project/${outcome.id}`);
+  await expect(page.getByLabel("Project name")).toHaveValue(outcome.name);
+  await api.request(updateOutcomeRoute, {
+    params: { id: outcome.id },
+    body: { teamIds: [project.id, first.id] },
+  });
+  const path = new RegExp(`/outcomes/${outcome.id}$`);
+  const add = async (status: number) => {
+    const reply = answered(page, "PATCH", path);
+    await page.getByRole("button", { name: "Add team" }).click();
+    await page
+      .getByRole("menuitem", { name: `${second.name} (${second.key})` })
+      .click();
+    expect((await reply).status()).toBe(status);
+  };
+  const removal = (name: string) =>
+    page.getByRole("button", { name: `Remove ${name}` });
+  await add(412);
+  await expect(page.getByRole("alert")).toContainText("The project changed");
+  await expect(removal(first.name)).toBeVisible();
+  await expect(removal(second.name)).toHaveCount(0);
+  await add(200);
+  await expect(removal(first.name)).toBeVisible();
+  await expect(removal(second.name)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("clean fields follow the server and refused drafts require an explicit retry with Properties collapsed", async ({
   page,
 }) => {
