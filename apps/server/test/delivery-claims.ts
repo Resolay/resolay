@@ -170,6 +170,34 @@ export async function expectLostClaimBeforeSend(
   ]);
 }
 
+export async function expectNoRequestAfterReceiverChange(
+  workspace: Workspace,
+  receiver: Receiver,
+  change: () => Promise<unknown>,
+): Promise<void> {
+  const deps = dispatcherFor(workspace);
+  await fanOut(deps.db);
+  const renewing = Promise.withResolvers<void>();
+  const changed = Promise.withResolvers<void>();
+  const db = new Proxy(deps.db, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property !== "transaction") return value;
+      return async (...inputs: unknown[]) => {
+        renewing.resolve();
+        await changed.promise;
+        return Reflect.apply(value, target, inputs);
+      };
+    },
+  });
+  const sent = sendDue({ ...deps, db });
+  await renewing.promise;
+  await change();
+  changed.resolve();
+  expect(await sent).toBe(1);
+  expect(receiver.received).toHaveLength(0);
+}
+
 export async function expectLostClaimDuringSend(
   workspace: Workspace,
   table: DeliveryTable,
