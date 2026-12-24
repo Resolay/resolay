@@ -125,6 +125,10 @@ const fanOutBatch = 500;
 const sendBatch = 100;
 const secretOverlapHours = 24;
 const chatUserAgent = "Resolay-Chat/1";
+const unreadableSigningSecret =
+  "The signing secret does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or rotate the signing secret.";
+const unreadableCustomHeader =
+  "A custom header does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or enter the custom headers again.";
 
 export type DispatcherDependencies = {
   db: Database;
@@ -940,14 +944,23 @@ async function sendDueOf(
     claimed.map((delivery) =>
       batch
         .then((send) => send(delivery))
-        .catch((error: unknown) =>
-          record(pass, queue, delivery, delivery.attempt + 1, {
+        .catch(async (error: unknown) => {
+          const lastError = `dispatcher: ${String(error)}`;
+          if (queue === webhookQueue) {
+            await setDelivery(pass.db, queue, delivery, {
+              attempt: delivery.attempt,
+              lastStatus: null,
+              lastError,
+            });
+            return;
+          }
+          await record(pass, queue, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
-            error: `dispatcher: ${String(error)}`,
+            error: lastError,
             retryAfterSeconds: null,
-          }),
-        ),
+          });
+        }),
     ),
   );
   return claimed.length;
@@ -960,6 +973,19 @@ function openedOrNull(key: SecretKey, sealed: Buffer): string | null {
     if (isSecretAuthenticationFailure(error)) return null;
     throw error;
   }
+}
+
+function openedHeadersOrNull(
+  key: SecretKey,
+  sealed: (typeof webhookSubscription.$inferSelect)["customHeaders"],
+): Record<string, string> | null {
+  const opened: [string, string][] = [];
+  for (const { name, sealedValue } of sealed) {
+    const value = openedOrNull(key, Buffer.from(sealedValue, "base64"));
+    if (value === null) return null;
+    opened.push([name, value]);
+  }
+  return Object.fromEntries(opened);
 }
 
 async function sendWebhook(
@@ -981,6 +1007,26 @@ async function sendWebhook(
     });
     return;
   }
+  const signingSecret = openedOrNull(
+    deps.secretKey,
+    subscription.signingSecret,
+  );
+  const customHeaders = openedHeadersOrNull(
+    deps.secretKey,
+    subscription.customHeaders,
+  );
+  if (signingSecret === null || customHeaders === null) {
+    await record(deps, webhookQueue, delivery, attempt, {
+      kind: "failed",
+      status: null,
+      error:
+        signingSecret === null
+          ? unreadableSigningSecret
+          : unreadableCustomHeader,
+      retryAfterSeconds: null,
+    });
+    return;
+  }
   const body = JSON.stringify(
     shownTo(
       await viewerOf(db, subscription.ownerId),
@@ -997,19 +1043,13 @@ async function sendWebhook(
     sentAt.getTime() - subscription.secretRotatedAt.getTime() <
       secretOverlapHours * 60 * 60 * 1000;
   const signatures = [
-    open(deps.secretKey, subscription.signingSecret),
+    signingSecret,
     previousStillSigns && subscription.previousSecret !== null
       ? openedOrNull(deps.secretKey, subscription.previousSecret)
       : null,
   ]
     .filter((secret) => secret !== null)
     .map((secret) => new Webhook(secret).sign(row.id, sentAt, body));
-  const customHeaders = Object.fromEntries(
-    subscription.customHeaders.map(({ name, sealedValue }) => [
-      name,
-      open(deps.secretKey, Buffer.from(sealedValue, "base64")),
-    ]),
-  );
   const headers: Record<string, string> = {
     ...customHeaders,
     "content-type": "application/json",
@@ -1054,7 +1094,14 @@ async function sendWebhook(
                 ? result.retryAfterSeconds
                 : null,
             };
-  await record(deps, webhookQueue, delivery, attempt, outcome);
+  await record(
+    deps,
+    webhookQueue,
+    delivery,
+    attempt,
+    outcome,
+    sql`${webhookSubscription.url} = ${subscription.url}`,
+  );
 }
 
 async function sendChatNotice(
@@ -1116,6 +1163,7 @@ async function record(
   delivery: ClaimedDelivery,
   attempt: number,
   outcome: Outcome,
+  sentToCurrentReceiver: SQL<boolean> = sql`true`,
 ): Promise<void> {
   if (outcome.kind === "succeeded") {
     await setDelivery(deps.db, queue, delivery, {
@@ -1153,20 +1201,30 @@ async function record(
     rejected: null,
   };
   const reason = reasonByOutcome[outcome.kind];
+  const last = {
+    lastStatus: "status" in outcome ? outcome.status : null,
+    lastError: "error" in outcome ? outcome.error : null,
+  };
   await transactWithEvents(deps.db, async (tx) => {
     const receiver = queue.receiver;
     if (reason && receiver) {
-      await tx
-        .select({ id: receiver.table.id })
+      const [locked] = await tx
+        .select({ sentToCurrentReceiver })
         .from(receiver.table)
         .where(eq(receiver.table.id, delivery.owner_id))
         .for("update");
+      if (locked && !locked.sentToCurrentReceiver) {
+        await setDelivery(tx, queue, delivery, {
+          attempt: delivery.attempt,
+          ...last,
+        });
+        return { result: undefined, events: [] };
+      }
     }
     const recorded = await setDelivery(tx, queue, delivery, {
       state: "dead",
       attempt,
-      lastStatus: "status" in outcome ? outcome.status : null,
-      lastError: "error" in outcome ? outcome.error : null,
+      ...last,
     });
     return {
       result: undefined,

@@ -98,8 +98,9 @@ export const inventory = {
       "commitUpdate",
       "readSubscription",
       "sendRequest",
+      "recordFailure",
     ],
-    invariants: ["headersMatchRequestUrl"],
+    invariants: ["headersMatchRequestUrl", "onlyCurrentUrlDisables"],
   },
   inbox: {
     actions: [
@@ -826,6 +827,13 @@ export const checks = {
     valueIs("sent", "old", 0, "url"),
     valueIs("sent", "new", 0, "headersFor"),
   ),
+  "formal/mutants/headers-disable-after-move.tla.ts": mutant(
+    "headers",
+    "onlyCurrentUrlDisables",
+    "readSubscription commitUpdate(*) recordFailure(true)",
+    valueIs("disabled", "old", "failedUrl"),
+    valueIs("disabled", "new", "url"),
+  ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
     "newArrivalsStayUnread",
@@ -1190,7 +1198,7 @@ export const checks = {
   "formal/coverage/headers-retry-after-move.tla.ts": cover(
     "headers",
     "RetryAfterMove",
-    "readSubscription commitUpdate(*) sendRequest readSubscription sendRequest",
+    "readSubscription commitUpdate(*) sendRequest recordFailure(true) readSubscription sendRequest",
     valueIs("sent", "old", 0, "headersFor"),
     valueIs("sent", "new", 1, "url"),
     valueIs("sent", null, 1, "headersFor"),
