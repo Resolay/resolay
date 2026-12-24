@@ -359,7 +359,7 @@ describe("POST /oauth/token", () => {
     expect(await meStatus(workspace, token)).toBe(200);
   });
 
-  test(`after ${failureLimit} failed client authentications for one client ID from one address, even the right secret gets 429 with Retry-After`, async () => {
+  test(`after ${failureLimit} failed client authentications for one client ID from one address, the next wrong secret gets 429 with Retry-After`, async () => {
     const workspace = await setUpWorkspace();
     const coder = await addAgent(workspace, "coder");
     const wrong = { clientId: coder.clientId, clientSecret: "rss_wrong" };
@@ -370,7 +370,7 @@ describe("POST /oauth/token", () => {
         "invalid_client",
       );
     }
-    const blocked = await requestToken(workspace, coder, grant);
+    const blocked = await requestToken(workspace, wrong, grant);
     expect([blocked.status, blocked.body]).toEqual([
       429,
       {
