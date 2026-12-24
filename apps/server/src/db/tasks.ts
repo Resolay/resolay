@@ -1406,18 +1406,19 @@ async function locateNamedTasks<Name extends string>(
 
 function searchCondition(q: string): SQL | undefined {
   const text = sql`${task.title} || ' ' || ${task.description}`;
+  const lowered = (value: SQL | string) =>
+    sql`lower((${value}) collate pg_c_utf8)`;
   const hasOperator = /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
-  const patterns = q
-    .replace(/[\\%_]/g, "\\$&")
-    .split(/\s+/)
-    .map((term) => `%${term}%`)
+  const terms = q.split(/\s+/);
+  const patterns = terms
+    .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
     .join(" ");
+  const words = sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`;
   const identifier = TaskIdentifier.safeParse(q);
   return or(
     hasOperator
-      ? undefined
-      : sql`lower(${text}) like all (string_to_array(lower(${patterns}), ' '))`,
-    sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`,
+      ? words
+      : sql`${lowered(text)} like all (string_to_array(${lowered(patterns)}, ' ')) or (${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
     identifier.success ? refCondition(identifier.data) : undefined,
   );
 }

@@ -1522,6 +1522,47 @@ describe("listing tasks", () => {
     }
   });
 
+  test("q of letters and digits finds every task that the word search alone finds", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const cases = [
+      ["Refresh the well-known addresses", "known"],
+      ["Rename the read-only ROLE", "ONLY role"],
+      ["Don't import O'Brien twice", "don t brien"],
+      ["Ship version 4.5 today", "version today"],
+      ["Set the offset to -12 degrees", "Degrees OFFSET"],
+      ["Move 300 rows", "300"],
+      ["Weigh 1e5 kg of paper", "1e5kg"],
+      ["Read https://docs.example.com/guide/setup first", "read first"],
+      ["MERGE the Branch", "merge bRANCH"],
+      ["Réviser le CAFÉ à Genève", "café GENÈVE"],
+      ["資料 を準備する", "資料"],
+    ] as const;
+    for (const [title] of cases) {
+      await newTask(workspace, as, { projectId: eng.id, title });
+    }
+    for (const [title, q] of cases) {
+      const { rows } = await workspace.pool.query<{
+        title: string;
+        identifier: string;
+      }>(
+        "SELECT title, 'ENG-' || number AS identifier FROM task WHERE to_tsvector('simple', title || ' ' || description) @@ websearch_to_tsquery('simple', $1)",
+        [q],
+      );
+      expect([q, rows.map((row) => row.title)]).toEqual([
+        q,
+        expect.arrayContaining([title]),
+      ]);
+      expect([
+        q,
+        await listed(workspace, as, `q=${encodeURIComponent(q)}`),
+      ]).toEqual([
+        q,
+        expect.arrayContaining(rows.map((row) => row.identifier)),
+      ]);
+    }
+  });
+
   test("updatedAfter takes Z or a UTC offset as the same instant, and refuses an unencoded offset sign, a local time, a date, and a duration", async () => {
     const { workspace, alice } = await listingWorkspace();
     const as = alice.credentials;
