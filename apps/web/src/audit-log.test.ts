@@ -312,6 +312,8 @@ describe("the metadata of an entry", () => {
           subject: "ada-at-example-idp",
           outcome: "success",
           userId: adaId,
+          approvedBy: adaId,
+          agentId: adaId,
           providerId,
         },
         names,
@@ -319,6 +321,8 @@ describe("the metadata of an entry", () => {
     ).toEqual([
       { key: "subject", value: "ada-at-example-idp" },
       { key: "userId", value: "Ada Admin (@ada)" },
+      { key: "approvedBy", value: "Ada Admin (@ada)" },
+      { key: "agentId", value: "Ada Admin (@ada)" },
       { key: "providerId", value: "Example IdP (example-idp)" },
     ]);
     expect(

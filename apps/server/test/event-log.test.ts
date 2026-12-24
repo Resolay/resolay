@@ -342,7 +342,7 @@ describe("the app connection stored with an event", () => {
     );
   });
 
-  test("requests at the same time, two of them with grants of one person and one with a grant that person approved for an agent, each store their own connection, and the agent is the actor of what its grant writes", async () => {
+  test("requests at the same time, two of them with grants of one person and one with a grant that person approved for an agent, each store and list their own connection, and the agent is the actor of what its grant writes", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const noa = await person(workspace, "noa");
     await setMember(workspace, "ENG", noa.id);
@@ -387,6 +387,25 @@ describe("the app connection stored with an event", () => {
         actor,
         connection,
       })),
+    );
+    const listed = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/connection-events",
+      { as: workspace.admin },
+    );
+    expect(
+      page(ConnectionEvent)
+        .parse(listed.body)
+        .data.map(({ connection }) => [connection.grantId, connection.agentId])
+        .sort(),
+    ).toEqual(
+      [grant, second, other, asAgent]
+        .flatMap(({ grantId, agentId }) => [
+          [grantId, agentId],
+          [grantId, agentId],
+        ])
+        .sort(),
     );
   });
 
@@ -475,7 +494,11 @@ describe("GET /connection-events", () => {
           actor: { id: mia.id, kind: "human" },
           subject: { type: "comment" },
           taskId: task.id,
-          connection: { ...connectionOf(grant, mia.id), active: true },
+          connection: {
+            ...connectionOf(grant, mia.id),
+            agentId: null,
+            active: true,
+          },
         },
       ],
       nextCursor: expect.any(String),
@@ -486,7 +509,11 @@ describe("GET /connection-events", () => {
       nextCursor: null,
     });
 
-    const ended = { ...connectionOf(grant, mia.id), active: false };
+    const ended = {
+      ...connectionOf(grant, mia.id),
+      agentId: null,
+      active: false,
+    };
     for (const end of [
       `UPDATE oauth_refresh_token SET expires_at = now() WHERE grant_id = '${grant.grantId}'`,
       `DELETE FROM oauth_client WHERE id = '${grant.clientId}'`,

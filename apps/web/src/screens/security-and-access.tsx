@@ -121,7 +121,7 @@ function AuthorizedApplications() {
   return (
     <Section title="Authorized applications" headingRef={heading}>
       <p className="-mt-2 text-[13px] text-ink-muted">
-        MCP clients you approved to use your account.
+        MCP clients you approved to connect to Resolay.
       </p>
       {grants.length === 0 ? (
         <p className="text-[13px] text-ink-muted">
@@ -146,6 +146,12 @@ function AuthorizedApplications() {
                   </span>
                   <code className="font-mono">{grant.resource}</code>
                   <span>{accessChoices[accessOf(grant.scopes)].label}</span>
+                  {grant.actingAs && (
+                    <span className="wrap-anywhere">
+                      Acts as {grant.actingAs.displayName} (@
+                      {grant.actingAs.handle})
+                    </span>
+                  )}
                   <span>
                     Authorized <When at={grant.createdAt} />
                   </span>
@@ -184,6 +190,7 @@ function RevokeGrant({
   const [confirming, setConfirming] = useState(false);
   const name = grant.client.name;
   const authorized = shownTime(grant.createdAt);
+  const as = grant.actingAs ? ` as @${grant.actingAs.handle}` : "";
   const revoke = useMutation({
     mutationFn: () =>
       api
@@ -209,9 +216,9 @@ function RevokeGrant({
       revoke={revoke}
       onRevoke={() => revoke.mutate()}
       action="Revoke access"
-      actionLabel={`Revoke access for ${name} on ${grant.resource}, authorized ${authorized}`}
+      actionLabel={`Revoke access for ${name} on ${grant.resource}${as}, authorized ${authorized}`}
       title="Revoke access"
-      description={`${name} loses its connection to ${grant.resource} at once, and its tokens stop working. You authorized this connection on ${authorized}.`}
+      description={`${name} loses its connection to ${grant.resource}${as} at once, and its tokens stop working. You authorized this connection on ${authorized}.`}
     />
   );
 }

@@ -54,5 +54,5 @@ export function grantCount(
   { grants, people }: { grants: number; people: number },
   joiner = " of ",
 ) {
-  return `${grants} ${grants === 1 ? "grant" : "grants"}${joiner}${people} ${people === 1 ? "person" : "people"}`;
+  return `${grants} ${grants === 1 ? "grant" : "grants"}${joiner}${people} ${people === 1 ? "approver" : "approvers"}`;
 }

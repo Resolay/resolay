@@ -29,6 +29,7 @@ import {
   basicAuthorization,
   createProject,
   oauthRefused,
+  oauthToken,
   personalToken,
   requestToken,
   setUpWorkspace,
@@ -84,6 +85,20 @@ function revoke(
   origin: string | null = publicUrl.origin,
 ) {
   return send(app, "DELETE", `${grantsPath}/${id}`, { as, origin });
+}
+
+function revokeOfAgent(
+  app: TestApp,
+  as: Credentials,
+  agentId: string,
+  grantId: string,
+) {
+  return send(
+    app,
+    "DELETE",
+    `/api/v1/agents/${agentId}/oauth-grants/${grantId}`,
+    { as },
+  );
 }
 
 async function auditLog(workspace: Pick<Workspace, "pool">) {
@@ -303,7 +318,7 @@ describe("a person's authorized applications", () => {
     expect(await grantsOf(app, mia.credentials)).toEqual([]);
   });
 
-  test("lists each grant newest first in exactly id, client, resource, scopes, createdAt, and lastUsedAt: a public metadata document client by its host, a confidential registered client with host null, and lastUsedAt once a token was used", async () => {
+  test("lists each grant newest first in exactly id, client, actingAs, resource, scopes, createdAt, and lastUsedAt: a public metadata document client by its host, a confidential registered client with host null, and lastUsedAt once a token was used", async () => {
     const { app, mia } = await team();
     const confidential = await registered(app, "client_secret_post");
     const { code, verifier } = await approvedCode(
@@ -351,6 +366,7 @@ describe("a person's authorized applications", () => {
           },
           resource: "/mcp/readonly",
           clientAllowed: true,
+          actingAs: null,
           scopes: ["read"],
           createdAt: expect.any(String),
           lastUsedAt: null,
@@ -365,6 +381,7 @@ describe("a person's authorized applications", () => {
           },
           resource: "/mcp",
           clientAllowed: true,
+          actingAs: null,
           scopes: ["read", "write"],
           createdAt: expect.any(String),
           lastUsedAt: confidentialLastUsedAt,
@@ -557,6 +574,88 @@ describe("a grant approved for an agent", () => {
     }
   });
 
+  test("the approver's list names the agent it acts as, and an admin reads every live connection of the agent page by page, newest first, whoever approved it, and no person's own connection or connection of another agent, none of which the admin can end through the agent", async () => {
+    const { workspace, app, mia, coder, client, connect } = await agentTeam();
+    const writer = await addAgentCreatedBy(workspace, mia, "writer");
+    const viaMia = await connect(mia.credentials);
+    const viaAdmin = await connect(workspace.admin);
+    const own = await signedIn(app, mia.credentials, client.client_id);
+    const others = await oauthToken(workspace, mia.id, { agentId: writer.id });
+    await whoamiOver(app, "/mcp", bearerOf(viaMia));
+    const list = (agentId: string, query = "") =>
+      send(app, "GET", `/api/v1/agents/${agentId}/oauth-grants${query}`, {
+        as: workspace.admin,
+      });
+
+    const grants = await grantsOf(app, mia.credentials);
+    const acting = ({ id, handle }: typeof coder) =>
+      expect.objectContaining({ id, handle });
+    expect(grants.map(({ id, actingAs }) => ({ id, actingAs }))).toEqual([
+      { id: others.grantId, actingAs: acting(writer) },
+      { id: expect.any(String), actingAs: null },
+      { id: viaMia.grantId, actingAs: acting(coder) },
+    ]);
+
+    const shown = {
+      client: {
+        id: client.client_id,
+        name: "Test client",
+        host: null,
+        registeredByAdmin: false,
+      },
+      clientAllowed: true,
+      resource: "/mcp",
+      scopes: ["read", "write"],
+      createdAt: expect.any(String),
+    };
+    const first = await list(coder.id, "?limit=1");
+    expect(first.body).toStrictEqual({
+      data: [
+        {
+          ...shown,
+          id: viaAdmin.grantId,
+          approvedBy: await adminId(workspace),
+          lastUsedAt: null,
+        },
+      ],
+      nextCursor: expect.any(String),
+    });
+    const { nextCursor } = first.body as { nextCursor: string };
+    expect(
+      (await list(coder.id, `?limit=1&cursor=${nextCursor}`)).body,
+    ).toStrictEqual({
+      data: [
+        {
+          ...shown,
+          id: viaMia.grantId,
+          approvedBy: mia.id,
+          lastUsedAt: expect.any(String),
+        },
+      ],
+      nextCursor: null,
+    });
+
+    refused(await list(mia.id), "not-found");
+    const ownId = grants[1]?.id ?? "";
+    for (const [agentId, grantId] of [
+      [coder.id, ownId],
+      [mia.id, ownId],
+      [coder.id, others.grantId],
+    ] as const) {
+      refused(
+        await revokeOfAgent(app, workspace.admin, agentId, grantId),
+        "not-found",
+      );
+    }
+    for (const [as, id] of [
+      [bearerOf(own), mia.id],
+      [others, writer.id],
+    ] as const) {
+      expect(await whoamiOver(app, "/mcp", as)).toMatchObject({ id });
+    }
+    expect(await oauthRevokes(workspace)).toEqual([]);
+  });
+
   test("the agent's client credentials leave it working: a token request with other scopes, the agent's revoke of the grant's access token, and a rotated secret", async () => {
     const { workspace, app, mia, coder, connect } = await agentTeam();
     const tokens = await connect(mia.credentials);
@@ -656,6 +755,15 @@ describe("a grant approved for an agent", () => {
       by: "approver",
       end: async ({ app, mia }, { grantId }) =>
         expect((await revoke(app, mia.credentials, grantId)).status).toBe(204),
+    },
+    {
+      ending: "an admin's revoke on the agent's page",
+      ends: ["viaMia"],
+      by: "admin",
+      end: async ({ app, workspace, coder }, { grantId }) =>
+        expect(
+          (await revokeOfAgent(app, workspace.admin, coder.id, grantId)).status,
+        ).toBe(204),
     },
     {
       ending: "the client's revoke of its refresh token",

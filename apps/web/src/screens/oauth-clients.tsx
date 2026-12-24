@@ -76,7 +76,7 @@ const secretMethodLabels = {
 } as const;
 
 function connectionCount({ grants, people }: AdminOAuthClient["connections"]) {
-  return `${grants} grants, ${people} people`;
+  return `${grants} grants, ${people} approvers`;
 }
 
 function typeOf(client: AdminOAuthClient) {
@@ -703,7 +703,7 @@ function ClientStatus({ client }: { client: AdminOAuthClient }) {
       ? undefined
       : current.grants === 0
         ? "Nobody is connected with this client. Nobody can connect with it while it is disabled."
-        : `${current.grants} grants of ${current.people} people end at once, and their tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.`;
+        : `${current.grants} grants of ${current.people} approvers end at once, and their tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.`;
   return (
     <Dialog
       open={open}

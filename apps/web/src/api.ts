@@ -23,6 +23,7 @@ import {
   listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
+  listAgentOAuthGrantsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   listAuditEntriesRoute,
@@ -662,6 +663,18 @@ export function agentTokensQuery(id: ActorId) {
     queryKey: ["agents", id, "tokens"],
     queryFn: ({ signal }) =>
       api.requestAll(listAgentTokensRoute, {
+        params: { id },
+        query: { limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export function agentOAuthGrantsQuery(id: ActorId) {
+  return queryOptions({
+    queryKey: ["agents", id, "oauth-grants"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listAgentOAuthGrantsRoute, {
         params: { id },
         query: { limit: 200 },
         signal,

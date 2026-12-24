@@ -1055,8 +1055,9 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
                 <When at={occurredAt} />
               </p>
               <p>
-                {connection.clientName}, approved by{" "}
-                {nameOf(connection.approvedBy)}
+                {connection.clientName}
+                {connection.agentId && ` as ${nameOf(connection.agentId)}`},
+                approved by {nameOf(connection.approvedBy)}
                 {!connection.active && " (ended)"}
               </p>
               <p className="text-ink-muted text-xs">

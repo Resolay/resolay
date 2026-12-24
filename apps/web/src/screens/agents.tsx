@@ -2,27 +2,36 @@ import {
   ActorId,
   type Agent,
   type AgentClientSecret,
+  type AgentOAuthGrant,
+  accessOf,
   createAgentRoute,
   deleteAgentWebhookRoute,
+  revokeAgentOAuthGrantRoute,
   revokeAgentTokenRoute,
   rotateAgentSecretRoute,
   setAgentWebhookRoute,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import {
   actorsQuery,
+  agentOAuthGrantsQuery,
   agentQuery,
   agentsQuery,
   agentTokensQuery,
   agentWebhookQuery,
   api,
   meQuery,
+  oauthGrantsQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
+import { useActorNames } from "../names.ts";
+import { accessChoices } from "../oauth-access.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
+import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -31,7 +40,7 @@ import { row, rows, Section } from "../ui/section.tsx";
 import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
-import { When } from "../ui/when.tsx";
+import { shownTime, When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadAgents(queryClient: QueryClient): Promise<void> {
@@ -61,6 +70,7 @@ export async function loadAgent(
     queryClient
       .ensureQueryData(agentTokensQuery(agentId.data))
       .catch(() => undefined),
+    queryClient.ensureQueryData(agentOAuthGrantsQuery(agentId.data)),
     queryClient.ensureQueryData(agentWebhookQuery(agentId.data)),
   ]);
 }
@@ -223,6 +233,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
       </header>
       <ClientId agent={agent} />
       <Tokens agent={agent} />
+      <Connections agent={agent} />
       <Webhook agent={agent} />
     </div>
   );
@@ -247,7 +258,7 @@ function ClientId({ agent }: { agent: Agent }) {
           {confirming ? (
             <DialogContent
               title="Rotate secret"
-              description="The current secret stops working at once, and every access token the agent holds is revoked."
+              description="The current secret stops working at once, and every access token the agent got with it is revoked. App connections that act as the agent keep working."
             >
               <div className="grid gap-4">
                 <ErrorAlert error={rotate.error} />
@@ -369,6 +380,92 @@ function Tokens({ agent }: { agent: Agent }) {
       )}
       <ErrorAlert error={revoke.error} />
     </Section>
+  );
+}
+
+function Connections({ agent }: { agent: Agent }) {
+  const { data: grants } = useSuspenseQuery(agentOAuthGrantsQuery(agent.id));
+  return (
+    <Section title="App connections">
+      <p className="-mt-1 text-[13px] text-ink-muted">
+        MCP clients that a workspace admin approved to act as{" "}
+        {agent.displayName}.
+      </p>
+      {grants.length === 0 ? (
+        <p className="text-[13px] text-ink-muted">No app connections.</p>
+      ) : (
+        <KeyTable
+          columns={["App", "Approved by", "Access", "Authorized", "Last used"]}
+        >
+          {grants.map((grant) => (
+            <KeyRow key={grant.id}>
+              <KeyCell column="App" wrap="anywhere">
+                <span className="font-medium">{grant.client.name}</span>{" "}
+                <span className="text-xs text-ink-muted">
+                  {grant.client.host ?? "registered"}
+                </span>
+              </KeyCell>
+              <KeyCell column="Approved by" wrap="anywhere">
+                <ActorName id={grant.approvedBy} />
+              </KeyCell>
+              <KeyCell column="Access" className="text-ink-muted">
+                {accessChoices[accessOf(grant.scopes)].label}
+              </KeyCell>
+              <KeyCell column="Authorized">
+                <When at={grant.createdAt} />
+              </KeyCell>
+              <KeyCell column="Last used">
+                {grant.lastUsedAt === null ? (
+                  <span className="text-xs text-ink-muted">Not yet</span>
+                ) : (
+                  <When at={grant.lastUsedAt} />
+                )}
+              </KeyCell>
+              <KeyActionCell>
+                <RevokeConnection agent={agent} grant={grant} />
+              </KeyActionCell>
+            </KeyRow>
+          ))}
+        </KeyTable>
+      )}
+    </Section>
+  );
+}
+
+function RevokeConnection({
+  agent,
+  grant,
+}: {
+  agent: Agent;
+  grant: AgentOAuthGrant;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const approver = useActorNames()(grant.approvedBy);
+  const authorized = shownTime(grant.createdAt);
+  const revoke = useInvalidatingWrite(
+    [agentOAuthGrantsQuery(agent.id).queryKey, oauthGrantsQuery.queryKey],
+    () =>
+      api
+        .request(revokeAgentOAuthGrantRoute, {
+          params: { id: agent.id, grantId: grant.id },
+        })
+        .catch((error: unknown) => {
+          if (!isProblem(error, "not-found")) throw error;
+        }),
+  );
+  return (
+    <ConfirmRevoke
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={revoke}
+      onRevoke={() =>
+        revoke.mutate(undefined, { onSuccess: () => setConfirming(false) })
+      }
+      action="Revoke"
+      actionLabel={`Revoke ${grant.client.name}, approved by ${approver}, authorized ${authorized}`}
+      title="Revoke app connection"
+      description={`${grant.client.name} can no longer act as ${agent.displayName} through this connection, and its tokens stop working at once. ${approver} approved it on ${authorized}.`}
+    />
   );
 }
 
