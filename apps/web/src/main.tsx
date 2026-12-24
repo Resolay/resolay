@@ -36,7 +36,7 @@ const queryClient: QueryClient = new QueryClient({
       if (isProblem(error, "unauthenticated"))
         queryClient.setQueryData(auditAccessDeniedKey, null);
       handleAuditQueryError(queryClient, error, query.queryKey);
-      refreshRoleWhenForbidden(queryClient, error);
+      refreshRoleWhenForbidden(queryClient, error, query.queryKey);
       if (
         isProblem(error, "unauthenticated") &&
         query.queryHash !== hashKey(meQuery.queryKey)

@@ -1,5 +1,5 @@
 import { isProblem } from "@resolay/sdk";
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import {
   agentsQuery,
   identityProvidersQuery,
@@ -9,18 +9,26 @@ import {
 
 export const auditAccessDeniedKey = ["admin", "audit-access-denied"] as const;
 
+function isAuditRead(key: readonly unknown[]): boolean {
+  return (
+    key[0] === "admin" &&
+    (key[1] === "audit-entries" || key[1] === "audit-entry-types")
+  );
+}
+
+function auditLogShowsDenial(client: QueryClient): boolean {
+  const denial = client
+    .getQueryCache()
+    .find({ queryKey: auditAccessDeniedKey });
+  return denial?.state.data != null && denial.getObserversCount() > 0;
+}
+
 export function handleAuditQueryError(
   client: QueryClient,
   error: unknown,
   key: readonly unknown[],
 ): void {
-  if (
-    key[0] !== "admin" ||
-    (key[1] !== "audit-entries" && key[1] !== "audit-entry-types") ||
-    !isProblem(error) ||
-    error.status !== 403
-  )
-    return;
+  if (!isAuditRead(key) || !isProblem(error) || error.status !== 403) return;
   const userId = client.getQueryData(meQuery.queryKey)?.id;
   const previous = client.getQueryData<{ userId: string | undefined }>(
     auditAccessDeniedKey,
@@ -35,11 +43,18 @@ export function handleAuditQueryError(
 export function refreshRoleWhenForbidden(
   client: QueryClient,
   error: unknown,
+  readKey?: readonly unknown[],
 ): void {
   if (
     !isProblem(error, "forbidden") ||
-    client.getQueryData(meQuery.queryKey)?.role !== "admin" ||
-    client.getQueryData(auditAccessDeniedKey)
+    client.getQueryData(meQuery.queryKey)?.role !== "admin"
+  )
+    return;
+  if (
+    readKey !== undefined &&
+    (hashKey(readKey) === hashKey(meQuery.queryKey) ||
+      isAuditRead(readKey) ||
+      auditLogShowsDenial(client))
   )
     return;
   void client.invalidateQueries({ queryKey: meQuery.queryKey, exact: true });
@@ -55,10 +70,7 @@ export function forgetAuditDenialForOtherUser(
   if (denied && denied.userId !== userId) {
     client.removeQueries({
       predicate: (query) =>
-        query.queryKey[0] === "admin" &&
-        (query.queryKey[1] === "audit-entries" ||
-          query.queryKey[1] === "audit-entry-types") &&
-        query.state.status === "error",
+        isAuditRead(query.queryKey) && query.state.status === "error",
     });
     for (const queryKey of [
       agentsQuery.queryKey,
