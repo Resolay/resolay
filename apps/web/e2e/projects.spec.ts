@@ -7,6 +7,7 @@ import {
   updateOutcomeRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
+import { confirmConversion } from "./input-method.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { workspace } from "./people.ts";
@@ -194,6 +195,35 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   await filter(() => state.selectOption("backlog"));
   await expect(excluded).toBeVisible();
   await expect(revised).toHaveCount(0);
+});
+
+test("the Enter that confirms a conversion neither saves the name of a project nor leaves the field", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `N${suffix}`, name: `Meadow ${suffix}` },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: `Before ${suffix}`, leadTeamId: team.id },
+  });
+  await signIn(page, admin);
+  await page.goto(`/project/${outcome.id}`);
+  const name = page.getByLabel("Project name");
+  const saved: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") saved.push(request.postDataJSON());
+  });
+  await name.fill("計画");
+  await confirmConversion(name);
+  await expect(name).toBeFocused();
+  await name.fill("計画の名前");
+  const answer = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await name.press("Enter");
+  expect((await answer).status()).toBe(200);
+  await expect(name).not.toBeFocused();
+  expect(saved).toEqual([expect.objectContaining({ name: "計画の名前" })]);
 });
 
 test("narrow navigation and creation work with a keyboard", async ({
