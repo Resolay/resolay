@@ -6,6 +6,7 @@ import {
   eq,
   inArray,
   isNotNull,
+  isNull,
   lt,
   lte,
   not,
@@ -51,9 +52,11 @@ import {
 } from "./authorization.ts";
 import { clientListsRedirect, clientSummaryOf, findClient } from "./clients.ts";
 import {
+  type GrantEnding,
   liveGrant,
   lockClientGrantCreation,
   narrowGrants,
+  recordGrantEnd,
 } from "./grant-access.ts";
 import {
   clientAllowed,
@@ -73,6 +76,7 @@ export const accessTokenLifetimeSeconds = 24 * 60 * 60;
 export type Grant = {
   id: string;
   userId: string;
+  agentId: string | null;
   clientId: string;
   endpoint: McpEndpoint;
   redirectUri: string | null;
@@ -104,6 +108,7 @@ export type LockedRefresh = {
 const grantFields = {
   id: oauthGrant.id,
   userId: oauthGrant.userId,
+  agentId: oauthGrant.agentId,
   clientId: oauthGrant.clientId,
   endpoint: oauthGrant.resource,
   redirectUri: oauthGrant.redirectUri,
@@ -151,6 +156,7 @@ async function heldAccess(
     .where(
       and(
         eq(oauthGrant.userId, userId),
+        isNull(oauthGrant.agentId),
         eq(oauthGrant.clientId, clientId),
         eq(oauthGrant.resource, endpoint),
         liveGrant,
@@ -292,8 +298,8 @@ export async function issuePair(
       .insert(apiToken)
       .values({
         ...issued.stored,
-        kind: "human",
-        actorId: grant.userId,
+        kind: grant.agentId ? "agent" : "human",
+        actorId: grant.agentId ?? grant.userId,
         grantId: grant.id,
         scopes: tokenScopesOf[access],
         expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
@@ -456,7 +462,7 @@ export function revokeGrantOfPerson(
       );
     const held = found && (await lockGrant(tx, found.id));
     if (!held) return false;
-    await endGrant(tx, held.grant, from);
+    await endGrant(tx, held.grant, { by: userId, from });
     return true;
   });
 }
@@ -537,20 +543,12 @@ export async function pruneOAuthSignIn(db: Queryable): Promise<void> {
 export async function endGrant(
   tx: Transaction,
   grant: LockedGrant,
-  from: ClientInfo,
-  reason?: "refresh-reuse",
+  ending: GrantEnding,
 ): Promise<void> {
   await tx.delete(oauthGrant).where(eq(oauthGrant.id, grant.id));
-  await audit(tx, {
-    action: "oauthRevoke",
-    outcome: "success",
-    actorId: grant.userId,
-    userId: grant.userId,
-    client: from,
-    detail: {
-      clientId: grant.clientId,
-      scopes: grantScopesOf[grant.access],
-      ...(reason && { reason }),
-    },
-  });
+  await recordGrantEnd(
+    tx,
+    { ...grant, scopes: grantScopesOf[grant.access] },
+    ending,
+  );
 }

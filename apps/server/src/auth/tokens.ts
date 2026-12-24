@@ -62,7 +62,12 @@ export type ClientSecret = string & { readonly __brand: "ClientSecret" };
 
 export type RefreshToken = string & { readonly __brand: "RefreshToken" };
 
-export type TokenBearer = { id: string; actorId: string; scopes: Scope[] } & (
+export type TokenBearer = {
+  id: string;
+  actorId: string;
+  actorKind: TokenRow["kind"];
+  scopes: Scope[];
+} & (
   | { kind: "personal" }
   | { kind: "agent" }
   | {
@@ -137,6 +142,7 @@ function liveAccessTokensOf(agentId: string): SQL | undefined {
   return and(
     eq(apiToken.actorId, agentId),
     eq(apiToken.kind, "agent"),
+    isNull(apiToken.grantId),
     activeToken,
   );
 }
@@ -292,7 +298,7 @@ function presentedAs(
       return and(eq(apiToken.kind, "human"), isNull(apiToken.grantId));
     case "access":
       return or(
-        eq(apiToken.kind, "agent"),
+        and(eq(apiToken.kind, "agent"), isNull(apiToken.grantId)),
         via === null ? undefined : eq(oauthGrant.resource, via),
       );
   }
@@ -315,10 +321,12 @@ export async function bearerOfToken(
       .select({
         id: apiToken.id,
         actorId: apiToken.actorId,
+        actorKind: apiToken.kind,
         scopes: apiToken.scopes,
         grant: {
           id: oauthGrant.id,
           approvedBy: oauthGrant.userId,
+          agentId: oauthGrant.agentId,
           endpoint: oauthGrant.resource,
           clientId: oauthGrant.clientId,
           redirectUri: oauthGrant.redirectUri,
@@ -374,11 +382,13 @@ export async function bearerOfToken(
   return {
     id: current.id,
     actorId: current.actorId,
+    actorKind: current.actorKind,
     scopes: current.scopes.filter((scope) => granted.includes(scope)),
     kind: "oauth",
     connection: {
       grantId: current.grant.id,
       approvedBy: current.grant.approvedBy,
+      ...(current.grant.agentId && { agentId: current.grant.agentId }),
       clientId: client.id,
       clientName: client.name,
     },
