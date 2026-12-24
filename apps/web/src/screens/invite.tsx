@@ -1,4 +1,7 @@
-import { acceptInviteRoute, type InvitePreview } from "@resolay/schema";
+import {
+  acceptInviteWithTokenRoute,
+  type InvitePreview,
+} from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
@@ -48,9 +51,9 @@ function AcceptInvite({
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const accept = useMutation({
     mutationFn: (form: FormData) =>
-      api.request(acceptInviteRoute, {
-        params: { token },
+      api.request(acceptInviteWithTokenRoute, {
         body: {
+          token,
           displayName: textOf(form, "displayName"),
           handle: textOf(form, "handle"),
           password: textOf(form, "password"),
