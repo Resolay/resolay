@@ -253,6 +253,10 @@ async function browser(locks: keyof typeof lockManagers = "working") {
       }),
     previewTheSignInLink: () => send("/api/v1/sign-in-links/token"),
     openTheApp: () => send("/api/v1/me"),
+    openProjects: () => {
+      answer.mockResolvedValueOnce(Response.json({ items: [] }));
+      return send("/api/v1/projects?limit=200");
+    },
     personShownOffline: async (): Promise<string | null> => {
       answer.mockRejectedValueOnce(offline);
       try {
@@ -538,7 +542,7 @@ describe("push when the session changed out of the worker's sight", () => {
 
     expect((await device.openTheApp()).status).toBe(401);
 
-    expect(await device.failures()).toEqual([cacheUnavailable]);
+    expect(await device.failures()).toEqual([]);
     expect(device.push.endpoint()).toBeNull();
   });
 });
@@ -650,6 +654,20 @@ describe.each([
     nextPerson: "grace",
   },
 ])("saved answers when $how", ({ endSession, nextPerson }) => {
+  test("the outgoing person is not shown offline after their answer was still being written", async () => {
+    const device = await adaSignedIn();
+    const write = holdNext(device.cache.put);
+    await device.openTheApp();
+    await write.reached;
+
+    await endSession(device);
+    write.release();
+    const failures = await device.failures();
+
+    expect(await device.personShownOffline()).toBe(nextPerson);
+    expect(failures).toEqual([]);
+  });
+
   test("the outgoing person is not shown offline after the cache could not be opened once", async () => {
     const device = await adaSignedIn();
     expect(await device.personShownOffline()).toBe("ada");
@@ -681,6 +699,22 @@ describe.each([
     expect(await device.personShownOffline()).toBe("grace");
     expect(await device.failures()).toEqual([cacheUndeletable]);
   });
+});
+
+test("the next person's first saved answer replaces the outgoing person's answers that could not be deleted", async () => {
+  const device = await adaSignedIn();
+  device.caches.open.mockRejectedValue(cacheUnavailable);
+  device.caches.delete.mockRejectedValue(cacheUndeletable);
+  await device.signIn("grace");
+  expect(await device.failures()).toEqual([cacheUndeletable]);
+  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+  device.caches.open.mockReset();
+  device.caches.delete.mockReset();
+
+  await device.openProjects();
+
+  expect(await device.failures()).toEqual([cacheUndeletable]);
+  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/projects"]);
 });
 
 describe.each([
