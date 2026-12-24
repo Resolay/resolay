@@ -1179,6 +1179,7 @@ async function record(
 }
 
 export async function pruneExpired(db: Database): Promise<void> {
+  await readWorkspace(db);
   await db.delete(authAudit).where(lt(authAudit.at, auditCutoff));
   await db
     .delete(connectionEvent)

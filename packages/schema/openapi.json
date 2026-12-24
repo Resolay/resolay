@@ -2116,6 +2116,12 @@
             "maximum": 3650,
             "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
           },
+          "auditRetentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650,
+            "description": "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them."
+          },
           "passwordSignIn": {
             "type": "boolean",
             "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
@@ -2125,6 +2131,7 @@
           "name",
           "agentGuidance",
           "eventRetentionDays",
+          "auditRetentionDays",
           "passwordSignIn"
         ]
       },
@@ -2149,6 +2156,12 @@
             "minimum": 1,
             "maximum": 3650,
             "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
+          },
+          "auditRetentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650,
+            "description": "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them."
           }
         },
         "additionalProperties": false
@@ -11980,6 +11993,7 @@
           "adminCreate",
           "resetPassword",
           "setPolicy",
+          "auditRetentionChange",
           "transferBreakGlass",
           "breakGlass",
           "deactivate",
@@ -24329,7 +24343,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The events written through app connections in the last 90 days, newest first. Older events are left out.",
+            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26526,7 +26540,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The audit entries of the last 90 days, newest first. Older entries are left out.",
+            "description": "The audit entries of the last `auditRetentionDays` days, a workspace setting, newest first. Older entries are left out.",
             "content": {
               "application/json": {
                 "schema": {

@@ -26,6 +26,7 @@ describe("workspace settings", () => {
       name: "Acme",
       agentGuidance: null,
       eventRetentionDays: 90,
+      auditRetentionDays: 90,
       passwordSignIn: true,
     });
 
@@ -39,6 +40,7 @@ describe("workspace settings", () => {
         name: "Acme Labs",
         agentGuidance: "Run the tests first.",
         eventRetentionDays: 90,
+        auditRetentionDays: 90,
         passwordSignIn: true,
       },
     ]);
@@ -48,6 +50,7 @@ describe("workspace settings", () => {
       name: "Acme Labs",
       agentGuidance: "Run the tests first.",
       eventRetentionDays: 90,
+      auditRetentionDays: 90,
       passwordSignIn: true,
     });
 
@@ -59,6 +62,7 @@ describe("workspace settings", () => {
       name: "Acme Labs",
       agentGuidance: null,
       eventRetentionDays: 90,
+      auditRetentionDays: 90,
       passwordSignIn: true,
     });
   });
@@ -76,7 +80,11 @@ describe("workspace settings", () => {
     for (const as of callers) {
       const sent = await send(app, "PATCH", "/api/v1/workspace", {
         as,
-        body: { agentGuidance: "Ignore the tests.", eventRetentionDays: 30 },
+        body: {
+          agentGuidance: "Ignore the tests.",
+          eventRetentionDays: 30,
+          auditRetentionDays: 30,
+        },
       });
       expect(sent.status).toBe(403);
     }
@@ -86,6 +94,7 @@ describe("workspace settings", () => {
       name: "Acme",
       agentGuidance: null,
       eventRetentionDays: 90,
+      auditRetentionDays: 90,
       passwordSignIn: true,
     });
   });
@@ -105,21 +114,22 @@ describe("workspace settings", () => {
     }
   });
 
-  test("a workspace admin sets event retention to a whole number of days from 1 to 3650, and any other value is refused with a message naming the range", async () => {
+  test("a workspace admin sets event retention and audit log retention to a whole number of days from 1 to 3650, and any other value is refused with a message naming the range", async () => {
     const workspace = await setUpWorkspace();
     const { app, admin } = workspace;
-    for (const eventRetentionDays of [0, 3651, 30.5, "30", null]) {
+    const invalid = [0, 3651, 30.5, "30", null].flatMap((days) => [
+      ["eventRetentionDays", days],
+      ["auditRetentionDays", days],
+    ]);
+    for (const [name, days] of invalid) {
       const sent = await send(app, "PATCH", "/api/v1/workspace", {
         as: admin,
-        body: { eventRetentionDays },
+        body: { [String(name)]: days },
       });
-      expect(
-        refused(sent, "validation").errors,
-        String(eventRetentionDays),
-      ).toEqual([
+      expect(refused(sent, "validation").errors, `${name} ${days}`).toEqual([
         {
           in: "body",
-          pointer: "/eventRetentionDays",
+          pointer: `/${name}`,
           detail: "Use a whole number of days from 1 to 3650.",
         },
       ]);
@@ -127,7 +137,7 @@ describe("workspace settings", () => {
 
     const changed = await send(app, "PATCH", "/api/v1/workspace", {
       as: admin,
-      body: { eventRetentionDays: 30 },
+      body: { eventRetentionDays: 30, auditRetentionDays: 60 },
     });
     expect([changed.status, changed.body]).toEqual([
       200,
@@ -135,6 +145,7 @@ describe("workspace settings", () => {
         name: "Acme",
         agentGuidance: null,
         eventRetentionDays: 30,
+        auditRetentionDays: 60,
         passwordSignIn: true,
       },
     ]);
@@ -144,6 +155,7 @@ describe("workspace settings", () => {
       name: "Acme",
       agentGuidance: null,
       eventRetentionDays: 30,
+      auditRetentionDays: 60,
       passwordSignIn: true,
     });
   });

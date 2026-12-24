@@ -4,11 +4,17 @@ import {
   updateWorkspaceRoute,
   type Workspace,
 } from "@resolay/schema";
+import { audit } from "../../auth/audit.ts";
 import type { Queryable } from "../../db/client.ts";
 import { workspace } from "../../db/schema.ts";
 import { readWorkspace, updateWorkspaceSettings } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeHuman,
+  clientInfo,
+} from "../caller.ts";
 
 async function shownWorkspace(db: Queryable): Promise<Workspace> {
   const row = await readWorkspace(db);
@@ -17,6 +23,7 @@ async function shownWorkspace(db: Queryable): Promise<Workspace> {
     name: row.name,
     agentGuidance: row.agentGuidance,
     eventRetentionDays: row.settings.eventRetentionDays,
+    auditRetentionDays: row.settings.auditRetentionDays,
     passwordSignIn: row.settings.passwordSignIn,
   };
 }
@@ -34,13 +41,29 @@ export function registerWorkspaceRoutes(
   app.openapi(updateWorkspaceRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const { eventRetentionDays, ...columns } = c.req.valid("json");
+    const { eventRetentionDays, auditRetentionDays, ...columns } =
+      c.req.valid("json");
     const updated = await db.transaction(async (tx) => {
       if (Object.keys(columns).length > 0) {
         await tx.update(workspace).set(columns);
       }
       if (eventRetentionDays !== undefined) {
         await updateWorkspaceSettings(tx, { eventRetentionDays });
+      }
+      if (auditRetentionDays !== undefined) {
+        const current = await readWorkspace(tx, { lock: "update" });
+        const from = current?.settings.auditRetentionDays;
+        if (from !== auditRetentionDays) {
+          await updateWorkspaceSettings(tx, { auditRetentionDays });
+          await audit(tx, {
+            action: "auditRetentionChange",
+            outcome: "success",
+            actorId: auth.user.id,
+            userId: auth.user.id,
+            client: clientInfo(c),
+            detail: { from, to: auditRetentionDays },
+          });
+        }
       }
       return shownWorkspace(tx);
     });
