@@ -21,6 +21,7 @@ import {
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -348,6 +349,147 @@ test("at 390 pixels Tab visits a task row's priority, status and title in the or
   );
 });
 
+const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
+
+for (const width of [1440, 768, 390]) {
+  test(`at ${width} pixels the Inbox, My tasks and a team share one header: the same heading, the controls at the right end, New task last, Tab in reading order, and no sideways scrolling`, async ({
+    browser,
+  }) => {
+    const headings: unknown[] = [];
+    for (const [id, controls, links] of [
+      ["inbox", ["Display options"], []],
+      ["my-tasks-assigned", ["Display options"], myTasksLinks],
+      ["my-tasks-activity", ["Display options"], myTasksLinks],
+      [
+        "project-list",
+        ["List", "Board", "Display options"],
+        ["Settings", "Projects"],
+      ],
+      [
+        "project-board",
+        ["List", "Board", "Display options"],
+        ["Settings", "Projects"],
+      ],
+    ] as const) {
+      await showScreen(
+        browser,
+        {
+          viewport: { width, height: 900 },
+          deviceScaleFactor: 1,
+          colorScheme: "light",
+        },
+        screen(id),
+        world,
+        async (page) => {
+          await expectNoHorizontalScroll(page);
+          const heading = page.getByRole("heading", { level: 1 });
+          const header = page.locator("header").filter({ has: heading });
+          await expect(
+            header.getByRole("button", { name: "Display options" }),
+          ).toBeVisible();
+          const row = await heading.evaluate((element) => {
+            const style = getComputedStyle(element);
+            const box = element.getBoundingClientRect();
+            const main = element.closest("main")?.getBoundingClientRect();
+            const header = element.closest("header")?.getBoundingClientRect();
+            if (main === undefined || header === undefined) {
+              throw new Error("The heading sits in the page's header");
+            }
+            element.tabIndex = -1;
+            element.focus();
+            return {
+              heading: {
+                fontSize: style.fontSize,
+                fontWeight: style.fontWeight,
+                height: box.height,
+                top: box.top - main.top,
+              },
+              middle: (box.top + box.bottom) / 2,
+              right: header.right,
+            };
+          });
+          headings.push(row.heading);
+
+          const stops: Placed[] = [];
+          for (const _ of [...controls, "New task", ...links]) {
+            await page.keyboard.press("Tab");
+            stops.push(
+              await header.locator(":focus").evaluate((focused) => {
+                const { top, bottom, left, right } =
+                  focused.getBoundingClientRect();
+                return {
+                  label:
+                    focused.getAttribute("aria-label") ??
+                    focused.textContent ??
+                    "",
+                  top,
+                  bottom,
+                  left,
+                  right,
+                };
+              }),
+            );
+          }
+          expect(stops.map(({ label }) => label)).toEqual([
+            ...controls,
+            "New task",
+            ...links,
+          ]);
+          expect(outOfReadingOrder(stops)).toEqual([]);
+          const inRow = stops.slice(0, controls.length + 1);
+          expect(row.right - (inRow.at(-1)?.right ?? 0)).toBe(8);
+          if (width >= 768 || !id.startsWith("project-")) {
+            for (const { label, top, bottom } of inRow) {
+              expect(
+                Math.abs((top + bottom) / 2 - row.middle),
+                `${label} shares the row of the ${id} heading`,
+              ).toBeLessThanOrEqual(1);
+            }
+          }
+        },
+      );
+    }
+    expect(headings).toEqual(headings.map(() => headings[0]));
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`at ${width} pixels the icons of Inbox and My tasks line up with the team tiles in the navigation, and so do the names`, async ({
+    browser,
+  }) => {
+    await showScreen(
+      browser,
+      { ...narrow, viewport: { width, height: 844 } },
+      screen("inbox"),
+      world,
+      async (page) => {
+        if (width < 768) {
+          await page.getByRole("button", { name: "Open navigation" }).click();
+        }
+        const nav = page.getByRole("navigation", { name: "Main" });
+        const placed: { center: number; name: number }[] = [];
+        for (const name of [/^Inbox/, "My tasks", world.project.name]) {
+          placed.push(
+            await nav.getByRole("link", { name }).evaluate((link) => {
+              const icon = link.firstElementChild;
+              if (icon === null) throw new Error("The link has an icon");
+              const { left, right } = icon.getBoundingClientRect();
+              const words = document.createRange();
+              words.setStartAfter(icon);
+              words.setEndAfter(link.childNodes[1] ?? icon);
+              return {
+                center: (left + right) / 2,
+                name: words.getBoundingClientRect().left,
+              };
+            }),
+          );
+        }
+        expect(placed).toEqual(placed.map(() => placed[0]));
+      },
+    );
+  });
+}
+
 test("at 390 pixels an Inbox notification's link reads its title, activity, identifier and date in the order they show", async ({
   browser,
 }) => {
@@ -538,7 +680,11 @@ for (const width of [768, 1440, 390]) {
       await expect(
         page.getByRole("heading", { name: "Inbox", level: 1 }),
       ).toBeVisible();
-      await page.getByRole("checkbox", { name: "Show snoozed" }).check();
+      await page.getByRole("button", { name: "Display options" }).click();
+      await page
+        .getByRole("menuitemcheckbox", { name: "Show snoozed" })
+        .click();
+      await page.keyboard.press("Escape");
       await expect(row).toBeVisible();
       await expect(row).toContainText(commenter.displayName);
       await expect(row).toContainText("Snoozed until");
