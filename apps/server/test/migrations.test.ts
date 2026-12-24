@@ -1686,13 +1686,10 @@ async function databaseWithATeamBeforeItsVisibility() {
   const { rows: actors } = await pool.query<{ id: string }>(
     "INSERT INTO actor (kind, handle, display_name) VALUES ('system', 'system', 'System') RETURNING id",
   );
-  const { rows: checks } = await pool.query<{ definition: string }>(
-    "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname = 'auth_audit_known_action'",
+  const { rows: accepted } = await pool.query<{ action: string }>(
+    String.raw`SELECT (regexp_matches(pg_get_constraintdef(oid), '''(\w+)''::text', 'g'))[1] AS action FROM pg_constraint WHERE conname = 'auth_audit_known_action'`,
   );
-  const earlierAuditActions = Array.from(
-    one(checks).definition.matchAll(/'(\w+)'::text/g),
-    ([, action]) => action,
-  );
+  const earlierAuditActions = accepted.map((row) => row.action);
   expect(earlierAuditActions).toHaveLength(31);
   expect(earlierAuditActions).toContain("auditRetentionChange");
   const addTeamWithAnEvent = async (key: string, seq: number) => {
