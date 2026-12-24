@@ -18,6 +18,7 @@ import type { Client } from "@resolay/sdk";
 import { contrast } from "../src/color-contrast.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { serverUrl } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
@@ -1239,6 +1240,62 @@ test("a Display change made offline applies to the open page only, and the menu 
   expect(await personalOptions(reader, "allTasks", project)).toBeNull();
   await page.reload();
   await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
+});
+
+test("at 390 pixels a layout chosen offline says Not saved next to the switch while the Display menu is closed, a later save clears it, and long labels wrap inside the buttons", async ({
+  page,
+  context,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Lighthouse");
+  const reader = await newReader(api, project);
+  await newTask(api, project, `Clean the lens ${suffix()}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}/backlog`);
+  await expect(rows(main(page))).toHaveCount(1);
+  const notSaved = main(page).getByRole("status").getByText("Not saved");
+  await expect(notSaved).toHaveCount(0);
+
+  await context.setOffline(true);
+  await layoutButton(page, "Board").click();
+  await expect(board(page)).toBeVisible();
+  await expect(notSaved).toBeVisible();
+  await expectNoHorizontalScroll(page);
+
+  await context.setOffline(false);
+  await layoutButton(page, "List").click();
+  await expect(notSaved).toHaveCount(0);
+  await expect
+    .poll(() => personalOptions(reader, "backlog", project))
+    .toEqual({ layout: "list" });
+
+  const faults = await page
+    .getByRole("group", { name: "Layout" })
+    .evaluate((group) => {
+      const buttons = Array.from(group.querySelectorAll("button"));
+      for (const button of buttons) {
+        button.textContent = "A label that needs more than one line to show";
+      }
+      const outer = group.getBoundingClientRect();
+      return buttons.flatMap((button) => {
+        const words = document.createRange();
+        words.selectNodeContents(button);
+        const text = words.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return [
+          ...(text.height < 30 ? ["the label stays on one line"] : []),
+          ...(text.top < box.top || text.bottom > box.bottom
+            ? ["the label leaves its button"]
+            : []),
+          ...(box.top < outer.top || box.bottom > outer.bottom
+            ? ["the button leaves the switch"]
+            : []),
+        ];
+      });
+    });
+  expect(faults).toEqual([]);
+  await expectNoHorizontalScroll(page);
 });
 
 test("an empty project opens New task with the project selected, an empty board column keeps its heading, and a failed load shows an error with Try again instead of an empty list", async ({
