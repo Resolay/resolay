@@ -130,6 +130,8 @@ test.each([
   ["@ada-_x and @bob_", "@ada-_x and @bob_", ["ada-_x", "bob_"]],
   ["@ada-__x and @bob__", "@ada-__x and @bob__", ["ada-__x", "bob__"]],
   ["_see @ada_ now_", "\\_see @ada_ now\\_", ["ada_"]],
+  ["__init and @ada_", "\\_\\_init and @ada_", ["ada_"]],
+  ["@ada_@bob_", "@ada_@bob\\_", ["ada_"]],
   ["a@ada_ and _b_", "a@ada\\_ and \\_b\\_", []],
   [
     "https://example.test/@ada_ @bob_",
