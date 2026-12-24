@@ -1,5 +1,5 @@
 {
-  "id": "baaca3bb-2ea1-4817-baa7-cfa1b66315cc",
+  "id": "493575db-353e-4645-9f24-576ab8cb4a7c",
   "prevId": "0794abb9-d282-4e35-bc29-1d46d2217aee",
   "version": "7",
   "dialect": "postgresql",
@@ -1426,7 +1426,8 @@
           "name": "occurred_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "now()"
         },
         "actor_id": {
           "name": "actor_id",
@@ -1467,6 +1468,21 @@
         }
       },
       "indexes": {
+        "connection_event_occurred_at": {
+          "name": "connection_event_occurred_at",
+          "columns": [
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "connection_event_task": {
           "name": "connection_event_task",
           "columns": [
