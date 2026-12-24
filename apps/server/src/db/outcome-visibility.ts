@@ -2,7 +2,8 @@ import type { OutcomeId, TaskChange } from "@resolay/schema";
 import { and, eq, exists, isNull, or, sql } from "drizzle-orm";
 import type { WorkspaceAuthority } from "../auth/scopes.ts";
 import type { Queryable } from "./client.ts";
-import { actor, appUser, outcomeTeam, projectMember, task } from "./schema.ts";
+import { actor, outcomeTeam, projectMember, task } from "./schema.ts";
+import { holdsAdminRole } from "./users.ts";
 
 export type OutcomeReader = {
   actor: { id: string };
@@ -18,16 +19,10 @@ function activeActor(db: Queryable, reader: OutcomeReader) {
   );
 }
 
-function canSeeAllOutcomes(db: Queryable, reader: OutcomeReader) {
-  if (reader.authority !== "full") return undefined;
-  return exists(
-    db
-      .select({ id: appUser.actorId })
-      .from(appUser)
-      .where(
-        and(eq(appUser.actorId, reader.actor.id), eq(appUser.role, "admin")),
-      ),
-  );
+function canSeeAllOutcomes(reader: OutcomeReader) {
+  return reader.authority === "full"
+    ? holdsAdminRole(reader.actor.id)
+    : undefined;
 }
 
 function outcomeMemberships(
@@ -51,7 +46,7 @@ export function shownTaskOutcome(db: Queryable, reader: OutcomeReader) {
   const visible = and(
     activeActor(db, reader),
     or(
-      canSeeAllOutcomes(db, reader),
+      canSeeAllOutcomes(reader),
       exists(outcomeMemberships(db, reader, task.outcomeId)),
     ),
   );
@@ -61,7 +56,7 @@ export function shownTaskOutcome(db: Queryable, reader: OutcomeReader) {
 export async function outcomeVisibility(db: Queryable, reader: OutcomeReader) {
   const [access] = await db
     .select({
-      all: sql<boolean>`${canSeeAllOutcomes(db, reader) ?? sql`false`}`,
+      all: sql<boolean>`${canSeeAllOutcomes(reader) ?? sql`false`}`,
       ids: sql<OutcomeId[]>`array(${outcomeMemberships(db, reader)})`,
     })
     .from(actor)

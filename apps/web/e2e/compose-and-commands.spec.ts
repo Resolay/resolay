@@ -82,7 +82,7 @@ async function blur(page: Page) {
 
 async function pressInTheMenu(page: Page, query: string, option: string) {
   await commandMenu(page).getByRole("combobox").fill(query);
-  await expect(activeOption(page)).toHaveText(option);
+  await expect(activeOption(page)).toHaveAccessibleName(option);
   await page.keyboard.press("Enter");
 }
 
@@ -97,7 +97,9 @@ test("enter on project opens the matching team before the Projects commands", as
   await signIn(page, reader.credentials);
   await page.keyboard.press("Control+k");
   await commandMenu(page).getByRole("combobox").pressSequentially("project");
-  await expect(activeOption(page)).toHaveText("Go to Project Operations");
+  await expect(activeOption(page)).toHaveAccessibleName(
+    "Go to Project Operations",
+  );
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/teams/${team.key}`);
 });
@@ -634,6 +636,62 @@ test("the command menu finds tasks by title and by current or earlier identifier
   await menu.getByRole("combobox").fill(word);
   await expect(found).toHaveCount(1);
   await expect(found).toContainText(secret.identifier);
+});
+
+test("each result starts with an icon outside its name, a command with a key describes it while single-key shortcuts are on, and the typed words are marked in commands and task titles without changing their names", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const word = `aster${suffix()}`;
+  const todo = await newTask(api, garden, `Water (${word}) today`, "Todo");
+  const done = await newTask(api, garden, `Cut ${word}`, "Done");
+  await signIn(page, reader.credentials);
+  await visit(page, `/tasks/${todo.identifier}`);
+
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  const option = (name: string) =>
+    menu.getByRole("option", { name, exact: true });
+  const names = [
+    "Change status…",
+    "Create new task",
+    "Go to Inbox",
+    "Turn off single-key shortcuts",
+  ];
+  const icons = await Promise.all(
+    names.map((name) => option(name).locator("svg[aria-hidden]").innerHTML()),
+  );
+  expect(new Set(icons.slice(0, 3)).size).toBe(3);
+  expect(icons[3]).toBe(icons[0]);
+  await expect(
+    option(`Go to ${garden.name}`).locator("[aria-hidden]"),
+  ).toHaveText("G");
+
+  const create = option("Create new task");
+  await expect(create).toHaveAccessibleDescription("C");
+  await expect(create.locator("kbd")).toBeVisible();
+  await expect(menu.locator("kbd")).toHaveCount(1);
+
+  await menu.getByRole("combobox").fill("TASK new");
+  await expect(create.locator("mark")).toHaveText(["new", "task"]);
+
+  await menu.getByRole("combobox").fill(`${word}) `);
+  const found = option(`${todo.identifier} ${todo.title}`);
+  await expect(found.locator("mark")).toHaveText([`${word})`]);
+  await expect(found.locator("[data-status-type=unstarted]")).toBeVisible();
+  await expect(
+    option(`${done.identifier} ${done.title}`).locator(
+      "[data-status-type=completed]",
+    ),
+  ).toBeVisible();
+
+  await pressInTheMenu(page, "single-key", "Turn off single-key shortcuts");
+  await page.keyboard.press("Control+k");
+  await expect(create).toBeVisible();
+  await expect(create).toHaveAccessibleDescription("");
+  await expect(menu.locator("kbd")).toHaveCount(0);
 });
 
 test("on a task, the command menu opens the status and priority pickers, subscribes and unsubscribes, and starts a task in the same project; each picker and dialog gives focus back when closed", async ({

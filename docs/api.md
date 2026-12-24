@@ -12,7 +12,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ### Administrative automation
 
-Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and whenever the key relies on the workspace admin role: to use Teams the admin has not joined, to manage Teams where the admin is not a Team admin, to manage workspace-wide labels, and to read every event. Without `admin`, the key acts as an ordinary member. Include `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
+Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and whenever the key relies on the workspace admin role: to use Teams the admin has not joined, to manage Teams where the admin is not a Team owner, to manage workspace-wide labels, and to read every event. Without `admin`, the key acts as an ordinary member. Include `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Using these routes with a key that lacks `read`, or that lacks `admin` for a webhook of a person or an agent, is [deprecated](webhooks.md#deprecated-access). Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
 
 These administrative actions require a signed-in browser session and answer `403 session-required` to a personal key holding `admin`:
 
@@ -27,7 +27,7 @@ The same session requirement applies to creating or revoking a personal key, ope
 
 In API version 1, `project` names a Team. A Team owns its task identifiers, statuses, members, and settings.
 
-Every route under `/api/v1/projects` has the same method, access rules, and response under `/api/v1/teams`. This includes paths for a Team's members, statuses, and chat integrations. A key the Team used before still resolves to the Team, and responses carry its current key. A person with `tasks:write` can create a Team with `POST /api/v1/teams`. The creator becomes a Team admin and the Team starts with its default statuses.
+Every route under `/api/v1/projects` has the same method, access rules, and response under `/api/v1/teams`. This includes paths for a Team's members, statuses, and chat integrations. A key the Team used before still resolves to the Team, and responses carry its current key. A person with `tasks:write` can create a Team with `POST /api/v1/teams`. The creator becomes a Team owner and the Team starts with its default statuses. The Team role `admin` means Team owner.
 
 When an input accepts `projectId`, `project`, or `projectIds` to name a Team, you can use `teamId`, `team`, or `teamIds` respectively. Use one name per pair. Validation errors point to the name you sent. If a request sends both, it gets `400 validation` with a pointer to the second name in request order.
 
@@ -193,7 +193,7 @@ Each project and each team reports `taskCounts` by status type for linked tasks 
 
 Send an `Idempotency-Key` on creation to retry the same request safely for 24 hours. The server replays the saved response only if you can still see the project and every team in that response. Otherwise, it returns `404 not-found`, just as for an unknown project. A fresh `GET /outcomes/{id}` can still succeed through a remaining team.
 
-To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Only changes to the project's own fields affect its `version`, `updatedAt` and `ETag`. Adding or removing teams and changes to task counts leave all three unchanged.
+To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Changes to the project's own fields and to its teams, including teams you cannot see, advance its `version`, `updatedAt` and `ETag`. Changes to task counts leave all three unchanged.
 
 ### Tasks in a project
 
@@ -218,5 +218,5 @@ Resolay does not version its API beyond `/api/v1`. An item that will be removed 
 - **Stable.** Every operation, parameter, request field, response field, request enum value, problem type, event type, and webhook header at a release tag, and the MCP tool names and input schemas.
 - **Additive.** A new operation, optional parameter, field, response enum value, event type, or problem type. Clients must ignore what they do not know.
 - **Breaking.** The removal or rename of a stable item. An optional request field that becomes required. A required response field that becomes optional or nullable. An accepted type or value that becomes narrower. A new required parameter. A changed status code or problem type for an existing case. The removal of a value from a response enum.
-- **Deprecating.** The operation, parameter, or schema property carries OpenAPI's `deprecated: true`, and its description starts with the reason, as in "Deprecated: use `x` instead." A deprecated MCP tool says "Deprecated:" at the start of its description. The release notes list each deprecation.
+- **Deprecating.** The operation, parameter, or schema property carries OpenAPI's `deprecated: true`, and its description starts with the reason, as in "Deprecated: use `x` instead." A deprecated MCP tool says "Deprecated:" at the start of its description. OpenAPI has no such flag for a missing scope or a status code, so the description of the operation or the response starts with "Deprecated:" and says what changes. The release notes list each deprecation.
 - **Removing.** A breaking change is allowed only as the removal of an item that an earlier release already marked as deprecated. The release notes of that later release list the removal.

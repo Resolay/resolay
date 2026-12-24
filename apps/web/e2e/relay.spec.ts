@@ -178,7 +178,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(bob.getByRole("link", { name: "Settings" })).toHaveCount(0);
   await bob.goto(`/teams/${project.key}/settings`);
   await expect(bob.getByRole("alert")).toContainText(
-    "Only team admins and workspace admins",
+    "Only team owners and workspace admins",
   );
   await expect(bob.getByRole("region", { name: "Members" })).toHaveCount(0);
 

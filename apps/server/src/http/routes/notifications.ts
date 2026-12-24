@@ -65,8 +65,9 @@ export function registerNotificationRoutes(
       limit: limit + 1,
       ...(start.after !== null && { beforeId: start.after }),
     });
+    const { data, nextCursor } = pageOf(groups, limit, ({ shown }) => shown);
     return c.json(
-      pageOf(groups, limit, (group) => group),
+      { data: data.filter((shown) => shown !== null), nextCursor },
       200,
     );
   });
@@ -88,8 +89,8 @@ export function registerNotificationRoutes(
       taskId: named.taskId,
       limit: 1,
     });
-    if (!group) return problem(c, "not-found");
-    return c.json(group, 200);
+    if (!group?.shown) return problem(c, "not-found");
+    return c.json(group.shown, 200);
   });
 
   app.openapi(archiveNotificationRoute, async (c) => {
@@ -186,12 +187,15 @@ export function registerNotificationRoutes(
     const { ref, userId } = c.req.valid("param");
     const located = await locateTask(db, auth.caller, ref);
     if (!located) return problem(c, "not-found");
+    if (personNamed(userId, caller).toLowerCase() !== caller.id) {
+      return problem(c, "forbidden");
+    }
     await db
       .delete(taskSubscriber)
       .where(
         and(
           eq(taskSubscriber.taskId, located.id),
-          eq(taskSubscriber.userId, personNamed(userId, caller)),
+          eq(taskSubscriber.userId, caller.id),
         ),
       );
     return c.body(null, 204);

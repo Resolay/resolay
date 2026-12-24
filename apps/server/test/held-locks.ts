@@ -141,7 +141,7 @@ export function holdTaskSummary(workspace: Workspace) {
         const sql = typeof config === "string" ? config : config?.text;
         if (
           sql?.includes('"task"."title", "status"."type"') &&
-          sql.includes('where "task"."id" in')
+          sql.includes('"task"."id" in')
         ) {
           query.mockRestore();
           queried.resolve();

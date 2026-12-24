@@ -124,7 +124,7 @@ async function activityRows(
   const matchesActor = (
     column: typeof taskChange.actorId | typeof comment.authorId,
   ) => (actorId === undefined ? undefined : eq(column, actorId));
-  const allowed = visibleTo(reader) ?? sql`true`;
+  const allowed = visibleTo(reader);
   const changeActor = matchesActor(taskChange.actorId);
   const selectedChanges =
     kind === undefined

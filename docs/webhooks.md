@@ -10,6 +10,20 @@ Every change appends events to one ordered log. Each event has a `seq` that is g
 - **Retries.** Webhook delivery is at least once. Resolay starts a local send-time budget before renewing its claim and checks it before DNS and connection setup and just before writing the request. It skips the send if either the monotonic clock or the wall clock shows that the budget has elapsed. This assumes at least one clock accounts for elapsed time against the database lease, including during a host suspend. A `2xx` within 15 seconds counts as delivered. Other failures retry after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, and 24 h, ±20%, honoring `Retry-After` on `429`, `502`, and `504`. After the tenth failure the subscription is disabled as `failing`. A `410` disables it as `gone`. Both append a `webhook.disabled` event. If the `url`, the signing secret, or the custom headers differ from those of the attempt when such a failure is recorded, the subscription stays on, the attempt does not count, and the delivery stays pending. An error inside Resolay, such as a lost database connection, does not count as an attempt either. In both cases the delivery can be sent again after its one-minute lease expires. When `RESOLAY_SECRET_KEY` cannot open the signing secret or a custom header, the attempt fails and `lastError` in `GET /api/v1/webhooks/{id}/deliveries` says what to restore or replace. `PATCH` with `disabledReason: null` resumes from where it stopped.
 - **Receivers** must dedupe on `webhook-id`. An explicit replay can reset a delivery while the earlier sender still has time to write. The same ID can also arrive again when a crash or lost response prevents Resolay from recording success, when a sender pauses after the final check, or when a request is still in transit as another sender takes over. Verify the signature on the raw body, reject timestamps more than 5 minutes off, and answer `2xx` before processing.
 
+## Deprecated access
+
+These requests work as before in this release. A later release changes them:
+
+| Deprecated                                                                                                    | Later release                                                                  |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| A key without `read` on any route under `/api/v1/webhooks`                                                    | Refuses the key                                                                |
+| A key without `admin` on a route under `/api/v1/webhooks`, for a webhook that belongs to a person or an agent | Refuses the request, and leaves these webhooks out of `GET /api/v1/webhooks`   |
+| The `403` that a member gets from `GET /api/v1/webhooks`                                                      | Answers `200` with the webhooks of the Teams the member owns, or an empty list |
+
+Today every webhook belongs to a person or an agent. To prepare, create a personal API key with `read`, `webhooks:manage`, and `admin`, and use it in place of a key that lacks one of them. The scopes of an existing key cannot be changed.
+
+A later release adds webhooks that belong to a Team. For these, a Team owner's key needs only `read` and `webhooks:manage`, so that use is not deprecated. An agent's webhook under `/api/v1/agents/{id}/webhook` still needs only `admin`. The `403` from `GET /api/v1/webhooks` stays for a key that lacks a needed scope, for agents, and for MCP clients.
+
 ## Custom headers
 
 A webhook can send up to 20 secret headers with every delivery, such as the `Authorization` header that a gateway in front of the receiver asks for. Set them on the webhook's page, or with `customHeaders` when you create or update a webhook or set an [agent's webhook](agents.md):

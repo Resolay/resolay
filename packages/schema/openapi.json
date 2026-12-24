@@ -5294,7 +5294,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Markdown. `@handle` mentions an actor."
+            "description": "Markdown. `@handle` outside code mentions an actor."
           },
           "type": {
             "allOf": [
@@ -5328,7 +5328,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Markdown. `@handle` mentions an actor."
+            "description": "Markdown. `@handle` outside code mentions an actor."
           }
         },
         "required": [
@@ -14329,9 +14329,6 @@
         "operationId": "startIdentityLink",
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "sessionCookie": []
           }
         ],
@@ -14416,9 +14413,6 @@
       "delete": {
         "operationId": "unlinkIdentity",
         "security": [
-          {
-            "bearerAuth": []
-          },
           {
             "sessionCookie": []
           }
@@ -20509,7 +20503,7 @@
             "description": "The project with totals for the caller's teams.",
             "headers": {
               "ETag": {
-                "description": "The version of the project's own fields.",
+                "description": "The version of the project's own fields and teams.",
                 "schema": {
                   "type": "string"
                 }
@@ -20625,7 +20619,7 @@
             "description": "The project with totals for the caller's teams.",
             "headers": {
               "ETag": {
-                "description": "The version of the project's own fields.",
+                "description": "The version of the project's own fields and teams.",
                 "schema": {
                   "type": "string"
                 }
@@ -20730,7 +20724,7 @@
             "description": "The project with totals for the caller's teams.",
             "headers": {
               "ETag": {
-                "description": "The version of the project's own fields.",
+                "description": "The version of the project's own fields and teams.",
                 "schema": {
                   "type": "string"
                 }
@@ -20859,7 +20853,7 @@
             "description": "The project with totals for the caller's teams.",
             "headers": {
               "ETag": {
-                "description": "The version of the project's own fields.",
+                "description": "The version of the project's own fields and teams.",
                 "schema": {
                   "type": "string"
                 }
@@ -20945,7 +20939,7 @@
             "description": "The project with totals for the caller's teams.",
             "headers": {
               "ETag": {
-                "description": "The version of the project's own fields.",
+                "description": "The version of the project's own fields and teams.",
                 "schema": {
                   "type": "string"
                 }
@@ -23329,7 +23323,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The person is not subscribed. A later assignment or mention subscribes them again."
+            "description": "The caller is not subscribed. A later assignment or mention subscribes them again."
           },
           "400": {
             "description": "The request failed validation.",
@@ -23352,7 +23346,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the scope this needs.",
+            "description": "`forbidden`: `userId` names someone other than the caller, or the credentials lack the `tasks:write` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24942,6 +24936,7 @@
     "/api/v1/webhooks": {
       "get": {
         "operationId": "listWebhooks",
+        "description": "Deprecated: access with a key that lacks `read`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks `admin`, which a later release leaves out. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25022,7 +25017,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the scope this needs.",
+            "description": "Deprecated: this answer to a member. A later release answers `200` with the webhooks of the Teams the member owns, or an empty list. The `403` stays for a key that lacks a scope this needs, for an agent, and for an MCP client.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25038,6 +25033,7 @@
       },
       "post": {
         "operationId": "createWebhook",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25126,6 +25122,7 @@
     "/api/v1/webhooks/{id}": {
       "get": {
         "operationId": "getWebhook",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25202,6 +25199,7 @@
       },
       "patch": {
         "operationId": "updateWebhook",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25308,6 +25306,7 @@
       },
       "delete": {
         "operationId": "deleteWebhook",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25379,6 +25378,7 @@
     "/api/v1/webhooks/{id}/rotate-secret": {
       "post": {
         "operationId": "rotateWebhookSecret",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25457,6 +25457,7 @@
     "/api/v1/webhooks/{id}/deliveries": {
       "get": {
         "operationId": "listWebhookDeliveries",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25566,6 +25567,7 @@
     "/api/v1/webhooks/{id}/replay": {
       "post": {
         "operationId": "replayWebhook",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []
@@ -25674,6 +25676,7 @@
     "/api/v1/webhooks/{id}/ping": {
       "post": {
         "operationId": "pingWebhook",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
         "security": [
           {
             "bearerAuth": []

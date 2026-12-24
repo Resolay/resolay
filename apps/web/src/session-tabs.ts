@@ -1,11 +1,27 @@
 const channel = new BroadcastChannel("resolay-session");
 export const startingOver = new AbortController();
+let forgetThePerson = () => {};
+let person: string | undefined;
 
-export function tellOtherTabs(): void {
-  channel.postMessage("changed");
+function startOver(load: () => void): void {
+  startingOver.abort();
+  load();
+  forgetThePerson();
 }
 
-export function startOverWhenTold(forgetThePerson: () => void): void {
+export function startOverInEveryTab(path: string): void {
+  channel.postMessage("changed");
+  startOver(() => location.replace(path));
+}
+
+export function confirmThePerson(id: string): void {
+  if (person !== undefined && person !== id) startOver(() => location.reload());
+  person = id;
+  startingOver.signal.throwIfAborted();
+}
+
+export function startOverWhenTold(forget: () => void): void {
+  forgetThePerson = forget;
   window.addEventListener(
     "beforeunload",
     (event) => {
@@ -13,10 +29,9 @@ export function startOverWhenTold(forgetThePerson: () => void): void {
     },
     { capture: true },
   );
-  const startOver = () => {
-    startingOver.abort();
-    location.reload();
-    forgetThePerson();
-  };
-  channel.addEventListener("message", startOver, { once: true });
+  channel.addEventListener(
+    "message",
+    () => startOver(() => location.reload()),
+    { signal: startingOver.signal },
+  );
 }
