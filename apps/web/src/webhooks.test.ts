@@ -16,6 +16,7 @@ import {
   prunedReplayOf,
   soonestDeliveriesRefreshMs,
   webhookBodyOf,
+  webhookChangeOf,
   webhookStatusOf,
 } from "./webhooks.ts";
 
@@ -188,6 +189,34 @@ describe("projectOptionsWith", () => {
       { id: gone, label: "A deleted team", detail: gone },
     ]);
   });
+});
+
+describe("webhookChangeOf", () => {
+  const url = "https://receiver.example.test/";
+  const settings = {
+    description: "Deploys",
+    filter: { types: [], projectIds: [] },
+  };
+  const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
+
+  test.each([
+    ["neither the URL nor the headers changed", { url }, {}],
+    ["the URL changed", { url: `${url}new` }, { url: `${url}new` }],
+    ["the headers changed", { url, customHeaders }, { url, customHeaders }],
+    [
+      "the headers were removed",
+      { url, customHeaders: [] },
+      { url, customHeaders: [] },
+    ],
+  ])(
+    "when %s, the request names the URL only if it needs to",
+    (_case, body, sent) => {
+      expect(webhookChangeOf(url, { ...settings, ...body })).toStrictEqual({
+        ...settings,
+        ...sent,
+      });
+    },
+  );
 });
 
 describe("olderDeliveriesBefore", () => {

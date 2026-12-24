@@ -4,6 +4,8 @@ An upgrade replaces the image. The server migrates the database when the new ver
 
 The steps use exact versions of the form `X.Y.Z`, so that the server, the agents' side, and a rollback all name the same release.
 
+When you run several replicas, finish the upgrade and stop every replica of the earlier version before anyone sets [custom headers](../webhooks.md#custom-headers) on a webhook.
+
 1. Note the version that runs now. You need it to go back:
 
    ```sh

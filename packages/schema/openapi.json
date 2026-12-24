@@ -2296,6 +2296,21 @@
           "filter": {
             "$ref": "#/components/schemas/SubscriptionFilter"
           },
+          "customHeaders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            },
+            "description": "The names of the secret headers sent with every delivery. No response returns their values."
+          },
           "disabledReason": {
             "type": [
               "string",
@@ -2320,6 +2335,7 @@
           "url",
           "description",
           "filter",
+          "customHeaders",
           "disabledReason",
           "createdAt"
         ]
@@ -2405,12 +2421,43 @@
             "type": "string",
             "maxLength": 2048,
             "format": "uri"
+          },
+          "customHeaders": {
+            "$ref": "#/components/schemas/WebhookCustomHeadersInput"
           }
         },
         "required": [
           "url"
         ],
         "additionalProperties": false
+      },
+      "WebhookCustomHeadersInput": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$",
+              "description": "The header's name. Reserved, in any case: connection, content-encoding, content-length, content-type, expect, host, keep-alive, te, trailer, transfer-encoding, upgrade, user-agent, and names that start with proxy-, resolay-, webhook-.",
+              "example": "Authorization"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[!-~]([ -~]*[!-~])?$",
+              "description": "The header's value. No response returns it."
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 20,
+        "description": "Secret headers to send with every delivery. The list replaces every stored header, and an empty list removes them all. Without this field, the stored headers stay, unless the request changes `url`, which removes them."
       },
       "Project": {
         "type": "object",
@@ -10751,6 +10798,9 @@
           },
           "filter": {
             "$ref": "#/components/schemas/WebhookFilterInput"
+          },
+          "customHeaders": {
+            "$ref": "#/components/schemas/WebhookCustomHeadersInput"
           }
         },
         "required": [
@@ -10771,6 +10821,9 @@
           },
           "filter": {
             "$ref": "#/components/schemas/WebhookFilterInput"
+          },
+          "customHeaders": {
+            "$ref": "#/components/schemas/WebhookCustomHeadersInput"
           },
           "disabledReason": {
             "type": [

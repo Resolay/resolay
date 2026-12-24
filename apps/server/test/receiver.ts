@@ -16,6 +16,7 @@ export type Reply = {
 export type Received = {
   path: string;
   headers: IncomingHttpHeaders;
+  rawHeaders: string[];
   body: string;
   bytes: Buffer;
 };
@@ -49,6 +50,7 @@ export async function startReceiver(tls?: ServerOptions): Promise<Receiver> {
       received.push({
         path: request.url ?? "",
         headers: request.headers,
+        rawHeaders: request.rawHeaders,
         body: bytes.toString("utf8"),
         bytes,
       });

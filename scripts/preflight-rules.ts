@@ -257,6 +257,7 @@ const runnerSetup = [
 ];
 
 const browserInstalls = [
+  String.raw`sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true`,
   "pnpm --filter @resolay/web exec playwright install --with-deps chromium",
   'scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium',
   `pnpm --filter @resolay/web exec playwright install --with-deps chromium \${{ matrix.browser }}`,

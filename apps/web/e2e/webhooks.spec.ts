@@ -195,6 +195,81 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
   }
 });
 
+test("a webhook's custom headers are entered once, shown by name only, kept by a new label, and removed by a new URL", async ({
+  page,
+}) => {
+  const receiver = await startReceiver();
+  try {
+    const suffix = randomBytes(3).toString("hex");
+    const value = `Bearer ${randomBytes(16).toString("hex")}`;
+    await signIn(page, admin);
+    await page.goto("/settings/admin/webhooks");
+    await page.getByRole("button", { name: "New webhook" }).click();
+    const create = page.getByRole("form", { name: "New webhook" });
+    await create
+      .getByRole("textbox", { name: "Label" })
+      .fill(`Gateway ${suffix}`);
+    const url = create.getByRole("textbox", { name: "URL" });
+    await url.fill("ftp://127.0.0.1/first");
+    await create.getByRole("button", { name: "Add header" }).click();
+    const header = create.getByRole("group", { name: "Header 1" });
+    await expect(header.getByLabel("Name")).toBeFocused();
+    await header.getByLabel("Name").fill("Host");
+    await create.getByRole("button", { name: "Add header" }).click();
+    const second = create.getByRole("group", { name: "Header 2" });
+    await second.getByLabel("Name").fill("Authorization");
+    await second.getByLabel("Value").fill(value);
+    await create.getByRole("button", { name: "Create webhook" }).click();
+    await expect(header.getByLabel("Name")).toHaveAccessibleDescription(
+      "This header name is reserved.",
+    );
+    await header.getByRole("button", { name: "Remove header" }).click();
+    await expect(header.getByLabel("Name")).toHaveValue("Authorization");
+    await expect(header.getByLabel("Name")).toHaveAccessibleDescription("");
+    await expect(url).toHaveAttribute("aria-invalid", "true");
+    await url.fill(`${receiver.origin}/first`);
+    await create.getByRole("button", { name: "Create webhook" }).click();
+
+    await page.getByRole("link", { name: `Open Gateway ${suffix}` }).click();
+    const edit = page.getByRole("form", { name: "Edit webhook" });
+    const headers = edit.getByRole("group", { name: "Custom headers" });
+    const stored = headers.getByRole("list", { name: "Stored headers" });
+    await expect(stored.getByRole("listitem")).toHaveText(["Authorization"]);
+    await expect(headers).toHaveAccessibleDescription(
+      /Changing the URL removes the stored headers\./,
+    );
+    expect(await page.content()).not.toContain(value);
+
+    const ping = async (deliveries: number) => {
+      await page.getByRole("button", { name: "Send ping" }).click();
+      await expect
+        .poll(() => receiver.received.length, { timeout: 20_000 })
+        .toBe(deliveries);
+      const { path, headers } = receiver.received[deliveries - 1] ?? {};
+      return { path, authorization: headers?.authorization };
+    };
+    await edit
+      .getByRole("textbox", { name: "Label" })
+      .fill(`Renamed ${suffix}`);
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(edit.getByRole("status")).toHaveText("Saved.");
+    await expect(stored).toBeVisible();
+    expect(await ping(1)).toEqual({ path: "/first", authorization: value });
+
+    await edit
+      .getByRole("textbox", { name: "URL" })
+      .fill(`${receiver.origin}/second`);
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(stored).toHaveCount(0);
+    expect(await ping(2)).toEqual({
+      path: "/second",
+      authorization: undefined,
+    });
+  } finally {
+    receiver.close();
+  }
+});
+
 test("replaying from an event retention already removed offers to start from the oldest event the server kept", async ({
   page,
 }) => {
@@ -255,7 +330,7 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
   await listed.getByRole("link", { name: url }).click();
   await expect(page.getByRole("form", { name: "Edit webhook" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Details" })).toContainText(
-    "its URL is set on the Agents page",
+    "its URL and custom headers are set on the Agents page",
   );
   await page
     .getByRole("region", { name: "Details" })

@@ -1,0 +1,1 @@
+export default { compareUrlAtRequest: true };
