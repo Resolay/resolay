@@ -9,7 +9,7 @@ import {
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
+import { meQuery, myTasksQueryKey, personChanged, shouldRetry } from "./api.ts";
 import {
   auditAccessDeniedKey,
   forgetAuditDenialForOtherUser,
@@ -19,6 +19,10 @@ import {
 import { serviceWorkerOn } from "./browser-push.ts";
 import { connectivity } from "./connectivity.ts";
 import { createAppRouter } from "./router.tsx";
+import {
+  startOverWhenTheSessionChanges,
+  tellOtherTabs,
+} from "./session-tabs.ts";
 import "./styles.css";
 
 const queryClient: QueryClient = new QueryClient({
@@ -42,6 +46,7 @@ const queryClient: QueryClient = new QueryClient({
         query.queryHash !== hashKey(meQuery.queryKey)
       ) {
         queryClient.removeQueries({ queryKey: meQuery.queryKey });
+        tellOtherTabs("check");
         void router.invalidate();
       }
     },
@@ -64,10 +69,21 @@ window.addEventListener("online", () =>
 
 if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 
-const root = document.getElementById("root");
-if (!root) throw new Error("index.html has no #root element");
+const container = document.getElementById("root");
+if (!container) throw new Error("index.html has no #root element");
 
-createRoot(root).render(
+const root = createRoot(container);
+
+startOverWhenTheSessionChanges({
+  forgetThePerson: () => {
+    root.unmount();
+    queryClient.clear();
+  },
+  personChanged: () => personChanged(queryClient),
+});
+tellOtherTabs("check");
+
+root.render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

@@ -87,6 +87,10 @@ import {
   readOutcome,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
+import {
+  refuseRequestsWhileStartingOver,
+  tellOtherTabs,
+} from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -112,6 +116,7 @@ function controllingWorker(): ServiceWorker | null {
 }
 
 export const apiFetch: typeof fetch = async (input, init) => {
+  refuseRequestsWhileStartingOver();
   const request = requestAsSent(input, init);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
@@ -783,7 +788,14 @@ export function startSession(queryClient: QueryClient, user: User): void {
   }
   queryClient.clear();
   queryClient.setQueryData(meQuery.queryKey, user);
+  tellOtherTabs("changed");
   refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);
+}
+
+export function endSession(queryClient: QueryClient): void {
+  queryClient.clear();
+  forgetComposeDraft();
+  tellOtherTabs("changed");
 }
 
 function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
@@ -815,6 +827,16 @@ export function captureSession(client: QueryClient) {
 }
 
 export type Session = ReturnType<typeof captureSession>;
+
+export async function personChanged(client: QueryClient): Promise<boolean> {
+  const shown = client.getQueryData(meQuery.queryKey);
+  if (!shown) return false;
+  try {
+    return (await api.request(meRoute)).id !== shown.id;
+  } catch (error) {
+    return isProblem(error, "unauthenticated");
+  }
+}
 
 export function outcomesQuery(
   userId: ActorId,
