@@ -15,7 +15,7 @@ import {
   WebhookSubscription,
   type WebhookWithSecret,
 } from "@resolay/schema";
-import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, lte, min, or, sql } from "drizzle-orm";
 import { canManageWorkspace } from "../../auth/scopes.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
@@ -24,6 +24,7 @@ import {
   webhookDelivery,
   webhookSubscription,
 } from "../../db/schema.ts";
+import { holdsAdminRole } from "../../db/users.ts";
 import {
   type EgressAllowList,
   hostOf,
@@ -123,9 +124,10 @@ export async function urlAllowed(
 }
 
 function ownedBy(caller: Caller) {
-  return canManageWorkspace(caller)
-    ? undefined
-    : eq(webhookSubscription.ownerId, caller.actor.id);
+  return or(
+    canManageWorkspace(caller) ? holdsAdminRole(caller.actor.id) : undefined,
+    eq(webhookSubscription.ownerId, caller.actor.id),
+  );
 }
 
 async function findOwned(db: Queryable, caller: Caller, id: string) {

@@ -8,15 +8,12 @@ import {
   ssoStartPath,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import {
-  useMutation,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { api, instanceQuery, startSession } from "../api.ts";
+import { api, instanceQuery } from "../api.ts";
 import { fieldErrors, localPath, returnAfterSignIn, textOf } from "../forms.ts";
+import { startOverInEveryTab } from "../session-tabs.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
@@ -36,8 +33,6 @@ export function SignInScreen({
   redirect: string | undefined;
   denied: SsoDenyReason | undefined;
 }) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const [shown, setShown] = useState<SignInStep>({
     step: "password",
@@ -50,10 +45,7 @@ export function SignInScreen({
     onSettled: () => {
       attemptOnItsWay.current = false;
     },
-    onSuccess: async (user) => {
-      startSession(queryClient, user);
-      await navigate(returnAfterSignIn(redirect));
-    },
+    onSuccess: () => startOverInEveryTab(returnAfterSignIn(redirect).href),
     onError: (error, { email, password }) => {
       if (isProblem(error, "totp-required")) {
         setShown({ step: "code", email, password });

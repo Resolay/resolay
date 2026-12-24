@@ -3,15 +3,11 @@ import {
   type InvitePreview,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { api, instanceQuery, inviteQuery, startSession } from "../api.ts";
+import { useMutation, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "@tanstack/react-router";
+import { api, instanceQuery, inviteQuery } from "../api.ts";
 import { fieldErrors, textOf, tokenInHash } from "../forms.ts";
+import { startOverInEveryTab } from "../session-tabs.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -52,8 +48,6 @@ function AcceptInvite({
   token: string;
   invite: InvitePreview;
 }) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const accept = useMutation({
     mutationFn: (form: FormData) =>
@@ -65,10 +59,7 @@ function AcceptInvite({
           password: textOf(form, "password"),
         },
       }),
-    onSuccess: async (user) => {
-      startSession(queryClient, user);
-      await navigate({ to: "/" });
-    },
+    onSuccess: () => startOverInEveryTab("/"),
   });
   const errors = fieldErrors(accept.error);
 

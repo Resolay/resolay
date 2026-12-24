@@ -19,8 +19,10 @@ import {
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { ComposeIcon, MenuIcon, TeamTile } from "../ui/icons.tsx";
 import { TaskComposeDialog } from "../ui/task-compose-dialog.tsx";
 import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
 import { TeamCreateDialog } from "./team-create-dialog.tsx";
@@ -32,7 +34,9 @@ type Overlay =
   | { kind: "teamCreate" }
   | { kind: "composer"; context: ComposeContext | null };
 
-type PageCommands = { group: string; commands: () => Command[] };
+type PageCommand = Omit<Command, "icon">;
+
+type PageCommands = { group: string; commands: () => PageCommand[] };
 
 type Closing =
   | { kind: "dismissed" }
@@ -59,7 +63,7 @@ export function useCommandHost(): Host {
   return host;
 }
 
-export function usePageCommands(group: string, commands: () => Command[]) {
+export function usePageCommands(group: string, commands: () => PageCommand[]) {
   const { addPageCommands } = useCommandHost();
   const latest = useRef(commands);
   useLayoutEffect(() => {
@@ -195,12 +199,18 @@ export function CommandHost({ children }: { children: ReactNode }) {
     close({ kind: "navigated", navigate: go });
 
   function commandGroups(): CommandGroup[] {
-    const go = (to: string) => () => closeAndNavigate(() => navigate({ to }));
+    const goTo = (id: string, page: string, to: string) => ({
+      id,
+      label: `Go to ${page}`,
+      icon: <Chevron className="-rotate-90" />,
+      run: () => closeAndNavigate(() => navigate({ to })),
+    });
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
         commands: commands().map((command) => ({
           ...command,
+          icon: <MenuIcon />,
           run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
@@ -216,6 +226,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 {
                   id: "create-task",
                   label: "Create new task",
+                  icon: <ComposeIcon />,
+                  ...(shortcutsOn ? { shortcut: "C" } : {}),
                   run: () => host.openComposer(),
                 },
               ]
@@ -223,6 +235,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           {
             id: "create-team",
             label: "Create team",
+            icon: <ComposeIcon />,
             run: () => host.openTeamCreate(),
           },
         ],
@@ -230,16 +243,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
       {
         label: "Navigate",
         commands: [
-          { id: "inbox", label: "Go to Inbox", run: go("/inbox") },
-          {
-            id: "my-tasks",
-            label: "Go to My tasks",
-            run: go("/my-tasks/assigned"),
-          },
-          { id: "activity", label: "Go to Activity", run: go("/activity") },
+          goTo("inbox", "Inbox", "/inbox"),
+          goTo("my-tasks", "My tasks", "/my-tasks/assigned"),
+          goTo("activity", "Activity", "/activity"),
           ...projects.map((project) => ({
             id: `project-${project.id}`,
             label: `Go to ${project.name}`,
+            icon: <TeamTile name={project.name} />,
             run: () =>
               closeAndNavigate(() =>
                 navigate({
@@ -248,11 +258,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 }),
               ),
           })),
-          {
-            id: "settings",
-            label: "Go to Settings",
-            run: go("/settings/account/notifications"),
-          },
+          goTo("settings", "Settings", "/settings/account/notifications"),
         ],
       },
       {
@@ -263,6 +269,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             label: shortcutsOn
               ? "Turn off single-key shortcuts"
               : "Turn on single-key shortcuts",
+            icon: <MenuIcon />,
             run: () => {
               setSingleKeyShortcuts(!shortcutsOn);
               close();
@@ -279,11 +286,12 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 {
                   id: "create-project",
                   label: "Create project",
+                  icon: <ComposeIcon />,
                   run: () => host.openOutcomeCreate(),
                 },
               ]
             : []),
-          { id: "projects", label: "Go to Projects", run: go("/projects") },
+          goTo("projects", "Projects", "/projects"),
         ],
       },
     ];

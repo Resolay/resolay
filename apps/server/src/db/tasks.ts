@@ -84,7 +84,12 @@ import { editDependencies } from "./dependencies.ts";
 import { lockActor, lockTaskGraph } from "./locks.ts";
 import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
-import { projectFor, projectKeyIs, statusesOf } from "./projects.ts";
+import {
+  projectFor,
+  projectKeyIs,
+  reachesEveryTeam,
+  statusesOf,
+} from "./projects.ts";
 import {
   actor,
   comment,
@@ -230,16 +235,18 @@ function refCondition(ref: TaskRef): SQL {
 export function visibleTo(
   reader: Reader,
   projectId: AnyColumn = task.projectId,
-): SQL | undefined {
-  if (actsAsWorkspaceAdmin(reader)) return undefined;
-  return inArray(
-    projectId,
-    sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${reader.actor.id})`,
-  );
+): SQL {
+  return or(
+    reachesEveryTeam(reader),
+    inArray(
+      projectId,
+      sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${reader.actor.id})`,
+    ),
+  ) as SQL;
 }
 
 export function readableBy(reader: Reader): SQL<boolean> {
-  return sql<boolean>`${visibleTo(reader) ?? sql`true`}`;
+  return sql<boolean>`${visibleTo(reader)}`;
 }
 
 export async function taskById(db: Queryable, id: TaskId): Promise<Task> {

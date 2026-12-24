@@ -5192,7 +5192,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Markdown. `@handle` mentions an actor."
+            "description": "Markdown. `@handle` outside code mentions an actor."
           },
           "type": {
             "allOf": [
@@ -5226,7 +5226,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Markdown. `@handle` mentions an actor."
+            "description": "Markdown. `@handle` outside code mentions an actor."
           }
         },
         "required": [
