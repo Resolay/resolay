@@ -103,28 +103,35 @@ async function projectManagementBoundary({
   );
   expectSuccess(visible, `${context}: workspace admin reads the project`);
   expect(visible.body, context).toMatchObject({ myRole: null });
+  const join = (role: "member" | "admin") =>
+    setMember(workspace, projectKey, workspaceAdminId, role, projectAdmin);
+  const leave = async () => {
+    const removed = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/projects/${projectKey}/members/${workspaceAdminId}`,
+      { as: projectAdmin },
+    );
+    expect(removed.status, `${context}: leave the project`).toBe(204);
+  };
+  expectProblem(
+    await denied(),
+    404,
+    "not-found",
+    `${context}: forwarded MCP outside the project`,
+  );
+  await join("member");
   expectProblem(
     await denied(),
     refusal.status,
     refusal.type,
-    `${context}: forwarded MCP`,
+    `${context}: forwarded MCP as a project member`,
   );
+  await leave();
   expectSuccess(await rest(), `${context}: REST`);
-  await setMember(
-    workspace,
-    projectKey,
-    workspaceAdminId,
-    "admin",
-    projectAdmin,
-  );
+  await join("admin");
   expectSuccess(await allowed(), `${context}: project admin through MCP`);
-  const removed = await send(
-    workspace.app,
-    "DELETE",
-    `/api/v1/projects/${projectKey}/members/${workspaceAdminId}`,
-    { as: projectAdmin },
-  );
-  expect(removed.status, `${context}: remove project admin`).toBe(204);
+  await leave();
 }
 
 test("every admin route has a valid request in this boundary test", () => {
@@ -670,7 +677,7 @@ test("MCP project management requires a project admin role even for workspace ad
       headers: { "Resolay-Client": "mcp" },
     });
 
-  expectProblem(await change(), 403, "forbidden");
+  expectProblem(await change(), 404, "not-found");
   await setMember(workspace, project.key, userId, "member", mia.credentials);
   expectProblem(await change(), 403, "forbidden");
   await setMember(workspace, project.key, userId, "admin", mia.credentials);
