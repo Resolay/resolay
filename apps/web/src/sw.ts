@@ -33,7 +33,6 @@ const precachedPaths = new Set(precache.urls);
 const appShell = "/index.html";
 const openedTasksKey = "/offline/opened-tasks";
 const ownerKey = "/api/v1/me";
-const anyVariant = { ignoreVary: true };
 const latestAnswers = new Map<string, Response>();
 
 let session = 0;
@@ -41,13 +40,26 @@ let cleanupPending = true;
 let personUnknown = false;
 let pendingWrites: Promise<unknown> = caches
   .open(apiCacheName)
-  .then((cache) => cache.match(ownerKey, anyVariant))
+  .then((cache) => cache.match(ownerKey))
   .then(
     (owner) => {
       cleanupPending = owner === undefined;
     },
     () => {},
   );
+
+function asLatestAnswer<T>(
+  request: Request,
+  response: Response,
+  save: () => Promise<T>,
+): Promise<T> {
+  latestAnswers.set(request.url, response);
+  return save().finally(() => {
+    if (latestAnswers.get(request.url) === response) {
+      latestAnswers.delete(request.url);
+    }
+  });
+}
 
 function afterPendingWrites<T>(use: () => Promise<T>): Promise<T> {
   const used = pendingWrites.then(use);
@@ -208,7 +220,12 @@ async function networkFirst(
   );
   if (savable && startedIn === session) {
     if (rule.kind !== "owner") {
-      event.waitUntil(save(request, response.clone(), rule, startedIn));
+      const answer = response.clone();
+      event.waitUntil(
+        asLatestAnswer(request, answer, () =>
+          save(request, answer, rule, startedIn),
+        ),
+      );
     } else if (response.status === 401) {
       endSession(event);
     } else if (response.ok) {
@@ -224,13 +241,11 @@ async function save(
   rule: OfflineRule,
   startedIn: number,
 ): Promise<void> {
-  latestAnswers.set(request.url, response);
   await response.clone().blob();
   await afterPendingWrites(async () => {
     const cache = await openSavedAnswers();
     if (startedIn !== session || personUnknown || !response.ok) return;
     if (latestAnswers.get(request.url) !== response) return;
-    latestAnswers.delete(request.url);
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
     await cache.put(request, response);
   });
@@ -258,12 +273,15 @@ function saveSignedInUser(
       session += 1;
       liveCache = await forgetThePerson();
     }
-    if (user.kind === "human") await liveCache.put(request, response);
+    const newest = anotherPerson || latestAnswers.get(request.url) === response;
+    if (user.kind === "human" && newest) await liveCache.put(request, response);
   };
-  const saved = response
-    .clone()
-    .json()
-    .then((user) => afterPendingWrites(() => compare(user)));
+  const saved = asLatestAnswer(request, response, () =>
+    response
+      .clone()
+      .json()
+      .then((user) => afterPendingWrites(() => compare(user))),
+  );
   event.waitUntil(saved);
   event.waitUntil(
     endPushIf(
@@ -280,7 +298,7 @@ async function forgetThePerson(): Promise<Cache> {
   const cache = await forgetSavedAnswers({
     forgetThePersonsAnswers: async () => {
       const cache = await caches.open(apiCacheName);
-      await cache.delete(ownerKey, anyVariant);
+      await cache.delete(ownerKey);
       await forgetWhere(cache, (rule) => rule?.kind !== "public");
     },
     forgetEveryAnswer: () => caches.delete(apiCacheName),

@@ -294,6 +294,7 @@ async function browser(
     openProjects: () => send("/api/v1/projects?limit=200"),
     personShownOffline: async (): Promise<string | null> =>
       (await shownOffline("/api/v1/me"))?.id ?? null,
+    personNamedOffline: async () => (await shownOffline("/api/v1/me"))?.name,
     projectsShownOffline: () => shownOffline("/api/v1/projects?limit=200"),
     turnOnPush: () => turnOnPush(new QueryClient(), Promise.resolve("granted")),
     renewPushAtStart: () => renewPushAtStart(new QueryClient()),
@@ -838,6 +839,26 @@ test("an answer whose body ends after the next person signed in is not saved", a
 
   expect(await device.failures()).toEqual([]);
   expect(device.cache.savedOfThePerson()).toEqual([]);
+});
+
+test("the person's own answer whose body ends after a later one does not replace it", async () => {
+  const device = await adaSignedIn();
+  const ada = { id: "ada", kind: "human" };
+  const earlier = bodyThatEndsLater(JSON.stringify({ ...ada, name: "Ada" }));
+  device.answer.mockResolvedValueOnce(new Response(earlier.body));
+  await device.openTheApp();
+  device.answer.mockResolvedValueOnce(
+    Response.json({ ...ada, name: "Ada Lovelace" }),
+  );
+  await device.openTheApp();
+  await vi.waitFor(async () =>
+    expect(await device.personNamedOffline()).toBe("Ada Lovelace"),
+  );
+
+  earlier.end();
+
+  expect(await device.failures()).toEqual([]);
+  expect(await device.personNamedOffline()).toBe("Ada Lovelace");
 });
 
 test("an answer whose body ends after a later answer to the same request does not replace it", async () => {
