@@ -59,7 +59,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(rateLimitBucketTable);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
-    "ALTER TABLE app_user ADD COLUMN email_trusted boolean",
+    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
   );
   await previous.pool.query(
     "ALTER TABLE web_session ADD COLUMN opened_with text",
@@ -76,7 +76,9 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
 async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
+  await pool.query(
+    "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
+  );
   await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
   await pool.query("ALTER TABLE project DROP COLUMN visibility");
   await pool.query("ALTER TABLE event DROP COLUMN team_public");

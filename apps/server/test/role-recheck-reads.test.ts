@@ -75,7 +75,7 @@ test("the task list answers a person who became a workspace admin after the requ
   expect(answer(await read(path, mia.credentials))).not.toEqual(asMember);
 }, 30000);
 
-test("the webhook list shows a person who stopped being a workspace admin after the request began only their own webhooks", async () => {
+test("the webhook list shows a person who stopped being a workspace admin after the request began no webhook", async () => {
   const { workspace, app, eve, read, readWhileRoleChanges } = await setup();
   const subscribe = async (as = workspace.admin) => {
     const sent = await send(app, "POST", "/api/v1/webhooks", {
@@ -93,7 +93,7 @@ test("the webhook list shows a person who stopped being a workspace admin after 
     "webhook_subscription",
     "/api/v1/webhooks",
   );
-  expect(ids(demoted)).toEqual([own]);
+  expect(ids(demoted)).toEqual([]);
 }, 30000);
 
 test("the consent API offers no agents to a person who stopped being a workspace admin after the request began", async () => {
