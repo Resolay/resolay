@@ -42,6 +42,7 @@ import {
   type Result,
   renderPlan,
   renderTable,
+  reusedMigrationNumbers,
   runChecks,
   runCommands,
   stopChildren,
@@ -1014,7 +1015,13 @@ test("an empty change set exits 0 and says nothing was checked, not that anythin
 });
 
 test("an unknown option, an unknown check, or a missing value is a usage error with exit code 2", () => {
-  for (const argv of [["--bogus"], ["--only", "lint,nope"], ["--base"]]) {
+  for (const argv of [
+    ["--bogus"],
+    ["--only", "lint,nope"],
+    ["--base"],
+    ["--merged", "--plan", "a.ts"],
+    ["--merged", "--plan", "--base", "main"],
+  ]) {
     const { status, stderr } = preflight(...argv);
     expect(status, argv.join(" ")).toBe(2);
     expect(stderr).toContain("Usage: pnpm preflight");
@@ -1777,4 +1784,203 @@ test("an interrupted run stops its check, exits 130, and leaves the repository a
       (name) => !directoriesBefore.has(name),
     ),
   ).toEqual([]);
+});
+
+function commit(directory: string, files: Record<string, string>): void {
+  write(directory, files);
+  gitIn(directory, "add", ...Object.keys(files));
+  gitIn(directory, "commit", "--quiet", "--message", "change");
+}
+
+function originMainWith(directory: string, files: Record<string, string>) {
+  gitIn(directory, "switch", "--quiet", "main");
+  commit(directory, files);
+  gitIn(directory, "update-ref", "refs/remotes/origin/main", "main");
+  gitIn(directory, "switch", "--quiet", "feature");
+}
+
+const typecheckStandIn = `import { existsSync, readdirSync } from "node:fs";
+console.log("typecheck of", readdirSync(".").filter((name) => name.endsWith(".ts")).join(" "));
+if (existsSync("endless.ts")) setInterval(() => {}, 1000);
+if (existsSync("broken.ts")) process.exitCode = 1;
+`;
+
+function mergeFixture() {
+  const directory = temporaryDirectory("resolay-preflight-merged-");
+  const temporary = temporaryDirectory("resolay-preflight-tmpdir-");
+  gitIn(directory, "init", "--quiet", "--initial-branch=main");
+  commit(directory, {
+    "package.json": JSON.stringify({
+      private: true,
+      type: "module",
+      scripts: { typecheck: "node typecheck.mjs" },
+    }),
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+    "pnpm-workspace.yaml": "packages: []\n",
+    "typecheck.mjs": typecheckStandIn,
+    "shared.ts": "export const shared = 1;\n",
+  });
+  gitIn(directory, "switch", "--quiet", "--create", "feature");
+  commit(directory, { "feature.ts": "export const feature = 1;\n" });
+  cpSync(join(root, "scripts"), join(directory, "scripts"), {
+    recursive: true,
+  });
+  symlinkSync(join(root, "node_modules"), join(directory, "node_modules"));
+  const start = () =>
+    spawn(
+      process.execPath,
+      [join(directory, "scripts/preflight.ts"), "--merged", "--verbose"],
+      {
+        cwd: directory,
+        env: { ...isolatedGit, TMPDIR: temporary },
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+  const state = () => ({
+    index: readFileSync(join(directory, ".git/index"), "hex"),
+    head: readFileSync(join(directory, ".git/HEAD"), "utf8"),
+    refs: execFileSync("git", ["show-ref"], {
+      cwd: directory,
+      encoding: "utf8",
+    }),
+    files: readdirSync(directory, { withFileTypes: true }).map((entry) => [
+      entry.name,
+      entry.isFile() && readFileSync(join(directory, entry.name), "utf8"),
+    ]),
+    worktrees: existsSync(join(directory, ".git/worktrees")),
+    temporary: readdirSync(temporary),
+  });
+  return { directory, start, state };
+}
+
+async function mergedRun({ start }: ReturnType<typeof mergeFixture>) {
+  const run = start();
+  let output = "";
+  run.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    output += chunk;
+  });
+  const [code] = await once(run, "close");
+  return { code, output };
+}
+
+test("--merged type checks HEAD with origin/main, without uncommitted files, and changes nothing", {
+  timeout: 60_000,
+}, async () => {
+  const fixture = mergeFixture();
+  const { directory, state } = fixture;
+  originMainWith(directory, { "later.ts": "export const later = 1;\n" });
+  write(directory, {
+    "shared.ts": "export const shared = 2;\n",
+    "staged.ts": "export const staged = 1;\n",
+    "untracked.ts": "export const untracked = 1;\n",
+  });
+  gitIn(directory, "add", "staged.ts");
+  const before = state();
+  expect(before.temporary).toEqual([]);
+
+  const passed = await mergedRun(fixture);
+  expect(passed.output).toContain("typecheck of feature.ts later.ts shared.ts");
+  expect(passed.code).toBe(0);
+  expect(state()).toEqual(before);
+
+  originMainWith(directory, { "broken.ts": "export const broken = 1;\n" });
+  const beforeFailure = state();
+  const failed = await mergedRun(fixture);
+  expect(failed.output).toContain("pnpm typecheck exited with code 1");
+  expect(failed.code).toBe(1);
+  expect(state()).toEqual(beforeFailure);
+});
+
+test("--merged names every conflicting file, fails without a type check, and changes nothing", {
+  timeout: 60_000,
+}, async () => {
+  const fixture = mergeFixture();
+  const { directory, state } = fixture;
+  originMainWith(directory, {
+    "feature.ts": "export const feature = 2;\n",
+    "shared.ts": "export const shared = 2;\n",
+  });
+  commit(directory, { "shared.ts": "export const shared = 3;\n" });
+  const before = state();
+  const { code, output } = await mergedRun(fixture);
+  expect(output).toContain(
+    "origin/main does not merge into HEAD: feature.ts, shared.ts\n",
+  );
+  expect(output).not.toContain("typecheck of");
+  expect(code).toBe(1);
+  expect(state()).toEqual(before);
+});
+
+test("an interrupted --merged run exits 130 and removes its temporary folder", {
+  timeout: 60_000,
+}, async () => {
+  const { directory, start, state } = mergeFixture();
+  originMainWith(directory, { "endless.ts": "export const endless = 1;\n" });
+  const before = state();
+  const run = start();
+  const closed = once(run, "close");
+  let output = "";
+  await new Promise<void>((started) => {
+    run.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      output += chunk;
+      if (output.includes("typecheck of endless.ts")) started();
+    });
+  });
+  expect(state().temporary).toHaveLength(1);
+  run.kill("SIGINT");
+  expect((await closed)[0]).toBe(130);
+  expect(state()).toEqual(before);
+});
+
+function migrationFiles(migrations: Record<string, number>) {
+  const folder = "apps/server/drizzle";
+  const entries = Object.entries(migrations).map(([tag, when]) => ({
+    idx: Number.parseInt(tag, 10),
+    tag,
+    when,
+  }));
+  return {
+    ...Object.fromEntries(
+      entries.map(({ tag }) => [`${folder}/${tag}.sql`, "SELECT 1;\n"]),
+    ),
+    [`${folder}/meta/_journal.json`]: JSON.stringify({ entries }),
+  };
+}
+
+test("the migrations check fails and names both migrations when one here has the number of a different one on origin/main", async () => {
+  const directory = temporaryDirectory("resolay-preflight-numbers-");
+  const context = { ...checkContext(), root: directory, env: isolatedGit };
+  mkdirSync(join(directory, "apps/server/drizzle/meta"), { recursive: true });
+  gitIn(directory, "init", "--quiet", "--initial-branch=main");
+  commit(directory, {
+    "package.json": "{}",
+    ...migrationFiles({ "0000_first": 0 }),
+  });
+  gitIn(directory, "switch", "--quiet", "--create", "feature");
+  const selection = plan(modified("apps/server/drizzle/x.sql"), formalPaths);
+  const check = checkRunner(selection, context, () => true);
+  expect(await check("migrations")).toMatchObject({
+    outcome: "unavailable",
+    reason: "origin/main did not resolve; run git fetch origin main",
+  });
+
+  originMainWith(directory, migrationFiles({ "0000_first": 0, "0001_b": 2 }));
+  expect(reusedMigrationNumbers(directory, isolatedGit)).toEqual([]);
+
+  write(directory, migrationFiles({ "0000_first": 0, "0001_a": 1 }));
+  expect(await check("migrations")).toEqual({
+    outcome: "failed",
+    output: "",
+    reason:
+      "0001_a (1970-01-01T00:00:00.001Z) has the number of 0001_b (1970-01-01T00:00:00.002Z) on origin/main",
+  });
+
+  rmSync(join(directory, "apps/server/drizzle/0001_a.sql"));
+  write(directory, migrationFiles({ "0000_first": 0, "0001_b": 3 }));
+  expect(reusedMigrationNumbers(directory, isolatedGit)).toEqual([
+    "0001_b (1970-01-01T00:00:00.003Z) has the number of 0001_b (1970-01-01T00:00:00.002Z) on origin/main",
+  ]);
+
+  write(directory, migrationFiles({ "0000_first": 0, "0001_b": 2 }));
+  expect(reusedMigrationNumbers(directory, isolatedGit)).toEqual([]);
 });
