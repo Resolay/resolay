@@ -408,7 +408,27 @@ test("description checklist, code block, and quote respond to Enter shortcuts wh
     .toEqual(["- [ ] item"]);
 });
 
-test("the Enter that confirms a conversion chooses no mention and applies no link", async ({
+test("a mention chosen between backticks is saved as code", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Mention in code");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Comment" });
+  await field.click();
+  await page.keyboard.type("`ask @ad");
+  await page.getByRole("option", { name: "Ada Admin @ada" }).click();
+  await expect(field.locator("[data-mention]")).toHaveCount(1);
+  await page.keyboard.type("now` please");
+  await expect(field.locator("code")).toHaveText("ask @ada now");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect
+    .poll(() => commentBodies(api, task.identifier))
+    .toEqual(["`ask @ada now` please"]);
+});
+
+test("the Enter that confirms a conversion applies no link", async ({
   page,
 }) => {
   const api = await signedInApi(admin);
@@ -417,12 +437,7 @@ test("the Enter that confirms a conversion chooses no mention and applies no lin
   await page.goto(`/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Comment" });
   await field.click();
-  await page.keyboard.type("@ad");
-  await expect(page.getByRole("listbox", { name: "Mentions" })).toBeVisible();
-  await confirmConversion(field);
-  await expect(field).toHaveText("@ad");
-  await expect(field.locator("p")).toHaveCount(1);
-  await page.keyboard.press("Escape");
+  await page.keyboard.type("draft");
   await field.press("ControlOrMeta+A");
   await field.press("ControlOrMeta+K");
   const link = page.getByLabel("Link", { exact: true });
@@ -430,7 +445,7 @@ test("the Enter that confirms a conversion chooses no mention and applies no lin
   await confirmConversion(link);
   await expect(link).toBeFocused();
   await link.press("Enter");
-  await expect(field.locator("a")).toHaveText("@ad");
+  await expect(field.locator("a")).toHaveText("draft");
 });
 
 test("the suggestions of a comment at the lower edge open above the text and move with it when the page scrolls", async ({

@@ -198,14 +198,21 @@ function markRule(marker: string, type: MarkType): InputRule {
   const pattern = new RegExp(
     `(?<![${char}${wordBefore}])${delimiter}([^${char}\\s](?:[^${char}]*[^${char}\\s])?)${delimiter}$`,
   );
-  return new InputRule(pattern, (state, match, start, end) => {
-    const inner = match[1] ?? "";
-    return state.tr
+  const run = (state: EditorState, _: unknown, start: number, end: number) => {
+    const tr = state.tr
       .delete(end - (marker.length - 1), end)
-      .delete(start, start + marker.length)
-      .addMark(start, start + inner.length, type.create())
+      .delete(start, start + marker.length);
+    state.doc.nodesBetween(start, end, (node, pos) => {
+      if (type !== marks.code || node.type !== nodes.mention) return;
+      const at = tr.mapping.map(pos);
+      const text = state.schema.text(`@${node.attrs.handle}`, node.marks);
+      tr.replaceWith(at, at + 1, text);
+    });
+    return tr
+      .addMark(start, tr.mapping.map(end), type.create())
       .removeStoredMark(type);
-  });
+  };
+  return new InputRule(pattern, run, { inCodeMark: type !== marks.code });
 }
 
 export const markdownShortcuts: Plugin = inputRules({

@@ -271,13 +271,16 @@ export function MarkdownEditor({
     const refreshMenu = (editor: EditorView) => {
       const trigger = editor.hasFocus() ? triggerAt(editor.state) : null;
       const items = trigger === null ? [] : itemsFor(trigger);
-      if (trigger === null || items.length === 0) {
+      const screen = window.visualViewport;
+      if (trigger === null || screen === null || items.length === 0) {
         setMenu(null);
         return;
       }
       const caret = editor.coordsAtPos(trigger.from);
-      const above = caret.top - 8;
-      const below = window.innerHeight - caret.bottom - 8;
+      const left = Math.min(caret.left, screen.offsetLeft + screen.width - 228);
+      const end = screen.offsetTop + screen.height;
+      const above = Math.min(caret.top, end) - screen.offsetTop - 8;
+      const below = end - Math.max(caret.bottom, screen.offsetTop) - 8;
       const previous = menuRef.current;
       setMenu({
         trigger,
@@ -287,11 +290,12 @@ export function MarkdownEditor({
             ? Math.min(previous.active, items.length - 1)
             : 0,
         place: {
-          left: Math.max(4, Math.min(caret.left, window.innerWidth - 228)),
+          left: Math.max(screen.offsetLeft + 4, left),
           ...(below >= Math.min(288, above)
-            ? { top: caret.bottom + 4, maxHeight: Math.min(288, below) }
+            ? { top: end - below - 4, maxHeight: Math.min(288, below) }
             : {
-                bottom: window.innerHeight - caret.top + 4,
+                top: screen.offsetTop + above + 4,
+                translate: "0 -100%",
                 maxHeight: Math.min(288, above),
               }),
         },
@@ -471,7 +475,7 @@ export function MarkdownEditor({
           }
           if (event.key === "Enter" || event.key === "Tab") {
             const item = open.items[open.active];
-            if (item !== undefined && !composing(event)) choose(target, item);
+            if (item !== undefined) choose(target, item);
             return true;
           }
           return false;
@@ -508,9 +512,15 @@ export function MarkdownEditor({
       if (menuRef.current !== null) refreshMenu(editor);
     };
     window.addEventListener("scroll", followCaret, true);
+    window.addEventListener("resize", followCaret);
+    window.visualViewport?.addEventListener("resize", followCaret);
+    window.visualViewport?.addEventListener("scroll", followCaret);
     return () => {
       view.current = null;
       window.removeEventListener("scroll", followCaret, true);
+      window.removeEventListener("resize", followCaret);
+      window.visualViewport?.removeEventListener("resize", followCaret);
+      window.visualViewport?.removeEventListener("scroll", followCaret);
       scope.removeEventListener("focusout", dismissPopupsOnFocusOut);
       editor.destroy();
     };

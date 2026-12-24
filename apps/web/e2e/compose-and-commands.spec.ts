@@ -299,6 +299,70 @@ test("the mentions of New task stay whole inside a low window and follow the arr
   await expect(dialog.locator("[data-mention]")).toHaveCount(1);
 });
 
+test("the suggestions of New task stay in the visible area when the window or the visible part of it changes", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}`);
+  await page.keyboard.press("c");
+  const dialog = composer(page);
+  await dialog.getByRole("textbox", { name: "Description" }).click();
+  await page.keyboard.type("/");
+  const commands = dialog.getByRole("listbox", { name: "Commands" });
+  await expect(commands).toBeVisible();
+  const outside = () =>
+    commands.evaluate((list) => {
+      const screen = window.visualViewport;
+      if (screen === null) throw new Error("The page has no visible area");
+      const { top, right, bottom, left } = list.getBoundingClientRect();
+      return Math.max(
+        0,
+        screen.offsetTop - top,
+        screen.offsetLeft - left,
+        right - screen.offsetLeft - screen.width,
+        bottom - screen.offsetTop - screen.height,
+      );
+    });
+  expect(await outside()).toBe(0);
+
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await expect.poll(outside).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect
+    .poll(async () => (await commands.boundingBox())?.height)
+    .toBeGreaterThan(280);
+
+  await page.evaluate(() => {
+    const screen = window.visualViewport;
+    if (screen === null) throw new Error("The page has no visible area");
+    Object.defineProperty(screen, "height", { value: 320, configurable: true });
+    screen.dispatchEvent(new Event("resize"));
+  });
+  await expect.poll(outside).toBe(0);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window.visualViewport ?? {}, "height");
+  });
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await expect
+    .poll(() => page.evaluate(() => window.visualViewport?.scale))
+    .toBe(2);
+  await expect.poll(outside).toBe(0);
+  const offset = () =>
+    page.evaluate(() => window.visualViewport?.offsetTop ?? 0);
+  const before = await offset();
+  await dialog
+    .getByRole("button", { name: "Create task" })
+    .evaluate((button) => button.scrollIntoView({ block: "start" }));
+  await expect.poll(offset).not.toBe(before);
+  await expect.poll(outside).toBe(0);
+});
+
 function drawnText(root: Element): string[] {
   return [root, ...root.querySelectorAll("*")].flatMap((element) =>
     ["::before", "::after"].flatMap((pseudo) => {
