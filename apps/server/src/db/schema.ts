@@ -244,6 +244,21 @@ export const webSession = pgTable(
   ],
 );
 
+export const knownBrowser = pgTable(
+  "known_browser",
+  {
+    id: uuidv7().primaryKey(),
+    tokenHash: bytea().notNull().unique("known_browser_token_hash_unique"),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId),
+    createdAt: instant().notNull().defaultNow(),
+    expiresAt: instant().notNull(),
+    failures: integer().notNull().default(0),
+  },
+  (table) => [index("known_browser_user").on(table.userId, table.createdAt)],
+);
+
 export const oauthClientAuthMethods = [
   "none",
   "client_secret_basic",

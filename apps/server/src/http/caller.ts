@@ -10,10 +10,15 @@ import {
 } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import {
+  knownBrowserCookieName,
+  knownBrowserLifetimeDays,
+} from "../auth/known-browsers.ts";
 import { holderOf, type WorkspaceAuthority } from "../auth/scopes.ts";
 import {
   type ClientInfo,
   renewSessionOnceADay,
+  type StartedSession,
   sessionLifetimeDays,
   userOfSession,
 } from "../auth/sessions.ts";
@@ -282,6 +287,22 @@ export function setSessionCookie(
     sameSite: "Lax",
     path: "/",
     maxAge: sessionLifetimeDays * 24 * 60 * 60,
+  });
+}
+
+export function setSignInCookies(
+  c: Context<AppEnv>,
+  { sessionId, userId, browserToken }: StartedSession,
+  publicUrl: URL,
+): void {
+  setSessionCookie(c, sessionId, publicUrl);
+  if (browserToken === null) return;
+  setCookie(c, knownBrowserCookieName(userId), browserToken, {
+    httpOnly: true,
+    secure: publicUrl.protocol === "https:",
+    sameSite: "Strict",
+    path: "/api/v1/auth/login",
+    maxAge: knownBrowserLifetimeDays * 24 * 60 * 60,
   });
 }
 

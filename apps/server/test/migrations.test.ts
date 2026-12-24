@@ -50,6 +50,10 @@ const rateLimitBucketTable = readFileSync(
   join(migrationsFolder, "0026_rate_limit_bucket.sql"),
   "utf8",
 );
+const knownBrowserTable = readFileSync(
+  join(migrationsFolder, "0044_known_browser.sql"),
+  "utf8",
+);
 
 async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   const previous = await createDatabase("empty");
@@ -64,6 +68,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(
     "ALTER TABLE web_session ADD COLUMN opened_with text",
   );
+  await previous.pool.query(knownBrowserTable);
   return previous;
 }
 
@@ -74,6 +79,7 @@ async function migrateToThisRelease({
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
   await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
+  await pool.query("DROP TABLE known_browser");
   await migrate(drizzle({ client: pool }), { migrationsFolder });
 }
 
@@ -1348,6 +1354,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
   await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
+  await pool.query("DROP TABLE known_browser");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1707,4 +1714,44 @@ test("the session origin migration keeps every existing session with no stored o
   await expect(
     pool.query("UPDATE web_session SET opened_with = 'token'"),
   ).rejects.toThrow(/web_session_opened_with/);
+});
+
+test("the known browser migration adds an empty table, and with a known browser stored, the statements with which the previous release starts a session, resets a password and deactivates an account succeed and leave the row", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0043_web_session_opened_with"),
+  });
+  const { rows } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  const userId = one(rows).id;
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role, password_hash) VALUES ($1, 'ada@example.test', 'admin', 'hash')",
+    [userId],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const stored = async () =>
+    (await pool.query("SELECT * FROM known_browser")).rows;
+  expect(await stored()).toEqual([]);
+  await pool.query(
+    "INSERT INTO known_browser (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '90 days')",
+    [sha256("cookie"), userId],
+  );
+  const before = await stored();
+  await pool.query(
+    "INSERT INTO web_session (id_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '30 days')",
+    [sha256("session"), userId],
+  );
+  await pool.query(
+    "UPDATE app_user SET password_hash = 'new hash' WHERE actor_id = $1",
+    [userId],
+  );
+  await pool.query("DELETE FROM web_session WHERE user_id = $1", [userId]);
+  await pool.query("UPDATE actor SET deactivated_at = now() WHERE id = $1", [
+    userId,
+  ]);
+  expect(await stored()).toEqual(before);
 });

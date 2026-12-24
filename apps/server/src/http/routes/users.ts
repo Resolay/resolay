@@ -16,7 +16,7 @@ import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { endAgentGrants } from "../../auth/oauth/grant-access.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
-import { startSession } from "../../auth/sessions.ts";
+import { type StartedSession, startSession } from "../../auth/sessions.ts";
 import {
   applyPasswordSignIn,
   holdPasswordSignIn,
@@ -53,7 +53,7 @@ import {
   type AppEnv,
   authorizeHuman,
   clientInfo,
-  setSessionCookie,
+  setSignInCookies,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
@@ -64,7 +64,7 @@ const inviteLifetime = sql`now() + make_interval(days => ${inviteLifetimeDays})`
 type InviteRow = typeof invite.$inferSelect;
 
 type AcceptOutcome =
-  | { outcome: "accepted"; user: User; sessionId: string }
+  | { outcome: "accepted"; user: User; session: StartedSession }
   | {
       outcome:
         | "not-found"
@@ -221,20 +221,20 @@ export function registerUserRoutes(
           client,
           detail: { inviteId: row.id },
         });
-        const sessionId = await startSession(
+        const session = await startSession(
           tx,
           created.user.id,
           client,
           "password",
         );
         return {
-          result: { outcome: "accepted", user: created.user, sessionId },
+          result: { outcome: "accepted", user: created.user, session },
           events: [actorCreated(created.user, created.user)],
         };
       },
     );
     if (result.outcome !== "accepted") return problem(c, result.outcome);
-    setSessionCookie(c, result.sessionId, publicUrl);
+    setSignInCookies(c, result.session, publicUrl);
     return c.json(result.user, 201);
   });
 
