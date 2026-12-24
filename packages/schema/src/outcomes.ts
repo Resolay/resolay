@@ -123,7 +123,7 @@ const answer = {
   description: "The project with totals for the caller's teams.",
   headers: {
     ETag: {
-      description: "The version of the project's own fields.",
+      description: "The version of the project's own fields and teams.",
       schema: { type: "string" as const },
     },
   },

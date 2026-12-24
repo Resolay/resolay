@@ -570,9 +570,12 @@ export async function updateOutcome(
       return { refusal: { problem: "outcome-team-has-tasks", ...conflict } };
   }
   await addTeams(tx, id, added);
-  const changed = Object.entries(fields).some(
-    ([key, value]) => row[key as keyof Row] !== value,
-  );
+  const changed =
+    added.size > 0 ||
+    removed.size > 0 ||
+    Object.entries(fields).some(
+      ([key, value]) => row[key as keyof Row] !== value,
+    );
   const rows = changed
     ? await tx
         .update(outcome)
