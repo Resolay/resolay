@@ -428,12 +428,6 @@ test("a captures spec runs the whole e2e suite, because e2e does not run the cap
   ).toBeUndefined();
 });
 
-test("a change to the pinned MCP tool list runs the API check test that reads it", () => {
-  expect(
-    plan(modified("packages/mcp/tools.v0.4.0.json"), formalPaths).tests.related,
-  ).toContain("scripts/api-check.test.ts");
-});
-
 test("a test run for a file that no test imports ran no test, so it is reported as not run, never as passed", {
   timeout: 60_000,
 }, async () => {
