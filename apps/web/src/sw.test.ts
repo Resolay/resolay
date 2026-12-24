@@ -162,6 +162,7 @@ async function browser(locks: keyof typeof lockManagers = "working") {
       if (server.signedIn === null) return new Response(null, { status: 401 });
       return Response.json({ id: server.signedIn, kind: "human" });
     }
+    if (pathname === "/api/v1/projects") return Response.json({ items: [] });
     if (pathname === "/api/v1/instance") {
       const instance: Instance = {
         setupComplete: true,
@@ -253,10 +254,7 @@ async function browser(locks: keyof typeof lockManagers = "working") {
       }),
     previewTheSignInLink: () => send("/api/v1/sign-in-links/token"),
     openTheApp: () => send("/api/v1/me"),
-    openProjects: () => {
-      answer.mockResolvedValueOnce(Response.json({ items: [] }));
-      return send("/api/v1/projects?limit=200");
-    },
+    openProjects: () => send("/api/v1/projects?limit=200"),
     personShownOffline: async (): Promise<string | null> => {
       answer.mockRejectedValueOnce(offline);
       try {
@@ -699,6 +697,111 @@ describe.each([
     expect(await device.personShownOffline()).toBe("grace");
     expect(await device.failures()).toEqual([cacheUndeletable]);
   });
+});
+
+describe("saved answers when the worker compares the signed-in person with the saved one", () => {
+  const uncertain = [
+    {
+      failure: "the cache cannot be opened",
+      fail: ({ caches }: Device) =>
+        caches.open.mockRejectedValueOnce(cacheUnavailable),
+    },
+    {
+      failure: "the saved person cannot be looked up",
+      fail: ({ cache }: Device) =>
+        cache.match.mockRejectedValueOnce(cacheUnavailable),
+    },
+    {
+      failure: "the saved person cannot be read",
+      fail: ({ cache }: Device) =>
+        cache.match.mockResolvedValueOnce(new Response("{")),
+    },
+  ];
+
+  test.each(uncertain)(
+    "the next person replaces the outgoing person when $failure",
+    async ({ fail }) => {
+      const device = await adaSignedIn();
+      device.server.signedIn = "grace";
+      fail(device);
+
+      await device.openTheApp();
+      const failures = await device.failures();
+
+      expect(await device.personShownOffline()).toBe("grace");
+      expect(failures).toEqual([]);
+    },
+  );
+
+  test.each(uncertain)(
+    "a 401 requested before $failure still ends the session",
+    async ({ fail }) => {
+      const device = await adaWithPush();
+      const lateAnswer = holdNext(device.answer);
+      const opened = device.openTheApp();
+      await lateAnswer.reached;
+      fail(device);
+      await device.openTheApp();
+      expect(await device.failures()).toEqual([]);
+      device.server.signedIn = null;
+
+      lateAnswer.release();
+      expect((await opened).status).toBe(401);
+      const failures = await device.failures();
+
+      expect(await device.personShownOffline()).toBeNull();
+      expect(device.push.endpoint()).toBeNull();
+      expect(failures).toEqual([]);
+    },
+  );
+
+  test.each(uncertain)(
+    "an answer requested before $failure is not saved for the next person",
+    async ({ fail }) => {
+      const device = await adaSignedIn();
+      const lateAnswer = holdNext(device.answer);
+      const opened = device.openProjects();
+      await lateAnswer.reached;
+      device.server.signedIn = "grace";
+      fail(device);
+      await device.openTheApp();
+      expect(await device.failures()).toEqual([]);
+
+      lateAnswer.release();
+      await opened;
+
+      expect(await device.failures()).toEqual([]);
+      expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+    },
+  );
+
+  test.each([
+    {
+      step: "opening the cache",
+      hold: (device: Device) => holdNext(device.caches.open),
+    },
+    {
+      step: "looking up the saved person",
+      hold: (device: Device) => holdNext(device.cache.match),
+    },
+  ])(
+    "a person who signs in while $step is late keeps their first saved answer",
+    async ({ hold }) => {
+      const device = await adaSignedIn();
+      device.server.signedIn = "grace";
+      const step = hold(device);
+      await device.openTheApp();
+      await step.reached;
+
+      await device.signIn("katherine");
+      await device.openTheApp();
+      step.release();
+      const failures = await device.failures();
+
+      expect(await device.personShownOffline()).toBe("katherine");
+      expect(failures).toEqual([]);
+    },
+  );
 });
 
 test("the next person's first saved answer replaces the outgoing person's answers that could not be deleted", async () => {
