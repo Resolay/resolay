@@ -145,6 +145,20 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  "client-secret": {
+    actions: [
+      "sendRequest",
+      "compareWithoutLock",
+      "checkUnderLocks",
+      "checkUnderLimits",
+      "rotateSecret",
+    ],
+    invariants: [
+      "servedSecretIsCurrent",
+      "onlyRefusalCountsAFailure",
+      "blockedSecretMismatched",
+    ],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -491,6 +505,11 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
+    singleWorker: true,
+  },
+  "formal/client-secret.tla.ts": {
+    inventory: inventory["client-secret"],
+    minimumStates: 190,
     singleWorker: true,
   },
 
@@ -1000,6 +1019,31 @@ export const checks = {
       (last) =>
         at(field(last, "grants"), 0, "choice") !== "approver" &&
         at(field(last, "grants"), 0, "subject") === "approver",
+    ),
+  ),
+  "formal/mutants/client-secret-no-second-check.tla.ts": mutant(
+    "client-secret",
+    "servedSecretIsCurrent",
+    'sendRequest(*,"old") compareWithoutLock(*) rotateSecret checkUnderLocks(*)',
+    valueIs("current", "new"),
+  ),
+  "formal/mutants/client-secret-count-twice.tla.ts": mutant(
+    "client-secret",
+    "onlyRefusalCountsAFailure",
+    'sendRequest(*,"old") compareWithoutLock(*) rotateSecret checkUnderLocks(*)',
+    valueIs("current", "new"),
+  ),
+  "formal/mutants/client-secret-limit-every-request.tla.ts": mutant(
+    "client-secret",
+    "blockedSecretMismatched",
+    'sendRequest(*,"new") compareWithoutLock(*) checkUnderLimits(*) checkUnderLimits(*)',
+    describes("a request with the current secret is blocked", (last) =>
+      ["first", "second"].some(
+        (client) =>
+          at(field(last, "requests"), client, "step") === "blocked" &&
+          at(field(last, "requests"), client, "secret") ===
+            field(last, "current"),
+      ),
     ),
   ),
 

@@ -158,6 +158,18 @@ The bound is one recipient, two readable tasks, up to three events, one request 
 
 The bound is one client, one approver, two agents, one approval in progress, and two grants in total. One action, `restoreApprover`, covers both reactivation and a new promotion. `reactivateAgent` and `restoreApprover` restore the account and no grant. In traces, `endedSlots` records each slot whose grant ended, apart from `grants`, `approval` is the approval in progress, and `choice` and `subject` separate what the admin chose from what the grant acts as. Exclusions include access levels and scopes, expiry, refresh token reuse, and the OAuth client policy.
 
+## Client secret
+
+| Invariant                   | Property                                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------------------- |
+| `servedSecretIsCurrent`     | A request is served only if its secret is the current one at the check under the locks.            |
+| `onlyRefusalCountsAFailure` | A refused request counts one failure, and any other request counts none.                           |
+| `blockedSecretMismatched`   | A failure limit blocks a request only after a check found that its secret was not the current one. |
+
+`compareWithoutLock` models the first comparison at `/oauth/token` and `/oauth/revoke`, and `checkUnderLocks` the transaction that checks a right secret again without the failure limits. `checkUnderLimits` models the transaction that enforces the limits, checks the secret, and records a failure. `rotateSecret` can run between any two of these steps. [Token endpoints](../apps/server/src/http/routes/oauth.ts), [failure limits](../apps/server/src/auth/throttle.ts), [limit and rotation tests](../apps/server/test/failure-limits.test.ts)
+
+The bound is one client with a secret, two requests that each present the old or the new secret, one rotation, and a limit of one failure. Exclusions include clients without a secret, the time window, the three separate limits, and the audit entries of a block.
+
 ## Mutants
 
 Each mutant changes one modeled behavior and must report exit 12 for exactly the expected invariant. The trace must contain the listed calls in order and show the specified state evidence. An asterisk accepts any value for that argument.
@@ -217,6 +229,9 @@ The event-log mutants for stale records, failed retries, and changed retry ident
 | [oauth-grant-restore-after-promote](mutants/oauth-grant-restore-after-promote.tla.ts)       | `endedGrantsStayEnded`                 | `checkApproval("coder")` → `commitApproval` → `demoteApprover` → `restoreApprover`                                                                                                                                                                                                                                                  | approver = "admin", endedSlots.0 = true, grants.0.subject = "coder"                                               |
 | [oauth-grant-no-agent-lock](mutants/oauth-grant-no-agent-lock.tla.ts)                       | `liveAgentGrantIsEntitled`             | `checkApproval("coder")` → `deactivateAgent("coder")` → `commitApproval`                                                                                                                                                                                                                                                            | agentActive.coder = false, grants.0.subject = "coder"                                                             |
 | [oauth-grant-fall-back-to-approver](mutants/oauth-grant-fall-back-to-approver.tla.ts)       | `agentGrantNeedsChoice`                | `deactivateAgent("coder")` → `checkApproval("coder")` → `commitApproval`                                                                                                                                                                                                                                                            | grants.0.choice = "coder", grants.0.subject = "approver"                                                          |
+| [client-secret-no-second-check](mutants/client-secret-no-second-check.tla.ts)               | `servedSecretIsCurrent`                | `sendRequest(*,"old")` → `compareWithoutLock(*)` → `rotateSecret` → `checkUnderLocks(*)`                                                                                                                                                                                                                                            |
+| [client-secret-count-twice](mutants/client-secret-count-twice.tla.ts)                       | `onlyRefusalCountsAFailure`            | `sendRequest(*,"old")` → `compareWithoutLock(*)` → `rotateSecret` → `checkUnderLocks(*)`                                                                                                                                                                                                                                            |
+| [client-secret-limit-every-request](mutants/client-secret-limit-every-request.tla.ts)       | `blockedSecretMismatched`              | `sendRequest(*,"new")` → `compareWithoutLock(*)` → `checkUnderLimits(*)` → `checkUnderLimits(*)`                                                                                                                                                                                                                                    |
 
 The unrestricted runs for the five recording and retry-identity mutants reach a pre-setup refusal. Each also runs twice against the replay-inserted first event. The HTTP witness allows worker 0 through both budget checks and preserves the original failure. The post-connect witness lets setup start and spends the remaining budget before the write. Both use the same mutations and check action arguments and final state.
 
@@ -283,6 +298,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [headers.tla.ts](headers.tla.ts)                                                                                       | PASS                                                     |           4,489 |   13.66 |
 | [inbox.tla.ts](inbox.tla.ts)                                                                                           | PASS                                                     |           2,001 |   63.62 |
 | [oauth-grant.tla.ts](oauth-grant.tla.ts)                                                                               | PASS                                                     |             468 |    9.22 |
+| [client-secret.tla.ts](client-secret.tla.ts)                                                                           | PASS                                                     |             196 |   12.21 |
 | [searches/inbox-alpha-beta.tla.ts](searches/inbox-alpha-beta.tla.ts)                                                   | PASS                                                     |           2,395 |   56.48 |
 | [searches/inbox-beta-alpha.tla.ts](searches/inbox-beta-alpha.tla.ts)                                                   | PASS                                                     |           3,116 |   79.81 |
 | [searches/inbox-beta-beta.tla.ts](searches/inbox-beta-beta.tla.ts)                                                     | PASS                                                     |           3,116 |   79.06 |
@@ -347,6 +363,9 @@ The results cover the finite inputs and transitions specified above. The databas
 | [mutants/oauth-grant-restore-after-promote.tla.ts](mutants/oauth-grant-restore-after-promote.tla.ts)                   | REJECTED (exit 12, endedGrantsStayEnded)                 |             114 |    2.71 |
 | [mutants/oauth-grant-no-agent-lock.tla.ts](mutants/oauth-grant-no-agent-lock.tla.ts)                                   | REJECTED (exit 12, liveAgentGrantIsEntitled)             |              47 |    1.93 |
 | [mutants/oauth-grant-fall-back-to-approver.tla.ts](mutants/oauth-grant-fall-back-to-approver.tla.ts)                   | REJECTED (exit 12, agentGrantNeedsChoice)                |              55 |    2.31 |
+| [mutants/client-secret-no-second-check.tla.ts](mutants/client-secret-no-second-check.tla.ts)                           | REJECTED (exit 12, servedSecretIsCurrent)                |              58 |   10.81 |
+| [mutants/client-secret-count-twice.tla.ts](mutants/client-secret-count-twice.tla.ts)                                   | REJECTED (exit 12, onlyRefusalCountsAFailure)            |              58 |   10.71 |
+| [mutants/client-secret-limit-every-request.tla.ts](mutants/client-secret-limit-every-request.tla.ts)                   | REJECTED (exit 12, blockedSecretMismatched)              |             136 |   14.72 |
 | [coverage/event-log-poll-full-page.tla.ts](coverage/event-log-poll-full-page.tla.ts)                                   | REACHED (exit 12, notFullPollReached)                    |             449 |    8.01 |
 | [coverage/event-log-poll-short-page.tla.ts](coverage/event-log-poll-short-page.tla.ts)                                 | REACHED (exit 12, notShortPollReached)                   |             451 |    8.56 |
 | [coverage/event-log-poll-empty-page.tla.ts](coverage/event-log-poll-empty-page.tla.ts)                                 | REACHED (exit 12, notEmptyPollReached)                   |           1,089 |   17.20 |
@@ -374,7 +393,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [coverage/oauth-grant-two-agents.tla.ts](coverage/oauth-grant-two-agents.tla.ts)                                       | REACHED (exit 12, notTwoAgentsReached)                   |             435 |    8.45 |
 | [counterexamples/event-log-pause-after-budget-check.tla.ts](counterexamples/event-log-pause-after-budget-check.tla.ts) | KNOWN VIOLATION (exit 12, deliveredOnlyWithRetry)        |           2,222 |   20.58 |
 
-The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run.
+The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries and the four `client-secret` entries come from separate runs.
 
 The previous combined run reached the 180-second limit in both replay safety searches. The baseline below uses their completed isolated reruns. The current figures come from the single-worker replay searches within the combined run.
 
