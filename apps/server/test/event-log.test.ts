@@ -516,14 +516,16 @@ describe("GET /connection-events", () => {
       const { workspace, project, grant } = await connectedTeam();
       const { app, admin, pool } = workspace;
       const start = await lastSeq(workspace);
-      const titles = new Map<string | null, string>();
       for (const title of ["Old", "Recent"]) {
         const args = { projectId: project.id, title };
-        const task = taskOf(
-          await callTool(workspace, grant, "save_task", args),
-        );
-        titles.set(task.id, title);
+        await callTool(workspace, grant, "save_task", args);
       }
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT id FROM event WHERE seq > $1 ORDER BY seq",
+        [start],
+      );
+      const titleOf = ({ id }: { id: string }) =>
+        ["Old", "Recent"][rows.findIndex((row) => row.id === id)];
       for (const table of ["event", "connection_event"]) {
         await pool.query(
           `UPDATE ${table} SET occurred_at = now() - ($2::interval[])[(seq - $1)::int] WHERE seq > $1`,
@@ -539,21 +541,24 @@ describe("GET /connection-events", () => {
           as: admin,
         });
         const { data } = page(ConnectionEvent).parse(body);
-        return data.map(({ taskId }) => titles.get(taskId)).reverse();
+        return data.map(titleOf).reverse();
       };
-      const kept = async (table: string) =>
+      const kept = async (table: string, id: string) =>
         (
-          await pool.query<{ task: string }>(
-            `SELECT task_id AS task FROM ${table} WHERE seq > $1 ORDER BY seq`,
+          await pool.query<{ id: string }>(
+            `SELECT ${id} AS id FROM ${table} WHERE seq > $1 ORDER BY seq`,
             [start],
           )
-        ).rows.map(({ task }) => titles.get(task));
+        ).rows.map(titleOf);
       expect(await listed()).toEqual(records);
-      expect(await kept("connection_event")).toEqual(["Old", "Recent"]);
+      expect(await kept("connection_event", "event_id")).toEqual([
+        "Old",
+        "Recent",
+      ]);
       await pruneExpired(database(pool));
       expect(await listed()).toEqual(records);
-      expect(await kept("connection_event")).toEqual(records);
-      expect(await kept("event")).toEqual(events);
+      expect(await kept("connection_event", "event_id")).toEqual(records);
+      expect(await kept("event", "id")).toEqual(events);
     },
   );
 

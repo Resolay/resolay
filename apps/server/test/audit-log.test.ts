@@ -386,9 +386,16 @@ describe("each audit entry type is written by its action", () => {
         },
       ]);
       const retentions = await recorded(workspace, async () => {
-        for (const auditRetentionDays of [30, 30, undefined, 60]) {
-          const body = { eventRetentionDays: 7, auditRetentionDays };
-          await changed("PATCH", "/api/v1/workspace", body);
+        for (const body of [
+          { auditRetentionDays: 30 },
+          { auditRetentionDays: 30 },
+          { eventRetentionDays: 8 },
+          { auditRetentionDays: 60 },
+        ]) {
+          const as = workspace.admin;
+          const path = "/api/v1/workspace";
+          const sent = await send(workspace.app, "PATCH", path, { as, body });
+          expect(sent).toMatchObject({ status: 200, body });
         }
       });
       expect(retentions.entries).toEqual(

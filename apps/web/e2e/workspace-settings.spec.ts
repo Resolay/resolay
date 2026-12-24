@@ -120,7 +120,7 @@ test("event retention of 0 days is refused with a visible error and nothing chan
   });
 });
 
-test("only a valid audit log retention shorter than the stored one asks for confirmation, a cancelled, unchecked or repeated save sends nothing, and the audit log and app connections load again after the change", async ({
+test("every valid audit log retention, longer or shorter, asks for confirmation, a cancelled or repeated save sends nothing, and the audit log and app connections load again after the change", async ({
   page,
 }) => {
   await withDefaultsRestored(async (api) => {
@@ -142,7 +142,7 @@ test("only a valid audit log retention shorter than the stored one asks for conf
     const section = page.getByRole("region", { name: "Audit log retention" });
     const days = section.getByLabel("Days");
     const dialog = page.getByRole("dialog", {
-      name: "Shorten audit log retention?",
+      name: "Change audit log retention?",
     });
     const path = "**/api/v1/workspace";
     const sent: unknown[] = [];
@@ -157,20 +157,12 @@ test("only a valid audit log retention shorter than the stored one asks for conf
     await days.fill("0");
     expect((await save(page, section)).status()).toBe(400);
 
-    const raised = { auditRetentionDays: 365 };
-    await api.request(updateWorkspaceRoute, { body: raised });
     await days.fill("200");
     await section.getByRole("button", { name: "Save" }).click();
-    await expect(dialog).toContainText("older than 200 days");
+    await expect(dialog).toContainText("are kept for 200 days.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(days).toBeFocused();
-
-    await page.route(path, (route) => route.fulfill({ status: 500 }));
-    await days.press("Enter");
-    await expect(section.getByRole("alert")).toBeVisible({ timeout: 10_000 });
-    await page.unroute(path);
-    await days.fill("400");
-    expect((await save(page, section)).status()).toBe(200);
+    await expect(days).not.toHaveAttribute("aria-invalid");
 
     const held = Promise.withResolvers<void>();
     await page.route(path, async (route) => {
@@ -179,13 +171,13 @@ test("only a valid audit log retention shorter than the stored one asks for conf
     });
     await days.fill("1");
     await days.press("Enter");
-    await dialog.getByRole("button", { name: "Shorten retention" }).click();
+    await dialog.getByRole("button", { name: "Change retention" }).click();
     await expect(days).toBeFocused();
     await days.press("Enter");
     const saved = answered(page, "PATCH", /\/workspace$/);
     held.resolve();
     expect((await saved).status()).toBe(200);
-    expect(sent).toEqual([0, 400, 1]);
+    expect(sent).toEqual([0, 1]);
 
     await nav.getByRole("link", { name: "Audit log" }).click();
     await expect(page.getByText("Entries are kept for 1 day.")).toBeVisible();

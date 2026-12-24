@@ -66,7 +66,7 @@ function WorkspaceSettings() {
         description="Resolay keeps audit entries and the records of changes made through an app connection for this long, from 1 to 3650 days. A shorter time hides older entries at once. The next hourly cleanup deletes them, and this cannot be undone."
         name="auditRetentionDays"
         saved={workspace.auditRetentionDays}
-        confirmsShorter
+        confirms
       />
     </div>
   );
@@ -178,33 +178,19 @@ function Retention({
   description,
   name,
   saved,
-  confirmsShorter = false,
+  confirms = false,
 }: {
   title: string;
   description: string;
   name: "eventRetentionDays" | "auditRetentionDays";
   saved: number;
-  confirmsShorter?: boolean;
+  confirms?: boolean;
 }) {
-  const queryClient = useQueryClient();
   const update = useWorkspaceWrite();
+  const error = fieldErrors(update.error).get(`/${name}`);
   const input = useRef<HTMLInputElement>(null);
-  const [shorter, setShorter] = useState<number | null>(null);
-  const submit = useMutation({
-    mutationFn: async (days: number) => {
-      if (confirmsShorter && AuditRetentionDays.safeParse(days).success) {
-        const stored = await queryClient.fetchQuery({
-          ...workspaceQuery,
-          staleTime: 0,
-        });
-        if (days < stored[name]) return setShorter(days);
-      }
-      await update.mutateAsync({ [name]: days });
-    },
-  });
-  const pending = submit.isPending || update.isPending;
-  const failure = submit.error ?? update.error;
-  const error = fieldErrors(failure).get(`/${name}`);
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const save = (days: number) => update.mutate({ [name]: days });
   return (
     <Section title={title}>
       <p className="-mt-2 text-[13px] text-ink-muted">{description}</p>
@@ -213,9 +199,11 @@ function Retention({
         className="grid max-w-xs gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          submit.mutate(
-            Number(textOf(new FormData(event.currentTarget), name)),
-          );
+          const days = Number(textOf(new FormData(event.currentTarget), name));
+          update.reset();
+          if (confirms && AuditRetentionDays.safeParse(days).success)
+            setConfirming(days);
+          else save(days);
         }}
       >
         <TextField
@@ -231,18 +219,21 @@ function Retention({
           defaultValue={saved}
           error={error}
         />
-        {error === undefined ? <ErrorAlert error={failure} /> : null}
+        {error === undefined ? <ErrorAlert error={update.error} /> : null}
         <div>
-          <Button type="submit" variant="primary" disabled={pending}>
+          <Button type="submit" variant="primary" disabled={update.isPending}>
             Save
           </Button>
         </div>
       </form>
-      <Dialog open={shorter !== null} onOpenChange={() => setShorter(null)}>
-        {shorter === null ? null : (
+      <Dialog
+        open={confirming !== null}
+        onOpenChange={() => setConfirming(null)}
+      >
+        {confirming === null ? null : (
           <DialogContent
-            title="Shorten audit log retention?"
-            description={`Audit entries and records of changes made through an app connection that are older than ${dayCount(shorter)} are hidden at once, and the next hourly cleanup deletes them. This cannot be undone.`}
+            title="Change audit log retention?"
+            description={`Audit entries and records of changes made through an app connection are kept for ${dayCount(confirming)}. Older ones are hidden at once, and the next hourly cleanup deletes them. This cannot be undone.`}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               input.current?.focus();
@@ -253,11 +244,8 @@ function Retention({
                 <Button variant="ghost">Cancel</Button>
               </DialogClose>
               <DialogClose asChild>
-                <Button
-                  variant="primary"
-                  onClick={() => update.mutate({ [name]: shorter })}
-                >
-                  Shorten retention
+                <Button variant="primary" onClick={() => save(confirming)}>
+                  Change retention
                 </Button>
               </DialogClose>
             </div>
