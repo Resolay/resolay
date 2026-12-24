@@ -54,6 +54,7 @@ const allowedTags = new Set([
   "h6",
   "hr",
   "input",
+  "label",
   "li",
   "ol",
   "p",
@@ -150,7 +151,7 @@ describe("rendering", () => {
 
   test("a checklist renders disabled checkboxes", () => {
     expect(html("- [x] done\n- [ ] open")).toBe(
-      '<div><ul><li data-checked="true"><input type="checkbox" disabled="" checked=""/><div><p>done</p></div></li><li data-checked="false"><input type="checkbox" disabled=""/><div><p>open</p></div></li></ul></div>',
+      '<div><ul><li data-checked="true"><label><input type="checkbox" disabled="" checked=""/></label><div><p>done</p></div></li><li data-checked="false"><label><input type="checkbox" disabled=""/></label><div><p>open</p></div></li></ul></div>',
     );
   });
 

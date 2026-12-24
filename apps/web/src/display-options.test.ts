@@ -53,6 +53,8 @@ test("each option comes from the person's own record, then the shared default, t
     showCompletedTasks: "all",
     fieldPriority: true,
     fieldAssignee: false,
+    showEmptyGroupsList: false,
+    showEmptyGroupsBoard: true,
   });
   expect(resolveDisplay("allTasks", storedDisplay([]), untouched)).toEqual(
     displayViews.allTasks.builtIn,
@@ -96,6 +98,8 @@ test("Set as default saves every option the view offers, and leaves out those it
     viewOrdering: "priority",
     fieldPriority: true,
     fieldAssignee: true,
+    showEmptyGroupsList: false,
+    showEmptyGroupsBoard: true,
   });
   expect(savable("myTasks", displayViews.myTasks.builtIn)).toEqual({
     taskGrouping: "statusType",
