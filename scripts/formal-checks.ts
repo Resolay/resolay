@@ -1034,13 +1034,9 @@ export const checks = {
   "formal/mutants/summaries-trust-earlier-check.tla.ts": mutant(
     "summaries",
     "answerNamesOnlyReadableTeam",
-    'findReadable(*) moveTask("other") readSummaries(*)',
+    'findReadable("graph") moveTask("other") readSummaries("graph")',
     valueIs("team", "other"),
-    describes("an answer names the team that the reader is not in", (last) =>
-      Object.values(field(last, "answers") ?? {}).some(
-        (answer) => at(answer, "names") === "other",
-      ),
-    ),
+    valueIs("answers", "other", "graph", "names"),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
