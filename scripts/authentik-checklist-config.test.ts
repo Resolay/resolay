@@ -243,6 +243,12 @@ describe("parseChecklistConfig", () => {
     ]);
   });
 
+  test.each(["0", "5s", "1000"])("refuses to wait %j seconds", (seconds) => {
+    expect(problemsOf({ ...complete, WAIT_SECONDS: seconds })).toEqual([
+      "AUTHENTIK_CHECKLIST_WAIT_SECONDS must be an integer, 1 to 999.",
+    ]);
+  });
+
   test("refuses a Resolay URL with a path", () => {
     expect(
       problemsOf({ ...complete, RESOLAY_URL: "https://example.test/resolay" }),

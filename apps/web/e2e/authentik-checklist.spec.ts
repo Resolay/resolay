@@ -59,6 +59,7 @@ const script = join(repository, "scripts/authentik-checklist.ts");
 const applicationSlug = "resolay";
 const jitDomain = "jit.example.test";
 const setupToken = "authentik-checklist-setup-token";
+const fastFail = { variables: { WAIT_SECONDS: "5" } };
 
 type Credentials = { email: string; password: string };
 
@@ -908,7 +909,7 @@ test.describe("the Authentik checklist script", () => {
         return answer;
       },
     );
-    const run = await runChecklist(world);
+    const run = await runChecklist(world, fastFail);
     gate.unavailableWhen = () => false;
 
     expect(rejectedReads).toBeGreaterThan(0);
@@ -955,7 +956,7 @@ test.describe("the Authentik checklist script", () => {
       passwordOnIdentification: false,
     });
     const turningOff = world.gate.holdNext(`PATCH ${getAuthPolicyRoute.path}`);
-    const run = await runChecklist(world).finally(turningOff.release);
+    const run = await runChecklist(world, fastFail).finally(turningOff.release);
 
     expect(stepOf(run, 6).status).toBe("fail");
     expect(run.report().restored).toContainEqual({
@@ -1035,7 +1036,7 @@ test.describe("the Authentik checklist script", () => {
       previews += 1;
       return previews > 1;
     };
-    const run = await runChecklist(world);
+    const run = await runChecklist(world, fastFail);
 
     expect(stepOf(run, 7).status).toBe("fail");
     expect(stepOf(run, 7).checks).toContainEqual({

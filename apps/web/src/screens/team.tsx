@@ -16,7 +16,7 @@ import {
 import {
   boardGrouping,
   type Display,
-  type Grouping,
+  emptyGroupsKey,
   type Layout,
   resolveDisplay,
   sortOf,
@@ -189,7 +189,9 @@ function ProjectTaskResults({
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
-  if (tasks.length === 0 && display.layout === "list") {
+  const onBoard = display.layout === "board";
+  const showEmptyGroups = display[emptyGroupsKey[display.layout]];
+  if (tasks.length === 0 && !(onBoard && showEmptyGroups)) {
     return (
       <EmptyState
         title="No tasks yet"
@@ -200,18 +202,24 @@ function ProjectTaskResults({
     );
   }
   const rows = taskRows(tasks, statuses, me.id);
-  const context = { statuses, activityDate: localActivityDate };
-  const presentation = (grouping: Grouping) => ({
+  const grouping = onBoard
+    ? boardGrouping(display.taskGrouping)
+    : display.taskGrouping;
+  const allGroups = groupRows(rows, grouping, {
+    statuses,
+    activityDate: localActivityDate,
+  });
+  const groups = showEmptyGroups ? allGroups : withoutEmptyGroups(allGroups);
+  const presentation = {
     fields: display,
     statusInHeading: grouping === "status",
     holder: "name" as const,
-  });
-  if (display.layout === "board") {
-    const grouping = boardGrouping(display.taskGrouping);
+  };
+  if (onBoard) {
     return (
       <TaskBoard
-        groups={groupRows(rows, grouping, context)}
-        presentation={presentation(grouping)}
+        groups={groups}
+        presentation={presentation}
         onNewTaskIn={(status) =>
           openComposer({ projectId: project.id, statusId: status.id })
         }
@@ -220,12 +228,7 @@ function ProjectTaskResults({
   }
   return (
     <div className="mx-auto max-w-6xl">
-      <TaskList
-        groups={withoutEmptyGroups(
-          groupRows(rows, display.taskGrouping, context),
-        )}
-        presentation={presentation(display.taskGrouping)}
-      />
+      <TaskList groups={groups} presentation={presentation} />
     </div>
   );
 }
