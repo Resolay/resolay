@@ -1437,3 +1437,40 @@ test("the inbox leaves out a task that moved to a private team after it was foun
   expect(response.status).toBe(200);
   expect(response.body).toEqual({ data: [], nextCursor: null });
 }, 30000);
+
+test("the inbox keeps its next page when a task of a full page moved to a private team", async () => {
+  const { workspace, project, ada, bob } = await team();
+  const { admin } = workspace;
+  const target = await createProject(workspace, admin, "PRIVATE");
+  let newest = "";
+  for (const title of ["First", "Second", "Third", "Newest"]) {
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title,
+      assigneeId: bob.id,
+    });
+    newest = task.id;
+  }
+  await fanOut(database(workspace.pool));
+  const listed = (cursor = "") =>
+    send(workspace.app, "GET", `/api/v1/notifications?limit=2${cursor}`, {
+      as: bob.credentials,
+    });
+  const gate = holdTaskSummary(workspace);
+  const read = listed();
+  settledBeforeTeardown(read);
+  await gate.queried;
+  written(await patchTask(workspace, admin, newest, { projectId: target.id }));
+  gate.resume();
+  const first = NotificationPage.parse((await read).body);
+  expect(first.data.map((each) => each.task.title)).toEqual(["Third"]);
+  expect(first.nextCursor).not.toBeNull();
+  const second = NotificationPage.parse(
+    (await listed(`&cursor=${first.nextCursor}`)).body,
+  );
+  expect(second.data.map((each) => each.task.title)).toEqual([
+    "Second",
+    "First",
+  ]);
+  expect(second.nextCursor).toBeNull();
+}, 30000);

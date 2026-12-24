@@ -133,11 +133,13 @@ export type InboxFilter = {
   limit: number;
 };
 
+export type InboxGroup = { id: NotificationId; shown: Notification | null };
+
 export async function inboxGroups(
   db: Queryable,
   caller: Reader,
   filter: InboxFilter,
-): Promise<Notification[]> {
+): Promise<InboxGroup[]> {
   const reader = caller.actor;
   const { rows } = await db.execute(sql`
     WITH active AS (
@@ -181,7 +183,7 @@ async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
   reader: Reader,
-): Promise<Notification[]> {
+): Promise<InboxGroup[]> {
   const commentIds = rows.flatMap((row) =>
     row.comment_id ? [row.comment_id] : [],
   );
@@ -212,9 +214,9 @@ async function shownNotifications(
       each.deletedAt ? "" : each.body.slice(0, commentExcerptLength),
     ]),
   );
-  return rows.flatMap((row) => {
+  return rows.map((row) => {
     const task = tasks.get(row.task_id);
-    if (!task) return [];
+    if (!task) return { id: row.id, shown: null };
     const notice = Notification.parse({
       id: row.id,
       type: row.type,
@@ -230,7 +232,7 @@ async function shownNotifications(
         ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
         : null,
     });
-    return [{ ...notice, task: withTeamId(notice.task) }];
+    return { id: row.id, shown: { ...notice, task: withTeamId(notice.task) } };
   });
 }
 
