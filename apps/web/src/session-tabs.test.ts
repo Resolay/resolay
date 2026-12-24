@@ -19,7 +19,12 @@ vi.mock("react-dom/client", () => ({
   },
 }));
 vi.mock("./router.tsx", () => ({
-  createAppRouter: () => ({ invalidate: vi.fn() }),
+  createAppRouter: () => {
+    window.addEventListener("beforeunload", (event) => event.preventDefault(), {
+      capture: true,
+    });
+    return { invalidate: vi.fn() };
+  },
 }));
 
 const ada = {
@@ -44,25 +49,20 @@ const grace = {
   email: "grace@example.test",
 };
 const teams = ["projects"];
+const aborted = { name: "AbortError" };
 
-let signedIn: typeof ada | null;
-let answersAreSaved: boolean;
 let requested: string[];
-let meAnswers: number;
+let reported: unknown[];
+let openChannels: (BroadcastChannel & { heard: unknown[] })[];
 let reload: Mock;
-let openChannels: BroadcastChannel[];
-let held: Promise<void>;
-
-const noAnswerYet = new Promise<void>(() => {});
+let answersMayArrive: Promise<void>;
 
 beforeEach(() => {
-  signedIn = ada;
-  answersAreSaved = false;
   requested = [];
-  meAnswers = 0;
-  reload = vi.fn();
+  reported = [];
   openChannels = [];
-  held = Promise.resolve();
+  reload = vi.fn();
+  answersMayArrive = Promise.resolve();
   roots.length = 0;
   vi.stubGlobal("navigator", { onLine: true });
   vi.stubGlobal("document", { getElementById: () => ({}) });
@@ -75,19 +75,36 @@ beforeEach(() => {
   vi.stubGlobal(
     "BroadcastChannel",
     class extends NodeBroadcastChannel {
+      heard: unknown[] = [];
       constructor(name: string) {
         super(name);
         openChannels.push(this);
+        super.addEventListener("message", ({ data }) => this.heard.push(data));
+      }
+      override addEventListener(
+        type: string,
+        listener: EventListener,
+        options?: AddEventListenerOptions,
+      ) {
+        const reportErrors = (event: Event) => {
+          try {
+            listener(event);
+          } catch (error) {
+            reported.push(error);
+          }
+        };
+        super.addEventListener(type, reportErrors, options);
       }
     },
   );
   vi.stubGlobal("fetch", async ({ method, url }: Request) => {
     const { pathname } = new URL(url);
     requested.push(`${method} ${pathname}`);
-    const response = answer(pathname);
-    await held;
-    if (pathname === "/api/v1/me") meAnswers += 1;
-    return response;
+    await answersMayArrive;
+    if (method !== "GET") return new Response(null, { status: 204 });
+    return Response.json(
+      pathname === "/api/v1/me" ? grace : { data: [], nextCursor: null },
+    );
   });
 });
 
@@ -96,328 +113,147 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function answer(pathname: string): Response {
-  if (signedIn === null) {
-    return Response.json(
-      {
-        type: "urn:resolay:problem:unauthenticated",
-        title: "Sign in",
-        status: 401,
-      },
-      {
-        status: 401,
-        headers: { "content-type": "application/problem+json" },
-      },
-    );
-  }
-  return Response.json(
-    pathname === "/api/v1/me" ? signedIn : { data: [], nextCursor: null },
-    answersAreSaved ? { headers: { "resolay-saved-answer": "server" } } : {},
-  );
-}
-
 function holdAnswers(): () => void {
   let release = () => {};
-  held = new Promise((resolve) => {
+  answersMayArrive = new Promise((resolve) => {
     release = resolve;
   });
   return release;
 }
 
-async function loadTab() {
+async function openTab() {
   const window = new EventTarget();
   vi.stubGlobal("window", window);
   vi.resetModules();
   const app = await import("./api.ts");
+  const drafts = await import("./compose-draft.ts");
   await import("./main.tsx");
   const root = roots.at(-1);
-  if (root === undefined) throw new Error("main.tsx renders the app");
-  return { ...app, ...root, window };
+  const channel = openChannels.at(-1);
+  if (root === undefined || channel === undefined) {
+    throw new Error("main.tsx renders the app and opens a channel");
+  }
+  const tab = { ...app, ...drafts, ...root, window, heard: channel.heard };
+  tab.client.setQueryData(tab.meQuery.queryKey, ada as never);
+  tab.client.setQueryData(teams, ["Ada's team"]);
+  tab.keepComposeDraft(ada.id as never, {
+    ...tab.emptyDraft,
+    title: "Unsaved",
+  });
+  return tab;
 }
 
-type Tab = Awaited<ReturnType<typeof loadTab>>;
+type Tab = Awaited<ReturnType<typeof openTab>>;
 
-const readMe = (tab: Tab) =>
-  tab.client.fetchQuery({ ...tab.meQuery, staleTime: 0, retry: false });
-
-const readTeams = (tab: Tab) =>
-  tab.client.fetchQuery({
-    queryKey: ["read-teams"],
-    queryFn: () => tab.api.request(listProjectsRoute),
-    staleTime: 0,
-  });
+const readTeams = (tab: Tab) => tab.api.request(listProjectsRoute);
 
 const write = (tab: Tab) =>
   tab.api.request(updateWorkspaceRoute, { body: { name: "Unsaved" } });
 
-async function openTab() {
-  const answersBefore = meAnswers;
-  const otherTabs = openChannels.length;
-  const tab = await loadTab();
-  await readMe(tab);
-  tab.client.setQueryData(teams, [`${signedIn?.displayName}'s team`]);
-  await vi.waitFor(() => expect(meAnswers).toBe(answersBefore + otherTabs + 1));
-  return tab;
+const draftTitle = (tab: Tab) => tab.keptComposeDraft(ada.id as never).title;
+
+const staysOpen = (tab: Tab) =>
+  !tab.window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+const signIn = (tab: Tab) => tab.startSession(tab.client, grace as never);
+
+const signOut = (tab: Tab) => tab.endSession(tab.client);
+
+const untilHeard = (tab: Tab, messages: number) =>
+  vi.waitFor(() => expect(tab.heard).toHaveLength(messages));
+
+for (const [action, act] of [
+  ["signing in", signIn],
+  ["signing out", signOut],
+] as const) {
+  test(`${action} in one tab reloads every other tab without its page, data and compose draft`, async () => {
+    const others = [await openTab(), await openTab()];
+    const tab = await openTab();
+    act(tab);
+    for (const other of others) {
+      await untilHeard(other, 1);
+      expect(other.unmount).toHaveBeenCalledTimes(1);
+      expect(other.client.getQueryCache().getAll()).toEqual([]);
+      expect(draftTitle(other)).toBe("");
+      expect(staysOpen(other)).toBe(false);
+    }
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  test(`${action} sends one message without personal data and leaves its own tab open`, async () => {
+    const other = await openTab();
+    const tab = await openTab();
+    act(tab);
+    await untilHeard(other, 1);
+    await expect(readTeams(tab)).resolves.toBeDefined();
+    expect(other.heard).toEqual(["changed"]);
+    expect(tab.heard).toEqual([]);
+    expect(tab.unmount).not.toHaveBeenCalled();
+    expect(staysOpen(tab)).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
 }
 
-function show(tab: Tab, persisted: boolean) {
-  tab.window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
-}
-
-async function untilStartedOver(tab: Tab) {
-  await vi.waitFor(() => expect(tab.unmount).toHaveBeenCalled());
-  expect(tab.client.getQueryCache().getAll()).toEqual([]);
-  expect(reload).toHaveBeenCalled();
-}
-
-async function expectUntouched(tab: Tab) {
+test("a tab that loads, reads and writes tells the other tabs nothing", async () => {
+  const other = await openTab();
+  const tab = await openTab();
   await readTeams(tab);
-  expect(tab.client.getQueryData(teams)).toEqual(["Ada's team"]);
-  expect(tab.unmount).not.toHaveBeenCalled();
-}
-
-function signInAsGrace(tab: Tab) {
-  signedIn = grace;
-  tab.startSession(tab.client, grace as never);
-}
-
-test("signing in as another person starts every other tab over before the server answers", async () => {
-  const other = await openTab();
-  const tab = await openTab();
-  held = noAnswerYet;
-  signInAsGrace(tab);
-  await untilStartedOver(other);
-  expect(tab.unmount).not.toHaveBeenCalled();
-  expect(tab.client.getQueryData(tab.meQuery.queryKey)).toMatchObject(grace);
+  await write(tab);
+  signOut(tab);
+  await untilHeard(other, 1);
+  expect(tab.heard).toEqual([]);
 });
 
-test("signing out starts every other tab over before the server answers", async () => {
-  const other = await openTab();
-  const tab = await openTab();
-  held = noAnswerYet;
-  signedIn = null;
-  tab.endSession(tab.client);
-  await untilStartedOver(other);
-  expect(tab.unmount).not.toHaveBeenCalled();
-});
-
-test("the tab a person signs in to belongs to that person", async () => {
-  const tab = await openTab();
-  signInAsGrace(tab);
-  expect(await readMe(tab)).toMatchObject({ id: grace.id });
-  expect(tab.unmount).not.toHaveBeenCalled();
-});
-
-test("the tab a person signs out of belongs to nobody", async () => {
-  const tab = await openTab();
-  signedIn = null;
-  tab.endSession(tab.client);
-  await expect(readMe(tab)).rejects.toThrow("Sign in");
-  expect(tab.unmount).not.toHaveBeenCalled();
-});
-
-test("an answer that arrives after the session changed in another tab is refused", async () => {
+test("an answer that arrives after the message is dropped", async () => {
   const other = await openTab();
   const tab = await openTab();
   const release = holdAnswers();
-  const late = Promise.all([
-    expect(readTeams(other)).rejects.toThrow(),
-    expect(other.api.request(listProjectsRoute)).rejects.toThrow(),
+  const read = readTeams(other);
+  const written = write(other);
+  const dropped = Promise.all([
+    expect(read).rejects.toMatchObject(aborted),
+    expect(written).rejects.toMatchObject(aborted),
   ]);
-  await vi.waitFor(() => expect(requested).toContain("GET /api/v1/projects"));
-  signInAsGrace(tab);
-  await untilStartedOver(other);
+  await vi.waitFor(() => expect(requested).toHaveLength(2));
+  signOut(tab);
+  await untilHeard(other, 1);
   release();
-  await late;
-  await untilStartedOver(other);
+  await dropped;
 });
 
-test("a tab that starts over neither sends the first person's writes for the next one nor asks to stay open", async () => {
+test("a request after the message is refused before it is sent", async () => {
   const other = await openTab();
   const tab = await openTab();
-  vi.stubGlobal("window", other.window);
-  signInAsGrace(tab);
-  await untilStartedOver(other);
-  await expect(write(other)).rejects.toThrow();
-  expect(requested.filter((sent) => !sent.startsWith("GET"))).toEqual([]);
-  other.window.addEventListener("beforeunload", (event) =>
-    event.preventDefault(),
-  );
-  const leaving = new Event("beforeunload", { cancelable: true });
-  expect(other.window.dispatchEvent(leaving)).toBe(true);
+  signOut(tab);
+  await untilHeard(other, 1);
+  await expect(write(other)).rejects.toMatchObject(aborted);
+  await expect(readTeams(other)).rejects.toMatchObject(aborted);
+  expect(requested).toEqual([]);
+  await write(tab);
+  expect(requested).toEqual(["PATCH /api/v1/workspace"]);
 });
 
-for (const [who, person] of [
-  ["another person", grace],
-  ["nobody", null],
-] as const) {
-  test(`a page that loads with ${who} signed in starts over a tab that shows the first person`, async () => {
-    const other = await openTab();
-    signedIn = person;
-    await loadTab();
-    await untilStartedOver(other);
-  });
-
-  test(`a page restored from the back/forward cache with ${who} signed in starts over`, async () => {
-    const tab = await openTab();
-    signedIn = person;
-    show(tab, true);
-    await untilStartedOver(tab);
-  });
-
-  test(`a tab whose own refetch finds ${who} signed in starts over`, async () => {
-    const tab = await openTab();
-    signedIn = person;
-    await expect(readMe(tab)).rejects.toThrow();
-    await untilStartedOver(tab);
-  });
-}
-
-test("a page restored from the back/forward cache with the same person signed in keeps its page", async () => {
-  const tab = await openTab();
-  requested = [];
-  show(tab, false);
-  await expectUntouched(tab);
-  expect(requested).toEqual(["GET /api/v1/projects"]);
-  show(tab, true);
-  await vi.waitFor(() => expect(meAnswers).toBe(2));
-  await expectUntouched(tab);
-});
-
-test("a page that loads with the same person signed in leaves the other tab as it is", async () => {
+test("several messages in a row reload a tab once", async () => {
   const other = await openTab();
-  await openTab();
-  await expectUntouched(other);
-});
-
-for (const first of ["first read", "check"]) {
-  test(`a check during the first read finds the change when the ${first} is answered first`, async () => {
-    const other = await loadTab();
-    const releaseFirstRead = holdAnswers();
-    const firstRead = readMe(other).catch(() => {});
-    await vi.waitFor(() => expect(requested).toHaveLength(1));
-    signedIn = grace;
-    const releaseCheck = holdAnswers();
-    await loadTab();
-    await vi.waitFor(() => expect(requested).toHaveLength(2));
-    const [release, releaseNext] =
-      first === "check"
-        ? [releaseCheck, releaseFirstRead]
-        : [releaseFirstRead, releaseCheck];
-    release();
-    await vi.waitFor(() => expect(meAnswers).toBe(1));
-    releaseNext();
-    await firstRead;
-    await untilStartedOver(other);
-  });
-}
-
-for (const [what, send] of [
-  ["read", readTeams],
-  ["write", write],
-  ["read of the person", readMe],
-] as const) {
-  test(`a 401 for a ${what} starts over the tab and every other tab`, async () => {
-    const other = await openTab();
-    const tab = await openTab();
-    signedIn = null;
-    await expect(send(tab)).rejects.toThrow();
-    await untilStartedOver(tab);
-    await untilStartedOver(other);
-  });
-
-  test(`a 401 for a ${what} starts over the only tab`, async () => {
-    const tab = await openTab();
-    signedIn = null;
-    await expect(send(tab)).rejects.toThrow();
-    await untilStartedOver(tab);
-  });
-}
-
-for (const saved of [ada, grace]) {
-  test(`a saved answer that names ${saved.displayName} leaves the decision to the next live answer`, async () => {
-    const tab = await openTab();
-    signedIn = saved;
-    answersAreSaved = true;
-    show(tab, true);
-    await vi.waitFor(() => expect(meAnswers).toBe(2));
-    await expectUntouched(tab);
-    signedIn = grace;
-    answersAreSaved = false;
-    await expect(readMe(tab)).rejects.toThrow();
-    await untilStartedOver(tab);
-  });
-}
-
-test("a page that opened with a saved answer starts over when a live answer names another person", async () => {
-  answersAreSaved = true;
   const tab = await openTab();
-  signedIn = grace;
-  answersAreSaved = false;
-  await expect(readMe(tab)).rejects.toThrow();
-  await untilStartedOver(tab);
+  signOut(tab);
+  signIn(tab);
+  signOut(tab);
+  await untilHeard(other, 3);
+  expect(other.unmount).toHaveBeenCalledTimes(1);
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
-for (const [why, fail] of [
-  ["the server fails", async () => new Response(null, { status: 503 })],
-  ["the network fails", () => Promise.reject(new TypeError("Failed"))],
-] as const) {
-  test(`a tab keeps its page when ${why} during a check`, async () => {
-    const tab = await openTab();
-    const answering = fetch;
-    const failing = vi.fn(fail);
-    vi.stubGlobal("fetch", failing);
-    show(tab, true);
-    await vi.waitFor(() => expect(failing).toHaveBeenCalled());
-    vi.stubGlobal("fetch", answering);
-    await expectUntouched(tab);
-  });
-}
-
-test("a tab reloads when its cleanup fails", async () => {
+test("a tab whose cleanup throws still reloads and does not ask to stay open", async () => {
+  const other = await openTab();
   const tab = await openTab();
-  tab.unmount.mockImplementation(() => {
-    throw new Error("Cleanup failed");
+  const failure = new Error("Cleanup failed");
+  other.unmount.mockImplementation(() => {
+    throw failure;
   });
-  signedIn = grace;
-  show(tab, true);
-  await vi.waitFor(() => expect(reload).toHaveBeenCalled());
-});
-
-test("tabs that start over do not start each other over again", async () => {
-  await openTab();
-  await openTab();
-  const tab = await openTab();
-  const restarted: Promise<Tab>[] = [];
-  let previous: Promise<unknown> = Promise.resolve();
-  reload.mockImplementation(() => {
-    const next = previous.then(async () => {
-      const again = await loadTab();
-      await readMe(again);
-      return again;
-    });
-    previous = next;
-    restarted.push(next);
-  });
-  signInAsGrace(tab);
-  await vi.waitFor(() => expect(restarted).toHaveLength(2));
-  for (const again of [...(await Promise.all(restarted)), tab]) {
-    await readMe(again);
-    expect(again.unmount).not.toHaveBeenCalled();
-  }
-  expect(reload).toHaveBeenCalledTimes(2);
-});
-
-test("signed-out tabs do not answer each other's checks", async () => {
-  signedIn = null;
-  const heard: unknown[] = [];
-  const channel = new BroadcastChannel("resolay-session");
-  channel.addEventListener("message", ({ data }) => heard.push(data));
-  await loadTab();
-  const tab = await loadTab();
-  await vi.waitFor(() => expect(meAnswers).toBe(1));
-  await expect(readMe(tab)).rejects.toThrow("Sign in");
-  tab.endSession(tab.client);
-  await vi.waitFor(() => expect(heard).toContain("changed"));
-  expect(heard).toEqual(["check", "check", "changed"]);
+  signOut(tab);
+  await untilHeard(other, 1);
+  expect(reported).toEqual([failure]);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(staysOpen(other)).toBe(false);
 });

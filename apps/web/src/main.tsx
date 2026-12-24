@@ -9,7 +9,7 @@ import {
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { checkPerson, meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
+import { meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
 import {
   auditAccessDeniedKey,
   forgetAuditDenialForOtherUser,
@@ -17,12 +17,10 @@ import {
   refreshRoleWhenForbidden,
 } from "./audit-access.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
+import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity } from "./connectivity.ts";
 import { createAppRouter } from "./router.tsx";
-import {
-  startOverWhenTheSessionChanges,
-  tellOtherTabs,
-} from "./session-tabs.ts";
+import { startOverWhenTold } from "./session-tabs.ts";
 import "./styles.css";
 
 const queryClient: QueryClient = new QueryClient({
@@ -60,6 +58,12 @@ const queryClient: QueryClient = new QueryClient({
   }),
 });
 
+startOverWhenTold(() => {
+  app.unmount();
+  queryClient.clear();
+  forgetComposeDraft();
+});
+
 const router = createAppRouter(queryClient);
 
 window.addEventListener("online", () =>
@@ -68,21 +72,11 @@ window.addEventListener("online", () =>
 
 if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 
-const container = document.getElementById("root");
-if (!container) throw new Error("index.html has no #root element");
+const root = document.getElementById("root");
+if (!root) throw new Error("index.html has no #root element");
 
-const root = createRoot(container);
-
-startOverWhenTheSessionChanges({
-  forgetThePerson: () => {
-    root.unmount();
-    queryClient.clear();
-  },
-  checkPerson,
-});
-tellOtherTabs("check");
-
-root.render(
+const app = createRoot(root);
+app.render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

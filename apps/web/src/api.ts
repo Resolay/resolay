@@ -87,12 +87,7 @@ import {
   readOutcome,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import {
-  followThePerson,
-  refuseWhileStartingOver,
-  rememberPerson,
-  tellOtherTabs,
-} from "./session-tabs.ts";
+import { startingOver, tellOtherTabs } from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -118,7 +113,7 @@ function controllingWorker(): ServiceWorker | null {
 }
 
 export const apiFetch: typeof fetch = async (input, init) => {
-  refuseWhileStartingOver();
+  startingOver.signal.throwIfAborted();
   const request = requestAsSent(input, init);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
@@ -143,15 +138,11 @@ export const apiFetch: typeof fetch = async (input, init) => {
         workerSaves && controllingWorker() === workerWhenSent,
     }),
   );
-  await followThePerson(request, response, checkPerson);
+  startingOver.signal.throwIfAborted();
   return response;
 };
 
 export const api = createClient({ fetch: apiFetch });
-
-export function checkPerson(): void {
-  void api.request(meRoute).catch(() => {});
-}
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -795,16 +786,14 @@ export function startSession(queryClient: QueryClient, user: User): void {
   }
   queryClient.clear();
   queryClient.setQueryData(meQuery.queryKey, user);
-  rememberPerson(user.id);
-  tellOtherTabs("changed");
+  tellOtherTabs();
   refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);
 }
 
 export function endSession(queryClient: QueryClient): void {
   queryClient.clear();
   forgetComposeDraft();
-  rememberPerson(undefined);
-  tellOtherTabs("changed");
+  tellOtherTabs();
 }
 
 function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
