@@ -1439,7 +1439,7 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
 describe.each([
   ["read-all", "read_at"],
   ["archive-read", "archived_at"],
-] as const)("%s for one tab (formal/inbox-tabs.tla.ts)", (action, column) => {
+] as const)("%s for one tab", (action, column) => {
   async function twoGroups() {
     const setup = await team();
     const { workspace, ada, bob } = setup;
@@ -1479,7 +1479,7 @@ describe.each([
         (row) => row[column] !== null,
       );
     };
-    return { mentioned, followed, say, load, apply };
+    return { ...setup, mentioned, followed, say, load, apply };
   }
 
   test("changes only the groups of that tab", async () => {
@@ -1520,6 +1520,23 @@ describe.each([
     expect(await apply({ upToId: priority?.id, inboxTab: "priority" })).toEqual(
       [false, true, false],
     );
+  });
+
+  test("treats a group as Other once its mention is archived and a comment follows", async () => {
+    const { workspace, ada, mentioned, say, load, apply } = await twoGroups();
+    await say(mentioned, "@ada one");
+    const [mention] = await load();
+    await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      `/api/v1/notifications/${mention?.id}/archive`,
+    );
+    await say(mentioned, "two");
+    const [followUp] = await load();
+    const upToId = followUp?.id;
+    expect((await apply({ upToId, inboxTab: "priority" })).at(-1)).toBe(false);
+    expect((await apply({ upToId, inboxTab: "other" })).at(-1)).toBe(true);
   });
 });
 
