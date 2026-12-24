@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { EventsPage } from "@resolay/schema";
+import { ActorSummary, EventsPage, page } from "@resolay/schema";
 import { and, asc, eq } from "drizzle-orm";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { event } from "../src/db/schema.ts";
-import { dispatchOnce } from "../src/events/dispatcher.ts";
+import { dispatchOnce, fanOut } from "../src/events/dispatcher.ts";
 import { toEvent } from "../src/events/log.ts";
 import {
   matchableColumns,
@@ -27,7 +27,15 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
-import { newTask, patchTask, statusIdOf, written } from "./task-fixtures.ts";
+import {
+  act,
+  commentOn,
+  inboxOf,
+  newTask,
+  patchTask,
+  statusIdOf,
+  written,
+} from "./task-fixtures.ts";
 
 vi.mock("../src/db/users.ts", async (importOriginal) =>
   (await import("./admin-not-owner.ts")).withoutOwnerFlag(
@@ -530,6 +538,36 @@ test("a workspace admin who is not an owner manages a private team only after jo
   for (const [request, status] of joined) {
     expect(accepted, request).toContain(status);
   }
+}, 60_000);
+
+test("a subscription follows the person: a workspace owner who has not joined a private team stays a subscriber of its task and is notified, and a member who left is neither", async () => {
+  const { workspace, app, lead, mia, olga, task, root } = await privateTeam();
+  const at = `/api/v1/tasks/${task.id}/subscribers`;
+  for (const { credentials } of [root, mia, olga]) {
+    await act(workspace, credentials, "PUT", `${at}/me`);
+  }
+  for (const { id } of [mia, olga]) {
+    await act(
+      workspace,
+      lead.credentials,
+      "DELETE",
+      `/api/v1/teams/OPS/members/${id}`,
+    );
+  }
+  const listed = await send(app, "GET", at, { as: lead.credentials });
+  expect(
+    page(ActorSummary)
+      .parse(listed.body)
+      .data.map(({ handle }) => handle)
+      .sort(),
+  ).toEqual(["lead", "olga", "root"]);
+  await commentOn(workspace, lead.credentials, task.id, "Rotated.");
+  await fanOut(database(workspace.pool));
+  const notified = async ({ credentials }: typeof root) =>
+    (await inboxOf(workspace, credentials)).map(({ task }) => task.id);
+  expect(await notified(root)).toEqual([task.id]);
+  expect(await notified(olga)).toEqual([task.id]);
+  expect(await notified(mia)).toEqual([]);
 }, 60_000);
 
 async function teamEvents() {
