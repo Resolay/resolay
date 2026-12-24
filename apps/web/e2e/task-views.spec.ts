@@ -20,6 +20,7 @@ import { reflowFaults } from "./acceptance/zoom.ts";
 import { serverUrl } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
+import { propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
@@ -850,21 +851,20 @@ test("an empty Active or Backlog view says so, New task in Active starts with th
   const { api } = await workspace();
   const project = await newProject(api, "Smithy");
   const reader = await newReader(api, project);
-  const status = await statusesOf(api, project);
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${project.key}/backlog`);
   await expect(page.getByText("No backlog tasks")).toBeVisible();
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
-  const chosen = dialog.getByLabel("Status", { exact: true });
+  const chosen = propertyChip(dialog, "Status");
   await page.getByRole("button", { name: "Create task", exact: true }).click();
-  await expect(chosen).not.toHaveValue(status("Todo"));
+  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
   await page.keyboard.press("Escape");
 
   await teamTab(page, "Active").click();
   await expect(page.getByText("No active tasks")).toBeVisible();
   for (const name of ["Create task", "New task"]) {
     await main(page).getByRole("button", { name, exact: true }).click();
-    await expect(chosen).toHaveValue(status("Todo"));
+    await expect(chosen).toHaveAccessibleName("Status: Todo");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
   }
