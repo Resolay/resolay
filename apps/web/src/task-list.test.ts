@@ -325,7 +325,7 @@ test("the active view holds the statuses to do and in progress, the backlog view
   const canceled = status(6, "canceled", "Canceled");
   const every = [...statuses, triage, canceled];
   const unheld = { assigneeId: null, delegateId: null };
-  const tasks = every.map((on, index) => task(index, on, unheld));
+  const tasks = every.map((on, index) => task(index + 1, on, unheld));
   const namesIn = (viewType: Parameters<typeof inTeamView>[0]) => {
     const shown = inTeamView(viewType, tasks, every);
     expect(shown.tasks.map(({ statusId }) => statusId)).toEqual(
