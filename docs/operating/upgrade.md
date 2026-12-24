@@ -65,3 +65,14 @@ Downgrades are not supported. To go back, restore the backup from step 3. Everyt
 4. Build the agents' side from the tag of the earlier version.
 
 The restore rewinds more than the data. [What a restore rewinds](backup-and-restore.md#what-a-restore-rewinds) and [After a restore: clients](backup-and-restore.md#after-a-restore-clients) apply to a rollback as well.
+
+### App connections that act as an agent
+
+Versions 0.5 and earlier do not know [connections that act as an agent](../agents.md#app-connections). On a database that holds one, they read it as a connection of the admin who approved it, and can then connect the same client as that admin without showing the consent page. Go back with the image and the database together, never with the image alone.
+
+If only the image went back, stop the server. Until you restore the database, delete these connections before you start it again. Their clients have to sign in again:
+
+```sh
+docker compose exec -T db psql -U resolay -d resolay \
+  -c 'DELETE FROM oauth_grant WHERE agent_id IS NOT NULL'
+```

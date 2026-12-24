@@ -1,11 +1,14 @@
-import { OAuthGrant } from "@resolay/schema";
+import { OAuthConsent, OAuthGrant } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import { openConsent } from "../src/auth/oauth/authorization.ts";
 import {
   applyRefresh,
   endGrant,
   type IssuedPair,
+  issueCode,
   type LockedRefresh,
   lockCodeGrant,
+  lockGrant,
   lockGrantOfToken,
   lockRefresh,
   spendCode,
@@ -18,11 +21,12 @@ import {
   appFor,
   type Credentials,
   publicUrl,
+  secretKey,
   send,
   sendForm,
   type TestApp,
 } from "./client.ts";
-import { requestDuringChange } from "./during-lock.ts";
+import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   adminId,
@@ -33,6 +37,7 @@ import {
   oauthToken,
   personalToken,
   requestToken,
+  setMember,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
@@ -40,12 +45,11 @@ import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
 import {
   approvedCode,
-  authorize,
-  authorizeQuery,
+  consentRequest,
+  decide,
   exchange,
   issued,
   locationOf,
-  pkce,
   redirectUri,
   refresh,
   registered,
@@ -137,10 +141,17 @@ async function agentTeam() {
   await change(workspace, `users/${mia.id}`, { role: "admin" });
   const client = await registered(app);
   const approvedFor = async (as: Credentials) => {
-    const approved = await approvedCode(app, as, client.client_id);
+    const approved = await approvedCode(
+      app,
+      as,
+      client.client_id,
+      {},
+      "full",
+      coder.id,
+    );
     const { rows } = await workspace.pool.query<{ id: string }>(
-      "UPDATE oauth_grant SET agent_id = $1 WHERE id = (SELECT grant_id FROM oauth_code WHERE code_hash = $2) RETURNING id",
-      [coder.id, sha256(approved.code)],
+      "SELECT grant_id AS id FROM oauth_code WHERE code_hash = $1",
+      [sha256(approved.code)],
     );
     return { ...approved, grantId: one(rows).id };
   };
@@ -161,6 +172,30 @@ async function grantRows({ pool }: Pick<Workspace, "pool">) {
   );
   return rows[0];
 }
+
+const changes = [
+  {
+    change: "a deactivation of the agent",
+    reason: "agent-deactivated",
+    status: 403,
+    apply: ({ workspace, coder }: AgentTeam) =>
+      change(workspace, `agents/${coder.id}`, { deactivated: true }),
+  },
+  {
+    change: "a deactivation of the approver",
+    reason: "approver-deactivated",
+    status: 401,
+    apply: ({ workspace, mia }: AgentTeam) =>
+      change(workspace, `users/${mia.id}`, { deactivated: true }),
+  },
+  {
+    change: "the approver's loss of the admin role",
+    reason: "approver-lost-admin",
+    status: 403,
+    apply: ({ workspace, mia }: AgentTeam) =>
+      change(workspace, `users/${mia.id}`, { role: "member" }),
+  },
+];
 
 describe("a person's authorized applications", () => {
   test("Revoke access ends the grant: its access and refresh tokens stop working, it leaves the list, and oauthRevoke records the client ID and the scopes", async () => {
@@ -559,16 +594,275 @@ describe("a person's authorized applications", () => {
   });
 });
 
-describe("a grant approved for an agent", () => {
-  test("its tokens act as the agent on the endpoint of the grant, also after a refresh, and are refused on the other MCP endpoint and on /api/v1, and it is not the approver's own consent to the client", async () => {
-    const { app, mia, coder, client, connect } = await agentTeam();
-    const tokens = await connect(mia.credentials);
-    const asked = await authorize(
+describe("approving a client for an agent", () => {
+  test("the consent API offers a workspace admin every active agent by handle, with its description and the Teams it belongs to, and offers a member none", async () => {
+    const { workspace, app, mia, coder } = await team();
+    const writer = await addAgentCreatedBy(workspace, mia, "writer");
+    const retired = await addAgentCreatedBy(workspace, mia, "archivist");
+    await change(workspace, `agents/${retired.id}`, { deactivated: true });
+    const teams = [];
+    for (const key of ["OPS", "ENG"]) {
+      const { id, name } = await createProject(workspace, workspace.admin, key);
+      await setMember(workspace, key, coder.id);
+      teams.unshift({ id, key, name });
+    }
+    const client = await registered(app);
+    const offered = async (as: Credentials) => {
+      const { request } = await consentRequest(app, as, client.client_id);
+      const { body } = await send(
+        app,
+        "GET",
+        `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+        { as },
+      );
+      OAuthConsent.parse(body);
+      return (body as { agents?: unknown }).agents;
+    };
+
+    const shown = ({ id, handle, displayName, description }: typeof coder) => ({
+      id,
+      handle,
+      displayName,
+      description,
+    });
+    expect(await offered(workspace.admin)).toEqual([
+      { ...shown(coder), teams },
+      { ...shown(writer), teams: [] },
+    ]);
+    expect(await offered(mia.credentials)).toBeUndefined();
+  });
+
+  test("the client acts as the agent the admin chose, approve without an agent still connects it as the admin, and oauthAuthorize names the agent and the approver", async () => {
+    const { workspace, app, mia, coder, client, connect } = await agentTeam();
+
+    const asCoder = await connect(mia.credentials);
+    const asMia = await signedIn(app, mia.credentials, client.client_id);
+
+    expect(await whoamiOver(app, "/mcp", bearerOf(asCoder))).toMatchObject({
+      status: 200,
+      id: coder.id,
+    });
+    expect(await whoamiOver(app, "/mcp", bearerOf(asMia))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT actor_id, user_id, detail FROM auth_audit WHERE action = 'oauthAuthorize' ORDER BY id",
+    );
+    const granted = { clientId: client.client_id, scopes: ["read", "write"] };
+    expect(rows).toEqual([
+      {
+        actor_id: mia.id,
+        user_id: coder.id,
+        detail: {
+          ...granted,
+          grantId: asCoder.grantId,
+          approvedBy: mia.id,
+          agentId: coder.id,
+          agentHandle: "coder",
+        },
+      },
+      { actor_id: mia.id, user_id: mia.id, detail: granted },
+    ]);
+  });
+
+  test("approve with an empty agent, as the form sends it for Yourself, connects the client as the admin", async () => {
+    const { app, mia, client } = await agentTeam();
+    const { request, verifier } = await consentRequest(
       app,
       mia.credentials,
-      authorizeQuery(client.client_id, pkce().challenge),
+      client.client_id,
     );
-    expect(locationOf(asked).pathname).toBe("/oauth/consent");
+
+    const back = locationOf(
+      await decide(app, mia.credentials, {
+        request,
+        decision: "approve",
+        agent: "",
+      }),
+    );
+
+    const tokens = issued(
+      await exchange(
+        app,
+        client.client_id,
+        back.searchParams.get("code") ?? "",
+        verifier,
+      ),
+    );
+    expect(await whoamiOver(app, "/mcp", bearerOf(tokens))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+  });
+
+  test("cancel with an agent chosen sends access_denied to the client and connects nothing", async () => {
+    const { workspace, app, mia, coder, client } = await agentTeam();
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+
+    const back = locationOf(
+      await decide(app, mia.credentials, {
+        request,
+        decision: "cancel",
+        agent: coder.id,
+      }),
+    );
+
+    expect(back.searchParams.get("error")).toBe("access_denied");
+    expect(back.searchParams.get("code")).toBeNull();
+    expect(await grantRows(workspace)).toEqual({ grants: 0, tokens: 0 });
+  });
+
+  type Answer = Record<string, string>;
+  const refusals: {
+    answer: string;
+    status: 400 | 403;
+    fields: (team: AgentTeam) => Answer | Promise<Answer>;
+  }[] = [
+    {
+      answer: "approve-as-agent from a person who is no workspace admin",
+      status: 403,
+      fields: async ({ workspace, mia, coder }) => {
+        await change(workspace, `users/${mia.id}`, { role: "member" });
+        return { decision: "approve-as-agent", agent: coder.id };
+      },
+    },
+    {
+      answer: "approve-as-agent for a deactivated agent",
+      status: 403,
+      fields: async ({ workspace, coder }) => {
+        await change(workspace, `agents/${coder.id}`, { deactivated: true });
+        return { decision: "approve-as-agent", agent: coder.id };
+      },
+    },
+    {
+      answer: "approve-as-agent for an ID that is a person's",
+      status: 403,
+      fields: ({ mia }) => ({ decision: "approve-as-agent", agent: mia.id }),
+    },
+    {
+      answer: "approve-as-agent for an unknown ID",
+      status: 403,
+      fields: () => ({
+        decision: "approve-as-agent",
+        agent: crypto.randomUUID(),
+      }),
+    },
+    {
+      answer: "approve-as-agent without an agent",
+      status: 400,
+      fields: () => ({ decision: "approve-as-agent" }),
+    },
+    {
+      answer: "approve-as-agent with a handle in place of the ID",
+      status: 400,
+      fields: () => ({ decision: "approve-as-agent", agent: "coder" }),
+    },
+    {
+      answer: "approve with an agent",
+      status: 400,
+      fields: ({ coder }) => ({ decision: "approve", agent: coder.id }),
+    },
+  ];
+
+  test.each(refusals)(
+    "$answer answers $status and connects nothing, neither as the agent nor as the person",
+    async ({ status, fields }) => {
+      const team = await agentTeam();
+      const { workspace, app, mia, client } = team;
+      const { request } = await consentRequest(
+        app,
+        mia.credentials,
+        client.client_id,
+      );
+
+      const answer = await decide(app, mia.credentials, {
+        request,
+        access: "full",
+        ...(await fields(team)),
+      });
+
+      expect(answer.status).toBe(status);
+      expect(answer.headers.get("location")).toBeNull();
+      expect(await grantRows(workspace)).toEqual({ grants: 0, tokens: 0 });
+    },
+  );
+
+  test.each(changes)(
+    "$change that is under way when the approval arrives wins: the approval answers $status and leaves no grant",
+    async ({ apply, status }) => {
+      const team = await agentTeam();
+      const { workspace, app, mia, coder, client, connect } = team;
+      const { grantId } = await connect(mia.credentials);
+      const { request } = await consentRequest(
+        app,
+        mia.credentials,
+        client.client_id,
+      );
+      let approval: Promise<Response> | undefined;
+
+      await requestDuringChange(workspace, {
+        lock: (tx) => lockGrant(tx, grantId),
+        request: () => apply(team),
+        beforeCommit: async () => {
+          approval = Promise.resolve(
+            decide(app, mia.credentials, {
+              request,
+              decision: "approve-as-agent",
+              agent: coder.id,
+            }),
+          );
+          await waitersOnLocks(workspace.pool, 2);
+        },
+      });
+
+      expect((await approval)?.status).toBe(status);
+      expect(await grantRows(workspace)).toEqual({ grants: 0, tokens: 0 });
+    },
+  );
+
+  test.each(changes)(
+    "$change that arrives while an approval is under way waits for it, then ends the grant it made",
+    async ({ apply, reason }) => {
+      const team = await agentTeam();
+      const { workspace, app, mia, coder, client } = team;
+      const { request } = await consentRequest(
+        app,
+        mia.credentials,
+        client.client_id,
+      );
+      const pending = openConsent(secretKey, request, new Date());
+      if (!pending) throw new Error("The request is still valid");
+
+      await requestDuringChange(workspace, {
+        lock: async (tx) =>
+          expect(
+            await issueCode(
+              tx,
+              pending,
+              { access: "full", agentId: coder.id },
+              { ip: null, userAgent: null },
+            ),
+          ).toMatchObject({ outcome: "issued" }),
+        request: () => apply(team),
+      });
+
+      expect(await grantRows(workspace)).toEqual({ grants: 0, tokens: 0 });
+      expect(await oauthRevokes(workspace)).toMatchObject([
+        { user_id: coder.id, detail: { approvedBy: mia.id, reason } },
+      ]);
+    },
+  );
+});
+
+describe("a grant approved for an agent", () => {
+  test("its tokens act as the agent on the endpoint of the grant, also after a refresh, and are refused on the other MCP endpoint and on /api/v1", async () => {
+    const { app, mia, coder, client, connect } = await agentTeam();
+    const tokens = await connect(mia.credentials);
     const refreshed = issued(
       await refresh(app, client.client_id, tokens.refresh_token),
     );
@@ -859,24 +1153,6 @@ describe("a grant approved for an agent", () => {
       ]);
     },
   );
-
-  const changes = [
-    {
-      change: "a deactivation of the agent",
-      apply: ({ workspace, coder }: AgentTeam) =>
-        change(workspace, `agents/${coder.id}`, { deactivated: true }),
-    },
-    {
-      change: "a deactivation of the approver",
-      apply: ({ workspace, mia }: AgentTeam) =>
-        change(workspace, `users/${mia.id}`, { deactivated: true }),
-    },
-    {
-      change: "the approver's loss of the admin role",
-      apply: ({ workspace, mia }: AgentTeam) =>
-        change(workspace, `users/${mia.id}`, { role: "member" }),
-    },
-  ];
 
   const holders = [
     {

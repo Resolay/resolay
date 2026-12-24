@@ -761,6 +761,8 @@ export function oauthConsentQuery(request: string) {
     queryKey: ["oauth-consent", request],
     queryFn: ({ signal }) =>
       api.request(getOAuthConsentRoute, { query: { request }, signal }),
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
   });
 }
 

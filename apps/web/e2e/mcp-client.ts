@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { OAuthRegisteredClient, OAuthTokenResponse } from "@resolay/schema";
 import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
-import type { Page } from "./test.ts";
+import { expect, type Page } from "./test.ts";
 
 const fromOneAddress = { [forwardedFor]: ownAddress() };
 
@@ -93,9 +93,23 @@ export function clientAuthorization(
     code_challenge: challenge,
     code_challenge_method: "S256",
     resource: new URL(endpoint, baseUrl).href,
-    prompt: "consent",
   }).toString();
   return url;
+}
+
+export async function chooseFullAccess(page: Page, agentHandle?: string) {
+  const access = page.getByRole("group", { name: "Access", exact: true });
+  await expect(access).toBeVisible();
+  const connectAs = page.getByRole("group", { name: "Connect as" });
+  if (agentHandle !== undefined || (await connectAs.isVisible())) {
+    await connectAs
+      .getByRole("radio", {
+        name: agentHandle === undefined ? "Yourself" : `@${agentHandle} Agent`,
+      })
+      .check();
+  }
+  const full = access.getByRole("radio", { name: "Full access" });
+  if (await full.isVisible()) await full.check();
 }
 
 export async function connectOAuthClient(
@@ -104,14 +118,14 @@ export async function connectOAuthClient(
   redirectUri: string,
   endpoint: "/mcp" | "/mcp/readonly" = "/mcp",
   baseUrl = serverUrl,
-  checkConsent?: () => Promise<void>,
+  choose: () => Promise<void> = () => chooseFullAccess(page),
 ): Promise<OAuthTokenResponse> {
   const { verifier, challenge } = pkce();
   await page.goto(
     clientAuthorization(clientId, redirectUri, challenge, endpoint, baseUrl)
       .href,
   );
-  await checkConsent?.();
+  await choose();
   const [callback] = await Promise.all([
     page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -152,13 +166,19 @@ export async function testClient(name: string, baseUrl = serverUrl) {
     );
     return {
       clientId: client.client_id,
-      connect: (page: Page, endpoint: "/mcp" | "/mcp/readonly" = "/mcp") =>
+      redirectUri: callback.redirectUri,
+      connect: (
+        page: Page,
+        endpoint: "/mcp" | "/mcp/readonly" = "/mcp",
+        choose?: () => Promise<void>,
+      ) =>
         connectOAuthClient(
           page,
           client.client_id,
           callback.redirectUri,
           endpoint,
           baseUrl,
+          choose,
         ),
       close: () => callback.listener.close(),
     };

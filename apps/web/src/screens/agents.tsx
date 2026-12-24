@@ -29,7 +29,7 @@ import {
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
-import { accessChoices } from "../oauth-access.ts";
+import { accessLabels } from "../oauth-access.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
@@ -421,7 +421,7 @@ function Connections({ agent }: { agent: Agent }) {
                 <ActorName id={grant.approvedBy} />
               </KeyCell>
               <KeyCell column="Access" className="text-ink-muted">
-                {accessChoices[accessOf(grant.scopes)].label}
+                {accessLabels[accessOf(grant.scopes)]}
               </KeyCell>
               <KeyCell column="Authorized">
                 <When at={grant.createdAt} />

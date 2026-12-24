@@ -1,15 +1,26 @@
 import { randomBytes } from "node:crypto";
 import {
   AuthorizationServerMetadata,
+  createAgentRoute,
   Me,
   OAuthRegisteredClient,
   OAuthTokenResponse,
   ProtectedResourceMetadata,
+  setProjectMemberRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import { serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { callMcp, json, loopbackCallback, pkce } from "./mcp-client.ts";
+import {
+  callMcp,
+  clientAuthorization,
+  json,
+  loopbackCallback,
+  pkce,
+  testClient,
+} from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -102,15 +113,14 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
     }
     await expect(
       page.getByRole("radio", { name: "Full access" }),
-    ).toBeChecked();
+    ).not.toBeChecked();
     await expect(
       page.getByRole("radio", { name: "Full access" }),
     ).toHaveAccessibleDescription(
       "Read what your account can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications.",
     );
-    await expect(
-      page.getByRole("radio", { name: "Read only" }),
-    ).not.toBeChecked();
+    await expect(page.getByRole("radio", { name: "Read only" })).toBeChecked();
+    await page.getByRole("radio", { name: "Full access" }).check();
     await expectNoHorizontalScroll(page);
     await page.getByRole("button", { name: "Approve" }).click();
 
@@ -154,5 +164,77 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
     });
   } finally {
     callback.listener.close();
+  }
+});
+
+test("a workspace admin must choose who a client acts as before Approve works, and one connected as an agent is that agent with its Teams and Read only access, while a member is offered no agent", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const approver = await newReader(api, project);
+  const suffix = randomBytes(3).toString("hex");
+  const agent = await api.request(createAgentRoute, {
+    body: { handle: `coder-${suffix}`, displayName: `Coder ${suffix}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const client = await testClient("Test client");
+  try {
+    await signIn(page, approver.credentials);
+    const consentPage = clientAuthorization(
+      client.clientId,
+      client.redirectUri,
+      pkce().challenge,
+    ).href;
+    await page.goto(consentPage);
+    const connectAs = page.getByRole("group", { name: "Connect as" });
+    await expect(page.getByRole("button", { name: "Approve" })).toBeEnabled();
+    await expect(connectAs).toHaveCount(0);
+
+    await api.request(updateUserRoute, {
+      params: { id: approver.user.id },
+      body: { role: "admin" },
+    });
+    const tokens = await client.connect(page, "/mcp", async () => {
+      const approve = page.getByRole("button", { name: "Approve" });
+      await expect(approve).toBeDisabled();
+      await expect(connectAs.getByRole("radio", { checked: true })).toHaveCount(
+        0,
+      );
+      await connectAs
+        .getByRole("radio", { name: `@${agent.handle} Agent` })
+        .check();
+      await expect(approve).toHaveText(`Approve as @${agent.handle}`);
+      await expect(approve).toBeEnabled();
+      await expect(
+        page.getByText(`${project.name} (${project.key})`, { exact: true }),
+      ).toBeVisible();
+      const readOnly = page.getByRole("radio", { name: "Read only" });
+      await expect(readOnly).toBeChecked();
+      await expect(readOnly).toHaveAccessibleDescription(
+        `Read what @${agent.handle} can see, and change nothing.`,
+      );
+      await expectNoHorizontalScroll(page);
+    });
+
+    expect(tokens.scope).toBe("read");
+    const whoami = await callMcp(
+      new URL("/mcp", serverUrl).href,
+      `Bearer ${tokens.access_token}`,
+    );
+    expect(whoami.status).toBe(200);
+    const { result } = (await whoami.json()) as {
+      result: { structuredContent: unknown };
+    };
+    expect(Me.parse(result.structuredContent)).toMatchObject({
+      kind: "agent",
+      id: agent.id,
+      scopes: ["read"],
+      projects: [{ key: project.key }],
+    });
+  } finally {
+    client.close();
   }
 });

@@ -276,10 +276,7 @@ async function stageModels(
     }
     if ("kind" in expected && expected.kind === "coverage") {
       const modelImport = `../${expected.model}.tla.ts`;
-      const getter =
-        expected.model === "event-log"
-          ? "eventLogCoverage"
-          : `${expected.model}Coverage`;
+      const getter = `${expected.model.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())}Coverage`;
       const probe = readFileSync(join(root, file), "utf8");
       const imports = [
         `import { ${getter} } from "${modelImport}";`,

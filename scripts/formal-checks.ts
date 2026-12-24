@@ -122,6 +122,28 @@ export const inventory = {
       "snoozedGroupsFollowAwakeRows",
     ],
   },
+  "oauth-grant": {
+    actions: [
+      "checkApproval",
+      "commitApproval",
+      "exchangeCode",
+      "refreshToken",
+      "useAccessToken",
+      "revokeGrant",
+      "deactivateAgent",
+      "reactivateAgent",
+      "deactivateApprover",
+      "demoteApprover",
+      "restoreApprover",
+      "disableClient",
+    ],
+    invariants: [
+      "tokenActsAsGrantSubject",
+      "endedGrantsStayEnded",
+      "liveAgentGrantIsEntitled",
+      "agentGrantNeedsChoice",
+    ],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -463,6 +485,11 @@ export const checks = {
     inventory: inventory.inbox,
     minimumStates: 2000,
     search: { model: "inbox", branch: "beta-beta" },
+    singleWorker: true,
+  },
+  "formal/oauth-grant.tla.ts": {
+    inventory: inventory["oauth-grant"],
+    minimumStates: 450,
     singleWorker: true,
   },
 
@@ -923,6 +950,50 @@ export const checks = {
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
   ),
+  "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
+    "oauth-grant",
+    "tokenActsAsGrantSubject",
+    'checkApproval("coder") commitApproval exchangeCode(0)',
+    valueIs("grants", "coder", 0, "subject"),
+    valueIs("grants", "approver", 0, "token"),
+  ),
+  "formal/mutants/oauth-grant-demotion-keeps-grant.tla.ts": mutant(
+    "oauth-grant",
+    "endedGrantsStayEnded",
+    "checkApproval(*) commitApproval demoteApprover",
+    valueIs("approver", "member"),
+    valueIs("endedSlots", true, 0),
+    describes(
+      "the ended grant is still in its slot",
+      (last) => at(field(last, "grants"), 0) !== null,
+    ),
+  ),
+  "formal/mutants/oauth-grant-restore-after-promote.tla.ts": mutant(
+    "oauth-grant",
+    "endedGrantsStayEnded",
+    'checkApproval("coder") commitApproval demoteApprover restoreApprover',
+    valueIs("approver", "admin"),
+    valueIs("endedSlots", true, 0),
+    valueIs("grants", "coder", 0, "subject"),
+  ),
+  "formal/mutants/oauth-grant-no-agent-lock.tla.ts": mutant(
+    "oauth-grant",
+    "liveAgentGrantIsEntitled",
+    'checkApproval("coder") deactivateAgent("coder") commitApproval',
+    valueIs("agentActive", false, "coder"),
+    valueIs("grants", "coder", 0, "subject"),
+  ),
+  "formal/mutants/oauth-grant-fall-back-to-approver.tla.ts": mutant(
+    "oauth-grant",
+    "agentGrantNeedsChoice",
+    "checkApproval(*) commitApproval",
+    describes(
+      "the chosen agent was unavailable and the grant acts as the approver",
+      (last) =>
+        at(field(last, "grants"), 0, "choice") !== "approver" &&
+        at(field(last, "grants"), 0, "subject") === "approver",
+    ),
+  ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
     "event-log",
@@ -1218,6 +1289,13 @@ export const checks = {
         return at(viewed, "read") === true && at(newer, "read") === false;
       },
     ),
+  ),
+  "formal/coverage/oauth-grant-two-agents.tla.ts": cover(
+    "oauth-grant",
+    "TwoAgents",
+    'checkApproval("coder") commitApproval checkApproval("writer") commitApproval refreshToken(*)',
+    valueIs("grants", "coder", 0, "token"),
+    valueIs("grants", "writer", 1, "token"),
   ),
   "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
     ...witness(
