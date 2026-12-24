@@ -2901,7 +2901,7 @@
             ],
             "format": "uuid",
             "default": null,
-            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin."
+            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin, whose API token needs `admin`."
           },
           "teamId": {
             "anyOf": [
@@ -3016,7 +3016,7 @@
             ],
             "format": "uuid",
             "default": null,
-            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin."
+            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin, whose API token needs `admin`."
           },
           "replaceProjectLabels": {
             "type": "boolean",

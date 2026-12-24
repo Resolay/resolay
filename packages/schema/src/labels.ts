@@ -47,7 +47,7 @@ export const LabelName = z.string().trim().min(1).max(50);
 
 const LabelScope = z.nullable(ProjectId).default(null).openapi({
   description:
-    "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin.",
+    "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin, whose API token needs `admin`.",
 });
 
 export const CreateLabelGroup = z
