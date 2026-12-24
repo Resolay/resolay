@@ -11,6 +11,7 @@ const defaults = {
   name: workspaceName,
   agentGuidance: null,
   eventRetentionDays: 90,
+  auditRetentionDays: 90,
 };
 
 async function withDefaultsRestored(run: (api: Client) => Promise<void>) {
@@ -112,6 +113,44 @@ test("event retention of 0 days is refused with a visible error and nothing chan
     expect(await api.request(getWorkspaceRoute)).toMatchObject({
       eventRetentionDays: 30,
     });
+  });
+});
+
+test("only a shorter audit log retention asks for confirmation, which Cancel leaves without saving, and the audit log names the saved days", async ({
+  page,
+}) => {
+  await withDefaultsRestored(async (api) => {
+    const nav = await openWorkspaceSettings(page);
+    const section = page.getByRole("region", { name: "Audit log retention" });
+    const days = section.getByLabel("Days");
+    const dialog = page.getByRole("dialog", {
+      name: "Shorten audit log retention?",
+    });
+    const stored = async () =>
+      (await api.request(getWorkspaceRoute)).auditRetentionDays;
+    await expect(section).toContainText(
+      "A shorter time hides older entries at once. They are deleted within an hour, and this cannot be undone.",
+    );
+
+    await days.fill("120");
+    expect((await save(page, section)).status()).toBe(200);
+    expect(await stored()).toBe(120);
+
+    await days.fill("30");
+    await section.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toContainText("older than 30 days");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(days).toBeFocused();
+    expect(await stored()).toBe(120);
+
+    await days.fill("1");
+    await days.press("Enter");
+    expect((await save(page, dialog, "Shorten retention")).status()).toBe(200);
+    await expect(dialog).toHaveCount(0);
+    expect(await stored()).toBe(1);
+
+    await nav.getByRole("link", { name: "Audit log" }).click();
+    await expect(page.getByText("Entries are kept for 1 day.")).toBeVisible();
   });
 });
 

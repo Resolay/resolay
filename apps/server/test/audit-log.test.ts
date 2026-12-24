@@ -90,6 +90,14 @@ async function listed(reader: Reader, query: string): Promise<string[]> {
   return (await auditPage(reader, query)).data.map((entry) => entry.id);
 }
 
+async function keepAuditLogFor(workspace: Workspace, days: number) {
+  const sent = await send(workspace.app, "PATCH", "/api/v1/workspace", {
+    as: workspace.admin,
+    body: { auditRetentionDays: days },
+  });
+  expect(sent.status).toBe(200);
+}
+
 function summary(entry: AuditEntry) {
   return {
     type: entry.type,
@@ -343,7 +351,7 @@ describe("each audit entry type is written by its action", () => {
   );
 
   test(
-    "an admin's change to a person's role, to the password sign-in switch, and to an identity provider names the admin as actor",
+    "an admin's change to a person's role, to the password sign-in switch, to audit log retention, and to an identity provider names the admin as actor, and saving the same retention records nothing",
     slow,
     async () => {
       const workspace = await setUpWorkspace();
@@ -377,6 +385,16 @@ describe("each audit entry type is written by its action", () => {
           metadata: { passwordSignIn: true, outcome: "success" },
         },
       ]);
+      const saveRetention = () =>
+        recorded(workspace, () => keepAuditLogFor(workspace, 30));
+      expect((await saveRetention()).entries).toEqual([
+        {
+          type: "auditRetentionChange",
+          actor: rootId,
+          metadata: { from: 90, to: 30, outcome: "success" },
+        },
+      ]);
+      expect((await saveRetention()).entries).toEqual([]);
       const created = await recorded(workspace, () =>
         addIdentityProvider(workspace, "corp"),
       );
@@ -1282,16 +1300,23 @@ describe("who reads the audit log", () => {
   });
 });
 
-test("an entry older than 90 days is never listed even when no dispatcher has pruned it", async () => {
+test("an entry older than the audit log retention, 90 days unless an admin sets another, is not listed before pruning deletes it", async () => {
   const workspace = await setUpWorkspace();
-  const [setup] = await listed(workspace, "");
-  await workspace.pool.query(
-    "INSERT INTO auth_audit (at, action, outcome) VALUES (now() - interval '2160 hours 1 minute', 'logout', 'success')",
+  const stored = async (query: string) =>
+    (await workspace.pool.query<{ id: string }>(query)).rows.map(
+      ({ id }) => id,
+    );
+  const inserted = await stored(
+    "INSERT INTO auth_audit (at, action, outcome) SELECT now() - age, 'logout', 'success' FROM unnest(ARRAY['719 hours', '721 hours', '2161 hours']::interval[]) AS age RETURNING id",
   );
-  expect(await listed(workspace, "")).toEqual([setup]);
-  expect(
-    (await workspace.pool.query("SELECT id FROM auth_audit")).rowCount,
-  ).toBe(2);
+  const logouts =
+    "SELECT id FROM auth_audit WHERE action = 'logout' ORDER BY at DESC";
+  expect(await listed(workspace, "?type=logout")).toEqual(inserted.slice(0, 2));
+  await keepAuditLogFor(workspace, 30);
+  expect(await listed(workspace, "?type=logout")).toEqual(inserted.slice(0, 1));
+  expect(await stored(logouts)).toEqual(inserted);
+  await pruneExpired(database(workspace.pool));
+  expect(await stored(logouts)).toEqual(inserted.slice(0, 1));
 });
 
 test("listing and pruning keep entries for 2160 elapsed hours across a daylight saving change", async () => {
@@ -1327,14 +1352,15 @@ test("listing and pruning keep entries for 2160 elapsed hours across a daylight 
 });
 
 test(
-  `after pruneExpired deleted entries older than 90 days, ${failureLimits["account-ip"]} recent failed sign-ins for one email from one address still block the next attempt`,
+  `after pruneExpired deleted entries older than an audit log retention of 1 day, ${failureLimits["account-ip"]} recent failed sign-ins for one email from one address still block the next attempt`,
   slow,
   async () => {
     const workspace = await setUpWorkspace();
     const email = "nobody@example.test";
     const peer = "2001:db8:1::1";
+    await keepAuditLogFor(workspace, 1);
     await workspace.pool.query(
-      "INSERT INTO auth_audit (at, action, outcome, ip, detail) VALUES (now() - interval '2161 hours', 'login', 'failure', $1, $2)",
+      "INSERT INTO auth_audit (at, action, outcome, ip, detail) VALUES (now() - interval '25 hours', 'login', 'failure', $1, $2)",
       [peer, { email }],
     );
     for (let n = 0; n < failureLimits["account-ip"]; n++) {

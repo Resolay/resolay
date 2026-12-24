@@ -18,6 +18,8 @@ export const auditEntryTypes = {
   resetPassword:
     "The server CLI set a new password for a person and ended their sessions and personal access tokens.",
   setPolicy: "An admin turned password sign-in on or off.",
+  auditRetentionChange:
+    "An admin changed the number of days that audit entries are kept.",
   transferBreakGlass:
     "The server CLI made another person the break-glass admin.",
   breakGlass: "The server CLI printed a one-time sign-in link for an admin.",
@@ -148,7 +150,7 @@ export const listAuditEntriesRoute = createRoute({
   responses: {
     200: {
       description:
-        "The audit entries of the last 90 days, newest first. Older entries are left out.",
+        "The audit entries of the last `auditRetentionDays` days, a workspace setting, newest first. Older entries are left out.",
       content: { "application/json": { schema: page(AuditEntry) } },
     },
     400: validationResponse,
