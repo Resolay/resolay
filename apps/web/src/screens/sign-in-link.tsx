@@ -1,4 +1,7 @@
-import { type SignInLinkPreview, signInWithLinkRoute } from "@resolay/schema";
+import {
+  type SignInLinkPreview,
+  signInWithLinkTokenRoute,
+} from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
@@ -45,7 +48,8 @@ function ConfirmSignIn({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const signIn = useMutation({
-    mutationFn: () => api.request(signInWithLinkRoute, { params: { token } }),
+    mutationFn: () =>
+      api.request(signInWithLinkTokenRoute, { body: { token } }),
     onSuccess: async (user) => {
       startSession(queryClient, user);
       await navigate({ to: "/" });

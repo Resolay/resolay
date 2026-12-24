@@ -151,13 +151,14 @@ async function browser(locks: keyof typeof lockManagers = "working") {
     if (request.method === "DELETE") return new Response(null, { status: 204 });
     if (
       pathname === "/api/v1/auth/login" ||
-      (pathname.startsWith("/api/v1/sign-in-links/") &&
-        request.method === "POST")
+      pathname === "/api/v1/auth/sign-in-link"
     ) {
       server.signedIn = (await request.json()).person;
       return Response.json({});
     }
-    if (pathname.startsWith("/api/v1/sign-in-links/")) return Response.json({});
+    if (pathname === "/api/v1/auth/sign-in-link/preview") {
+      return Response.json({});
+    }
     if (pathname === "/api/v1/auth/logout") {
       server.signedIn = null;
       return new Response(null, { status: 204 });
@@ -252,12 +253,13 @@ async function browser(locks: keyof typeof lockManagers = "working") {
         body: JSON.stringify({ person }),
       }),
     signInByLink: (person: string) =>
-      send("/api/v1/sign-in-links/token", {
+      send("/api/v1/auth/sign-in-link", {
         method: "POST",
         body: JSON.stringify({ person }),
       }),
     signOut: () => send("/api/v1/auth/logout", { method: "POST" }),
-    previewTheSignInLink: () => send("/api/v1/sign-in-links/token"),
+    previewTheSignInLink: () =>
+      send("/api/v1/auth/sign-in-link/preview", { method: "POST" }),
     openTheApp: () => send("/api/v1/me"),
     openProjects: () => send("/api/v1/projects?limit=200"),
     personShownOffline: async (): Promise<string | null> => {

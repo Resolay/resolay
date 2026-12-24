@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import {
   AuthPolicy,
-  acceptInviteRoute,
+  acceptInviteWithTokenRoute,
   createIdentityProviderRoute,
   createInviteRoute,
   enableTotpRoute,
@@ -129,9 +129,8 @@ async function invited(
     "token",
   );
   if (token === null) throw new Error("An invite URL carries its token");
-  const user = await gatedApi(world).request(acceptInviteRoute, {
-    params: { token },
-    body: { handle: name, displayName: name, password },
+  const user = await gatedApi(world).request(acceptInviteWithTokenRoute, {
+    body: { token, handle: name, displayName: name, password },
   });
   return { id: user.id, email, password };
 }
@@ -1029,7 +1028,7 @@ test.describe("the Authentik checklist script", () => {
       memberEmailVerified: true,
       passwordOnIdentification: false,
     });
-    const linkPreview = /^GET \/api\/v1\/sign-in-links\/[^/]+$/;
+    const linkPreview = /^POST \/api\/v1\/auth\/sign-in-link\/preview$/;
     let previews = 0;
     world.gate.unavailableWhen = (call) => {
       if (!linkPreview.test(call)) return false;

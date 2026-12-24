@@ -58,17 +58,13 @@ export function offlineRuleFor(request: OfflineRequest): OfflineRule | null {
   return null;
 }
 
-const sessionRoutes =
-  /^\/api\/v1\/(?:auth\/.+|setup|invite-tokens\/[^/]+\/accept)$/;
+const sessionRoutes = /^\/api\/v1\/(?:auth\/.+|setup)$/;
 
-const signInLinkRoute = /^\/api\/v1\/sign-in-links\/[^/]+$/;
+const linkPreviews = /^\/api\/v1\/auth\/(?:sign-in-link|invite)\/preview$/;
 
-export function changesSession({ method, url }: OfflineRequest): boolean {
+export function changesSession({ url }: OfflineRequest): boolean {
   const { pathname } = new URL(url);
-  return (
-    sessionRoutes.test(pathname) ||
-    (method === "POST" && signInLinkRoute.test(pathname))
-  );
+  return sessionRoutes.test(pathname) && !linkPreviews.test(pathname);
 }
 
 export const savedAnswerHeader = "resolay-saved-answer";
