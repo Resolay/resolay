@@ -391,7 +391,7 @@ function ProjectNav() {
         {projects.length === 0 ? (
           <p className="px-2 py-1 text-xs text-ink-muted">No teams yet</p>
         ) : (
-          <ul className="grid gap-px">
+          <ul className="grid grid-cols-1 gap-px">
             {projects.map((project) => (
               <li key={project.id}>
                 <Link
@@ -525,7 +525,7 @@ function SettingsSection({
   return (
     <>
       <h2 className={sidebarHeading}>{title}</h2>
-      <ul className="grid gap-px">{children}</ul>
+      <ul className="grid grid-cols-1 gap-px">{children}</ul>
     </>
   );
 }
