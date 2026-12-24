@@ -1,9 +1,12 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveOutcomeRoute,
   createCommentRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  getProjectRoute,
   listNotificationsRoute,
   type Notification,
   setProjectMemberRoute,
@@ -659,6 +662,16 @@ function uncoveredWhole(element: Element): string | null {
 test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enough to scroll shows each focused field and the title error whole and uncovered, and the footer stays in view and in place", async ({
   browser,
 }) => {
+  const { api } = await workspace();
+  const team = await api.request(getProjectRoute, {
+    params: { key: world.project.key },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: "Website delivery for every regional storefront",
+      leadTeamId: team.id,
+    },
+  });
   await showScreen(
     browser,
     { ...zoomedWindows["1280x800"], colorScheme: "light" },
@@ -746,6 +759,7 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await expectShownAboveTheFooter(error);
     },
   );
+  await api.request(archiveOutcomeRoute, { params: { id: outcome.id } });
 });
 
 test("at 200% zoom of a 1280x800 window, when the server fails to create a New task draft long enough to scroll, Enter in Title shows the reason as an alert whole, uncovered and in view beside the footer, and keeps the typed text", async ({
@@ -781,6 +795,7 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
         "Step 1: check the hero images",
         "Step 2: compress them",
         "Step 3: compare the page weight",
+        "Step 4: check the pages on a phone",
       ];
       await page.keyboard.type(typedTitle);
       await page.keyboard.press("Tab");
