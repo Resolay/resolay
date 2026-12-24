@@ -2,10 +2,13 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { ActorId, Email, User, WorkspaceRole } from "./actors.ts";
 import {
   authenticated,
+  LinkToken,
+  linkTokenRequest,
   NewAccount,
   PasswordSignIn,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { deprecatedOperation } from "./deprecation.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 
@@ -49,6 +52,10 @@ export type InvitePreview = z.infer<typeof InvitePreview>;
 
 export const AcceptInvite = NewAccount.openapi("AcceptInvite");
 export type AcceptInvite = z.infer<typeof AcceptInvite>;
+
+export const AcceptInviteWithToken = AcceptInvite.extend(
+  LinkToken.shape,
+).openapi("AcceptInviteWithToken");
 
 export const ListedUser = User.extend({
   totpEnabled: z.boolean().openapi({
@@ -129,6 +136,7 @@ export const deleteInviteRoute = createRoute({
 });
 
 export const getInviteRoute = createRoute({
+  ...deprecatedOperation("previewInvite"),
   method: "get",
   path: "/api/v1/invite-tokens/{token}",
   operationId: "getInvite",
@@ -143,6 +151,7 @@ export const getInviteRoute = createRoute({
 });
 
 export const acceptInviteRoute = createRoute({
+  ...deprecatedOperation("acceptInviteWithToken"),
   method: "post",
   path: "/api/v1/invite-tokens/{token}/accept",
   operationId: "acceptInvite",
@@ -166,6 +175,31 @@ export const acceptInviteRoute = createRoute({
     404: problemResponse("The link is unknown, used, or expired."),
     409: problemResponse("The handle or email is already in use."),
   },
+});
+
+export const previewInviteRoute = createRoute({
+  method: "post",
+  path: "/api/v1/invite-preview",
+  operationId: "previewInvite",
+  request: linkTokenRequest,
+  responses: {
+    ...getInviteRoute.responses,
+    400: validationResponse,
+    403: problemResponse("The origin does not match."),
+  },
+});
+
+export const acceptInviteWithTokenRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/invite/accept",
+  operationId: "acceptInviteWithToken",
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: AcceptInviteWithToken } },
+    },
+  },
+  responses: acceptInviteRoute.responses,
 });
 
 export const listUsersRoute = createRoute({

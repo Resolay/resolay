@@ -233,3 +233,14 @@ Resolay does not version its API beyond `/api/v1`. An item that will be removed 
 - **Breaking.** The removal or rename of a stable item. An optional request field that becomes required. A required response field that becomes optional or nullable. An accepted type or value that becomes narrower. A new required parameter. A changed status code or problem type for an existing case. The removal of a value from a response enum.
 - **Deprecating.** The operation, parameter, or schema property carries OpenAPI's `deprecated: true`, and its description starts with the reason, as in "Deprecated: use `x` instead." A deprecated MCP tool says "Deprecated:" at the start of its description. OpenAPI has no such flag for a missing scope or a status code, so the description of the operation or the response starts with "Deprecated:" and says what changes. The release notes list each deprecation.
 - **Removing.** A breaking change is allowed only as the removal of an item that an earlier release already marked as deprecated. The release notes of that later release list the removal.
+
+### Deprecated operations
+
+A later release removes these operations. Each replacement takes the token of the link in the request body.
+
+| Deprecated                                  | Use instead                         |
+| ------------------------------------------- | ----------------------------------- |
+| `GET /api/v1/sign-in-links/{token}`         | `POST /api/v1/sign-in-link-preview` |
+| `POST /api/v1/sign-in-links/{token}`        | `POST /api/v1/auth/sign-in-link`    |
+| `GET /api/v1/invite-tokens/{token}`         | `POST /api/v1/invite-preview`       |
+| `POST /api/v1/invite-tokens/{token}/accept` | `POST /api/v1/auth/invite/accept`   |

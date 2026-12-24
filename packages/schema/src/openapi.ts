@@ -26,10 +26,12 @@ import {
   listTokensRoute,
   loginRoute,
   logoutRoute,
+  previewSignInLinkRoute,
   revokeTokenRoute,
   sessionCookieName,
   setupRoute,
   signInWithLinkRoute,
+  signInWithLinkTokenRoute,
 } from "./auth.ts";
 import {
   createMyChatIntegrationRoute,
@@ -176,12 +178,14 @@ import {
 } from "./totp.ts";
 import {
   acceptInviteRoute,
+  acceptInviteWithTokenRoute,
   createInviteRoute,
   deleteInviteRoute,
   getAuthPolicyRoute,
   getInviteRoute,
   listInvitesRoute,
   listUsersRoute,
+  previewInviteRoute,
   updateAuthPolicyRoute,
   updateUserRoute,
 } from "./users.ts";
@@ -287,6 +291,8 @@ export const contractRoutes = [
   logoutRoute,
   getSignInLinkRoute,
   signInWithLinkRoute,
+  previewSignInLinkRoute,
+  signInWithLinkTokenRoute,
   ssoStartRoute,
   ssoCallbackRoute,
   samlStartRoute,
@@ -313,6 +319,8 @@ export const contractRoutes = [
   deleteInviteRoute,
   getInviteRoute,
   acceptInviteRoute,
+  previewInviteRoute,
+  acceptInviteWithTokenRoute,
   listUsersRoute,
   updateUserRoute,
   resetUserTotpRoute,
