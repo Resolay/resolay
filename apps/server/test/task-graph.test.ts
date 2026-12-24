@@ -255,36 +255,57 @@ describe("the task graph", () => {
   });
 });
 
-test("a graph summary hides a Project linked after its neighbor moved to a private team", async () => {
-  const { id } = await project();
-  const { admin } = workspace;
-  const target = await createProject(workspace, admin, "GRAPH");
-  const outcome = result(
-    await outcomes(workspace, admin).create({
-      name: "Private delivery",
-      leadTeamId: target.id,
-    }),
-    201,
-  );
-  const parent = await task(id, "Parent");
-  const child = await task(id, "Child", { parentId: parent.id });
-  const gate = holdTaskSummary(workspace);
-  const read = send(workspace.app, "GET", `/api/v1/tasks/${parent.id}/graph`, {
-    as: alice,
-  });
-  settledBeforeTeardown(read);
-  await gate.queried;
-  written(
-    await patchTask(workspace, admin, child.id, {
-      projectId: target.id,
-      outcomeId: outcome.id,
-    }),
-  );
-  gate.resume();
-  const response = await read;
-  expect(response.status).toBe(200);
-  expect(JSON.stringify(response.body)).not.toContain(outcome.id);
-  expect(response.body).toMatchObject({
-    nodes: [{ id: parent.id }, { id: child.id, outcomeId: null }],
-  });
-}, 30000);
+test.each([
+  ["Upstream", "MOVEDUP"],
+  ["Downstream", "MOVEDDOWN"],
+])(
+  "a graph hides the %s that moved to a private team after it was found",
+  async (moved, key) => {
+    const { id } = await project();
+    const { admin } = workspace;
+    const target = await createProject(workspace, admin, key);
+    const outcome = result(
+      await outcomes(workspace, admin).create({
+        name: "Private delivery",
+        leadTeamId: target.id,
+      }),
+      201,
+    );
+    const upstream = await task(id, "Upstream");
+    const downstream = await task(id, "Downstream");
+    await linked(downstream, upstream);
+    const [hidden, shown] =
+      moved === "Upstream" ? [upstream, downstream] : [downstream, upstream];
+    const gate = holdTaskSummary(workspace);
+    const read = send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${upstream.id}/graph`,
+      {
+        as: alice,
+      },
+    );
+    settledBeforeTeardown(read);
+    await gate.queried;
+    written(
+      await patchTask(workspace, admin, hidden.id, {
+        projectId: target.id,
+        outcomeId: outcome.id,
+      }),
+    );
+    gate.resume();
+    const response = await read;
+    expect(response.status).toBe(200);
+    const answer = JSON.stringify(response.body);
+    for (const part of [outcome.id, target.id, key, moved]) {
+      expect(answer).not.toContain(part);
+    }
+    expect(response.body).toMatchObject({
+      nodes: [upstream, downstream].map(({ id }) =>
+        id === hidden.id ? { id, hidden: true } : { id, title: shown.title },
+      ),
+      edges: [{ from: upstream.id, to: downstream.id, kind: "blocks" }],
+    });
+  },
+  30000,
+);
