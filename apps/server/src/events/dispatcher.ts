@@ -9,7 +9,6 @@ import type {
 import {
   and,
   asc,
-  DrizzleQueryError,
   eq,
   gt,
   inArray,
@@ -41,6 +40,7 @@ import {
   lockEmailOfPerson,
 } from "../db/locks.ts";
 import { outcomeVisibility } from "../db/outcome-visibility.ts";
+import { queryFailure } from "../db/query-failure.ts";
 import {
   actor,
   authAudit,
@@ -550,7 +550,7 @@ async function recordAcceptedAfterTheSendLocks(
     }
   }
   process.stderr.write(
-    `dispatcher: email digest ${delivery.key} was accepted and not recorded: ${String(failure)}\n`,
+    `dispatcher: email digest ${delivery.key} was accepted and not recorded: ${queryFailure(failure) ?? failure}\n`,
   );
 }
 
@@ -958,7 +958,7 @@ async function sendDueOf(
         .catch(async (error: unknown) => {
           if (queue === webhookQueue) {
             process.stderr.write(
-              `dispatcher: webhook ${delivery.owner_id}, event ${delivery.key}: ${String(error instanceof DrizzleQueryError ? error.cause : error)}\n`,
+              `dispatcher: webhook ${delivery.owner_id}, event ${delivery.key}: ${queryFailure(error) ?? error}\n`,
             );
             await setDelivery(pass.db, queue, delivery, {
               attempt: delivery.attempt,
@@ -1346,7 +1346,7 @@ export async function startDispatcher(
         }
         await dispatchOnce(deps);
       } catch (error) {
-        process.stderr.write(`dispatcher: ${String(error)}\n`);
+        process.stderr.write(`dispatcher: ${queryFailure(error) ?? error}\n`);
       }
       if (notified || !running) continue;
       await new Promise<void>((resolve) => {

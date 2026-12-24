@@ -11,7 +11,7 @@ import {
   type UpdateNotificationSettings,
 } from "@resolay/schema";
 import { SMTPServer } from "smtp-server";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { parseConfig } from "../src/config.ts";
 import { database } from "../src/db/client.ts";
 import {
@@ -2456,6 +2456,34 @@ describe("a send under the person's lock", () => {
     await makeDigestsDue(workspace);
     expect(await sendDue(deps)).toBe(0);
     expect(receiver.dataAttempts()).toBe(1);
+  });
+
+  test("an accepted digest that no write can record logs the failed query without its values", async () => {
+    const team = await emailTeam();
+    const { workspace, dispatcher } = team;
+    await assignToBob(team, "Alpha");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    await workspace.pool.query(`
+      CREATE FUNCTION fail_sent_digest_commits() RETURNS trigger LANGUAGE plpgsql AS $body$
+      BEGIN
+        RAISE EXCEPTION 'cannot record %', NEW.state;
+      END $body$;
+      CREATE CONSTRAINT TRIGGER fail_sent_digest_commits AFTER UPDATE ON notification_email
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'succeeded')
+        EXECUTE FUNCTION fail_sent_digest_commits();`);
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    onTestFinished(() => write.mockRestore());
+
+    expect(await sendDue(deps)).toBe(1);
+    const logged = write.mock.calls.map(([chunk]) => String(chunk)).join("");
+    expect(logged).toMatch(
+      /was accepted and not recorded: Failed query: update "notification_email" .*\$1/,
+    );
+    expect(logged).toContain("\ncode: P0001\n");
+    expect(logged).toMatch(/\n {4}at .+:\d+:\d+/);
+    expect(logged).not.toContain("succeeded");
   });
 
   test("a competing scan skips the locked accepted digest despite its expired lease and claims the other person's due digest", async () => {
