@@ -25,6 +25,7 @@ async function setup(role: WorkspaceRole = "admin") {
   const token = await personalToken(workspace, user.credentials, [
     "read",
     "tasks:write",
+    ...(role === "admin" ? ["admin"] : []),
   ]);
   return {
     workspace,
@@ -105,9 +106,9 @@ test("creation replay refuses a project when the authenticated admin is demoted"
   expect(replay.headers.has("Idempotency-Replayed")).toBe(false);
 }, 30000);
 
-test("a member promoted after authentication sees all teams in the list snapshot", async () => {
+test("a token without the admin scope keeps a member's view when its owner is promoted after authentication", async () => {
   const { workspace, user, api, admin, input } = await setup("member");
-  const item = result(await admin.create(input), 201);
+  result(await admin.create(input), 201);
   const read = await requestDuringChange(workspace, {
     lock: pauseAfterAuthentication,
     request: () => api.list("?team=TEAM"),
@@ -116,7 +117,7 @@ test("a member promoted after authentication sees all teams in the list snapshot
         sql`UPDATE app_user SET role = 'admin' WHERE actor_id = ${user.id}`,
       ),
   });
-  expect(listed(read).data).toEqual([item]);
+  refused(read, "not-found");
 }, 30000);
 
 test.each(["create", "edit", "archive", "restore"] as const)(

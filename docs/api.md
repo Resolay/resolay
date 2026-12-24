@@ -12,7 +12,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ### Administrative automation
 
-Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it, to manage Teams the admin has not joined, to manage workspace-wide labels, and to read every event, and `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
+Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and whenever the key relies on the workspace admin role: to use Teams the admin has not joined, to manage Teams where the admin is not a Team admin, to manage workspace-wide labels, and to read every event. Without `admin`, the key acts as an ordinary member. Include `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
 
 These administrative actions require a signed-in browser session and answer `403 session-required` to a personal key holding `admin`:
 
@@ -180,7 +180,7 @@ In API version 1, a Project is an `outcome`, because `project` names a Team. A P
 | `POST /outcomes/{id}/archive` | Hides the project from the default list and prevents edits. Existing task links stay in place.                                                                                                                                 |
 | `POST /outcomes/{id}/restore` | Returns the project to the default list and allows edits again.                                                                                                                                                                |
 
-You can see and edit a project when you belong to at least one participating team. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Workspace admins can act across all teams through a session or personal token. Over MCP they act as members.
+You can see and edit a project when you belong to at least one participating team. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Workspace admins can act across all teams through a session or a personal token with the `admin` scope. With any other token, and over MCP, they act as members.
 
 The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. If your `PATCH` removes the last team you can see, the server saves your changes and returns `204` with no body. Subsequent requests for a project with no visible teams return `404`.
 

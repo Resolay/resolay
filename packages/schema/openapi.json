@@ -2901,7 +2901,7 @@
             ],
             "format": "uuid",
             "default": null,
-            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin."
+            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin, whose API token needs `admin`."
           },
           "teamId": {
             "anyOf": [
@@ -3016,7 +3016,7 @@
             ],
             "format": "uuid",
             "default": null,
-            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin."
+            "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin, whose API token needs `admin`."
           },
           "replaceProjectLabels": {
             "type": "boolean",
@@ -18244,7 +18244,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller belongs to. A workspace admin sees every project.",
+            "description": "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18548,7 +18548,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18806,7 +18806,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18911,7 +18911,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19102,7 +19102,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19210,7 +19210,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19315,7 +19315,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19551,7 +19551,7 @@
             }
           },
           "403": {
-            "description": "A project-scoped entry needs a project admin or a workspace admin, and a workspace-wide one needs a workspace admin. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "A project-scoped entry needs a project admin or a workspace admin with the `admin` scope, and a workspace-wide one needs a workspace admin with the `admin` scope. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19659,7 +19659,7 @@
             }
           },
           "403": {
-            "description": "A project-scoped entry needs a project admin or a workspace admin, and a workspace-wide one needs a workspace admin. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "A project-scoped entry needs a project admin or a workspace admin with the `admin` scope, and a workspace-wide one needs a workspace admin with the `admin` scope. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19895,7 +19895,7 @@
             }
           },
           "403": {
-            "description": "A project-scoped entry needs a project admin or a workspace admin, and a workspace-wide one needs a workspace admin. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "A project-scoped entry needs a project admin or a workspace admin with the `admin` scope, and a workspace-wide one needs a workspace admin with the `admin` scope. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20013,7 +20013,7 @@
             }
           },
           "403": {
-            "description": "A project-scoped entry needs a project admin or a workspace admin, and a workspace-wide one needs a workspace admin. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "A project-scoped entry needs a project admin or a workspace admin with the `admin` scope, and a workspace-wide one needs a workspace admin with the `admin` scope. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20112,7 +20112,7 @@
             }
           },
           "403": {
-            "description": "A project-scoped entry needs a project admin or a workspace admin, and a workspace-wide one needs a workspace admin. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "A project-scoped entry needs a project admin or a workspace admin with the `admin` scope, and a workspace-wide one needs a workspace admin with the `admin` scope. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21175,7 +21175,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Tasks in the projects the caller belongs to, or in every project for a workspace admin, filtered and sorted.",
+            "description": "Tasks in the projects the caller belongs to, or in every project for a workspace admin with the `admin` scope, filtered and sorted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25767,7 +25767,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27063,7 +27063,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller belongs to. A workspace admin sees every project.",
+            "description": "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27367,7 +27367,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27625,7 +27625,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27730,7 +27730,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27921,7 +27921,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28159,7 +28159,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {

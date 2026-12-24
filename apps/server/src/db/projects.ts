@@ -1,5 +1,4 @@
 import {
-  type Actor,
   ActorSummary,
   type CreateProject,
   defaultStatusColors,
@@ -10,13 +9,12 @@ import {
   ProjectMember,
   type ProjectRole,
   ProjectSnapshot,
-  type Scope,
   Status,
   suggestTeamKey,
   withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
-import { hasAdminScope, isWorkspaceAdmin } from "../auth/scopes.ts";
+import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import {
@@ -112,16 +110,11 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
 export type ProjectAccess = "none" | "read" | "manage";
 
 function projectAccess(
-  reader: Actor,
+  reader: Reader,
   projectRole: ProjectRole | null,
-  need: "read" | { manage: ReadonlySet<Scope> },
 ): ProjectAccess {
-  if (
-    projectRole === "admin" ||
-    (need !== "read" && hasAdminScope({ actor: reader, scopes: need.manage }))
-  )
-    return "manage";
-  return projectRole !== null || isWorkspaceAdmin(reader) ? "read" : "none";
+  if (projectRole === "admin" || actsAsWorkspaceAdmin(reader)) return "manage";
+  return projectRole === null ? "none" : "read";
 }
 
 export type VisibleProject = {
@@ -135,9 +128,9 @@ export type ProjectLookup = { found: VisibleProject } | ProjectRefusal;
 
 export async function projectFor(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   where: SQL,
-  need: "read" | { manage: ReadonlySet<Scope> },
+  need: "read" | "manage",
   options: { lock?: boolean } = {},
 ): Promise<ProjectLookup> {
   const query = db
@@ -147,7 +140,7 @@ export async function projectFor(
       projectMember,
       and(
         eq(projectMember.projectId, project.id),
-        eq(projectMember.actorId, reader.id),
+        eq(projectMember.actorId, reader.actor.id),
       ),
     )
     .where(where);
@@ -155,10 +148,10 @@ export async function projectFor(
     ? await query.for("no key update", { of: project })
     : await query;
   const access = visible
-    ? projectAccess(reader, visible.myRole, need)
+    ? projectAccess(reader, visible.myRole)
     : ("none" as const);
   if (!visible || access === "none") return { problem: "not-found" };
-  if (need !== "read" && access !== "manage") return { problem: "forbidden" };
+  if (need === "manage" && access !== "manage") return { problem: "forbidden" };
   return { found: visible };
 }
 

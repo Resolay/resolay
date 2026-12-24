@@ -79,7 +79,7 @@ async function showWriteResult(
     body.task.outcomeId || body.change?.change.changes.outcomeId;
   if (!replayed && !projectReferences) return body;
   return db.transaction(async (tx) => {
-    if (replayed && !(await locateCurrentTask(tx, caller.actor, body.task.id)))
+    if (replayed && !(await locateCurrentTask(tx, caller, body.task.id)))
       return null;
     if (!projectReferences) return body;
     const visible = await outcomeVisibility(tx, caller);
@@ -101,8 +101,8 @@ function canReadDependency(
 ) {
   return db.transaction(
     async (tx) =>
-      (await locateCurrentTask(tx, caller.actor, task)) !== null &&
-      (await locateCurrentTask(tx, caller.actor, blocker)) !== null,
+      (await locateCurrentTask(tx, caller, task)) !== null &&
+      (await locateCurrentTask(tx, caller, blocker)) !== null,
     readSnapshot,
   );
 }
@@ -155,11 +155,7 @@ export function registerTaskRoutes(
   app.openapi(getTaskTimelineRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const located = await locateTask(
-      db,
-      auth.caller.actor,
-      c.req.valid("param").ref,
-    );
+    const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!located) return problem(c, "not-found");
     const data = c.req.valid("query").relay
       ? await changeItemsOf(db, located.id, true, auth.caller)
@@ -244,7 +240,7 @@ export function registerTaskRoutes(
           c.req.valid("header")["idempotency-key"],
           null,
         ),
-        (tx) => setTaskArchived(tx, actor, ref, archived),
+        (tx) => setTaskArchived(tx, auth.caller, ref, archived),
         (task) => ({ status: 200, body: task }),
       );
       if (run.outcome !== "answered") return unanswered(c, run);
@@ -263,8 +259,7 @@ export function registerTaskRoutes(
   app.openapi(getTaskGraphRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { actor } = auth.caller;
-    const root = await locateTask(db, actor, c.req.valid("param").ref);
+    const root = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!root) return problem(c, "not-found");
     return c.json(
       withGraphTeamIds(
@@ -288,7 +283,7 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => linkTasks(tx, actor, ref, request.blockerId),
+      (tx) => linkTasks(tx, auth.caller, ref, request.blockerId),
       ({ dependency, created }) => ({
         status: created ? 201 : 200,
         body: dependency,
@@ -326,7 +321,7 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         null,
       ),
-      (tx) => unlinkTasks(tx, actor, ref, blockerRef),
+      (tx) => unlinkTasks(tx, auth.caller, ref, blockerRef),
       () => ({ status: 204, body: null }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);

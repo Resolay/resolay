@@ -1,5 +1,4 @@
 import {
-  type Actor,
   type GraphEdge,
   type GraphEdgeKind,
   type GraphNode,
@@ -11,6 +10,7 @@ import {
   type TaskSummary,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import type { Reader } from "../auth/scopes.ts";
 import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
 import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
@@ -52,7 +52,7 @@ type Neighbor = { id: TaskId; readable: boolean };
 
 async function neighbors(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   way: Way,
   kinds: readonly GraphEdgeKind[],
   from: readonly TaskId[],
@@ -79,7 +79,7 @@ type Reached = { ids: TaskId[]; hidden: ReadonlySet<TaskId> };
 
 async function walk(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   rootId: TaskId,
   { direction, depth, edges }: TaskGraphQuery,
 ): Promise<{ reached: Reached; truncated: boolean }> {
@@ -184,11 +184,11 @@ async function edgesAmong(
 
 export async function graphAround(
   db: Queryable,
-  caller: OutcomeReader & { actor: Actor },
+  caller: Reader,
   rootId: TaskId,
   options: TaskGraphQuery,
 ): Promise<TaskGraph> {
-  const { reached, truncated } = await walk(db, caller.actor, rootId, options);
+  const { reached, truncated } = await walk(db, caller, rootId, options);
   const { hidden } = reached;
   const nodes = await summaries(
     db,

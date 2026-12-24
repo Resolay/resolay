@@ -43,7 +43,11 @@ async function setup() {
   const full = outcomes(workspace, admin);
   const input = { name: "Milestone", leadTeamId: lead.id, teamIds: [other.id] };
   const item = result(await full.create(input), 201);
-  const token = await personalToken(workspace, admin, ["read", "tasks:write"]);
+  const token = await personalToken(workspace, admin, [
+    "read",
+    "tasks:write",
+    "admin",
+  ]);
   return {
     workspace,
     owner,
@@ -366,8 +370,9 @@ test("an administrator using MCP filters linked tasks and checks new links throu
     title: "Other task",
     outcomeId: item.id,
   });
+  const own = await createProject(workspace, admin, "OWN");
   const unlinked = await newTask(workspace, admin, {
-    projectId: other.id,
+    projectId: own.id,
     title: "Unlinked task",
   });
   result(await full.archive(item.id));
@@ -376,8 +381,8 @@ test("an administrator using MCP filters linked tasks and checks new links throu
       as,
       headers,
     });
-  const link = (outcomeId: string) =>
-    patchTask(workspace, as, unlinked.id, { outcomeId }, headers);
+  const link = (outcomeId: string, projectId?: string) =>
+    patchTask(workspace, as, unlinked.id, { outcomeId, projectId }, headers);
   refused(await list(), "not-found");
   expect(refused(await link(item.id), "team-not-in-outcome")).toEqual(
     refused(await link(randomUUID()), "team-not-in-outcome"),
@@ -386,7 +391,7 @@ test("an administrator using MCP filters linked tasks and checks new links throu
   const filtered = await list();
   expect(filtered.status).toBe(200);
   expect(filtered.body).toMatchObject({ data: [visible], nextCursor: null });
-  refused(await link(item.id), "outcome-archived");
+  refused(await link(item.id, other.id), "outcome-archived");
 }, 30000);
 
 test("each viewer's project and team totals equal the non-archived linked tasks they can list", async () => {

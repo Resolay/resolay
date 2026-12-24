@@ -11,6 +11,7 @@ import {
   withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
+import type { Reader } from "../auth/scopes.ts";
 import { acceptedPreferences } from "../domain/view-preferences.ts";
 import { one, type Queryable } from "./client.ts";
 import { type ProjectRefusal, projectFor, projectKeyIs } from "./projects.ts";
@@ -33,7 +34,7 @@ export function toViewPreferences(row: ViewPreferencesRow): ViewPreferences {
 
 export async function visibleProjectId(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   key: ProjectKey | undefined,
 ): Promise<{ projectId: ProjectId | null } | ProjectRefusal> {
   if (key === undefined) return { projectId: null };
@@ -110,10 +111,10 @@ export async function namedViewPreferences(
 
 export async function visibleTo(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   row: ViewPreferencesRow,
 ): Promise<boolean> {
-  if (row.type === "user" && row.userId !== reader.id) return false;
+  if (row.type === "user" && row.userId !== reader.actor.id) return false;
   if (row.projectId === null) return true;
   const lookup = await projectFor(
     db,

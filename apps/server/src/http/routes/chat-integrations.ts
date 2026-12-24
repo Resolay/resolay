@@ -104,9 +104,9 @@ async function managedBy(
   }
   const lookup = await projectFor(
     db,
-    caller.actor,
+    caller,
     eq(project.id, row.projectId),
-    { manage: caller.scopes },
+    "manage",
   );
   return "problem" in lookup ? null : row;
 }
@@ -146,9 +146,9 @@ export function registerChatIntegrationRoutes(
         return problem(c, "validation", { errors: start.errors });
       const lookup = await projectFor(
         db,
-        auth.caller.actor,
+        auth.caller,
         projectKeyIs(c.req.valid("param").key),
-        { manage: auth.caller.scopes },
+        "manage",
       );
       if ("problem" in lookup) return problem(c, lookup.problem);
       const rows = await pageAfter(
@@ -171,9 +171,9 @@ export function registerChatIntegrationRoutes(
       const request = c.req.valid("json");
       const lookup = await projectFor(
         db,
-        actor,
+        auth.caller,
         projectKeyIs(c.req.valid("param").key),
-        { manage: auth.caller.scopes },
+        "manage",
       );
       if ("problem" in lookup) return problem(c, lookup.problem);
       if (!(await urlAllowed(egressAllow, request.url))) {

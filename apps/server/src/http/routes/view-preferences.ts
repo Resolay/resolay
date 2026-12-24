@@ -29,7 +29,7 @@ export function registerViewPreferencesRoutes(
     const auth = authorizeHuman(c, "read");
     if ("denied" in auth) return auth.denied;
     const { viewType, project: key } = c.req.valid("query");
-    const scope = await visibleProjectId(db, auth.user, key);
+    const scope = await visibleProjectId(db, auth.caller, key);
     if ("problem" in scope) return problem(c, scope.problem);
     const data = await viewPreferencesFor(db, auth.user, {
       viewType,
@@ -49,7 +49,7 @@ export function registerViewPreferencesRoutes(
     const request = c.req.valid("json");
     const scope = await visibleProjectId(
       db,
-      auth.user,
+      auth.caller,
       "project" in request ? request.project : undefined,
     );
     if ("problem" in scope) return problem(c, scope.problem);
@@ -68,7 +68,7 @@ export function registerViewPreferencesRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const row = await namedViewPreferences(db, id);
-    if (!row || !(await visibleTo(db, auth.user, row))) {
+    if (!row || !(await visibleTo(db, auth.caller, row))) {
       return problem(c, "not-found");
     }
     const change = z
@@ -93,7 +93,7 @@ export function registerViewPreferencesRoutes(
       await deleteViewPreferences(db, id);
       return c.body(null, 204);
     }
-    if (await visibleTo(db, auth.user, row)) return problem(c, "forbidden");
+    if (await visibleTo(db, auth.caller, row)) return problem(c, "forbidden");
     return problem(c, "not-found");
   });
 }

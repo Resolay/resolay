@@ -10,10 +10,10 @@ Choose **Projects** in the sidebar to see Projects available to you. Filter by t
 
 Choose **Create project**, enter a name, and choose a lead team. Add other participating teams and optionally choose a lead, state, dates, and description. The lead must be a member of a participating team. Open the Project to edit its properties or add and remove teams.
 
-A team cannot be removed while any of its tasks are linked to the Project, including archived tasks. Move those tasks out of the Project first. Only members of the lead team and workspace admins can archive or restore a Project.
+A team cannot be removed while any of its tasks are linked to the Project, including archived tasks. Move those tasks out of the Project first. Only members of the lead team, and workspace admins in the web app or with an `admin` key, can archive or restore a Project.
 
 ## Progress and visibility
 
 The Project page shows linked tasks and progress for the teams you can see. Completed tasks count as complete and tasks in progress count as one quarter complete. Backlog and unstarted tasks count toward the total. Archived, triage, and canceled tasks do not count. When no tasks count, progress shows 0%.
 
-You can see a Project when you belong to at least one participating team, or when you are a workspace admin. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.
+You can see a Project when you belong to at least one participating team, or when you are a workspace admin in the web app or with an `admin` key. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.

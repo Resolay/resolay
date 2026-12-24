@@ -25,7 +25,7 @@ import {
   lt,
   sql,
 } from "drizzle-orm";
-import { canManageWorkspace } from "../auth/scopes.ts";
+import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
@@ -60,10 +60,10 @@ type EditRefusal =
   | { problem: "precondition-failed"; version: number }
   | { problem: "outcome-team-has-tasks"; teamId: ProjectId; count: number };
 
-async function callerInSnapshot(
-  tx: Transaction,
-  caller: Caller,
-): Promise<Caller | null> {
+export async function callerInSnapshot<C extends Reader>(
+  tx: Queryable,
+  caller: C,
+): Promise<C | null> {
   const { id, kind } = caller.actor;
   const actor =
     kind === "human" ? await findUser(tx, id) : await findAgent(tx, id);
@@ -91,7 +91,7 @@ function visibleTeams(
   column: typeof outcomeTeam.teamId | typeof project.id,
   mode: "read" | "lock" = "read",
 ) {
-  if (canManageWorkspace(caller)) return undefined;
+  if (actsAsWorkspaceAdmin(caller)) return undefined;
   const membership = db
     .select({ id: projectMember.projectId })
     .from(projectMember)
@@ -217,13 +217,13 @@ async function outcomePage(
   if (query.team) {
     const lookup = await projectFor(
       db,
-      caller.actor,
+      caller,
       projectKeyIs(query.team),
       "read",
     );
     if (
       "problem" in lookup ||
-      (!lookup.found.myRole && !canManageWorkspace(caller))
+      (!lookup.found.myRole && !actsAsWorkspaceAdmin(caller))
     )
       return { problem: "not-found" } as const;
     teamId = lookup.found.row.id;
@@ -385,7 +385,7 @@ export async function canReplayOutcome(
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
     if (!caller) return false;
-    if (canManageWorkspace(caller)) return true;
+    if (actsAsWorkspaceAdmin(caller)) return true;
     const visible = await participatingTeams(tx, caller, created.id, "read");
     if (!visible.size) return false;
     return canNameTeams(

@@ -159,7 +159,7 @@ function Consent({
             <>
               <dt className="text-ink-muted">Can read</dt>
               <dd className="min-w-0 wrap-anywhere">
-                {readableTeams(consent, subject)}
+                {readableTeams(subject)}
               </dd>
             </>
           )}

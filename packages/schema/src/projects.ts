@@ -128,7 +128,7 @@ export const projectNotFoundResponse = problemResponse(
 );
 
 export const settingsForbiddenResponse = problemResponse(
-  "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+  "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
 );
 
 const keyTaken = problemResponse(
@@ -144,7 +144,7 @@ export const listProjectsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The projects the caller belongs to. A workspace admin sees every project.",
+        "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
       ...json(page(Project)),
     },
     400: validationResponse,

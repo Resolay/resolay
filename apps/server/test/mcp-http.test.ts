@@ -302,7 +302,10 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     const workspaceLabel = { ...fields, name: "Workspace review" };
     const edit = { name: "Reviewed" };
 
-    for (const args of [workspaceLabel, { id, ...edit }]) {
+    for (const [args, status, type] of [
+      [workspaceLabel, 403, "forbidden"],
+      [{ id, ...edit }, 404, "not-found"],
+    ] as const) {
       const response = await post(
         app,
         "/mcp",
@@ -313,7 +316,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       expect(await response.json()).toMatchObject({
         result: {
           isError: true,
-          structuredContent: { status: 403, type: problemType("forbidden") },
+          structuredContent: { status, type: problemType(type) },
         },
       });
     }
@@ -350,12 +353,21 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
   });
 
   test.each(mcpEndpoints)(
-    "%s keeps the admin's real identity and project and task reads",
+    "%s keeps the admin's real identity and reads only the projects and tasks the admin has joined",
     async (endpoint) => {
       const { workspace, mia } = await team();
       const { app, admin } = workspace;
       const project = await createProject(workspace, mia.credentials, "OPS");
+      const hidden = await createProject(workspace, mia.credentials, "HID");
+      await taskOf({ workspace, mia, project: hidden });
       const taskId = await taskOf({ workspace, mia, project });
+      await setMember(
+        workspace,
+        project.key,
+        await adminId(workspace),
+        "member",
+        mia.credentials,
+      );
       const key = await personalToken(workspace, admin, [
         ...scopesHeldBy("admin"),
       ]);
@@ -364,8 +376,11 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       const { result } = (await whoami.json()) as { result: CallToolResult };
       const identity = Me.parse(result.structuredContent);
       expect(identity).toMatchObject({ role: "admin", scopes: personScopes });
-      expect(identity.projects).not.toContainEqual(
+      expect(identity.projects).toContainEqual(
         expect.objectContaining({ id: project.id }),
+      );
+      expect(identity.projects).not.toContainEqual(
+        expect.objectContaining({ id: hidden.id }),
       );
 
       const comparisons = [
@@ -373,7 +388,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
           "list_projects",
           {},
           "/api/v1/projects",
-          { id: project.id, myRole: null },
+          { id: project.id, myRole: "member" },
         ],
         ["list_tasks", {}, "/api/v1/tasks", { identifier: taskId }],
         [
@@ -384,8 +399,12 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         ],
       ] as const;
       for (const [tool, args, path, expectedRow] of comparisons) {
-        const rest = await send(app, "GET", path, { as: key });
+        const rest = await send(app, "GET", path, {
+          as: key,
+          mcpEndpoint: endpoint,
+        });
         expect(rest.status).toBe(200);
+        expect(rest.text).not.toContain(hidden.id);
         if (expectedRow) {
           expect(rest.body).toMatchObject({
             data: expect.arrayContaining([
@@ -407,22 +426,37 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     },
   );
 
-  test("an admin's MCP client can still save tasks and comments in a project they have not joined", async () => {
+  test("an admin's MCP client saves tasks and comments in a project only after the admin joins it", async () => {
     const { workspace, mia } = await team();
     const { app, admin } = workspace;
     const project = await createProject(workspace, mia.credentials, "OPS");
     const key = await personalToken(workspace, admin, [
       ...scopesHeldBy("admin"),
     ]);
-    const saved = await post(
-      app,
-      "/mcp",
-      bearer(key.secret),
-      toolCall("save_task", {
-        projectId: project.id,
-        title: "Review the plan",
-      }),
+    const save = () =>
+      post(
+        app,
+        "/mcp",
+        bearer(key.secret),
+        toolCall("save_task", {
+          projectId: project.id,
+          title: "Review the plan",
+        }),
+      );
+    expect(await (await save()).json()).toMatchObject({
+      result: {
+        isError: true,
+        structuredContent: { status: 404, type: problemType("not-found") },
+      },
+    });
+    await setMember(
+      workspace,
+      project.key,
+      await adminId(workspace),
+      "member",
+      mia.credentials,
     );
+    const saved = await save();
     expect(saved.status).toBe(200);
     const { result } = (await saved.json()) as { result: CallToolResult };
     const { task } = TaskWriteResult.parse(result.structuredContent);
@@ -1617,7 +1651,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
   });
 });
 
-test("an MCP workspace admin without a participating team reads tasks without their Project links or history IDs", async () => {
+test("an MCP workspace admin reads and moves a task and its Project link only after joining its Teams", async () => {
   const workspace = await setUpWorkspace();
   const { admin } = workspace;
   const source = await createProject(workspace, admin, "SOURCE");
@@ -1655,41 +1689,32 @@ test("an MCP workspace admin without a participating team reads tasks without th
     status: 404,
     type: problemType("not-found"),
   });
-  const listed = await call(client, "list_tasks");
-  expect(listed.isError).toBeFalsy();
-  expect(listed.structuredContent).toMatchObject({
-    data: [{ id: task.id, outcomeId: null }],
+  expect((await call(client, "list_tasks")).structuredContent).toEqual({
+    data: [],
+    nextCursor: null,
   });
-  expect(JSON.stringify(listed)).not.toContain(outcome.id);
-  const noVisibleLink = await call(client, "list_tasks", { outcome: "none" });
-  expect(noVisibleLink.structuredContent).toEqual(listed.structuredContent);
-  const shown = await call(client, "get_task", {
-    id: task.id,
-    include: "relay,graph",
-  });
-  expect(shown.isError).toBeFalsy();
-  expect(shown.structuredContent).toMatchObject({
-    id: task.id,
-    outcomeId: null,
-    relay: [
-      {
-        change: {
-          changes: {
-            outcomeId: { from: null, to: null, toHidden: { hidden: true } },
-          },
-        },
-      },
-    ],
-  });
-  expect(JSON.stringify(shown)).not.toContain(outcome.id);
-  const move = await call(client, "save_task", {
-    id: task.id,
-    projectId: target.id,
-  });
-  expect(move.isError).toBeFalsy();
-  expect(JSON.stringify(move)).not.toContain(outcome.id);
+  const show = { id: task.id, include: "relay,graph" };
+  const move = { id: task.id, projectId: target.id };
+  for (const [tool, args] of [
+    ["get_task", show],
+    ["save_task", move],
+  ] as const) {
+    const refused = await call(client, tool, args);
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent).toMatchObject({ status: 404 });
+    expect(JSON.stringify(refused)).not.toContain(outcome.id);
+  }
+  await setMember(workspace, source.key, viewer.id);
+  expect(
+    (await call(client, "get_task", show)).structuredContent,
+  ).toMatchObject({ id: task.id, outcomeId: outcome.id });
+  expect(
+    (await call(client, "save_task", move)).structuredContent,
+  ).toMatchObject({ status: 404 });
+  await setMember(workspace, target.key, viewer.id);
+  expect((await call(client, "save_task", move)).isError).toBeFalsy();
   expect(await readTask(workspace, admin, task.id)).toMatchObject({
     projectId: target.id,
-    outcomeId: null,
+    outcomeId: outcome.id,
   });
 });

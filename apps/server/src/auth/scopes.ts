@@ -8,27 +8,25 @@ export function isWorkspaceAdmin(actor: Actor): boolean {
   return holderOf(actor) === "admin";
 }
 
-export type WorkspaceAuthority = "full" | "mcp";
+export type WorkspaceAuthority = "full" | "mcp" | "member";
 
-export function canManageWorkspace({
-  actor,
-  authority,
-}: {
-  actor: Actor;
-  authority: WorkspaceAuthority;
-}): boolean {
+export type Reader = { actor: Actor; authority: WorkspaceAuthority };
+
+export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {
   return authority === "full" && isWorkspaceAdmin(actor);
 }
 
-export function hasAdminScope({
+function canManageEveryWebhook({
   actor,
   scopes,
 }: {
   actor: Actor;
   scopes: ReadonlySet<Scope>;
 }): boolean {
-  return scopes.has("admin") && isWorkspaceAdmin(actor);
+  return isWorkspaceAdmin(actor) && scopes.has("webhooks:manage");
 }
+
+export { canManageEveryWebhook as canManageWorkspace };
 
 export type ScopeGrant =
   | { granted: true; scopes: Scope[] }

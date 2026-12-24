@@ -212,7 +212,7 @@ export async function callerOfBearer(
     const scopes = bearer.scopes.filter((scope) => held.has(scope));
     return {
       actor,
-      authority,
+      authority: scopes.includes("admin") ? authority : "member",
       scopes: scopesForAuthority(new Set(scopes), authority),
       credential: credentialOf(bearer),
     };

@@ -111,10 +111,11 @@ async function visibleTasksOf(
   reader: User,
   taskIds: readonly TaskId[],
 ): Promise<Set<TaskId>> {
+  const visible = visibleTo({ actor: reader, authority: "full" });
   const rows = await db
     .select({ id: task.id })
     .from(task)
-    .where(and(inArray(task.id, [...taskIds]), visibleTo(reader)));
+    .where(and(inArray(task.id, [...taskIds]), visible));
   return new Set(rows.map(({ id }) => id));
 }
 
