@@ -6,6 +6,7 @@ import {
   eq,
   inArray,
   isNotNull,
+  isNull,
   lt,
   lte,
   not,
@@ -155,6 +156,7 @@ async function heldAccess(
     .where(
       and(
         eq(oauthGrant.userId, userId),
+        isNull(oauthGrant.agentId),
         eq(oauthGrant.clientId, clientId),
         eq(oauthGrant.resource, endpoint),
         liveGrant,

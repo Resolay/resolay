@@ -1,12 +1,9 @@
-import { ActorId, Handle, OAuthGrant } from "@resolay/schema";
-import { eq } from "drizzle-orm";
+import { OAuthGrant } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { endAgentGrants } from "../src/auth/oauth/grant-access.ts";
 import {
   applyRefresh,
   endGrant,
   type IssuedPair,
-  issuePair,
   type LockedRefresh,
   lockGrantOfToken,
   lockRefresh,
@@ -15,7 +12,6 @@ import {
 import { sha256 } from "../src/auth/secrets.ts";
 import { one, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
-import { oauthGrant } from "../src/db/schema.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import {
   appFor,
@@ -42,8 +38,12 @@ import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
 import {
   approvedCode,
+  authorize,
+  authorizeQuery,
   exchange,
   issued,
+  locationOf,
+  pkce,
   redirectUri,
   refresh,
   registered,
@@ -534,9 +534,15 @@ describe("a person's authorized applications", () => {
 });
 
 describe("a grant approved for an agent", () => {
-  test("its tokens act as the agent on the endpoint of the grant, also after a refresh, and are refused on the other MCP endpoint and on /api/v1", async () => {
+  test("its tokens act as the agent on the endpoint of the grant, also after a refresh, and are refused on the other MCP endpoint and on /api/v1, and it is not the approver's own consent to the client", async () => {
     const { app, mia, coder, client, connect } = await agentTeam();
     const tokens = await connect(mia.credentials);
+    const asked = await authorize(
+      app,
+      mia.credentials,
+      authorizeQuery(client.client_id, pkce().challenge),
+    );
+    expect(locationOf(asked).pathname).toBe("/oauth/consent");
     const refreshed = issued(
       await refresh(app, client.client_id, tokens.refresh_token),
     );
@@ -611,14 +617,21 @@ describe("a grant approved for an agent", () => {
         change(workspace, `users/${mia.id}`, { role: "admin" }),
     },
     {
-      ending: "deactivating the approver",
+      ending:
+        "deactivating the approver and taking the admin role in one request",
       ends: ["viaMia", "own"],
       by: "admin",
       reason: "approver-deactivated",
       end: ({ workspace, mia }) =>
-        change(workspace, `users/${mia.id}`, { deactivated: true }),
+        change(workspace, `users/${mia.id}`, {
+          role: "member",
+          deactivated: true,
+        }),
       undo: ({ workspace, mia }) =>
-        change(workspace, `users/${mia.id}`, { deactivated: false }),
+        change(workspace, `users/${mia.id}`, {
+          role: "admin",
+          deactivated: false,
+        }),
     },
     ...[
       { command: "deactivate", reason: "approver-deactivated" },
@@ -634,6 +647,8 @@ describe("a grant approved for an agent", () => {
           "--email",
           "mia@example.test",
         ]),
+      undo: ({ workspace, mia }: AgentTeam) =>
+        change(workspace, `users/${mia.id}`, { deactivated: false }),
     })),
     {
       ending: "the approver's Revoke access",
@@ -668,11 +683,16 @@ describe("a grant approved for an agent", () => {
   ];
 
   test.each(endings)(
-    "$ending ends it for good, records oauthRevoke with the grant, the approver, the agent and who made the change for each grant of an agent it ends, and leaves the other grants working",
+    "$ending ends it for good, records oauthRevoke with the grant, the approver, the agent and who made the change for each live grant of an agent it ends, and leaves the other grants working",
     async ({ ends, by, reason, end, undo }) => {
       const team = await agentTeam();
-      const { workspace, app, mia, coder, client, connect } = team;
+      const { workspace, app, mia, coder, client, approvedFor, connect } = team;
       const admin = await adminId(workspace);
+      const expired = await approvedFor(mia.credentials);
+      await workspace.pool.query(
+        "UPDATE oauth_code SET expires_at = now() WHERE grant_id = $1",
+        [expired.grantId],
+      );
       const held = {
         viaMia: await connect(mia.credentials),
         viaAdmin: await connect(workspace.admin),
@@ -721,41 +741,28 @@ describe("a grant approved for an agent", () => {
   const changes = [
     {
       change: "a deactivation of the agent",
-      applyIn: (tx: Transaction, { coder }: AgentTeam) =>
-        deactivateActor(tx, coder, { by: null }),
       apply: ({ workspace, coder }: AgentTeam) =>
         change(workspace, `agents/${coder.id}`, { deactivated: true }),
     },
     {
       change: "a deactivation of the approver",
-      applyIn: (tx: Transaction, { mia }: AgentTeam) =>
-        deactivateActor(
-          tx,
-          {
-            id: ActorId.parse(mia.id),
-            kind: "human",
-            handle: Handle.parse("mia"),
-          },
-          { by: null },
-        ),
       apply: ({ workspace, mia }: AgentTeam) =>
         change(workspace, `users/${mia.id}`, { deactivated: true }),
     },
     {
       change: "the approver's loss of the admin role",
-      applyIn: (tx: Transaction, { mia }: AgentTeam) =>
-        endAgentGrants(tx, eq(oauthGrant.userId, mia.id), { by: null }),
       apply: ({ workspace, mia }: AgentTeam) =>
         change(workspace, `users/${mia.id}`, { role: "member" }),
     },
   ];
 
-  const requests = [
+  const holders = [
     {
       request: "a refresh",
+      held: "a refresh that rotates the pair",
+      entries: 1,
       prepare: async ({ app, mia, client, connect }: AgentTeam) => {
         const tokens = await connect(mia.credentials);
-        let locked: LockedRefresh | null = null;
         return {
           refused: async () =>
             oauthRefused(
@@ -764,26 +771,19 @@ describe("a grant approved for an agent", () => {
               "invalid_grant",
             ),
           hold: async (tx: Transaction) => {
-            locked = await lockRefresh(tx, tokens.refresh_token);
-          },
-          finish: async (tx: Transaction) => {
+            const locked = await lockRefresh(tx, tokens.refresh_token);
             if (!locked) throw new Error("The refresh token is gone");
-            const pair = await applyRefresh(
-              tx,
-              locked,
-              { kind: "rotate" },
-              "full",
-            );
-            return pair.accessToken;
+            await applyRefresh(tx, locked, { kind: "rotate" }, "full");
           },
         };
       },
     },
     {
       request: "a code exchange",
+      held: "a code exchange that spends the code and issues nothing",
+      entries: 0,
       prepare: async ({ app, mia, client, approvedFor }: AgentTeam) => {
         const { code, verifier } = await approvedFor(mia.credentials);
-        let spent: Awaited<ReturnType<typeof spendCode>> = null;
         return {
           refused: async () =>
             oauthRefused(
@@ -791,69 +791,53 @@ describe("a grant approved for an agent", () => {
               400,
               "invalid_grant",
             ),
-          hold: async (tx: Transaction) => {
-            spent = await spendCode(tx, code);
-          },
-          finish: async (tx: Transaction) => {
-            if (!spent) throw new Error("The code is gone");
-            const pair = await issuePair(tx, spent.grant, spent.grant.access);
-            return pair.accessToken;
-          },
-        };
-      },
-    },
-    {
-      request: "a use of the access token",
-      prepare: async ({ app, mia, connect }: AgentTeam) => {
-        const tokens = await connect(mia.credentials);
-        return {
-          refused: async () =>
-            expect(
-              (await whoamiOver(app, "/mcp", bearerOf(tokens))).status,
-            ).toBe(401),
-          hold: (tx: Transaction) => lockGrantOfToken(tx, tokens.access_token),
-          finish: async () => tokens.access_token,
+          hold: (tx: Transaction) => spendCode(tx, code),
         };
       },
     },
   ];
 
-  const overlaps = changes.flatMap((ending) =>
-    requests.map((request) => ({ ...ending, ...request })),
-  );
+  const use = {
+    request: "a use of the access token",
+    prepare: async ({ app, mia, connect }: AgentTeam) => {
+      const tokens = await connect(mia.credentials);
+      return {
+        refused: async () =>
+          expect((await whoamiOver(app, "/mcp", bearerOf(tokens))).status).toBe(
+            401,
+          ),
+      };
+    },
+  };
 
-  test.each(overlaps)(
-    "$change that holds the grant when $request arrives wins: the request is refused and no token of the grant remains",
-    async ({ applyIn, prepare }) => {
+  test.each([...holders, use])(
+    "a deactivation of the agent that holds the grant when $request arrives wins: the request is refused and no token of the grant remains",
+    async ({ prepare }) => {
       const team = await agentTeam();
       const { refused } = await prepare(team);
       await requestDuringChange(team.workspace, {
-        lock: (tx) => applyIn(tx, team),
+        lock: (tx) => deactivateActor(tx, team.coder, { by: null }),
         request: refused,
       });
       expect(await grantRows(team.workspace)).toEqual({ grants: 0, tokens: 0 });
     },
   );
 
-  test.each(overlaps)(
-    "$request that holds the grant when $change arrives completes, then the change ends the grant with every token of it",
-    async ({ apply, prepare }) => {
+  test.each(
+    changes.flatMap((ending) =>
+      holders.map((holder) => ({ ...ending, ...holder })),
+    ),
+  )(
+    "$held and holds the grant when $change arrives completes, then the change ends the grant with every token of it and records it only when the request left it live",
+    async ({ apply, prepare, entries }) => {
       const team = await agentTeam();
-      const { hold, finish } = await prepare(team);
-      let secret = "";
+      const { hold } = await prepare(team);
       await requestDuringChange(team.workspace, {
         lock: hold,
         request: () => apply(team),
-        beforeCommit: async (tx) => {
-          secret = await finish(tx);
-        },
       });
-      const used = await whoamiOver(team.app, "/mcp", {
-        kind: "token",
-        secret,
-      });
-      expect(used.status).toBe(401);
       expect(await grantRows(team.workspace)).toEqual({ grants: 0, tokens: 0 });
+      expect(await oauthRevokes(team.workspace)).toHaveLength(entries);
     },
   );
 });

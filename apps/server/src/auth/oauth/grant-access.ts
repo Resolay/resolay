@@ -5,12 +5,13 @@ import {
   count,
   countDistinct,
   eq,
+  getTableColumns,
   isNotNull,
   not,
   type SQL,
   sql,
 } from "drizzle-orm";
-import type { Queryable, Transaction } from "../../db/client.ts";
+import { one, type Queryable, type Transaction } from "../../db/client.ts";
 import {
   actor,
   apiToken,
@@ -118,13 +119,21 @@ export async function endAgentGrants(
   ending: GrantEnding,
 ): Promise<void> {
   const held = await tx
-    .select({ grant: oauthGrant, live: sql<boolean>`${liveGrant}` })
+    .select({ id: oauthGrant.id })
     .from(oauthGrant)
     .where(and(condition, isNotNull(oauthGrant.agentId)))
     .orderBy(asc(oauthGrant.id))
     .for("update");
-  for (const { grant, live } of held) {
-    await tx.delete(oauthGrant).where(eq(oauthGrant.id, grant.id));
+  for (const { id } of held) {
+    const { live, ...grant } = one(
+      await tx
+        .delete(oauthGrant)
+        .where(eq(oauthGrant.id, id))
+        .returning({
+          ...getTableColumns(oauthGrant),
+          live: sql<boolean>`${liveGrant}`,
+        }),
+    );
     if (live) await recordGrantEnd(tx, grant, ending);
   }
 }

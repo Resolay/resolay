@@ -285,7 +285,11 @@ export function registerUserRoutes(
           .where(eq(appUser.actorId, id));
       }
       const ending = { by: auth.user.id, from: clientInfo(c) };
-      if (change.role !== undefined && change.role !== "admin") {
+      if (
+        change.role !== undefined &&
+        change.role !== "admin" &&
+        change.deactivated !== true
+      ) {
         await endAgentGrants(tx, eq(oauthGrant.userId, id), {
           ...ending,
           reason: "approver-lost-admin",
