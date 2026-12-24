@@ -2,6 +2,7 @@ import type {
   CreateViewPreferences,
   ProjectKey,
   TaskSort,
+  TeamViewType,
   ViewPreferences,
   ViewPreferencesType,
   ViewPreferencesValues,
@@ -19,8 +20,8 @@ export type Grouping = Display["taskGrouping"];
 export type Ordering = Display["viewOrdering"];
 
 export type DisplayView =
-  | { viewType: "allTasks"; project: ProjectKey }
-  | { viewType: Exclude<ViewType, "allTasks"> };
+  | { viewType: TeamViewType; project: ProjectKey }
+  | { viewType: Exclude<ViewType, TeamViewType> };
 
 type Choices<Value> = readonly { value: Value; label: string }[];
 
@@ -71,32 +72,35 @@ const openByStatusType: Display = {
   ...commonDefaults,
 };
 
-export const displayViews: Record<
-  ViewType,
-  { builtIn: Display; choices: DisplayChoices }
-> = {
-  allTasks: {
-    builtIn: {
-      layout: "list",
-      taskGrouping: "status",
-      viewOrdering: "priority",
-      showCompletedTasks: "all",
-      ...commonDefaults,
-    },
-    choices: {
-      layout: [
-        { value: "list", label: "List" },
-        { value: "board", label: "Board" },
-      ],
-      taskGrouping: [
-        { value: "status", label: "Status" },
-        priorityGrouping,
-        noGrouping,
-      ],
-      viewOrdering: orderings,
-      showCompletedTasks: null,
-    },
+type ViewDisplay = { builtIn: Display; choices: DisplayChoices };
+
+const teamView: ViewDisplay = {
+  builtIn: {
+    layout: "list",
+    taskGrouping: "status",
+    viewOrdering: "priority",
+    showCompletedTasks: "all",
+    ...commonDefaults,
   },
+  choices: {
+    layout: [
+      { value: "list", label: "List" },
+      { value: "board", label: "Board" },
+    ],
+    taskGrouping: [
+      { value: "status", label: "Status" },
+      priorityGrouping,
+      noGrouping,
+    ],
+    viewOrdering: orderings,
+    showCompletedTasks: null,
+  },
+};
+
+export const displayViews: Record<ViewType, ViewDisplay> = {
+  allTasks: teamView,
+  activeTasks: teamView,
+  backlog: teamView,
   myTasks: {
     builtIn: openByStatusType,
     choices: myTasksChoices,

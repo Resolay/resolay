@@ -110,6 +110,24 @@ test("Set as default saves every option the view offers, and leaves out those it
   });
 });
 
+test("the active and backlog views of a team start grouped by status and ordered by priority, with the choices of the view of all tasks", () => {
+  for (const viewType of ["activeTasks", "backlog"] as const) {
+    expect(resolveDisplay(viewType, storedDisplay([]), untouched)).toEqual({
+      layout: "list",
+      taskGrouping: "status",
+      viewOrdering: "priority",
+      showCompletedTasks: "all",
+      fieldPriority: true,
+      fieldAssignee: true,
+      showEmptyGroupsList: false,
+      showEmptyGroupsBoard: true,
+    });
+    expect(displayViews[viewType].choices).toEqual(
+      displayViews.allTasks.choices,
+    );
+  }
+});
+
 test("a board never shows a list without grouping: no grouping becomes status grouping, and the other groupings stay", () => {
   expect(boardGrouping("none")).toBe("status");
   expect(boardGrouping("priority")).toBe("priority");
