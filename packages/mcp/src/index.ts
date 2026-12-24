@@ -206,7 +206,8 @@ export function createMcpServer(
   register(
     "save_task",
     {
-      description: "Create a task, or update the task named by `id`.",
+      description:
+        "Create a task, or update the task named by `id`. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,

@@ -1,5 +1,5 @@
 {
-  "id": "876520c1-9ffd-46e2-9bec-4a01c8597935",
+  "id": "75f9842b-ee3d-47d6-b518-fdf776b86488",
   "prevId": "3ea92215-b5f7-4871-8b26-9b0a2caab518",
   "version": "7",
   "dialect": "postgresql",
@@ -5491,37 +5491,9 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "removed_by": {
-          "name": "removed_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "removed_at": {
-          "name": "removed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
-      "indexes": {
-        "task_pull_request_pull_request": {
-          "name": "task_pull_request_pull_request",
-          "columns": [
-            {
-              "expression": "pull_request_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "task_pull_request_task_id_task_id_fk": {
           "name": "task_pull_request_task_id_task_id_fk",
@@ -5555,19 +5527,6 @@
           "tableTo": "actor",
           "columnsFrom": [
             "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "task_pull_request_removed_by_actor_id_fk": {
-          "name": "task_pull_request_removed_by_actor_id_fk",
-          "tableFrom": "task_pull_request",
-          "tableTo": "actor",
-          "columnsFrom": [
-            "removed_by"
           ],
           "columnsTo": [
             "id"

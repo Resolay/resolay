@@ -49,7 +49,7 @@ A webhook can send up to 20 secret headers with every delivery, such as the `Aut
 
 ## Task pull request links
 
-`task.created` and `task.updated` include `data.object.pullRequestCount`, the number of pull requests linked to the task. A write that links or unlinks a pull request or replaces a link's title raises the task's version and sends one `task.created` or `task.updated`, also when it changes fields. That event carries `data.pullRequests`, the task's links after the write, each as `{ url, title }`. `data.previous.pullRequestCount` is present only when the number changed. An event stored before the count existed answers `pullRequestCount: 0`.
+`task.created` and `task.updated` include `data.object.pullRequestCount`, the number of pull requests linked to the task. A write that links or unlinks a pull request or replaces a link's title raises the task's version and sends one `task.created` or `task.updated`, also when it changes fields. That event carries `data.pullRequests`, the task's links after the write, each as `{ url, title }`. `data.previous.pullRequestCount` is present only when the number changed. An event stored before the count existed answers `pullRequestCount: 0` in `data.object`, and the task in its `data.context` answers without the field.
 
 ## Outbound address rule
 
