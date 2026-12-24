@@ -1,4 +1,5 @@
 import type { Node } from "prosemirror-model";
+import { EditorState } from "prosemirror-state";
 import { describe, expect, test } from "vitest";
 import { corpus } from "./corpus/index.ts";
 import { parseMarkdown, serializeMarkdown } from "./format.ts";
@@ -76,14 +77,70 @@ test.each([
   ["https://example.test/?a=1&copy;=2", "end\\"],
   ["/a(b)?q=one&foo;", 'a "quote" and \\ slash'],
   ["https://example.test/path%20with%20spaces", "parentheses (and) spaces"],
-])("link destination %s and title %s round-trip", (href, title) => {
+  ["/a b", null],
+  ["https://example.test/a <b> (c) \\d &copy; ü", "title"],
+  ["/x", ""],
+  ["/a b", ""],
+  ["/a b\nc", null],
+  ["/a b\rc", null],
+  ["/a\nb", "title"],
+  ["/a\tb", null],
+  ["", null],
+  ["", ""],
+  ["", "title"],
+])("link and image destination %j and title %j round-trip", (href, title) => {
   const doc = paragraph(
     schema.text("label", [marks.link.create({ href, title })]),
+    nodes.image.create({ src: href, title, alt: "photo" }),
   );
-  const loaded = parseMarkdown(serializeMarkdown(doc));
-  expect(loaded.firstChild?.firstChild?.marks[0]?.attrs).toEqual({
-    href,
-    title,
+  expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(doc.toJSON());
+});
+
+test.each(["https://example.test/a b", "https://example.test/<a> b"])(
+  "a link labeled with its own address %j round-trips",
+  (href) => {
+    const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
+    expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(
+      doc.toJSON(),
+    );
+  },
+);
+
+test.each([
+  ["[label](</a b>)", "[label](</a b>)"],
+  ["[label](/a%20b)", "[label](/a%20b)"],
+  ['[label](/x "")', '[label](/x "")'],
+  ["[label](/x '')", '[label](/x "")'],
+  ["[label](/x ())", '[label](/x "")'],
+  ["[label](/x)", "[label](/x)"],
+  ["[label]()", "[label]()"],
+  ['[label](<> "")', '[label](<> "")'],
+  ['![photo](<> "")', '![photo](<> "")'],
+  ["[label](</a b&#10;c>)", "[label](</a b&#10;c>)"],
+  ["![photo](</a b&#13;c>)", "![photo](</a b&#13;c>)"],
+  ['![photo](</a b> "")', '![photo](</a b> "")'],
+  [
+    '[https://example.test/x](https://example.test/x "")',
+    '[https://example.test/x](https://example.test/x "")',
+  ],
+])("%s saves as %s", (markdown, expected) => {
+  expect(loadAndSave(markdown)).toBe(expected);
+});
+
+test.each([
+  "java&#9;script:alert(1)",
+  "java&#10;script:alert(1)",
+  "java&#13;script:alert(1)",
+  "&#10; javascript:alert(1)",
+  "javascript:alert(1) //",
+  "data:text/html, x",
+])("the unsafe destination %s makes no link or image", (destination) => {
+  const loaded = parseMarkdown(
+    `[label](<${destination}>) ![photo](<${destination}>)`,
+  );
+  loaded.descendants((node) => {
+    expect(node.marks).toEqual([]);
+    expect(node.type).not.toBe(nodes.image);
   });
 });
 
@@ -94,6 +151,55 @@ test("an autolink with an entity-shaped query round-trips", () => {
 });
 
 const serverMentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
+
+const mentionsOf = (doc: Node) => {
+  const handles: string[] = [];
+  doc.descendants((node) => {
+    if (node.type === nodes.mention) handles.push(node.attrs.handle);
+  });
+  return handles;
+};
+
+test.each([
+  ["@ada_x", "@ada_x", ["ada_x"]],
+  ["@ada_", "@ada_", ["ada_"]],
+  ["@ada_-x, look", "@ada_-x, look", ["ada_-x"]],
+  ["@ada-_x and @bob_", "@ada-_x and @bob_", ["ada-_x", "bob_"]],
+  ["@ada-__x and @bob__", "@ada-__x and @bob__", ["ada-__x", "bob__"]],
+  ["_see @ada_ now_", "\\_see @ada_ now\\_", ["ada_"]],
+  ["__init and @ada_", "\\_\\_init and @ada_", ["ada_"]],
+  ["@ada_@bob_", "@ada_@bob\\_", ["ada_"]],
+  ["a@ada_ and _b_", "a@ada\\_ and \\_b\\_", []],
+  [
+    "https://example.test/@ada_ @bob_",
+    "<https://example.test/@ada_> @bob_",
+    ["bob_"],
+  ],
+])("typed text %s saves as %s", (text, saved, handles) => {
+  const source = paragraph(schema.text(text));
+  expect(serializeMarkdown(source)).toBe(saved);
+  const loaded = parseMarkdown(saved);
+  expect(mentionsOf(loaded)).toEqual(handles);
+  expect(
+    loaded.textBetween(0, loaded.content.size, "", (node) =>
+      node.type === nodes.mention ? `@${node.attrs.handle}` : "",
+    ),
+  ).toBe(text);
+  expect(serializeMarkdown(loaded)).toBe(saved);
+});
+
+test("a link label keeps the underscore of a handle", () => {
+  const source = paragraph(
+    schema.text("@ada_ _x_", [marks.link.create({ href: "/x" })]),
+  );
+  const saved = serializeMarkdown(source);
+  expect(saved).toBe("[@ada_ \\_x\\_](/x)");
+  expect(parseMarkdown(saved).toJSON()).toEqual(source.toJSON());
+});
+
+test("an underscore after a hyphen still opens emphasis outside a mention", () => {
+  expect(loadAndSave("a-_b_")).toBe("a-*b*");
+});
 
 const linkedLabel = (text: string) =>
   schema.text(text, [marks.link.create({ href: "/x" })]);
@@ -171,12 +277,67 @@ test.each([
   expect(serializeMarkdown(source)).toBe(saved);
   const loaded = parseMarkdown(saved);
   expect(loaded.toJSON()).toEqual(expected.toJSON());
-  const reloadedMentions: string[] = [];
-  loaded.descendants((node) => {
-    if (node.type === nodes.mention) reloadedMentions.push(node.attrs.handle);
-  });
-  expect(reloadedMentions).toEqual([]);
+  expect(mentionsOf(loaded)).toEqual([]);
   expect(
     [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
   ).not.toContain("ada");
+});
+
+test.each([
+  [[linkedLabel("foo")], "[foo](/x)\\\n@ada"],
+  [[], "\\\n@ada"],
+])("a mention after a linked hard break stays a mention", (before, saved) => {
+  const linkedBreak = nodes.hardBreak.create(null, null, [
+    marks.link.create({ href: "/x" }),
+  ]);
+  const source = paragraph(...before, linkedBreak, schema.text("@ada"));
+  expect(serializeMarkdown(source)).toBe(saved);
+  expect(parseMarkdown(saved).toJSON()).toEqual(
+    paragraph(
+      ...before,
+      nodes.hardBreak.create(),
+      nodes.mention.create({ handle: "ada" }),
+    ).toJSON(),
+  );
+  expect(
+    [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
+  ).toEqual(["ada"]);
+});
+
+const serverMentions = (markdown: string) =>
+  [...markdown.matchAll(serverMentionPattern)].map(([, handle]) => handle);
+
+test.each([
+  ["[@ada\\_](/x)", ["ada"]],
+  ["[@ada\\_x and @bob_](/x)", ["ada", "bob_"]],
+  ["*[see @ada-\\_x](/x)*", ["ada-"]],
+  ["[@ada_](/x)", ["ada_"]],
+  ["\\@ada\\_x", ["ada"]],
+  ["@ada\\_x", ["ada"]],
+  [
+    "[https://example.test/@ada\\_](https://example.test/@ada_)",
+    ["ada", "ada_"],
+  ],
+])("editing around %s keeps who it mentions", (markdown, handles) => {
+  expect(serverMentions(markdown)).toEqual(handles);
+  const state = EditorState.create({
+    doc: parseMarkdown(`before\n\n${markdown}`),
+  });
+  const edited = state.apply(
+    state.tr
+      .insertText(" after", state.doc.content.size - 1)
+      .insertText("changed ", 1)
+      .addMark(1, state.doc.content.size + 13, marks.strong.create()),
+  );
+  const saved = serializeMarkdown(edited.doc);
+  expect(saved).toContain("changed before");
+  expect(saved).toContain("after");
+  expect(serverMentions(saved)).toEqual(handles);
+  expect(loadAndSave(saved)).toBe(saved);
+});
+
+test("inline code over an escaped handle stays one code span", () => {
+  const state = EditorState.create({ doc: parseMarkdown("[@ada\\_](/x)") });
+  const { doc } = state.apply(state.tr.addMark(1, 6, marks.code.create()));
+  expect(serializeMarkdown(doc)).toBe("[`@ada_`](/x)");
 });

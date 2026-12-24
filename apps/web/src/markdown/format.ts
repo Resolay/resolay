@@ -1,15 +1,22 @@
-import MarkdownIt, { type StateCore, type Token } from "markdown-it";
+import MarkdownIt, {
+  type StateCore,
+  type StateInline,
+  type Token,
+} from "markdown-it";
 import {
   defaultMarkdownParser,
   defaultMarkdownSerializer,
   MarkdownParser,
   MarkdownSerializer,
+  type MarkdownSerializerState,
 } from "prosemirror-markdown";
-import type { Node } from "prosemirror-model";
+import { Mark, type Node } from "prosemirror-model";
 import { safeHref } from "./links.ts";
 import { type CellAlignment, nodes, schema } from "./schema.ts";
 
 const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
+
+const endsInHandle = /(?<![\w@.-])@[a-z0-9][a-z0-9_-]{0,37}$/i;
 
 const taskMarker = /^\[([ xX])\](?:\s+|$)/;
 
@@ -57,6 +64,20 @@ function splitMentions(text: Token, state: StateCore): Token[] {
   return parts;
 }
 
+function markEscapedUnderscores(tokens: readonly Token[]): void {
+  let text = "";
+  for (const token of tokens) {
+    if (
+      token.type === "text_special" &&
+      token.content === "_" &&
+      endsInHandle.test(text.slice(-40))
+    ) {
+      token.type = "escaped_underscore";
+    }
+    text = token.type.startsWith("text") ? text + token.content : "";
+  }
+}
+
 function markMentions(state: StateCore): void {
   for (const block of state.tokens) {
     if (block.type !== "inline" || block.children === null) continue;
@@ -68,14 +89,58 @@ function markMentions(state: StateCore): void {
         ? splitMentions(token, state)
         : [token];
     });
+    markEscapedUnderscores(block.children);
   }
 }
+
+const mentionBeforeOpeningUnderscore =
+  /(?<![\w@.-])@[a-z0-9][a-z0-9_-]{0,36}-$/i;
+
+function keepMentionUnderscores(state: StateInline, silent: boolean): boolean {
+  if (
+    silent ||
+    state.src[state.pos] !== "_" ||
+    !mentionBeforeOpeningUnderscore.test(
+      state.src.slice(Math.max(0, state.pos - 40), state.pos),
+    )
+  ) {
+    return false;
+  }
+  const underscores = state.push("text", "", 0);
+  while (state.src[state.pos] === "_") {
+    underscores.content += "_";
+    state.pos++;
+  }
+  return true;
+}
+
+const emptyTitle = "\0";
+
+const addressWhitespace = /[ \t\r\n]/;
 
 const tokenizer = new MarkdownIt("commonmark", { html: false, linkify: true })
   .enable(["table", "strikethrough", "linkify"])
   .use((md) => {
     md.core.ruler.before("text_join", "task_list_items", markTaskListItems);
     md.core.ruler.before("text_join", "mentions", markMentions);
+    md.inline.ruler.before(
+      "emphasis",
+      "mention_underscores",
+      keepMentionUnderscores,
+    );
+    const { normalizeLink } = md;
+    md.normalizeLink = (url) =>
+      addressWhitespace.test(url) ? url : normalizeLink(url);
+    const { parseLinkTitle } = md.helpers;
+    md.helpers = {
+      ...md.helpers,
+      parseLinkTitle: (...args) => {
+        const title = parseLinkTitle(...args);
+        return title.ok && title.str === ""
+          ? { ...title, str: emptyTitle }
+          : title;
+      },
+    };
   });
 tokenizer.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 tokenizer.validateLink = (url) => safeHref(url) !== null;
@@ -94,6 +159,11 @@ function alignmentOf(token: Token): CellAlignment {
   return align === "left" || align === "center" || align === "right"
     ? align
     : null;
+}
+
+function titleOf(token: Token) {
+  const title = token.attrGet("title");
+  return title === emptyTitle ? "" : title;
 }
 
 const parser = new MarkdownParser(schema, tokenizer, {
@@ -116,7 +186,23 @@ const parser = new MarkdownParser(schema, tokenizer, {
     block: "list_item",
     getAttrs: (token) => ({ checked: token.meta?.checked ?? null }),
   },
+  link: {
+    mark: "link",
+    getAttrs: (token) => ({
+      href: token.attrGet("href"),
+      title: titleOf(token),
+    }),
+  },
+  image: {
+    node: "image",
+    getAttrs: (token) => ({
+      src: token.attrGet("src"),
+      title: titleOf(token),
+      alt: token.children?.[0]?.content || null,
+    }),
+  },
   s: { mark: "strike" },
+  escaped_underscore: { mark: "escaped_underscore", noCloseToken: true },
   table: { block: "table" },
   thead: { ignore: true },
   tbody: { ignore: true },
@@ -186,13 +272,57 @@ if (defaultLink === undefined || defaultText === undefined) {
   );
 }
 
+const betweenLeadingUnderscores = /(?<=(?<!\w)_+)(?=_)/;
+
+const writeText = (
+  state: MarkdownSerializerState,
+  text: string,
+  parent: Node,
+  index: number,
+): void => {
+  const previous = parent.maybeChild(index - 1);
+  const joinsMention =
+    previous?.type === nodes.mention &&
+    Mark.sameSet(previous.marks, parent.child(index).marks);
+  const write = (part: string) => {
+    for (const piece of part.split(betweenLeadingUnderscores)) {
+      if (piece !== "") defaultText(state, schema.text(piece), parent, index);
+    }
+  };
+  let start = 0;
+  for (const match of text.matchAll(mentionPattern)) {
+    if (!match[0].includes("_") || (match.index === 0 && joinsMention)) {
+      continue;
+    }
+    write(text.slice(start, match.index));
+    state.text(match[0], false);
+    start = match.index + match[0].length;
+  }
+  write(text.slice(start));
+};
+
+function linkTarget(destination: string, title: string | null): string {
+  const target =
+    addressWhitespace.test(destination) ||
+    (destination === "" && title !== null)
+      ? `<${destination
+          .replace(/&(?=#?[0-9A-Za-z]+;)|[<>\\]/g, "\\$&")
+          .replace(/[\r\n]/g, (char) => `&#${char.charCodeAt(0)};`)}>`
+      : destination.replace(/&(?=#?[0-9A-Za-z]+;)|[()<>\\]/g, (char) =>
+          "()&".includes(char) ? `\\${char}` : encodeURIComponent(char),
+        );
+  return title === null
+    ? target
+    : `${target} "${title.replace(/&(?=#?[0-9A-Za-z]+;)|[\\"]/g, "\\$&")}"`;
+}
+
 const serializer: MarkdownSerializer = new MarkdownSerializer(
   {
     ...defaultMarkdownSerializer.nodes,
     text(state, node, parent, index) {
       const text = node.text ?? "";
       if (node.marks.some((mark) => mark.type.name === "link")) {
-        defaultText(state, node, parent, index);
+        writeText(state, text, parent, index);
         return;
       }
       const previous = index > 0 ? parent.child(index - 1) : null;
@@ -200,6 +330,7 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
       const escapeLeadingAt =
         text.startsWith("@") &&
         previous?.isInline === true &&
+        previous.type !== nodes.hardBreak &&
         previous.marks.some((mark) => mark.type.name === "link") &&
         (!previous.isText || /[\w@.-]$/.test(previousText));
       let start = 0;
@@ -211,11 +342,11 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
       for (const match of tokenizer.linkify.match(text) ?? []) {
         if (safeHref(match.url) === null) continue;
         if (!/^[a-z][a-z0-9+.-]*:[^\s<>]*$/i.test(match.raw)) continue;
-        state.text(text.slice(start, match.index));
+        writeText(state, text.slice(start, match.index), parent, index);
         state.text(`<${match.raw}>`, false);
         start = match.lastIndex;
       }
-      state.text(text.slice(start));
+      writeText(state, text.slice(start), parent, index);
     },
     bullet_list(state, node) {
       state.renderList(
@@ -236,14 +367,8 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
       state.text(`@${node.attrs.handle}`, false);
     },
     image(state, node) {
-      const title = node.attrs.title
-        ? ` "${node.attrs.title.replace(/"/g, '\\"')}"`
-        : "";
-      const src = node.attrs.src.replace(/[()]/g, "\\$&");
-      state.text(
-        `![${state.esc(node.attrs.alt ?? "")}](${src}${title})`,
-        false,
-      );
+      const target = linkTarget(node.attrs.src, node.attrs.title);
+      state.text(`![${state.esc(node.attrs.alt ?? "")}](${target})`, false);
     },
     hard_break(state, node, parent, index) {
       const followedByContent = parent.children
@@ -269,6 +394,9 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
     ...defaultMarkdownSerializer.marks,
     link: {
       open(state, mark, parent, index) {
+        if (mark.attrs.title === "" || /[\p{Cc}\s<>]/u.test(mark.attrs.href)) {
+          return "[";
+        }
         const open = defaultLink.open;
         return typeof open === "function"
           ? open(state, mark, parent, index)
@@ -281,20 +409,7 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
             ? close(state, mark, parent, index)
             : close;
         if (defaultClosing === ">") return defaultClosing;
-        const href = String(mark.attrs.href).replace(
-          /&(?=#?[0-9A-Za-z]+;)|[ ()<>\\]/g,
-          (char) =>
-            char === "(" || char === ")"
-              ? `\\${char}`
-              : char === "&"
-                ? "&amp;"
-                : encodeURIComponent(char),
-        );
-        const title =
-          mark.attrs.title != null
-            ? ` "${String(mark.attrs.title).replace(/&(?=#?[0-9A-Za-z]+;)|[\\"]/g, (char) => (char === "&" ? "&amp;" : `\\${char}`))}"`
-            : "";
-        return `](${href}${title})`;
+        return `](${linkTarget(mark.attrs.href, mark.attrs.title)})`;
       },
       mixable: true,
     },
@@ -319,6 +434,7 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
         return `${/^ .* $/s.test(text) && /[^ ]/.test(text) && !delimiter.startsWith(" ") ? " " : ""}${delimiter}`;
       },
     },
+    escaped_underscore: { open: "", close: "", mixable: true },
     strike: {
       open: "~~",
       close: "~~",
