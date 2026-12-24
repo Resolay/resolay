@@ -223,7 +223,7 @@ test("a link that does not fit is refused in the dialog, and nothing is linked",
   );
   await page.keyboard.press("Escape");
   await expect(shown.add).toBeFocused();
-  await expect(shown.section.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await linked()).toHaveLength(20);
 });
 
