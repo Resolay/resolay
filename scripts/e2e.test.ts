@@ -76,8 +76,10 @@ case "$1 $2" in
   *" inspect")
     if [ "${fail}" = "$1 inspect" ]; then echo "daemon error" >&2; exit 1; fi
     if [ ! -e "$1" ]; then echo "No such $1: $5" >&2; exit 1; fi
-    if [ "$1" = container ]; then echo "abc $(cat container) $(test -e running && echo true || echo false)"; fi ;;
-  "kill abc") rm running ;;
+    if [ "$1" = container ]; then
+      if [ "$5" = abc ]; then echo false; else echo "abc $(cat container) $(test -e running && echo true || echo false)"; fi
+    fi ;;
+  "kill abc") rm running; [ "${fail}" != kill ] ;;
   "cp "*) ${copy} ;;
   "rm "*) [ "${fail}" != container ] && rm container ;;
   *" rm") [ "${fail}" != "$1" ] && rm "$1" ;;
@@ -253,6 +255,19 @@ test.for([
     expect(result.calls).toContain("kill abc");
   },
 );
+
+test("a container that exits between inspection and kill needs no second stop", async () => {
+  const result = await runWith({
+    run: `touch running; ${block}`,
+    signal: "SIGINT",
+    fail: "kill",
+  });
+  expect(result.calls).toContain("kill abc");
+  expect(result.calls).toContain(
+    "container inspect --format {{.State.Running}} abc",
+  );
+  expect(result).toMatchObject({ exitCode: 130, errors: "", ...nothingLeft });
+});
 
 test("only a complete copy of scanned failure files becomes a CI output", async () => {
   const failed = {

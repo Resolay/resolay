@@ -39,19 +39,22 @@ owned_container() {
   fi
 }
 
+stop_container() {
+  if [ "$running" = true ] && ! docker kill "$id" >/dev/null 2>&1; then
+    if inspect container "$id" '{{.State.Running}}' && [ "$inspected" = true ]; then
+      problem "stop $container"
+    fi
+  fi
+}
+
 finish() {
   local status=$? inspected id running
   trap '' HUP INT TERM USR1
   set +e
-  if [ -n "$timer" ]; then
-    kill "$timer" 2>/dev/null
-    wait "$timer" 2>/dev/null
-  fi
+  [ -z "$timer" ] || kill "$timer" 2>/dev/null
   if [ -n "$active_pid" ]; then
     kill -TERM "$active_pid" 2>/dev/null
-    if [ "$active_kind" = run ] && owned_container && [ "$running" = true ]; then
-      docker kill "$id" >/dev/null || problem "stop $container"
-    fi
+    if [ "$active_kind" = run ] && owned_container; then stop_container; fi
     local deadline=$((SECONDS + 5))
     while (( SECONDS < deadline )) && kill -0 "$active_pid" 2>/dev/null; do
       sleep 0.1
@@ -59,8 +62,9 @@ finish() {
     kill -KILL "$active_pid" 2>/dev/null
     wait "$active_pid" 2>/dev/null
   fi
+  [ -z "$timer" ] || wait "$timer" 2>/dev/null
   if [ "$active_kind" = run ] && owned_container; then
-    [ "$running" != true ] || docker kill "$id" >/dev/null || problem "stop $container"
+    stop_container
     if ! docker cp "$id:/home/pwuser/results/." "$results"; then
       problem "copy results from $container"
     elif [[ $completed = 1 && $status != 0 && -n ${CI:-} && -n ${GITHUB_OUTPUT:-} && -f $results/.scanned ]]; then
