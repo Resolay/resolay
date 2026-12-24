@@ -24,8 +24,8 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
@@ -91,20 +91,12 @@ export function ProjectSettingsScreen({
       </header>
       {managesProject(project, me) ? (
         <>
-          <NameAndKey key={project.key} project={project} />
-          <Members project={project} />
-          <Statuses project={project} />
-          <Labels project={project} />
-          <ChatChannels
-            description="Resolay posts this team's new tasks, hand-offs, unblocked tasks, tasks whose sub-tasks are all resolved, and completed or canceled tasks to each channel."
-            query={projectChatIntegrationsQuery(project.key)}
-            create={(channel) =>
-              api.request(createProjectChatIntegrationRoute, {
-                params: { key: project.key },
-                body: channel,
-              })
-            }
-          />
+          <SectionLinks projectKey={project.key} />
+          {sections.map(({ id, Content }) => (
+            <div key={id} id={id} className="scroll-mt-16">
+              <Content project={project} />
+            </div>
+          ))}
         </>
       ) : (
         <p role="alert" className="text-ink-muted">
@@ -112,6 +104,72 @@ export function ProjectSettingsScreen({
         </p>
       )}
     </div>
+  );
+}
+
+const sections = [
+  { id: "name-and-key", title: "Name and key", Content: NameAndKey },
+  { id: "members", title: "Members", Content: Members },
+  { id: "statuses", title: "Statuses", Content: Statuses },
+  { id: "labels", title: "Labels", Content: Labels },
+  { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },
+];
+
+function focusHeading(sectionId: string) {
+  const heading = document.getElementById(sectionId)?.querySelector("h2");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
+function SectionLinks({ projectKey }: { projectKey: string }) {
+  const { hash, href, state } = useLocation();
+  const entry = state.__TSR_key ?? href;
+  const followed = useRef(new Map<string, HTMLAnchorElement>());
+  useEffect(() => {
+    const link = followed.current.get(entry);
+    if (link) link.focus({ preventScroll: true });
+    else focusHeading(hash);
+  }, [entry, hash]);
+  return (
+    <nav aria-label="Sections on this page" className="-mt-6">
+      <ul className="flex flex-wrap gap-x-4">
+        {sections.map(({ id, title }) => (
+          <li key={id}>
+            <Link
+              to="/teams/$key/settings"
+              params={{ key: projectKey }}
+              hash={id}
+              activeOptions={{ includeHash: true }}
+              onClick={(event) => {
+                followed.current.set(entry, event.currentTarget);
+                if (id !== hash) return;
+                document.getElementById(id)?.scrollIntoView();
+                focusHeading(id);
+              }}
+              className="block py-1 text-[13px] text-ink-muted underline hover:text-ink"
+            >
+              {title}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+function TeamChatChannels({ project }: { project: Project }) {
+  return (
+    <ChatChannels
+      description="Resolay posts this team's new tasks, hand-offs, unblocked tasks, tasks whose sub-tasks are all resolved, and completed or canceled tasks to each channel."
+      query={projectChatIntegrationsQuery(project.key)}
+      create={(channel) =>
+        api.request(createProjectChatIntegrationRoute, {
+          params: { key: project.key },
+          body: channel,
+        })
+      }
+    />
   );
 }
 
@@ -160,6 +218,7 @@ function NameAndKey({ project }: { project: Project }) {
         as {project.key}-12 to NEW-12. Old identifiers and links keep working.
       </p>
       <form
+        key={project.key}
         className="grid grid-cols-1 items-start md:grid-cols-[minmax(0,1fr)_12rem] gap-x-2 gap-y-3"
         onSubmit={(event) => {
           event.preventDefault();
