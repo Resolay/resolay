@@ -1,5 +1,7 @@
+import { toggleMark } from "prosemirror-commands";
+import { history, redo, undo } from "prosemirror-history";
 import type { Node } from "prosemirror-model";
-import { EditorState } from "prosemirror-state";
+import { type Command, EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, test } from "vitest";
 import { corpus } from "./corpus/index.ts";
 import { parseMarkdown, serializeMarkdown } from "./format.ts";
@@ -340,4 +342,57 @@ test("inline code over an escaped handle stays one code span", () => {
   const state = EditorState.create({ doc: parseMarkdown("[@ada\\_](/x)") });
   const { doc } = state.apply(state.tr.addMark(1, 6, marks.code.create()));
   expect(serializeMarkdown(doc)).toBe("[`@ada_`](/x)");
+});
+
+test.each([
+  ["a whole link label", "[@ada\\_](/x)", 1, 6, "[`@ada_`](/x)"],
+  ["the underscore alone", "[@ada\\_](/x)", 5, 6, "[@ada`_`](/x)"],
+  ["the end of a label", "[@ada\\_x](/x)", 3, 7, "[@a`da_x`](/x)"],
+  ["a label before the underscore", "[@ada\\_](/x)", 1, 5, "[`@ada`\\_](/x)"],
+  ["a label with a backtick", "[@ada\\_\\`x](/x)", 1, 8, "[`` @ada_`x ``](/x)"],
+  ["text outside a link", "\\@ada\\_x", 1, 7, "`@ada_x`"],
+  ["text after a mention", "@ada\\_x", 2, 4, "@ada`_x`"],
+  ["a label in a list", "- [@ada\\_](/x)", 3, 8, "- [`@ada_`](/x)"],
+  [
+    "a label in a table",
+    "| [@ada\\_](/x) |\n| --- |",
+    3,
+    8,
+    "| [`@ada_`](/x) |\n| --- |",
+  ],
+])(
+  "inline code turned on and off over %s keeps the escaped underscore",
+  (_name, markdown, from, to, coded) => {
+    const doc = parseMarkdown(markdown);
+    const original = serializeMarkdown(doc);
+    let state = EditorState.create({
+      doc,
+      selection: TextSelection.create(doc, from, to),
+      plugins: [history({ newGroupDelay: 0 })],
+    });
+    const saveAfter = (command: Command) => {
+      command(state, (tr) => {
+        state = state.apply(tr);
+      });
+      return serializeMarkdown(state.doc);
+    };
+    const toggleCode = toggleMark(marks.code);
+    expect(saveAfter(toggleCode)).toBe(coded);
+    expect(saveAfter(undo)).toBe(original);
+    expect(saveAfter(redo)).toBe(coded);
+    expect(saveAfter(toggleCode)).toBe(original);
+    expect(serverMentions(original)).toEqual(serverMentions(markdown));
+    expect(saveAfter(undo)).toBe(coded);
+    expect(saveAfter(redo)).toBe(original);
+  },
+);
+
+test("an underscore typed after an escaped one in inline code is plain text", () => {
+  const state = EditorState.create({ doc: parseMarkdown("[@ada\\_x](/x)") });
+  const coded = state.apply(state.tr.addMark(1, 7, marks.code.create()));
+  const typed = coded.apply(coded.tr.insertText("_", 6));
+  const { doc } = typed.apply(typed.tr.removeMark(1, 8, marks.code));
+  const typedWithoutCode = state.apply(state.tr.insertText("_", 6)).doc;
+  expect(doc.toJSON()).toEqual(typedWithoutCode.toJSON());
+  expect(serverMentions(serializeMarkdown(doc))).toEqual(["ada"]);
 });
