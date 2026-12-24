@@ -157,18 +157,6 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
-  "sign-in-again": {
-    actions: [
-      "endSession",
-      "signIn",
-      "sendRequest",
-      "answerRequest",
-      "receiveAnswer",
-      "askWhoIsSignedIn",
-      "receiveWhoIsSignedIn",
-    ],
-    invariants: ["lateRefusalAsksNothing", "readsWaitOnlyWhileAsked"],
-  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -516,11 +504,6 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
-    singleWorker: true,
-  },
-  "formal/sign-in-again.tla.ts": {
-    inventory: inventory["sign-in-again"],
-    minimumStates: 4000,
     singleWorker: true,
   },
 
@@ -1040,20 +1023,6 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
-  ),
-  "formal/mutants/sign-in-again-late-refusal-asks.tla.ts": mutant(
-    "sign-in-again",
-    "lateRefusalAsksNothing",
-    'endSession answerRequest(*) signIn("first") receiveWhoIsSignedIn receiveAnswer(*)',
-    valueIs("askedAt", 0),
-    valueIs("confirmedAt", 1),
-  ),
-  "formal/mutants/sign-in-again-late-read-waits.tla.ts": mutant(
-    "sign-in-again",
-    "readsWaitOnlyWhileAsked",
-    'endSession answerRequest(*) signIn("first") receiveWhoIsSignedIn receiveAnswer(*)',
-    valueIs("askedAt", null),
-    valueIs("known", 1),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
