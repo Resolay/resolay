@@ -27,10 +27,10 @@ import type {
 } from "../task-list.ts";
 import { identifierWidth } from "../task-list.ts";
 import { FormAlert } from "./form-alert.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
-import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
+import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
+import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
-import { StatusDot } from "./status-dot.tsx";
+import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
@@ -153,19 +153,14 @@ function StatusPicker({
           <StatusDot status={status ?? undefined} />
         </MenuTrigger>
         <MenuContent align="start">
-          {statusChoices.map((choice) => (
-            <MenuItem
-              key={choice.id}
-              onSelect={() => {
-                if (choice.id !== task.statusId) {
-                  write.change(task, { statusId: choice.id });
-                }
-              }}
-            >
-              <StatusDot status={choice} />
-              {choice.name}
-            </MenuItem>
-          ))}
+          <StatusChoices
+            statuses={statusChoices}
+            onChoose={(statusId) => {
+              if (statusId !== task.statusId) {
+                write.change(task, { statusId });
+              }
+            }}
+          />
         </MenuContent>
       </Menu>
     </span>
@@ -192,19 +187,13 @@ function PriorityPicker({
           <PriorityIcon priority={task.priority} decorative />
         </MenuTrigger>
         <MenuContent align="start">
-          {priorities.map((choice) => (
-            <MenuItem
-              key={choice.value}
-              onSelect={() => {
-                if (choice.value !== task.priority) {
-                  write.change(task, { priority: choice.value });
-                }
-              }}
-            >
-              <PriorityIcon priority={choice.value} decorative />
-              {choice.label}
-            </MenuItem>
-          ))}
+          <PriorityChoices
+            onChoose={(priority) => {
+              if (priority !== task.priority) {
+                write.change(task, { priority });
+              }
+            }}
+          />
         </MenuContent>
       </Menu>
     </span>
