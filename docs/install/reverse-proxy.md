@@ -93,6 +93,17 @@ server {
 }
 ```
 
+The server sends these headers itself, so the proxy does not need to add them:
+
+| Answers                      | Header                                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| All                          | `X-Content-Type-Options: nosniff`                                                                        |
+| All                          | `Referrer-Policy: same-origin`                                                                           |
+| HTML pages outside `/oauth/` | `Content-Security-Policy: script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` |
+| All under `/oauth/`          | `Content-Security-Policy: frame-ancestors 'none'`                                                        |
+
+Do not replace `Referrer-Policy` with `no-referrer`: the browser would then send `Origin: null` with the form of the consent page for [MCP clients](../mcp.md), and the server would refuse the answer. No other site can show Resolay in a frame, and an inline script that the proxy adds to a page does not run.
+
 ## 6. Check the result
 
 1. Open `https://resolay.example.com/readyz`. It answers `{"status":"ready"}`.
