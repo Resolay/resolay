@@ -35,7 +35,7 @@ export const auditEntryTypes = {
   identityProviderChange:
     "An admin added, changed, or deleted a single sign-on identity provider.",
   clientAuth:
-    "An agent's client ID and secret were refused at the token endpoint, or refused after too many failures.",
+    "The client authentication of an agent or an MCP client at the token or revoke endpoint failed, or was blocked after too many failures.",
   totpEnable:
     "A person turned on two-factor authentication with an authenticator app.",
   totpDisable: "A person turned off two-factor authentication.",
