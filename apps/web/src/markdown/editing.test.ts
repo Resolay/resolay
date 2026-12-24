@@ -21,6 +21,7 @@ import {
 } from "./link-selection.ts";
 import { linkDestination } from "./links.ts";
 import { marks, nodes, schema } from "./schema.ts";
+import { shortcuts } from "./shortcuts.ts";
 
 function type(text: string): string {
   let state = EditorState.create({ schema, plugins: [markdownShortcuts] });
@@ -47,24 +48,7 @@ function type(text: string): string {
 }
 
 describe("typing a Markdown shortcut", () => {
-  test.each([
-    ["**bold** text", "**bold** text"],
-    ["*italic* text", "*italic* text"],
-    ["_italic_ text", "*italic* text"],
-    ["~struck~ text", "~~struck~~ text"],
-    ["# Heading", "# Heading"],
-    ["## Heading", "## Heading"],
-    ["### Heading", "### Heading"],
-    ["#### Heading", "#### Heading"],
-    ["* item", "* item"],
-    ["- item", "- item"],
-    ["+ item", "+ item"],
-    ["1. item", "1. item"],
-    ["[] task", "- [ ] task"],
-    ["> quote", "> quote"],
-    ["___", "---"],
-    ["|--Name", "| Name |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |"],
-  ])("%j saves as %j", (typed, markdown) => {
+  test.each(shortcuts)("%j saves as %j", (typed, markdown) => {
     expect(type(typed)).toBe(markdown);
   });
 

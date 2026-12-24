@@ -107,7 +107,7 @@ import type { ClientInfo } from "../../auth/sessions.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import { connectableAgents } from "../../db/agents.ts";
-import type { Database, Transaction } from "../../db/client.ts";
+import type { Database, Queryable, Transaction } from "../../db/client.ts";
 import { actor, agent, oauthGrant } from "../../db/schema.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
@@ -281,31 +281,54 @@ async function failureLimited<T>(
   return { error: "invalid_client" };
 }
 
-function authenticateClient(
-  tx: Transaction,
+async function whenAuthenticated<T>(
+  c: Context<AppEnv>,
+  db: Database,
+  clientId: string,
+  secretMatches: boolean,
+  authenticate: (tx: Transaction) => Promise<Authentication<T>>,
+  work: (tx: Transaction, authenticated: T) => Promise<Response>,
+): Promise<Response> {
+  if (secretMatches) {
+    const answer = await db.transaction(async (tx) => {
+      const result = await authenticate(tx);
+      return "authenticated" in result ? work(tx, result.authenticated) : null;
+    });
+    if (answer !== null) return answer;
+  }
+  return db.transaction(async (tx) => {
+    const result = await failureLimited(tx, clientId, clientInfo(c), () =>
+      authenticate(tx),
+    );
+    return "error" in result
+      ? refuse(c, result)
+      : work(tx, result.authenticated);
+  });
+}
+
+async function authenticateAgent(
+  db: Queryable,
   clientId: string,
   secret: string,
-  from: ClientInfo,
-): Promise<{ authenticated: string } | Refusal> {
-  return failureLimited(tx, clientId, from, async () => {
-    const [client] = await tx
-      .select({
-        id: agent.actorId,
-        secretHash: agent.clientSecretHash,
-        deactivatedAt: actor.deactivatedAt,
-      })
-      .from(agent)
-      .innerJoin(actor, eq(actor.id, agent.actorId))
-      .where(eq(agent.clientId, clientId))
-      .for("no key update", { of: agent });
-    const secretMatches = sameHash(
-      sha256(secret),
-      client?.secretHash ?? unknownClientSecretHash,
-    );
-    return client && secretMatches && client.deactivatedAt === null
-      ? { authenticated: client.id }
-      : { refusedFor: client?.id ?? null };
-  });
+  lock?: "no key update",
+): Promise<Authentication<string>> {
+  const query = db
+    .select({
+      id: agent.actorId,
+      secretHash: agent.clientSecretHash,
+      deactivatedAt: actor.deactivatedAt,
+    })
+    .from(agent)
+    .innerJoin(actor, eq(actor.id, agent.actorId))
+    .where(eq(agent.clientId, clientId));
+  const [client] = lock ? await query.for(lock, { of: agent }) : await query;
+  const secretMatches = sameHash(
+    sha256(secret),
+    client?.secretHash ?? unknownClientSecretHash,
+  );
+  return client && secretMatches && client.deactivatedAt === null
+    ? { authenticated: client.id }
+    : { refusedFor: client?.id ?? null };
 }
 
 async function asClient(
@@ -315,17 +338,15 @@ async function asClient(
   work: (tx: Transaction, agentId: string) => Promise<Response>,
 ): Promise<Response> {
   if (secret === null) return refuse(c, { error: "invalid_client" });
-  return db.transaction(async (tx) => {
-    const client = await authenticateClient(
-      tx,
-      clientId,
-      secret,
-      clientInfo(c),
-    );
-    return "error" in client
-      ? refuse(c, client)
-      : work(tx, client.authenticated);
-  });
+  const unlocked = await authenticateAgent(db, clientId, secret);
+  return whenAuthenticated(
+    c,
+    db,
+    clientId,
+    "authenticated" in unlocked,
+    (tx) => authenticateAgent(tx, clientId, secret, "no key update"),
+    work,
+  );
 }
 
 const onlyClientCredentials: Refusal = {
@@ -377,31 +398,25 @@ function tokenAnswer(
 function asMcpClient<Held>(
   c: Context<AppEnv>,
   db: Database,
+  unlocked: OAuthClient,
   presented: ClientPresentation,
   hold: (tx: Transaction) => Promise<Held>,
   work: (tx: Transaction, client: OAuthClient, held: Held) => Promise<Response>,
 ): Promise<Response> {
-  return db.transaction(async (tx) => {
-    const authenticated = await failureLimited(
-      tx,
-      presented.clientId,
-      clientInfo(c),
-      async () => {
-        const held = await hold(tx);
-        const client = await findClient(tx, presented.clientId, "share");
-        return client && authenticates(client, presented)
-          ? { authenticated: { client, held } }
-          : { refusedFor: null };
-      },
-    );
-    return "error" in authenticated
-      ? refuse(c, authenticated)
-      : work(
-          tx,
-          authenticated.authenticated.client,
-          authenticated.authenticated.held,
-        );
-  });
+  return whenAuthenticated(
+    c,
+    db,
+    presented.clientId,
+    authenticates(unlocked, presented),
+    async (tx) => {
+      const held = await hold(tx);
+      const client = await findClient(tx, presented.clientId, "share");
+      return client && authenticates(client, presented)
+        ? { authenticated: { client, held } }
+        : { refusedFor: null };
+    },
+    (tx, { client, held }) => work(tx, client, held),
+  );
 }
 
 const blockedGrant: Refusal = {
@@ -584,6 +599,7 @@ function registerTokenAndRevokeRoutes(
           return asMcpClient(
             c,
             db,
+            client,
             presented,
             async (tx) => {
               const policy = await readOAuthClientPolicy(tx, { lock: "share" });
@@ -601,6 +617,7 @@ function registerTokenAndRevokeRoutes(
           return asMcpClient(
             c,
             db,
+            client,
             presented,
             async (tx) => {
               const policy = await readOAuthClientPolicy(tx, { lock: "share" });
@@ -617,6 +634,7 @@ function registerTokenAndRevokeRoutes(
           return asMcpClient(
             c,
             db,
+            client,
             presented,
             async () => null,
             async () =>
@@ -660,6 +678,7 @@ function registerTokenAndRevokeRoutes(
       return asMcpClient(
         c,
         db,
+        client,
         presented,
         (tx) => (token ? lockGrantOfToken(tx, token) : Promise.resolve(null)),
         async (tx, current, grant) => {
