@@ -2,6 +2,7 @@ import {
   type ActorId,
   type ActorKind,
   type ActorRef,
+  applyLinkRules,
   type CommentId,
   type HandoffComment,
   type LabelGroupId,
@@ -687,6 +688,7 @@ const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 const markdown = new MarkdownIt("commonmark", { html: false, linkify: true });
 markdown.block.ruler.enable("table");
 markdown.inline.ruler.enable("linkify");
+applyLinkRules(markdown);
 type Token = ReturnType<typeof markdown.parse>[number];
 const codeTokens = new Set(["code_inline", "code_block", "fence"]);
 

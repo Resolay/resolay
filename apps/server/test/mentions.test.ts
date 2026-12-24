@@ -12,6 +12,7 @@ test.each([
   ["the info string of a fenced block", "``` @ada\nx\n```\n@bob", ["bob"]],
   ["an unclosed fenced block", "@bob\n\n```\n@ada", ["bob"]],
   ["a fenced block in a list", "- @bob\n  ```\n  @ada\n  ```", ["bob"]],
+  ["the address of a refused link", "[a](ftp://x/`@ada`) @bob", ["bob"]],
   ["an indented block", "@bob\n\n    @ada", ["bob"]],
 ])("a handle in %s is no mention", (_name, body, handles) => {
   expect(mentionedHandles(body)).toEqual(handles);
@@ -27,6 +28,12 @@ test.each([
   ["before an escaped underscore", "@ada\\_x", ["ada"]],
   ["in a link label", "[@ada_](/x)", ["ada_"]],
   ["in a link address", "https://example.test/`@ada`", ["ada"]],
+  ["after a refused link with a backtick", "[a](ftp://x/`) `@ada` b", ["ada"]],
+  [
+    "after a refused link with an encoded tab",
+    "[a](<java&#9;script:`>) `@ada` b",
+    ["ada"],
+  ],
   ["in a link reference", "[x]: https://example.test/@ada", ["ada"]],
   [
     "between backticks of other table cells",
