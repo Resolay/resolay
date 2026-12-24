@@ -21,6 +21,7 @@ import {
   updateTeamRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
 import { lockTaskGraph } from "../../db/locks.ts";
 import {
@@ -40,6 +41,7 @@ import {
 } from "../../db/projects.ts";
 import { actor, project, projectMember } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
+import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
 import {
   newEvent,
@@ -119,10 +121,19 @@ export function registerProjectRoutes(
   registerTeamRoute(app, [createProjectRoute, createTeamRoute], async (c) => {
     const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth;
+    const { caller, user } = auth;
     const { result } = await transactWithEvents<
-      { problem: "project-key-taken" } | Project
+      { problem: "project-key-taken" | "team-creation-restricted" } | Project
     >(db, async (tx) => {
+      if (!actsAsWorkspaceAdmin(caller)) {
+        const workspace = await readWorkspace(tx, { lock: "share" });
+        if (workspace?.settings.teamCreation === "admins") {
+          return {
+            result: { problem: "team-creation-restricted" },
+            events: [],
+          };
+        }
+      }
       const created = await createProject(
         tx,
         user,

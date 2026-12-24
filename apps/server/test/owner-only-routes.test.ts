@@ -207,6 +207,7 @@ test("an admin who is not an owner edits the workspace's agent guidance and no o
     { name: "Renamed" },
     { eventRetentionDays: 30 },
     { auditRetentionDays: 30 },
+    { teamCreation: "admins" },
     { agentGuidance: "Ask first.", name: "Renamed" },
   ]) {
     expectOwnerRequired(

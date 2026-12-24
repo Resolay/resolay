@@ -1,5 +1,6 @@
 import {
   AuditRetentionDays,
+  TeamCreation,
   type UpdateWorkspace,
   updateWorkspaceRoute,
 } from "@resolay/schema";
@@ -22,7 +23,7 @@ import { dayCount } from "../audit-log.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
-import { MarkdownField } from "../ui/fields.tsx";
+import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { useWorkspaceMentionSource } from "../ui/markdown.tsx";
 import { Section } from "../ui/section.tsx";
@@ -55,6 +56,7 @@ function WorkspaceSettings() {
       </header>
       <WorkspaceName saved={workspace.name} />
       <AgentGuidance saved={workspace.agentGuidance} />
+      <TeamCreationSetting saved={workspace.teamCreation} />
       <Retention
         title="Event retention"
         description="Resolay deletes events and archived notifications older than this, from 1 to 3650 days."
@@ -167,6 +169,37 @@ function AgentGuidance({ saved }: { saved: string | null }) {
               Clear
             </Button>
           )}
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+function TeamCreationSetting({ saved }: { saved: TeamCreation }) {
+  const update = useWorkspaceWrite();
+  return (
+    <Section title="Team creation">
+      <form
+        className="grid max-w-xs gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const chosen = textOf(new FormData(event.currentTarget), "creation");
+          update.mutate({ teamCreation: TeamCreation.parse(chosen) });
+        }}
+      >
+        <SelectField
+          label="Who can create teams"
+          name="creation"
+          defaultValue={saved}
+        >
+          <option value="everyone">Everyone</option>
+          <option value="admins">Admins only</option>
+        </SelectField>
+        <ErrorAlert error={update.error} />
+        <div>
+          <Button type="submit" variant="primary" disabled={update.isPending}>
+            Save
+          </Button>
         </div>
       </form>
     </Section>

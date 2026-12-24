@@ -6,7 +6,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { answered } from "./api.ts";
 import { admin, workspaceName } from "./instance.ts";
-import { workspace } from "./people.ts";
+import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
@@ -16,7 +16,8 @@ const defaults = {
   agentGuidance: null,
   eventRetentionDays: 90,
   auditRetentionDays: 90,
-};
+  teamCreation: "everyone",
+} as const;
 
 async function withDefaultsRestored(run: (api: Client) => Promise<void>) {
   const { api } = await workspace();
@@ -42,6 +43,24 @@ async function save(page: Page, within: Locator, button = "Save") {
   const saved = answered(page, "PATCH", /^\/api\/v1\/workspace$/);
   await within.getByRole("button", { name: button }).click();
   return saved;
+}
+
+async function expectTeamCreation(page: Page, offered: boolean) {
+  const count = offered ? 1 : 0;
+  await expect(
+    page.getByRole("button", { name: "Teams", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create team" })).toHaveCount(
+    count,
+  );
+  await page.getByRole("button", { name: "Command menu" }).click();
+  await expect(
+    page.getByRole("option", { name: "Create new task" }),
+  ).toBeVisible();
+  await expect(page.getByRole("option", { name: "Create team" })).toHaveCount(
+    count,
+  );
+  await page.keyboard.press("Escape");
 }
 
 test("an admin renames the workspace and the sidebar shows the new name", async ({
@@ -89,6 +108,45 @@ test("an admin saves agent guidance, sees it after a reload, and Clear removes i
     expect(await api.request(getWorkspaceRoute)).toMatchObject({
       agentGuidance: null,
     });
+  });
+});
+
+test("with Admins only, a member has no way to create a team in the sidebar or the command menu while an admin has both, and Everyone brings them back", async ({
+  page,
+  browser,
+}) => {
+  await withDefaultsRestored(async (api) => {
+    const { project } = await workspace();
+    const reader = await newReader(api, project);
+    const nav = await openWorkspaceSettings(page);
+    const section = page.getByRole("region", { name: "Team creation" });
+    const choice = section.getByLabel("Who can create teams");
+    await expect(choice).toHaveValue("everyone");
+    await choice.selectOption("Admins only");
+    expect((await save(page, section)).status()).toBe(200);
+    await page.reload();
+    await expect(choice).toHaveValue("admins");
+    await nav.getByRole("link", { name: "Back to app" }).click();
+    await expectTeamCreation(page, true);
+
+    const context = await browser.newContext();
+    try {
+      const member = await context.newPage();
+      const known = answered(member, "GET", /^\/api\/v1\/workspace$/);
+      await signIn(member, reader.credentials);
+      expect(await (await known).json()).toMatchObject({
+        teamCreation: "admins",
+      });
+      await expectTeamCreation(member, false);
+
+      await api.request(updateWorkspaceRoute, {
+        body: { teamCreation: "everyone" },
+      });
+      await member.reload();
+      await expectTeamCreation(member, true);
+    } finally {
+      await context.close();
+    }
   });
 });
 

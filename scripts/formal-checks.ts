@@ -168,6 +168,10 @@ export const inventory = {
     ],
     invariants: ["teamPublicMatchesLogOrder"],
   },
+  "team-creation": {
+    actions: ["readSetting", "finishCreate", "lockForChange", "commitChange"],
+    invariants: ["teamsFollowCommittedSetting"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -520,6 +524,11 @@ export const checks = {
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
     minimumStates: 100,
+    singleWorker: true,
+  },
+  "formal/team-creation.tla.ts": {
+    inventory: inventory["team-creation"],
+    minimumStates: 50,
     singleWorker: true,
   },
 
@@ -1091,6 +1100,14 @@ export const checks = {
     valueIs("visibility", "public"),
     valueIs("log", "public", 0, "to"),
     valueIs("log", false, 1, "teamPublic"),
+  ),
+  "formal/mutants/team-creation-no-setting-hold.tla.ts": mutant(
+    "team-creation",
+    "teamsFollowCommittedSetting",
+    "readSetting(*) lockForChange commitChange finishCreate(*)",
+    valueIs("setting", "admins"),
+    valueIs("log", "admins", 0),
+    valueIs("log", "created", 1),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(

@@ -41,7 +41,7 @@ Every workspace admin is a workspace owner. A route that needs an owner answers 
 
 In API version 1, `project` names a Team. A Team owns its task identifiers, statuses, members, and settings.
 
-Every route under `/api/v1/projects` has the same method, access rules, and response under `/api/v1/teams`. This includes paths for a Team's members, statuses, and chat integrations. A key the Team used before still resolves to the Team, and responses carry its current key. A person with `tasks:write` can create a Team with `POST /api/v1/teams`. The creator becomes a Team owner and the Team starts with its default statuses. The Team role `admin` means Team owner.
+Every route under `/api/v1/projects` has the same method, access rules, and response under `/api/v1/teams`. This includes paths for a Team's members, statuses, and chat integrations. A key the Team used before still resolves to the Team, and responses carry its current key. A person with `tasks:write` can create a Team with `POST /api/v1/teams`. When the workspace setting `teamCreation` is `admins`, only workspace admins can, a key also needs `admin`, and anyone else gets `403 team-creation-restricted`. The creator becomes a Team owner and the Team starts with its default statuses. The Team role `admin` means Team owner.
 
 When an input accepts `projectId`, `project`, or `projectIds` to name a Team, you can use `teamId`, `team`, or `teamIds` respectively. Use one name per pair. Validation errors point to the name you sent. If a request sends both, it gets `400 validation` with a pointer to the second name in request order.
 
@@ -118,6 +118,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `session-required`           | 403    | This needs a signed-in browser session, not a token                          |
 | `humans-only`                | 403    | Only a person can do this                                                    |
 | `workspace-owner-required`   | 403    | Only a workspace owner can do this                                           |
+| `team-creation-restricted`   | 403    | Only workspace admins can create teams                                       |
 | `sso-denied`                 | 403    | Single sign-on refused                                                       |
 | `not-found`                  | 404    | Not found                                                                    |
 | `handle-taken`               | 409    | Handle already in use                                                        |
