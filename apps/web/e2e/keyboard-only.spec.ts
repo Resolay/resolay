@@ -710,9 +710,9 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   await fromButtons.expectFocusOn(menuButton);
   await fromButtons.press("Enter");
   await fromButtons.type(`go to ${project.name}`);
-  await expect(menu.getByRole("option", { selected: true })).toHaveText(
-    `Go to ${project.name}`,
-  );
+  await expect(
+    menu.getByRole("option", { selected: true }),
+  ).toHaveAccessibleName(`Go to ${project.name}`);
   await fromButtons.press("Enter");
   await fromButtons.expectOn(projectPage, project.name);
   await fromButtons.expectFocusOn(heading(fromButtons, project.name));
