@@ -376,46 +376,50 @@ test("after a detail read fails, a new name shows at once and an added team stay
   await expect(name).toHaveValue(renamed);
 });
 
-test("a team that left with its member is not offered again while the teams are read", async ({
-  page,
-}) => {
-  const { api, lead, reader, outcome, team } = await sharedProject();
-  const spare = await api.request(createProjectRoute, {
-    body: { key: `S${team.key.slice(1)}`, name: `Spare ${team.key}` },
-  });
-  for (const member of [lead, spare])
-    await api.request(setProjectMemberRoute, {
-      params: { key: member.key, actorId: reader.user.id },
-      body: { role: "member" },
+test.describe("with the service worker blocked", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a team that left with its member is not offered again while the teams are read", async ({
+    page,
+  }) => {
+    const { api, lead, reader, outcome, team } = await sharedProject();
+    const spare = await api.request(createProjectRoute, {
+      body: { key: `S${team.key.slice(1)}`, name: `Spare ${team.key}` },
     });
-  await signIn(page, reader.credentials);
-  await page.goto(`/project/${outcome.id}`);
-  const remove = page.getByRole("button", { name: `Remove ${team.name}` });
-  const addTeam = page.getByRole("button", { name: "Add team" });
-  await expect(remove).toBeVisible();
-  await expect(addTeam).toBeEnabled();
-  const held = Promise.withResolvers<void>();
-  await page.route(
-    (url) => url.pathname === "/api/v1/projects",
-    async (route) => {
-      await held.promise;
-      await route.fallback();
-    },
-  );
-  await api.request(removeProjectMemberRoute, {
-    params: { key: team.key, actorId: reader.user.id },
+    for (const member of [lead, spare])
+      await api.request(setProjectMemberRoute, {
+        params: { key: member.key, actorId: reader.user.id },
+        body: { role: "member" },
+      });
+    await signIn(page, reader.credentials);
+    await page.goto(`/project/${outcome.id}`);
+    const remove = page.getByRole("button", { name: `Remove ${team.name}` });
+    const addTeam = page.getByRole("button", { name: "Add team" });
+    await expect(remove).toBeVisible();
+    await expect(addTeam).toBeEnabled();
+    const held = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === "/api/v1/projects",
+      async (route) => {
+        await held.promise;
+        await route.fallback();
+      },
+    );
+    await api.request(removeProjectMemberRoute, {
+      params: { key: team.key, actorId: reader.user.id },
+    });
+    await returnToWindow(page);
+    await expect(remove).toHaveCount(0);
+    await expect(addTeam).toBeDisabled();
+    held.resolve();
+    await addTeam.click();
+    await expect(
+      page.getByRole("menuitem", { name: `${spare.name} (${spare.key})` }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: `${team.name} (${team.key})` }),
+    ).toHaveCount(0);
   });
-  await returnToWindow(page);
-  await expect(remove).toHaveCount(0);
-  await expect(addTeam).toBeDisabled();
-  held.resolve();
-  await addTeam.click();
-  await expect(
-    page.getByRole("menuitem", { name: `${spare.name} (${spare.key})` }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("menuitem", { name: `${team.name} (${team.key})` }),
-  ).toHaveCount(0);
 });
 
 test("losing a team hides its removal count and tasks even while task reads are pending", async ({
