@@ -36,17 +36,20 @@ finish() {
   exit "$status"
 }
 
-set -m
-trap finish EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-mkdir -p "$results"
+{
+  set -m
+  trap finish EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mkdir -p "$results"
 
-docker build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile . &
-wait $!
-docker run --name "$container" --init --shm-size 1g \
-  --cpus "${E2E_CPUS:-4}" --memory "${E2E_MEMORY:-4g}" --env CI --env E2E_SHARDS \
-  --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
-  "$image" timeout --kill-after=10 "${E2E_TIMEOUT:-30m}" /home/pwuser/resolay/docker/e2e.sh "$@" &
-wait $!
+  docker build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile . &
+  wait $!
+  docker run --name "$container" --init --shm-size 1g \
+    --cpus "${E2E_CPUS:-4}" --memory "${E2E_MEMORY:-4g}" --env CI --env E2E_SHARDS \
+    --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+    "$image" timeout --kill-after=10 "${E2E_TIMEOUT:-30m}" /home/pwuser/resolay/docker/e2e.sh "$@" &
+  wait $!
+  exit
+}
