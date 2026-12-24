@@ -4,7 +4,10 @@ import {
   archiveTaskRoute,
   createOutcomeRoute,
   createProjectRoute,
+  createStatusRoute,
   createTaskRoute,
+  deleteStatusRoute,
+  listStatusesRoute,
   listTasksRoute,
   type Outcome,
   problemCatalog,
@@ -204,6 +207,41 @@ async function checkRefusedOption(
   }
   expect((await refreshed).status()).toBe(200);
   await expect(page.getByRole("link", { name: refused })).toHaveCount(0);
+}
+
+async function failRead(page: Page, pathname: string) {
+  const matches = (url: URL) => url.pathname === pathname;
+  await page.route(matches, (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: problemMediaType,
+      json: {
+        type: problemType("rate-limited"),
+        ...problemCatalog["rate-limited"],
+      },
+    }),
+  );
+  return {
+    failed: answered(page, "GET", new RegExp(`^${pathname}$`)),
+    recover: () => page.unroute(matches),
+  };
+}
+
+async function expectOnlyFailedRead(
+  dialog: Locator,
+  failed: "Status" | "Assignee",
+) {
+  for (const name of ["Status", "Assignee", "Project"])
+    await expect(dialog.getByRole("combobox", { name })).toBeEnabled({
+      enabled: name !== failed,
+    });
+  await expect(
+    dialog.getByRole("combobox", { name: failed }),
+  ).toHaveAccessibleDescription("Couldn't load options.");
+  await expect(dialog.getByRole("button", { name: "Retry" })).toHaveCount(1);
+  await expect(
+    dialog.getByRole("button", { name: "Create task" }),
+  ).toBeDisabled();
 }
 
 function teamComposerButton(page: Page) {
@@ -527,7 +565,7 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
 test.describe("Compose lookup failures", () => {
   test.use({ serviceWorkers: "block" });
 
-  for (const lookupName of ["projects", "statuses"] as const) {
+  for (const lookupName of ["projects", "statuses", "members"] as const) {
     test(`Enter waits for an explicit create after the ${lookupName} lookup settles`, async ({
       page,
     }) => {
@@ -538,7 +576,7 @@ test.describe("Compose lookup failures", () => {
         lookupName === "projects"
           ? projectsFor(team.key)
           : (url: URL) =>
-              url.pathname === `/api/v1/projects/${team.key}/statuses`;
+              url.pathname === `/api/v1/projects/${team.key}/${lookupName}`;
       const lookup = await holdRequest(page, matches);
       const settled = page.waitForResponse(
         (response) =>
@@ -626,30 +664,13 @@ test.describe("Compose lookup failures", () => {
     const assignee = dialog.getByRole("combobox", { name: "Assignee" });
     await assignee.selectOption(reader.user.id);
     await dialog.getByRole("button", { name: "Cancel" }).click();
-    await page.route(
-      (url) => url.pathname === membersPath,
-      (route) =>
-        route.fulfill({
-          status: 429,
-          contentType: problemMediaType,
-          json: {
-            type: problemType("rate-limited"),
-            ...problemCatalog["rate-limited"],
-          },
-        }),
-      { times: 1 },
-    );
-    const failed = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === membersPath,
-    );
+    const { failed, recover } = await failRead(page, membersPath);
     await open.click();
     expect((await failed).status()).toBe(429);
     await expect(assignee).toHaveValue(reader.user.id);
-    await expect(assignee).toHaveAccessibleDescription(
-      "Couldn't load options.",
-    );
+    await expectOnlyFailedRead(dialog, "Assignee");
     const create = dialog.getByRole("button", { name: "Create task" });
-    await expect(create).toBeDisabled();
+    await recover();
     const retried = page.waitForResponse(
       (response) => new URL(response.url()).pathname === membersPath,
     );
@@ -677,29 +698,14 @@ test.describe("Compose lookup failures", () => {
     await page.getByRole("button", { name: "Create new task" }).click();
     const dialog = page.getByRole("dialog", { name: "New task" });
     const path = `/api/v1/projects/${team.key}/statuses`;
-    await page.route(
-      (url) => url.pathname === path,
-      (route) =>
-        route.fulfill({
-          status: 429,
-          contentType: problemMediaType,
-          json: {
-            type: problemType("rate-limited"),
-            ...problemCatalog["rate-limited"],
-          },
-        }),
-      { times: 1 },
-    );
-    const failed = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === path,
-    );
+    const { failed, recover } = await failRead(page, path);
     await dialog.getByRole("textbox", { name: "Title" }).fill("Keep the title");
     await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
     expect((await failed).status()).toBe(429);
     const status = dialog.getByRole("combobox", { name: "Status" });
-    await expect(status).toHaveAccessibleDescription("Couldn't load options.");
+    await expectOnlyFailedRead(dialog, "Status");
     const create = dialog.getByRole("button", { name: "Create task" });
-    await expect(create).toBeDisabled();
+    await recover();
     const retried = page.waitForResponse(
       (response) => new URL(response.url()).pathname === path,
     );
@@ -713,6 +719,85 @@ test.describe("Compose lookup failures", () => {
       "Keep the title",
     );
     await expect(create).toBeEnabled();
+  });
+
+  test("compose replaces a status deleted during a failed lookup with the default status", async ({
+    page,
+  }) => {
+    const { api, team } = await setup();
+    const params = { key: team.key };
+    const { data: kept } = await api.request(listStatusesRoute, { params });
+    const deleted = await api.request(createStatusRoute, {
+      params,
+      body: { name: "Waiting", type: "started", color: "#5e6ad2" },
+    });
+    await signIn(page, admin);
+    const open = page.getByRole("button", { name: "Create new task" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
+    await dialog.getByRole("textbox", { name: "Title" }).fill("Keep going");
+    const status = dialog.getByRole("combobox", { name: "Status" });
+    await status.selectOption(deleted.id);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    const { failed, recover } = await failRead(
+      page,
+      `/api/v1/projects/${team.key}/statuses`,
+    );
+    await page.clock.setFixedTime(Date.now() + 31_000);
+    await open.click();
+    expect((await failed).status()).toBe(429);
+    await expect(status).toHaveValue(deleted.id);
+    await expectOnlyFailedRead(dialog, "Status");
+    const moveTo = kept.find(({ type }) => type === "started")?.id;
+    if (moveTo === undefined) throw new Error("The team has no started status");
+    await api.request(deleteStatusRoute, {
+      params: { id: deleted.id },
+      query: { moveTo },
+    });
+    await recover();
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect(status).toBeEnabled();
+    await expect(status).toHaveValue("");
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON()).not.toHaveProperty("statusId");
+  });
+
+  test("compose keeps its fields and description when the first members lookup fails", async ({
+    page,
+  }) => {
+    const { api, team } = await setup();
+    const reader = await newReader(api, team);
+    await signIn(page, admin);
+    await page.getByRole("button", { name: "Create new task" }).click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const { failed, recover } = await failRead(
+      page,
+      `/api/v1/projects/${team.key}/members`,
+    );
+    await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
+    expect((await failed).status()).toBe(429);
+    await expectOnlyFailedRead(dialog, "Assignee");
+    const description = dialog.getByRole("textbox", { name: "Description" });
+    await description.fill("Ask ");
+    await recover();
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect(
+      dialog.getByRole("combobox", { name: "Assignee" }),
+    ).toBeEnabled();
+    await expect(
+      dialog.getByRole("button", { name: "Create task" }),
+    ).toBeEnabled();
+    await expect(description).toHaveText("Ask");
+    await description.pressSequentially(`@${reader.user.handle}`);
+    await expect(
+      dialog
+        .getByRole("listbox", { name: "Mentions" })
+        .getByRole("option", { name: reader.user.displayName }),
+    ).toBeVisible();
   });
 });
 
