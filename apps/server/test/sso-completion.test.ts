@@ -478,6 +478,51 @@ describe("SSO completion refuses what changed while it waited", () => {
     expect(await storedRows(workspace)).toEqual(before);
   });
 
+  test("a provider disabled while a callback waits for it refuses the sign-in, and stores nothing", async () => {
+    const workspace = await workspaceWithOidc();
+    const before = await storedRows(workspace);
+    const finish = await authorizedAtProvider(workspace.app);
+    const attempt = await requestDuringChange(workspace, {
+      lock: holdProviderRow(workspace),
+      request: finish,
+      beforeCommit: (tx) =>
+        tx
+          .update(identityProvider)
+          .set({ enabled: false })
+          .where(eq(identityProvider.id, workspace.providerId)),
+    });
+    expectDenied(attempt, "provider-disabled");
+    expect(await storedRows(workspace)).toEqual(before);
+  });
+
+  test.each([
+    { change: "disabling", method: "PATCH", body: { enabled: false } },
+    { change: "deleting", method: "DELETE", body: undefined },
+  ] as const)(
+    "$change a provider waits for a sign-in that already holds it, and both finish without a deadlock",
+    async ({ method, body }) => {
+      const workspace = await workspaceWithOidc();
+      const member = await addUser(workspace, "nora");
+      const finish = await authorizedAtProvider(workspace.app);
+      let changed: Promise<Sent> | undefined;
+      const attempt = await requestDuringChange(workspace, {
+        lock: (tx) => lockUserAccount(tx, member.id, "change"),
+        request: finish,
+        beforeCommit: async () => {
+          changed = send(
+            workspace.app,
+            method,
+            `/api/v1/admin/identity-providers/${workspace.providerId}`,
+            { as: workspace.admin, body },
+          );
+          await waitersOnLocks(workspace.pool, 2);
+        },
+      });
+      expect((await signedInUser(workspace.app, attempt)).id).toBe(member.id);
+      expect((await changed)?.status).toBe(method === "PATCH" ? 200 : 204);
+    },
+  );
+
   test("a provider deleted while a start records its flow answers not found and records no flow", async () => {
     const workspace = await workspaceWithOidc();
     const started = await requestDuringChange(workspace, {
