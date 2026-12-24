@@ -69,7 +69,9 @@ function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
         <li>{blocksOf(node, lookup)}</li>
       ) : (
         <li data-checked={String(node.attrs.checked)}>
-          <input type="checkbox" checked={node.attrs.checked} disabled />
+          <label>
+            <input type="checkbox" checked={node.attrs.checked} disabled />
+          </label>
           <div>{blocksOf(node, lookup)}</div>
         </li>
       );
