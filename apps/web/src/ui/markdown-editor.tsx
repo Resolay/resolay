@@ -8,6 +8,7 @@ import {
   type NodeViewConstructor,
 } from "prosemirror-view";
 import {
+  type CSSProperties,
   type ReactNode,
   useEffect,
   useId,
@@ -44,6 +45,7 @@ import {
   type Trigger,
   triggerAt,
 } from "../markdown/suggest.ts";
+import { composing } from "../shell-keys.ts";
 import type { MarkdownEditorProps } from "./markdown.tsx";
 
 type SelectionBar = { top: number; left: number; active: string[] };
@@ -70,8 +72,7 @@ type Menu = {
   trigger: Trigger;
   items: MenuItem[];
   active: number;
-  top: number;
-  left: number;
+  place: CSSProperties;
 };
 
 const menuSteps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1 };
@@ -182,6 +183,7 @@ export function MarkdownEditor({
   const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
   const linkInput = useRef<HTMLInputElement>(null);
   const linkErrorId = useId();
+  const suggestions = useRef<HTMLDivElement>(null);
   const [menu, setMenuState] = useState<Menu | null>(null);
   const fieldFocus = footer
     ? "static! focus-visible:outline-none focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:-inset-px focus-visible:after:rounded-md focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus"
@@ -274,7 +276,8 @@ export function MarkdownEditor({
         return;
       }
       const caret = editor.coordsAtPos(trigger.from);
-      const box = positioned.getBoundingClientRect();
+      const above = caret.top - 8;
+      const below = window.innerHeight - caret.bottom - 8;
       const previous = menuRef.current;
       setMenu({
         trigger,
@@ -283,8 +286,15 @@ export function MarkdownEditor({
           previous?.trigger.from === trigger.from
             ? Math.min(previous.active, items.length - 1)
             : 0,
-        top: caret.bottom - box.top + 4,
-        left: caret.left - box.left,
+        place: {
+          left: Math.max(4, Math.min(caret.left, window.innerWidth - 228)),
+          ...(below >= Math.min(288, above)
+            ? { top: caret.bottom + 4, maxHeight: Math.min(288, below) }
+            : {
+                bottom: window.innerHeight - caret.top + 4,
+                maxHeight: Math.min(288, above),
+              }),
+        },
       });
     };
     const containsCodeBlock = (state: EditorState) => {
@@ -461,7 +471,7 @@ export function MarkdownEditor({
           }
           if (event.key === "Enter" || event.key === "Tab") {
             const item = open.items[open.active];
-            if (item !== undefined) choose(target, item);
+            if (item !== undefined && !composing(event)) choose(target, item);
             return true;
           }
           return false;
@@ -494,8 +504,13 @@ export function MarkdownEditor({
       },
     );
     view.current = editor;
+    const followCaret = () => {
+      if (menuRef.current !== null) refreshMenu(editor);
+    };
+    window.addEventListener("scroll", followCaret, true);
     return () => {
       view.current = null;
+      window.removeEventListener("scroll", followCaret, true);
       scope.removeEventListener("focusout", dismissPopupsOnFocusOut);
       editor.destroy();
     };
@@ -569,6 +584,13 @@ export function MarkdownEditor({
     popup.style.left = `${popup.offsetLeft + x - rect.left}px`;
     popup.style.top = `${popup.offsetTop + y - rect.top}px`;
   }, [bar, link]);
+
+  const active = menu?.active;
+  useLayoutEffect(() => {
+    if (active === undefined) return;
+    suggestions.current?.showPopover();
+    suggestions.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   const suggesting = menu !== null;
   useEffect(() => {
@@ -748,7 +770,11 @@ export function MarkdownEditor({
             }
           }}
           onKeyDownCapture={(event) => {
-            if (event.key !== "Enter" || event.target !== linkInput.current)
+            if (
+              event.key !== "Enter" ||
+              composing(event.nativeEvent) ||
+              event.target !== linkInput.current
+            )
               return;
             event.preventDefault();
             event.stopPropagation();
@@ -805,10 +831,12 @@ export function MarkdownEditor({
       )}
       {menu === null ? null : (
         <div
+          ref={suggestions}
+          popover="manual"
           role="listbox"
           aria-label={menu.trigger.kind === "slash" ? "Commands" : "Mentions"}
-          className="absolute z-50 grid max-h-72 min-w-56 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg"
-          style={{ top: menu.top, left: menu.left }}
+          className="inset-auto grid min-w-56 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] text-ink shadow-lg"
+          style={menu.place}
         >
           {menu.items.map((item, index) => (
             <div

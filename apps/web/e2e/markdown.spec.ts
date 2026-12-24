@@ -8,6 +8,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { shortcuts } from "../src/markdown/shortcuts.ts";
 import { signedInApi } from "./api.ts";
+import { confirmConversion } from "./input-method.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -405,6 +406,68 @@ test("description checklist, code block, and quote respond to Enter shortcuts wh
   await expect
     .poll(() => commentBodies(api, task.identifier))
     .toEqual(["- [ ] item"]);
+});
+
+test("the Enter that confirms a conversion chooses no mention and applies no link", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Conversion");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Comment" });
+  await field.click();
+  await page.keyboard.type("@ad");
+  await expect(page.getByRole("listbox", { name: "Mentions" })).toBeVisible();
+  await confirmConversion(field);
+  await expect(field).toHaveText("@ad");
+  await expect(field.locator("p")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  const link = page.getByLabel("Link", { exact: true });
+  await link.fill("example.test");
+  await confirmConversion(link);
+  await expect(link).toBeFocused();
+  await link.press("Enter");
+  await expect(field.locator("a")).toHaveText("@ad");
+});
+
+test("the suggestions of a comment at the lower edge open above the text and move with it when the page scrolls", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(
+    api,
+    "Suggestions at the edge",
+    "Line.\n\n".repeat(30),
+  );
+  await page.setViewportSize({ width: 390, height: 600 });
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const comment = page.getByRole("textbox", { name: "Comment" });
+  await comment.click();
+  await comment.evaluate((element) => element.scrollIntoView({ block: "end" }));
+  await page.keyboard.type("/");
+  const commands = page.getByRole("listbox", { name: "Commands" });
+  await expect(commands).toBeInViewport({ ratio: 1 });
+  const distance = async () => {
+    const [list, field] = await Promise.all([
+      commands.boundingBox(),
+      comment.boundingBox(),
+    ]);
+    if (list === null || field === null) throw new Error("Nothing is laid out");
+    return field.y - (list.y + list.height);
+  };
+  const before = await distance();
+  expect(before).toBeGreaterThan(-20);
+  const scrolled = await page.evaluate(() => {
+    const from = window.scrollY;
+    window.scrollBy(0, -40);
+    return from - window.scrollY;
+  });
+  expect(scrolled).toBe(40);
+  await expect.poll(distance).toBeCloseTo(before, 0);
 });
 
 test("link entry in a comment keeps the draft without submitting it", async ({

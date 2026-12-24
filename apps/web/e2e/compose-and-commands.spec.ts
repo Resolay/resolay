@@ -15,6 +15,7 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { answered } from "./api.ts";
+import { confirmConversion } from "./input-method.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
@@ -244,6 +245,58 @@ test("C and Ctrl+K are left to fields, editors, input methods, key repeats and o
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+test("the Enter that confirms a conversion in the title of New task creates nothing", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}`);
+  await page.keyboard.press("c");
+  const title = composer(page).getByRole("textbox", { name: "Title" });
+  await title.fill("課題");
+  await confirmConversion(title);
+  await title.fill("課題の名前");
+  await title.press("Enter");
+  await expect(composer(page)).toHaveCount(0);
+  const { data } = await api.request(listTasksRoute, {
+    query: { project: garden.key },
+  });
+  expect(data.map((task) => task.title)).toEqual(["課題の名前"]);
+});
+
+test("the mentions of New task stay whole inside a low window and follow the arrow keys", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  for (let count = 0; count < 8; count++) {
+    await newTask(api, garden, `Rake bed ${count}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}`);
+  await page.keyboard.press("c");
+  const dialog = composer(page);
+  await dialog.getByRole("textbox", { name: "Description" }).click();
+  await page.keyboard.type("@");
+  const mentions = dialog.getByRole("listbox", { name: "Mentions" });
+  const options = mentions.getByRole("option");
+  await expect(options).toHaveCount(8);
+  await expect(mentions).toBeInViewport({ ratio: 1 });
+  await expect(options.last()).not.toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("ArrowUp");
+  await expect(options.last()).toHaveAttribute("aria-selected", "true");
+  await expect(options.last()).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("ArrowDown");
+  await expect(options.first()).toBeInViewport({ ratio: 1 });
+  await options.first().click();
+  await expect(mentions).toHaveCount(0);
+  await expect(dialog.locator("[data-mention]")).toHaveCount(1);
 });
 
 function drawnText(root: Element): string[] {

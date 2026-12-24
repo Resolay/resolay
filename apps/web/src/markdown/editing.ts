@@ -194,8 +194,9 @@ function commandRule(pattern: RegExp, command: Command): InputRule {
 function markRule(marker: string, type: MarkType): InputRule {
   const char = marker.charAt(0).replace(/[*~]/, "\\$&");
   const delimiter = char.repeat(marker.length);
+  const wordBefore = char === "`" ? "" : "\\w";
   const pattern = new RegExp(
-    `(?<![${char}\\w])${delimiter}([^${char}\\s](?:[^${char}]*[^${char}\\s])?)${delimiter}$`,
+    `(?<![${char}${wordBefore}])${delimiter}([^${char}\\s](?:[^${char}]*[^${char}\\s])?)${delimiter}$`,
   );
   return new InputRule(pattern, (state, match, start, end) => {
     const inner = match[1] ?? "";
@@ -213,6 +214,7 @@ export const markdownShortcuts: Plugin = inputRules({
     markRule("*", marks.em),
     markRule("_", marks.em),
     markRule("~", marks.strike),
+    markRule("`", marks.code),
     textblockTypeInputRule(/^(#{1,4})\s$/, nodes.heading, (match) => ({
       level: match[1]?.length ?? 1,
     })),

@@ -48,6 +48,13 @@ function type(text: string): string {
 }
 
 describe("typing a Markdown shortcut", () => {
+  test.each([
+    ["担当は`@name`です", "担当は`@name`です"],
+    ["cc`@name`", "cc`@name`"],
+  ])("%j keeps the handle in code", (typed, markdown) => {
+    expect(type(typed)).toBe(markdown);
+  });
+
   test.each(shortcuts)("%j saves as %j", (typed, markdown) => {
     expect(type(typed)).toBe(markdown);
   });
@@ -56,6 +63,7 @@ describe("typing a Markdown shortcut", () => {
     ["snake_case_name", "snake_case_name"],
     ["2*3*4", "2\\*3\\*4"],
     ["** not bold **", "\\*\\* not bold \\*\\*"],
+    ["` not code `", "\\` not code \\`"],
     ["#Heading", "#Heading"],
     ["##### five", "\\##### five"],
   ])("%j stays text", (typed, markdown) => {
