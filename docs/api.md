@@ -192,7 +192,7 @@ Each project and each team reports `taskCounts` by status type for linked tasks 
 
 Send an `Idempotency-Key` on creation to retry the same request safely for 24 hours. The server replays the saved response only if you can still see the project and every team in that response. Otherwise, it returns `404 not-found`, just as for an unknown project. A fresh `GET /outcomes/{id}` can still succeed through a remaining team.
 
-To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Only changes to the project's own fields affect its `version`, `updatedAt` and `ETag`. Adding or removing teams and changes to task counts leave all three unchanged.
+To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Changes to the project's own fields and to its teams, including teams you cannot see, advance its `version`, `updatedAt` and `ETag`. Changes to task counts leave all three unchanged.
 
 ### Tasks in a project
 
