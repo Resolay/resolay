@@ -140,6 +140,7 @@ test("a move lands the task in the target with a target status chosen by name, t
           completed: 0,
           canceled: 0,
         },
+        pullRequestCount: 0,
         version: 3,
         createdAt: "2026-12-01T00:00:00.000Z",
         updatedAt: "2026-12-01T00:00:00.000Z",
