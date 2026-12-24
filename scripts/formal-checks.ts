@@ -106,6 +106,10 @@ export const inventory = {
     ],
     invariants: ["headersMatchRequestUrl", "onlyCurrentReceiverDisables"],
   },
+  "in-flight": {
+    actions: ["beginPass", "claimDue", "finishSend"],
+    invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
+  },
   inbox: {
     actions: [
       "appendEvent",
@@ -159,6 +163,10 @@ export const inventory = {
       "commitDemotion",
     ],
     invariants: ["storedWriteHadAdminRole"],
+  },
+  "saved-answers": {
+    actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
+    invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
 } satisfies Record<string, Inventory>;
 
@@ -470,6 +478,11 @@ export const checks = {
     minimumStates: 1500,
     singleWorker: true,
   },
+  "formal/in-flight.tla.ts": {
+    inventory: inventory["in-flight"],
+    minimumStates: 170,
+    singleWorker: true,
+  },
   "formal/inbox.tla.ts": {
     inventory: inventory.inbox,
     minimumStates: 2000,
@@ -502,6 +515,11 @@ export const checks = {
   "formal/role-recheck.tla.ts": {
     inventory: inventory["role-recheck"],
     minimumStates: 70,
+    singleWorker: true,
+  },
+  "formal/saved-answers.tla.ts": {
+    inventory: inventory["saved-answers"],
+    minimumStates: 3000,
     singleWorker: true,
   },
 
@@ -897,6 +915,19 @@ export const checks = {
     valueIs("disabled", "old", "failed", "headersFor"),
     valueIs("disabled", null, "current", "headersFor"),
   ),
+  "formal/mutants/in-flight-claim-busy-receiver.tla.ts": mutant(
+    "in-flight",
+    "laterBatchWaitsForEarlier",
+    "beginPass claimDue finishSend(*) beginPass claimDue",
+    valueIs("batchesOverlapped", true),
+  ),
+  "formal/mutants/in-flight-ignore-places-taken.tla.ts": mutant(
+    "in-flight",
+    "placesStayBounded",
+    'beginPass claimDue finishSend("quiet") beginPass claimDue',
+    valueIs("sending", 2, "slow"),
+    valueIs("sending", 2, "quiet"),
+  ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
     "newArrivalsStayUnread",
@@ -993,6 +1024,21 @@ export const checks = {
     valueIs("groups", false, 0, "snoozed"),
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
+  ),
+  "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
+    "saved-answers",
+    "endedSessionAnswersStayDeleted",
+    "answerArrives endSession readBody(0) runNextWrite runNextWrite",
+    valueIs("saved", 0),
+    valueIs("deletedBefore", 1),
+    valueIs("answers", 0, 0, "session"),
+  ),
+  "formal/mutants/saved-answers-no-latest-check.tla.ts": mutant(
+    "saved-answers",
+    "laterAnswerIsNotReplaced",
+    "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
+    valueIs("saved", 0),
+    valueIs("answers", true, 1, "written"),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
@@ -1317,6 +1363,13 @@ export const checks = {
     valueIs("sent", "old", 0, "headersFor"),
     valueIs("sent", "new", 1, "url"),
     valueIs("sent", null, 1, "headersFor"),
+  ),
+  "formal/coverage/in-flight-later-claim-during-earlier.tla.ts": cover(
+    "in-flight",
+    "LaterClaimDuringEarlier",
+    'beginPass claimDue finishSend("quiet") beginPass claimDue',
+    valueIs("sending", 2, "slow"),
+    valueIs("batchesOverlapped", false),
   ),
   "formal/coverage/inbox-stale-snooze.tla.ts": cover(
     "inbox",

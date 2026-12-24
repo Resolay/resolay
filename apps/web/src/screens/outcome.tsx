@@ -41,6 +41,7 @@ import {
 import {
   outcomeNotFound,
   refreshOutcomeAfterWrite,
+  type ShownOutcome,
   showSavedOutcome,
 } from "../outcome-cache.ts";
 import {
@@ -154,8 +155,8 @@ function useOutcomeText(
   };
 }
 
-function OutcomeDetail({ outcome }: { outcome: Outcome }) {
-  const { data: teams } = useSuspenseQuery(projectsQuery);
+function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
+  const teams = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: allActors } = useSuspenseQuery(actorsQuery);
   const mentions = useWorkspaceMentionSource();
@@ -179,7 +180,10 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   }));
   const [expanded, setExpanded] = useState(false);
   const visibleIds = outcome.teams.map((team) => team.id);
-  const teamChoices = teams.filter((team) => !visibleIds.includes(team.id));
+  const teamChoices =
+    teams.isError || teams.isFetching
+      ? []
+      : teams.data.filter((team) => !visibleIds.includes(team.id));
   const refusedTeam = outcome.teams.find(
     (team) => team.id === removalError?.teamId,
   );
@@ -218,16 +222,6 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   const leave = () => {
     void navigate({ to: "/projects", search: {} });
   };
-  const withholdRefusedTeams = (requested: readonly ProjectId[]) => {
-    const refused = requested.filter((id) => !visibleIds.includes(id));
-    queryClient.setQueryData(projectsQuery.queryKey, (shown) =>
-      shown?.filter((team) => !refused.includes(team.id)),
-    );
-    void queryClient.invalidateQueries({
-      queryKey: projectsQuery.queryKey,
-      exact: true,
-    });
-  };
   const edit = useMutation({
     onMutate: () => {
       setRemovalError(null);
@@ -243,12 +237,15 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
       await showSavedOutcome(queryClient, session, outcome.id, next, leave);
       if (session?.isCurrent()) finish?.(null);
     },
-    onError: async (error, { body, finish }, context) => {
+    onError: async (error, { finish }, context) => {
       const session = context?.session;
       if (!session?.isCurrent()) return;
       finish?.(error);
       if (outcomeNotFound(error)) {
-        withholdRefusedTeams(body.teamIds ?? []);
+        void queryClient.invalidateQueries({
+          queryKey: projectsQuery.queryKey,
+          exact: true,
+        });
         await refreshOutcomeAfterWrite(queryClient, session, outcome.id, leave);
       }
       if (isProblem(error, "outcome-team-has-tasks")) {
@@ -292,6 +289,7 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
   });
   const disabled =
     edit.isPending || archive.isPending || outcome.archivedAt !== null;
+  const teamsDisabled = disabled || outcome.teamsUnread;
   const name = useOutcomeText(outcome, "name", edit.mutate, disabled);
   const description = useOutcomeText(
     outcome,
@@ -595,8 +593,8 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
                   <button
                     type="button"
                     aria-label={`Remove ${team.name}`}
-                    disabled={disabled || team.id === outcome.leadTeamId}
-                    className="shrink-0 disabled:opacity-40"
+                    disabled={teamsDisabled || team.id === outcome.leadTeamId}
+                    className="hit-area shrink-0 disabled:opacity-40"
                     onClick={() =>
                       update({
                         teamIds: visibleIds.filter((id) => id !== team.id),
@@ -613,7 +611,7 @@ function OutcomeDetail({ outcome }: { outcome: Outcome }) {
             <Menu>
               <MenuTrigger
                 className={pickerTrigger}
-                disabled={disabled || teamChoices.length === 0}
+                disabled={teamsDisabled || teamChoices.length === 0}
                 aria-label="Add team"
               >
                 + Add team

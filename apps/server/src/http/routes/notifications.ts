@@ -66,8 +66,9 @@ export function registerNotificationRoutes(
       limit: limit + 1,
       ...(start.after !== null && { beforeId: start.after }),
     });
+    const { data, nextCursor } = pageOf(groups, limit, ({ shown }) => shown);
     return c.json(
-      pageOf(groups, limit, (group) => group),
+      { data: data.filter((shown) => shown !== null), nextCursor },
       200,
     );
   });
@@ -89,8 +90,8 @@ export function registerNotificationRoutes(
       taskId: named.taskId,
       limit: 1,
     });
-    if (!group) return problem(c, "not-found");
-    return c.json(group, 200);
+    if (!group?.shown) return problem(c, "not-found");
+    return c.json(group.shown, 200);
   });
 
   app.openapi(archiveNotificationRoute, async (c) => {

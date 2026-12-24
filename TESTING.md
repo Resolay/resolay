@@ -13,7 +13,7 @@ The server test suite keeps an access contract for every REST operation. Add an 
 
 ## Formal models
 
-Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, webhook headers, inbox updates, OAuth grants, and role changes during writes. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
+Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, webhook headers, inbox updates, and OAuth grants. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
 
 ## Agent end-to-end test across two hosts
 
@@ -196,6 +196,7 @@ A command variable holds a JSON array of strings, for example `["kubectl","exec"
 | `AUTHENTIK_CHECKLIST_VERSION_COMMAND`                 | no       | no     | JSON array of strings: a command that prints what resolay-server version prints.                                                                                                     |
 | `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`           | no       | no     | JSON array of strings: a command that prints the restart count of the server pod, or several counts separated by spaces.                                                             |
 | `AUTHENTIK_CHECKLIST_OUTPUT_DIR`                      | no       | no     | Directory for the report. Defaults to authentik-checklist-report in the current directory.                                                                                           |
+| `AUTHENTIK_CHECKLIST_WAIT_SECONDS`                    | no       | no     | Seconds to wait. Unset, 20 for a page and 30 for an API answer.                                                                                                                      |
 
 The script sends the two service token values only with requests to `AUTHENTIK_CHECKLIST_RESOLAY_URL`, never to Authentik, and it follows no redirect of an API request. It types an Authentik login only on a page at the origin of `AUTHENTIK_CHECKLIST_AUTHENTIK_URL`, and a Resolay password only on a page at the origin of `AUTHENTIK_CHECKLIST_RESOLAY_URL`. Without `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`, step 7 is reported as `not-run`, because its restart check did not run. Without `AUTHENTIK_CHECKLIST_VERSION_COMMAND`, the report says `not recorded` for the version.
 

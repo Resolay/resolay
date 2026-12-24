@@ -576,6 +576,36 @@ describe("comment authors", () => {
 });
 
 describe("subscriptions", () => {
+  test("a handle in code neither notifies nor subscribes in a description, a comment, or a hand-off note, until it leaves the code", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      description: "Install `@cal`",
+    });
+    await comment(workspace, ada.credentials, task.id, "```\n@cal\n```");
+    await update(workspace, ada.credentials, task.id, {
+      assigneeId: bob.id,
+      handoffNote: "Use `@cal`",
+    });
+    const subscribers = async () => {
+      const path = `/api/v1/tasks/${task.id}/subscribers`;
+      const sent = await act(workspace, ada.credentials, "GET", path);
+      return page(ActorSummary)
+        .parse(sent.body)
+        .data.map((each) => each.handle)
+        .sort();
+    };
+    expect(await typesOf(workspace, cal.id)).toEqual([]);
+    expect(await subscribers()).toEqual(["ada", "bob"]);
+
+    await update(workspace, ada.credentials, task.id, {
+      description: "Install `@cal` with @cal",
+    });
+    expect(await typesOf(workspace, cal.id)).toEqual(["taskMention"]);
+    expect(await subscribers()).toEqual(["ada", "bob", "cal"]);
+  });
+
   test("the creator, assignee, delegate, and people mentioned are subscribed by the write itself", async () => {
     const { workspace, ada, bob, cal } = await team();
     const eve = await person(workspace, "eve");
@@ -1403,7 +1433,7 @@ describe("who may use the notification routes", () => {
   });
 });
 
-test("an inbox summary hides a Project linked after its task moved to a private team", async () => {
+test("the inbox leaves out a task that moved to a private team after it was found", async () => {
   const { workspace, project, ada, bob } = await team();
   const { admin } = workspace;
   const target = await createProject(workspace, admin, "PRIVATE");
@@ -1435,8 +1465,42 @@ test("an inbox summary hides a Project linked after its task moved to a private 
   gate.resume();
   const response = await read;
   expect(response.status).toBe(200);
-  expect(JSON.stringify(response.body)).not.toContain(outcome.id);
-  expect(response.body).toMatchObject({
-    data: [{ task: { id: task.id, outcomeId: null } }],
-  });
+  expect(response.body).toEqual({ data: [], nextCursor: null });
+}, 30000);
+
+test("the inbox keeps its next page when a task of a full page moved to a private team", async () => {
+  const { workspace, project, ada, bob } = await team();
+  const { admin } = workspace;
+  const target = await createProject(workspace, admin, "PRIVATE");
+  let newest = "";
+  for (const title of ["First", "Second", "Third", "Newest"]) {
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title,
+      assigneeId: bob.id,
+    });
+    newest = task.id;
+  }
+  await fanOut(database(workspace.pool));
+  const listed = (cursor = "") =>
+    send(workspace.app, "GET", `/api/v1/notifications?limit=2${cursor}`, {
+      as: bob.credentials,
+    });
+  const gate = holdTaskSummary(workspace);
+  const read = listed();
+  settledBeforeTeardown(read);
+  await gate.queried;
+  written(await patchTask(workspace, admin, newest, { projectId: target.id }));
+  gate.resume();
+  const first = NotificationPage.parse((await read).body);
+  expect(first.data.map((each) => each.task.title)).toEqual(["Third"]);
+  expect(first.nextCursor).not.toBeNull();
+  const second = NotificationPage.parse(
+    (await listed(`&cursor=${first.nextCursor}`)).body,
+  );
+  expect(second.data.map((each) => each.task.title)).toEqual([
+    "Second",
+    "First",
+  ]);
+  expect(second.nextCursor).toBeNull();
 }, 30000);

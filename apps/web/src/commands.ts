@@ -1,4 +1,12 @@
-export type Command = { id: string; label: string; run: () => void };
+import type { ReactNode } from "react";
+
+export type Command = {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  shortcut?: string;
+  run: () => void;
+};
 
 export type CommandGroup = {
   label: string;
@@ -6,11 +14,23 @@ export type CommandGroup = {
   afterTasks?: boolean;
 };
 
+function wordsOf(query: string): string[] {
+  return query.split(/\s+/).filter(Boolean);
+}
+
+export function splitAtMatches(text: string, query: string): string[] {
+  const pattern = wordsOf(query)
+    .sort((a, b) => b.length - a.length)
+    .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
+    .join("|");
+  return pattern === "" ? [text] : text.split(new RegExp(`(${pattern})`, "iu"));
+}
+
 export function matchingCommands(
   groups: readonly CommandGroup[],
   query: string,
 ): CommandGroup[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(query.toLowerCase());
   return groups
     .map((group) => ({
       ...group,

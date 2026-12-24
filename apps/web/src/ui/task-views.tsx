@@ -485,7 +485,7 @@ export function TaskList({ groups, presentation }: ViewProps) {
         ) : (
           <section key={group.key} aria-label={headingLabel(group.heading)}>
             <GroupTitle heading={group.heading} count={group.rows.length} />
-            {rowsOf(group)}
+            {group.rows.length === 0 ? null : rowsOf(group)}
           </section>
         ),
       )}
