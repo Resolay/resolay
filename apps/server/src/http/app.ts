@@ -15,6 +15,7 @@ import type { SecretKey } from "../secret-box.ts";
 import {
   type AppEnv,
   originCheck,
+  refuseAnotherPerson,
   refuseUnknownCredentials,
   renewSession,
   resolveCaller,
@@ -116,6 +117,7 @@ export function createApp(dependencies: AppDependencies) {
     "/api/v1/*",
     originCheck(publicUrl),
     refuseUnknownCredentials,
+    refuseAnotherPerson,
     renewSession(db, publicUrl),
   );
   const document = openApiDocument();
