@@ -576,6 +576,36 @@ describe("comment authors", () => {
 });
 
 describe("subscriptions", () => {
+  test("a handle in code neither notifies nor subscribes in a description, a comment, or a hand-off note, until it leaves the code", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      description: "Install `@cal`",
+    });
+    await comment(workspace, ada.credentials, task.id, "```\n@cal\n```");
+    await update(workspace, ada.credentials, task.id, {
+      assigneeId: bob.id,
+      handoffNote: "Use `@cal`",
+    });
+    const subscribers = async () => {
+      const path = `/api/v1/tasks/${task.id}/subscribers`;
+      const sent = await act(workspace, ada.credentials, "GET", path);
+      return page(ActorSummary)
+        .parse(sent.body)
+        .data.map((each) => each.handle)
+        .sort();
+    };
+    expect(await typesOf(workspace, cal.id)).toEqual([]);
+    expect(await subscribers()).toEqual(["ada", "bob"]);
+
+    await update(workspace, ada.credentials, task.id, {
+      description: "Install `@cal` with @cal",
+    });
+    expect(await typesOf(workspace, cal.id)).toEqual(["taskMention"]);
+    expect(await subscribers()).toEqual(["ada", "bob", "cal"]);
+  });
+
   test("the creator, assignee, delegate, and people mentioned are subscribed by the write itself", async () => {
     const { workspace, ada, bob, cal } = await team();
     const eve = await person(workspace, "eve");
