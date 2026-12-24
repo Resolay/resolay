@@ -50,5 +50,6 @@ printed=$("${compose[@]}" exec -T resolay resolay-server admin break-glass --ema
 link=$(grep --only-matching --max-count=1 'http[^ ]*#token=[^ ]*' <<<"$printed")
 echo "printed sign-in link: ${link%%#*}#token=…"
 signed_in=$(curl --silent --show-error --fail --header "origin: $base" \
-  --request POST "$base/api/v1/sign-in-links/${link#*#token=}")
+  --header 'content-type: application/json' \
+  --data "{\"token\":\"${link#*#token=}\"}" "$base/api/v1/auth/sign-in-link")
 grep --quiet '"email":"admin@example.com"' <<<"$signed_in"

@@ -7,7 +7,6 @@ import {
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { githubApp, githubRepository } from "../src/db/schema.ts";
-import type { Caller } from "../src/http/caller.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { appFor, type Credentials, type Sent, send } from "./client.ts";
 import type { FakeGitHubRequest } from "./fake-github.ts";
@@ -29,25 +28,6 @@ import {
   rsaKeys,
   startGitHubWithApp,
 } from "./github-fixtures.ts";
-
-const rebuilt = vi.hoisted(() => new Map<string, Partial<Caller>>());
-
-vi.mock("../src/http/caller.ts", async (importOriginal) => {
-  const original =
-    await importOriginal<typeof import("../src/http/caller.ts")>();
-  const resolveCaller: typeof original.resolveCaller = (...dependencies) => {
-    const resolve = original.resolveCaller(...dependencies);
-    return (c, next) =>
-      resolve(c, async () => {
-        const caller = c.get("caller");
-        if (caller) {
-          c.set("caller", { ...caller, ...rebuilt.get(caller.actor.id) });
-        }
-        await next();
-      });
-  };
-  return { ...original, resolveCaller };
-});
 
 const hour = 60 * 60_000;
 const acmeRepositories = [
@@ -535,7 +515,15 @@ test("no key, secret or token is in an answer, an error, an audit entry or what 
 test("a member, an admin who is not an owner, an agent and every token are refused, except that an owner's key with admin reads the connection", async () => {
   const { workspace, app, owner, hosted, stored } = await serverWithGitHub();
   const ada = await addUser(workspace, "ada", "admin");
-  rebuilt.set(ada.id, { owner: false });
+  for (const change of ["DROP EXPRESSION", "SET DEFAULT false"]) {
+    await workspace.pool.query(
+      `ALTER TABLE app_user ALTER COLUMN owner ${change}`,
+    );
+  }
+  await workspace.pool.query(
+    "UPDATE app_user SET owner = false WHERE actor_id = $1",
+    [ada.id],
+  );
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");
   const { state } = await manifestFor(app, owner);

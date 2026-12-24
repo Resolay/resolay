@@ -2,23 +2,25 @@ import { randomUUID } from "node:crypto";
 import {
   page,
   problemType,
+  SamlIdentityProvider,
   User,
   WebhookSubscription,
   WebhookWithSecret,
   Workspace as WorkspaceSettings,
 } from "@resolay/schema";
-import { expect, test, vi } from "vitest";
-import type { Caller } from "../src/http/caller.ts";
+import { sql } from "drizzle-orm";
+import { expect, test } from "vitest";
 import {
   adminRoutes,
   type OperationId,
   stubAccessDns,
   validBodies,
 } from "./access-contract.ts";
-import { type Credentials, type Sent, send } from "./client.ts";
+import { type Credentials, publicUrl, type Sent, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
+import { fakeSamlIdp } from "./fake-saml-idp.ts";
 import {
   addAgent,
-  addIdentityProvider,
   addUser,
   adminId,
   personalToken,
@@ -26,28 +28,17 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 
-const rebuilt = vi.hoisted(() => new Map<string, Partial<Caller>>());
-
-vi.mock("../src/http/caller.ts", async (importOriginal) => {
-  const original =
-    await importOriginal<typeof import("../src/http/caller.ts")>();
-  const resolveCaller: typeof original.resolveCaller = (...dependencies) => {
-    const resolve = original.resolveCaller(...dependencies);
-    return (c, next) =>
-      resolve(c, async () => {
-        const caller = c.get("caller");
-        if (caller) {
-          c.set("caller", { ...caller, ...rebuilt.get(caller.actor.id) });
-        }
-        await next();
-      });
-  };
-  return { ...original, resolveCaller };
-});
-
 async function adminWhoIsNotAnOwner(workspace: Workspace, handle: string) {
   const admin = await addUser(workspace, handle, "admin");
-  rebuilt.set(admin.id, { owner: false });
+  for (const change of ["DROP EXPRESSION", "SET DEFAULT false"]) {
+    await workspace.pool.query(
+      `ALTER TABLE app_user ALTER COLUMN owner ${change}`,
+    );
+  }
+  await workspace.pool.query(
+    "UPDATE app_user SET owner = false WHERE actor_id = $1",
+    [admin.id],
+  );
   return admin;
 }
 
@@ -106,10 +97,25 @@ const ownerOnly: OperationId[] = [
   "disconnectGitHub",
 ];
 
-const unknownResource = new Set<OperationId>([
-  "revokeAgentToken",
-  "revokeAgentOAuthGrant",
-]);
+const ownerAnswers: Partial<Record<OperationId, number>> = {
+  previewOAuthClientApproval: 422,
+  approveOAuthClientDocument: 400,
+  getOAuthClientApproval: 404,
+  disableOAuthClientApproval: 404,
+};
+
+const adminAnswers: Partial<Record<OperationId, number>> = {
+  revokeAgentToken: 404,
+  revokeAgentOAuthGrant: 404,
+};
+
+function expectAnswer(sent: Sent, status: number | undefined, context: string) {
+  const answered =
+    status === undefined
+      ? sent.status >= 200 && sent.status < 300
+      : sent.status === status;
+  expect(answered, `${context}: ${sent.status} ${sent.text}`).toBe(true);
+}
 
 test("an admin who is not an owner gets 403 workspace-owner-required on every owner-only admin route, which an owner passes, and uses every other admin route", async () => {
   const workspace = await setUpWorkspace();
@@ -125,28 +131,41 @@ test("an admin who is not an owner gets 403 workspace-owner-required on every ow
     `/api/v1/agents/${coder.id}/webhook`,
     { as: ada.credentials, body: validBodies.setAgentWebhook },
   );
-  expect(agentWebhook.status).toBe(201);
-  const providerId = await addIdentityProvider(workspace);
-  const inviteId = await send(app, "POST", "/api/v1/invites", {
+  const idp = fakeSamlIdp({
+    acsUrl: `${publicUrl.origin}/api/v1/auth/saml/corp/acs`,
+    entityId: `${publicUrl.origin}/api/v1/auth/saml/corp/metadata`,
+  });
+  const provider = await send(app, "POST", "/api/v1/admin/identity-providers", {
+    as: owner,
+    body: {
+      preset: "generic-saml",
+      slug: "corp",
+      displayName: "Corp",
+      fields: { metadata: idp.metadata() },
+    },
+  });
+  const pending = await send(app, "POST", "/api/v1/invites", {
     as: owner,
     body: { email: "pending@example.test" },
   });
   const client = await send(app, "POST", "/api/v1/admin/oauth-clients", {
     as: owner,
-    body: validBodies.registerAdminOAuthClient,
+    body: {
+      ...validBodies.registerAdminOAuthClient,
+      tokenEndpointAuthMethod: "client_secret_basic",
+    },
   });
-  expect([inviteId.status, client.status]).toEqual([201, 201]);
+  expect(
+    [agentWebhook, provider, pending, client].map(({ status }) => status),
+  ).toEqual([201, 201, 201, 201]);
   const resourceIds: Record<string, string> = {
-    invites: (inviteId.body as { id: string }).id,
+    invites: (pending.body as { id: string }).id,
     users: mia.id,
-    admin: providerId,
+    admin: SamlIdentityProvider.parse(provider.body).id,
     agents: coder.id,
     webhooks: webhook.id,
   };
-  const bodies: Partial<Record<OperationId, unknown>> = {
-    ...validBodies,
-    updateUser: { role: "member" },
-  };
+  const bodies: Partial<Record<OperationId, unknown>> = validBodies;
   const routes = adminRoutes.toSorted(
     (a, b) => Number(a.method === "delete") - Number(b.method === "delete"),
   );
@@ -165,18 +184,16 @@ test("an admin who is not an owner gets 403 workspace-owner-required on every ow
         body: bodies[operationId],
       });
     const asAdmin = await request(ada.credentials);
-    const context = `${operationId}: ${JSON.stringify(asAdmin.body)}`;
     if (asAdmin.status === 403) {
       expectOwnerRequired(asAdmin, operationId);
       refused.push(operationId);
-      expect([401, 403], operationId).not.toContain(
-        (await request(owner)).status,
+      expectAnswer(
+        await request(owner),
+        ownerAnswers[operationId],
+        operationId,
       );
     } else if (!ownerOnly.includes(operationId)) {
-      const answered = unknownResource.has(operationId)
-        ? asAdmin.status === 404
-        : asAdmin.status >= 200 && asAdmin.status < 300;
-      expect(answered, context).toBe(true);
+      expectAnswer(asAdmin, adminAnswers[operationId], operationId);
     }
   }
   expect(refused.toSorted()).toEqual([...ownerOnly].toSorted());
@@ -239,8 +256,8 @@ test("an owner-only route answers an owner's key that holds admin, and refuses t
 test("an admin who is not an owner changes, suspends, restores and resets a member, and no owner", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin: owner } = workspace;
-  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
   const olga = await addUser(workspace, "olga", "admin");
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
   const mia = await addUser(workspace, "mia");
   const rootId = await adminId(workspace);
   const change = (as: Credentials, id: string, body: unknown) =>
@@ -348,30 +365,38 @@ test("an admin who is not an owner manages the webhooks they created, and an own
   }
 });
 
-test("a person who created a webhook as an admin and is a member now manages none", async () => {
+test("an admin who is not an owner and loses the admin role during a request manages no webhook", async () => {
   const workspace = await setUpWorkspace();
-  const { app, admin: owner } = workspace;
-  const mia = await addUser(workspace, "mia", "admin");
+  const { app, pool } = workspace;
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
   stubAccessDns();
-  const webhook = await createWebhook(workspace, mia.credentials);
-  const demoted = await send(app, "PATCH", `/api/v1/users/${mia.id}`, {
-    as: owner,
-    body: { role: "member" },
-  });
-  expect(demoted.status).toBe(200);
-  rebuilt.set(mia.id, { scopes: new Set(["read", "webhooks:manage"]) });
+  const webhook = await createWebhook(workspace, ada.credentials);
+  const whileTheRoleIsTaken = async (path: string) => {
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`LOCK TABLE webhook_subscription IN ACCESS EXCLUSIVE MODE`,
+        ),
+      request: () => send(app, "GET", path, { as: ada.credentials }),
+      beforeCommit: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${ada.id}`,
+        ),
+    });
+    await pool.query("UPDATE app_user SET role = 'admin' WHERE actor_id = $1", [
+      ada.id,
+    ]);
+    return sent;
+  };
 
-  expect(await listedWebhookIds(workspace, mia.credentials)).toEqual([]);
-  const read = await send(app, "GET", `/api/v1/webhooks/${webhook.id}`, {
-    as: mia.credentials,
-  });
+  const listed = await whileTheRoleIsTaken("/api/v1/webhooks");
+  expect([listed.status, listed.body]).toMatchObject([200, { data: [] }]);
+  const read = await whileTheRoleIsTaken(`/api/v1/webhooks/${webhook.id}`);
   expect(read.status).toBe(404);
-  const removed = await send(app, "DELETE", `/api/v1/webhooks/${webhook.id}`, {
-    as: mia.credentials,
-  });
-  expect(removed.status).toBe(404);
-  expect(await listedWebhookIds(workspace, owner)).toEqual([webhook.id]);
-});
+  expect(await listedWebhookIds(workspace, ada.credentials)).toEqual([
+    webhook.id,
+  ]);
+}, 30_000);
 
 test("an admin who is not an owner still creates a Team, manages it, reads events and writes workspace labels", async () => {
   const workspace = await setUpWorkspace();
