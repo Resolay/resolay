@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import { api, captureSession, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -27,10 +27,10 @@ import type {
 } from "../task-list.ts";
 import { identifierWidth } from "../task-list.ts";
 import { FormAlert } from "./form-alert.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
-import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
+import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
+import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
-import { StatusDot } from "./status-dot.tsx";
+import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
@@ -45,6 +45,7 @@ type TaskWrite = {
   available: boolean;
   change: (task: ListedTask, body: UpdateTask) => void;
   problem: string | null;
+  followFocus: (task: ListedTask) => void;
 };
 
 function focusIsLost(): boolean {
@@ -88,6 +89,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
   const followingFocus = useRef<MutationObserver | null>(null);
+  const followFocus = (task: ListedTask) => {
+    followingFocus.current?.disconnect();
+    followingFocus.current = focusAfterTheListMoves(region, task);
+  };
   const write = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
@@ -98,7 +103,8 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       }),
     onSuccess: ({ task }, _, session) => {
       if (!session?.isCurrent()) return;
-      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+      showSavedTask(queryClient, task, session);
+      followFocus(task);
       setProblem(null);
     },
     onError: (error, { task }, session) => {
@@ -113,14 +119,14 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       if (!session?.isCurrent()) return;
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
-      followingFocus.current?.disconnect();
-      followingFocus.current = focusAfterTheListMoves(region, task);
+      followFocus(task);
     },
   });
   return {
     available,
     change: (task, body) => write.mutate({ task, body }),
     problem,
+    followFocus,
   };
 }
 
@@ -152,20 +158,18 @@ function StatusPicker({
         >
           <StatusDot status={status ?? undefined} />
         </MenuTrigger>
-        <MenuContent align="start">
-          {statusChoices.map((choice) => (
-            <MenuItem
-              key={choice.id}
-              onSelect={() => {
-                if (choice.id !== task.statusId) {
-                  write.change(task, { statusId: choice.id });
-                }
-              }}
-            >
-              <StatusDot status={choice} />
-              {choice.name}
-            </MenuItem>
-          ))}
+        <MenuContent
+          align="start"
+          onCloseAutoFocus={() => write.followFocus(task)}
+        >
+          <StatusChoices
+            statuses={statusChoices}
+            onChoose={(statusId) => {
+              if (statusId !== task.statusId) {
+                write.change(task, { statusId });
+              }
+            }}
+          />
         </MenuContent>
       </Menu>
     </span>
@@ -191,20 +195,17 @@ function PriorityPicker({
         >
           <PriorityIcon priority={task.priority} decorative />
         </MenuTrigger>
-        <MenuContent align="start">
-          {priorities.map((choice) => (
-            <MenuItem
-              key={choice.value}
-              onSelect={() => {
-                if (choice.value !== task.priority) {
-                  write.change(task, { priority: choice.value });
-                }
-              }}
-            >
-              <PriorityIcon priority={choice.value} decorative />
-              {choice.label}
-            </MenuItem>
-          ))}
+        <MenuContent
+          align="start"
+          onCloseAutoFocus={() => write.followFocus(task)}
+        >
+          <PriorityChoices
+            onChoose={(priority) => {
+              if (priority !== task.priority) {
+                write.change(task, { priority });
+              }
+            }}
+          />
         </MenuContent>
       </Menu>
     </span>

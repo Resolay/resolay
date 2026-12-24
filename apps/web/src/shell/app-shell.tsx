@@ -40,7 +40,13 @@ import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
-import { ComposeIcon, MenuIcon, TeamTile } from "../ui/icons.tsx";
+import {
+  ComposeIcon,
+  InboxIcon,
+  MenuIcon,
+  MyTasksIcon,
+  TeamTile,
+} from "../ui/icons.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
 import {
   Menu,
@@ -322,6 +328,7 @@ function MyTasksLink() {
       aria-current={onAnyTab ? "page" : undefined}
       className={sidebarItem}
     >
+      <MyTasksIcon />
       My tasks
     </Link>
   );
@@ -337,6 +344,7 @@ function InboxLink() {
   const { data: badge = null } = useQuery(unreadInboxBadgeQuery);
   return (
     <Link to="/inbox" className={sidebarItem}>
+      <InboxIcon />
       Inbox{" "}
       {badge === null ? null : (
         <span className="ml-auto min-w-5 rounded-full bg-focus px-1.5 text-center text-[11px] font-semibold text-primary-ink tabular-nums">
@@ -381,7 +389,7 @@ function ProjectNav() {
         {projects.length === 0 ? (
           <p className="px-2 py-1 text-xs text-ink-muted">No teams yet</p>
         ) : (
-          <ul className="grid gap-px">
+          <ul className="grid grid-cols-1 gap-px">
             {projects.map((project) => (
               <li key={project.id}>
                 <Link
@@ -515,7 +523,7 @@ function SettingsSection({
   return (
     <>
       <h2 className={sidebarHeading}>{title}</h2>
-      <ul className="grid gap-px">{children}</ul>
+      <ul className="grid grid-cols-1 gap-px">{children}</ul>
     </>
   );
 }

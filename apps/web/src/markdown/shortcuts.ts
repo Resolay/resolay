@@ -3,6 +3,7 @@ export const shortcuts: [typed: string, markdown: string][] = [
   ["*italic* text", "*italic* text"],
   ["_italic_ text", "*italic* text"],
   ["~struck~ text", "~~struck~~ text"],
+  ["`@name` text", "`@name` text"],
   ["# Heading", "# Heading"],
   ["## Heading", "## Heading"],
   ["### Heading", "### Heading"],

@@ -3,6 +3,7 @@ import {
   boardGrouping,
   displayViews,
   emptyGroupsKey,
+  layoutChoices,
 } from "../display-options.ts";
 import { buttonStyles } from "./button.tsx";
 import {
@@ -55,7 +56,7 @@ function ChoiceGroup<Value extends string>({
   );
 }
 
-function CheckChoice({
+export function CheckChoice({
   label,
   checked,
   onChange,
@@ -85,6 +86,52 @@ const fields: readonly {
   { key: "fieldAssignee", label: "Assignee" },
 ];
 
+export function LayoutSwitch({
+  options: { display, change },
+}: {
+  options: DisplayOptions;
+}) {
+  return (
+    <fieldset
+      aria-label="Layout"
+      className="flex h-8 rounded-md border border-line bg-surface p-0.5"
+    >
+      {layoutChoices.map(({ value, label }) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={display.layout === value}
+          onClick={() => change("layout", value)}
+          className="rounded px-2 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
+        >
+          {label}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+export function DisplayTrigger() {
+  return (
+    <MenuTrigger
+      aria-label="Display options"
+      title="Display options"
+      className={buttonStyles("secondary")}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+        <path
+          d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="max-lg:hidden">Display</span>
+    </MenuTrigger>
+  );
+}
+
 export function DisplayMenu({
   options,
   localOnly = false,
@@ -113,21 +160,7 @@ export function DisplayMenu({
     : choices.taskGrouping;
   return (
     <Menu modal={false}>
-      <MenuTrigger
-        aria-label="Display options"
-        className={buttonStyles("secondary")}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
-          <path
-            d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-        Display
-      </MenuTrigger>
+      <DisplayTrigger />
       <MenuContent align="end" className="w-60">
         {choices.layout === null ? null : (
           <ChoiceGroup

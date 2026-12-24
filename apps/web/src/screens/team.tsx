@@ -24,14 +24,14 @@ import {
   untouched,
 } from "../display-options.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
+import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
   groupRows,
   localActivityDate,
   taskRows,
   withoutEmptyGroups,
 } from "../task-list.ts";
-import { Button, buttonStyles } from "../ui/button.tsx";
-import { DisplayMenu } from "../ui/display-menu.tsx";
+import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
@@ -147,32 +147,38 @@ function ProjectTaskHeader({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   return (
-    <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-2">
-      <span className="font-mono text-xs text-ink-muted">{project.key}</span>
-      <h1 className="text-base font-semibold">{project.name}</h1>
-      {count === undefined ? null : (
-        <span className="text-ink-muted">{count}</span>
-      )}
-      <div className="ml-auto flex gap-2">
-        {managesProject(project, me) ? (
-          <Link
-            to="/teams/$key/settings"
-            params={{ key: project.key }}
-            className={buttonStyles("ghost")}
-          >
-            Settings
-          </Link>
-        ) : null}
-        <Link
-          to="/projects"
-          search={{ team: project.key }}
-          className={buttonStyles("ghost")}
-        >
-          Projects
-        </Link>
-        <DisplayMenu options={options} />
-        <NewTask project={project} />
-      </div>
+    <div className="mx-auto max-w-6xl">
+      <ListHeader
+        title={project.name}
+        prefix={<span className="font-mono text-xs">{project.key}</span>}
+        note={count}
+        controls={
+          <>
+            <LayoutSwitch options={options} />
+            <DisplayMenu options={options} />
+          </>
+        }
+        links={
+          <>
+            {managesProject(project, me) ? (
+              <Link
+                to="/teams/$key/settings"
+                params={{ key: project.key }}
+                className={headerLink}
+              >
+                Settings
+              </Link>
+            ) : null}
+            <Link
+              to="/projects"
+              search={{ team: project.key }}
+              className={headerLink}
+            >
+              Projects
+            </Link>
+          </>
+        }
+      />
     </div>
   );
 }
@@ -193,10 +199,7 @@ function ProjectTaskResults({
   const showEmptyGroups = display[emptyGroupsKey[display.layout]];
   if (tasks.length === 0 && !(onBoard && showEmptyGroups)) {
     return (
-      <EmptyState
-        title="No tasks yet"
-        action={<NewTask project={project} label="Create task" />}
-      >
+      <EmptyState title="No tasks yet" action={<NewTask label="Create task" />}>
         Create the first task of {project.name}.
       </EmptyState>
     );
@@ -230,23 +233,5 @@ function ProjectTaskResults({
     <div className="mx-auto max-w-6xl">
       <TaskList groups={groups} presentation={presentation} />
     </div>
-  );
-}
-
-function NewTask({
-  project,
-  label = "New task",
-}: {
-  project: Project;
-  label?: string;
-}) {
-  const { openComposer } = useCommandHost();
-  return (
-    <Button
-      variant="primary"
-      onClick={() => openComposer({ projectId: project.id })}
-    >
-      {label}
-    </Button>
   );
 }

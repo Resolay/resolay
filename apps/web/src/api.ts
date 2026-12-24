@@ -6,14 +6,12 @@ import {
   getAgentRoute,
   getAgentWebhookRoute,
   getAuthPolicyRoute,
-  getInviteRoute,
   getNotificationSettingsRoute,
   getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
   getOutcomeRoute,
   getProjectRoute,
-  getSignInLinkRoute,
   getTaskRoute,
   getTaskTimelineRoute,
   getTotpRoute,
@@ -52,12 +50,16 @@ import {
   listUsersRoute,
   listViewPreferencesRoute,
   listWebhooksRoute,
+  logoutRoute,
   meRoute,
   type OutcomeId,
   type OutcomeState,
   type Project,
   type ProjectId,
   ProjectKey,
+  previewInviteRoute,
+  previewSignInLinkRoute,
+  problemType,
   type Task,
   type TaskSort,
   type User,
@@ -87,9 +89,17 @@ import {
   readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import { confirmThePerson, startingOver } from "./session-tabs.ts";
+import {
+  confirmedPerson,
+  confirmThePerson,
+  startingOver,
+} from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
-import { keepingANewerShownTask } from "./task-writes.ts";
+import {
+  keepingANewerShownTask,
+  keepingNewerShownTasks,
+  withNewerVersions,
+} from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
@@ -115,6 +125,9 @@ function controllingWorker(): ServiceWorker | null {
 export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const request = requestAsSent(input, init);
+  const person = confirmedPerson();
+  if (person !== undefined && !request.url.endsWith(logoutRoute.path))
+    request.headers.set("Resolay-Expected-User", person);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
     throw new Error(offlineMessage);
@@ -139,6 +152,23 @@ export const apiFetch: typeof fetch = async (input, init) => {
     }),
   );
   startingOver.signal.throwIfAborted();
+  if (response.status === 409) {
+    const refusal: { type?: string } = await response
+      .clone()
+      .json()
+      .catch(() => ({}));
+    if (refusal.type === problemType("session-user-changed")) {
+      const me: { id?: unknown } | null = await fetch(
+        requestAsSent(meRoute.path, { signal: request.signal }),
+      )
+        .then((answer) =>
+          savedAnswerReasonOf(answer) === null ? answer.json() : null,
+        )
+        .catch(() => null);
+      startingOver.signal.throwIfAborted();
+      if (typeof me?.id === "string") confirmThePerson(me.id);
+    }
+  }
   return response;
 };
 
@@ -177,23 +207,44 @@ export const meQuery = queryOptions({
   },
 });
 
+function clientNotingSavedAnswers(
+  readSaved: (saved: Response) => Response | Promise<Response> = (saved) =>
+    saved,
+) {
+  const answers = { saved: false };
+  const client = createClient({
+    fetch: async (input, init) => {
+      const response = await apiFetch(input, init);
+      if (savedAnswerReasonOf(response) === null) return response;
+      answers.saved = true;
+      return readSaved(response);
+    },
+  });
+  return { answers, client };
+}
+
+async function savedTeamsPage(saved: Response) {
+  const page: { data: object[] } = await saved.json();
+  return Response.json(
+    {
+      ...page,
+      data: page.data.map((team) => ({ visibility: "private", ...team })),
+    },
+    { status: saved.status },
+  );
+}
+
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
   queryFn: async ({ signal, client }) => {
     const pending = pendingTeams(client);
-    let saved = false;
-    const listClient = createClient({
-      fetch: async (input, init) => {
-        const response = await apiFetch(input, init);
-        if (savedAnswerReasonOf(response) !== null) saved = true;
-        return response;
-      },
-    });
+    const { answers, client: listClient } =
+      clientNotingSavedAnswers(savedTeamsPage);
     const teams = await listClient.requestAll(listProjectsRoute, {
       query: { limit: 200 },
       signal,
     });
-    if (!saved) {
+    if (!answers.saved) {
       retirePendingTeams(client, pending);
       return teams;
     }
@@ -225,7 +276,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   const sort = sortOf[display.viewOrdering];
   return queryOptions({
     queryKey: [...myTasksQueryKey, view, sort, display.showCompletedTasks],
-    queryFn: async ({ signal }) => {
+    queryFn: keepingNewerShownTasks(async ({ signal }) => {
       const lists = await Promise.all(
         requests.map((query) =>
           api.requestAll(listTasksRoute, {
@@ -238,20 +289,21 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
       return lists.length === 1 && only !== undefined
         ? uniqueById(only)
         : mergeInSortOrder(lists, sort);
-    },
+    }),
   });
 }
 
 export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   return queryOptions({
     queryKey: ["tasks", "project", key, sort],
-    queryFn: async ({ signal }) =>
+    queryFn: keepingNewerShownTasks(async ({ signal }) =>
       uniqueById(
         await api.requestAll(listTasksRoute, {
           query: { project: key, sort, limit: 200 },
           signal,
         }),
       ),
+    ),
   });
 }
 
@@ -262,9 +314,17 @@ export function viewPreferencesQuery(view: DisplayView) {
       view.viewType,
       "project" in view ? view.project : null,
     ],
-    queryFn: async ({ signal }) =>
-      (await api.request(listViewPreferencesRoute, { query: view, signal }))
-        .data,
+    queryFn: async ({ signal, client, queryKey }) => {
+      const { answers, client: listClient } = clientNotingSavedAnswers();
+      const { data } = await listClient.request(listViewPreferencesRoute, {
+        query: view,
+        signal,
+      });
+      const shown = client.getQueryData<typeof data>(queryKey) ?? data;
+      return answers.saved
+        ? withNewerVersions(shown, data, "type", "updatedAt")
+        : withNewerVersions(data, shown, "type", "updatedAt");
+    },
   });
 }
 
@@ -303,6 +363,15 @@ export function showSavedTask(
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
     shown === undefined ? shown : { ...shown, ...saved },
   );
+  const cache = queryClient.getQueryCache();
+  for (const query of cache.findAll({ queryKey: ["tasks"] })) {
+    const { data, dataUpdatedAt: updatedAt, isInvalidated } = query.state;
+    if (!Array.isArray(data) || !data.some(({ id }) => id === saved.id))
+      continue;
+    const rows = withNewerVersions<Task>(data, [saved], "id", "version");
+    queryClient.setQueryData(query.queryKey, rows, { updatedAt });
+    if (isInvalidated) query.invalidate();
+  }
 }
 
 export function taskTitleQuery(identifier: string) {
@@ -753,7 +822,7 @@ export function signInLinkQuery(token: string) {
   return queryOptions({
     queryKey: ["sign-in-links", token],
     queryFn: ({ signal }) =>
-      api.request(getSignInLinkRoute, { params: { token }, signal }),
+      api.request(previewSignInLinkRoute, { body: { token }, signal }),
   });
 }
 
@@ -761,7 +830,7 @@ export function inviteQuery(token: string) {
   return queryOptions({
     queryKey: ["invite-tokens", token],
     queryFn: ({ signal }) =>
-      api.request(getInviteRoute, { params: { token }, signal }),
+      api.request(previewInviteRoute, { body: { token }, signal }),
   });
 }
 
@@ -890,7 +959,7 @@ export function outcomeTasksQuery(
       archived,
     ] as const,
     staleTime: 0,
-    queryFn: ({ signal }) =>
+    queryFn: keepingNewerShownTasks(({ signal }) =>
       api.requestAll(listTasksRoute, {
         query: {
           outcome: id,
@@ -900,5 +969,6 @@ export function outcomeTasksQuery(
         },
         signal,
       }),
+    ),
   });
 }

@@ -6,12 +6,15 @@ import {
   loginRoute,
   logoutRoute,
   meRoute,
+  previewSignInLinkRoute,
   Scope,
   setupRoute,
   signInWithLinkRoute,
+  signInWithLinkTokenRoute,
   type User,
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
+import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import {
   passwordHashForUnknownUser,
@@ -37,7 +40,6 @@ import {
   accountFailureTime,
   enforceAccountFailureLimit,
   enforceFailureLimits,
-  lockAccountFailureLimit,
 } from "../../auth/throttle.ts";
 import {
   anySecondFactor,
@@ -121,12 +123,9 @@ async function withSecondFactor(
 ): Promise<LoginVerdict> {
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
+  const passwordSignIn = await holdPasswordSignIn(tx);
   await lockUserAccount(tx, userId, "share");
   const enrolled = await lockEnrolledTotp(tx, userId);
-  if (enrolled && code !== undefined) {
-    await lockAccountFailureLimit(tx, userId);
-  }
-  const passwordSignIn = await holdPasswordSignIn(tx);
   const [account] = await loginAccounts(tx).where(eq(appUser.actorId, userId));
   const verdict = loginVerdict(
     account,
@@ -274,7 +273,12 @@ export function registerAuthRoutes(
       }
       switch (verdict.outcome) {
         case "success": {
-          const sessionId = await startSession(tx, verdict.account.id, client);
+          const sessionId = await startSession(
+            tx,
+            verdict.account.id,
+            client,
+            "password",
+          );
           return {
             outcome: "signed-in",
             user: toUser(verdict.account),
@@ -303,22 +307,31 @@ export function registerAuthRoutes(
     }
   });
 
-  app.openapi(getSignInLinkRoute, async (c) => {
-    const { token } = c.req.valid("param");
+  const previewSignInLink = async (c: Context<AppEnv>, token: string) => {
     const account = await signInLinkAdmin(db, token);
     if (!account) return problem(c, "not-found");
     return c.json({ email: toUser(account).email }, 200);
-  });
+  };
+  app.openapi(getSignInLinkRoute, (c) =>
+    previewSignInLink(c, c.req.valid("param").token),
+  );
+  app.openapi(previewSignInLinkRoute, (c) =>
+    previewSignInLink(c, c.req.valid("json").token),
+  );
 
-  app.openapi(signInWithLinkRoute, async (c) => {
-    const { token } = c.req.valid("param");
+  const signInWithLink = async (c: Context<AppEnv>, token: string) => {
     const client = clientInfo(c);
     const attempt = await db.transaction(
       async (tx): Promise<SignInLinkAttempt> => {
         const used = await useSignInLink(tx, token);
         await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
-        const sessionId = await startSession(tx, used.account.id, client);
+        const sessionId = await startSession(
+          tx,
+          used.account.id,
+          client,
+          "link",
+        );
         return {
           outcome: "signed-in",
           user: toUser(used.account),
@@ -329,7 +342,13 @@ export function registerAuthRoutes(
     if (attempt.outcome === "unusable") return problem(c, "not-found");
     setSessionCookie(c, attempt.sessionId, publicUrl);
     return c.json(attempt.user, 200);
-  });
+  };
+  app.openapi(signInWithLinkRoute, (c) =>
+    signInWithLink(c, c.req.valid("param").token),
+  );
+  app.openapi(signInWithLinkTokenRoute, (c) =>
+    signInWithLink(c, c.req.valid("json").token),
+  );
 
   app.openapi(logoutRoute, async (c) => {
     const caller = c.get("caller");

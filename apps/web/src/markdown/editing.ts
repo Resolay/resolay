@@ -194,17 +194,25 @@ function commandRule(pattern: RegExp, command: Command): InputRule {
 function markRule(marker: string, type: MarkType): InputRule {
   const char = marker.charAt(0).replace(/[*~]/, "\\$&");
   const delimiter = char.repeat(marker.length);
+  const wordBefore = char === "`" ? "" : "\\w";
   const pattern = new RegExp(
-    `(?<![${char}\\w])${delimiter}([^${char}\\s](?:[^${char}]*[^${char}\\s])?)${delimiter}$`,
+    `(?<![${char}${wordBefore}])${delimiter}([^${char}\\s](?:[^${char}]*[^${char}\\s])?)${delimiter}$`,
   );
-  return new InputRule(pattern, (state, match, start, end) => {
-    const inner = match[1] ?? "";
-    return state.tr
+  const run = (state: EditorState, _: unknown, start: number, end: number) => {
+    const tr = state.tr
       .delete(end - (marker.length - 1), end)
-      .delete(start, start + marker.length)
-      .addMark(start, start + inner.length, type.create())
+      .delete(start, start + marker.length);
+    state.doc.nodesBetween(start, end, (node, pos) => {
+      if (type !== marks.code || node.type !== nodes.mention) return;
+      const at = tr.mapping.map(pos);
+      const text = state.schema.text(`@${node.attrs.handle}`, node.marks);
+      tr.replaceWith(at, at + 1, text);
+    });
+    return tr
+      .addMark(start, tr.mapping.map(end), type.create())
       .removeStoredMark(type);
-  });
+  };
+  return new InputRule(pattern, run, { inCodeMark: type !== marks.code });
 }
 
 export const markdownShortcuts: Plugin = inputRules({
@@ -213,6 +221,7 @@ export const markdownShortcuts: Plugin = inputRules({
     markRule("*", marks.em),
     markRule("_", marks.em),
     markRule("~", marks.strike),
+    markRule("`", marks.code),
     textblockTypeInputRule(/^(#{1,4})\s$/, nodes.heading, (match) => ({
       level: match[1]?.length ?? 1,
     })),
