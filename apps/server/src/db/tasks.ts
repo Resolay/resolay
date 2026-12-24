@@ -56,6 +56,7 @@ import {
   noChildren,
   type ParentNode,
 } from "../domain/graph.ts";
+import type { PullRequestEdits } from "../domain/pull-requests.ts";
 import {
   applyTaskPatch,
   archiveTask,
@@ -85,6 +86,7 @@ import { lockActor, lockTaskGraph } from "./locks.ts";
 import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import { projectFor, projectKeyIs, statusesOf } from "./projects.ts";
+import { linksOf, lockPullRequests, saveLinks } from "./pull-requests.ts";
 import {
   actor,
   comment,
@@ -100,6 +102,7 @@ import {
   taskAlias,
   taskChange,
   taskLabel,
+  taskPullRequest,
   taskSubscriber,
 } from "./schema.ts";
 
@@ -137,6 +140,7 @@ const taskColumns = {
   childCounts: sql<
     Partial<ChildCounts>
   >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where child.parent_id = ${task.id} group by child_status.type) as counted)`,
+  pullRequestCount: sql<number>`(select count(*)::integer from ${taskPullRequest} where ${taskPullRequest.taskId} = ${task.id} and ${taskPullRequest.removedAt} is null)`,
   dueOn: task.dueOn,
   version: task.version,
   createdAt: task.createdAt,
@@ -720,11 +724,12 @@ const dateOrNull = (iso: string | null) =>
 
 async function saveTaskWrite(
   tx: Transaction,
-  { task: after, change, handoff }: TaskWrite,
+  { task: after, change, handoff, events }: TaskWrite,
   by: Writer,
   target: TaskTarget["kind"],
 ): Promise<void> {
-  if (!change) return;
+  if (events.length === 0) return;
+  const changes = change?.changes ?? {};
   const fields = {
     title: after.title,
     description: after.description,
@@ -734,7 +739,7 @@ async function saveTaskWrite(
     delegateId: after.delegateId,
     parentId: after.parentId,
     dueOn: after.dueOn,
-    ...(target === "create" || change.changes.outcomeId
+    ...(target === "create" || changes.outcomeId
       ? { outcomeId: after.outcomeId }
       : {}),
     version: after.version,
@@ -746,7 +751,7 @@ async function saveTaskWrite(
     projectId: after.projectId,
     number: after.number,
   };
-  if (target === "create" || change.changes.projectId) {
+  if (target === "create" || changes.projectId) {
     await tx.insert(taskAlias).values({ ...place, taskId: after.id });
   }
   if (target === "create") {
@@ -763,7 +768,7 @@ async function saveTaskWrite(
       .set({ ...fields, ...place })
       .where(eq(task.id, after.id));
   }
-  const labels = change.changes.labelIds;
+  const labels = changes.labelIds;
   if (labels) {
     const previous = labels.from ?? [];
     const removed = previous.filter((id) => !labels.to.includes(id));
@@ -784,7 +789,7 @@ async function saveTaskWrite(
         .values(added.map((labelId) => ({ taskId: after.id, labelId })));
     }
   }
-  await insertTaskChanges(tx, [change]);
+  if (change) await insertTaskChanges(tx, [change]);
   if (handoff) {
     await tx.insert(comment).values({
       id: handoff.id,
@@ -806,8 +811,12 @@ async function applyAndSave(
   by: Writer,
   members: ReadonlySet<ActorId>,
   context: TaskContext,
+  links?: TaskContext["links"],
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
-  const write = applyTaskPatch(target, patch, by, members, context);
+  const write = applyTaskPatch(target, patch, by, members, {
+    ...context,
+    links,
+  });
   if ("problem" in write) return { refusal: write };
   await saveTaskWrite(tx, write, by, target.kind);
   return { result: write, events: write.events };
@@ -822,6 +831,7 @@ async function writeTask(
   labels: Placements,
   destination?: TaskPlace,
   linkedOutcome: TaskContext["outcome"] = null,
+  links?: TaskContext["links"],
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   const projectId = destination?.projectId ?? before.task.projectId;
@@ -834,6 +844,7 @@ async function writeTask(
     by,
     members,
     await loadContext(tx, projectId, before, patch, labels, ids, linkedOutcome),
+    links,
   );
 }
 
@@ -965,7 +976,7 @@ function movesInGraph(patch: UpdateTask): boolean {
 export async function createTask(
   tx: Transaction,
   caller: Caller,
-  { projectId, blocks, blockedBy, ...request }: CreateTask,
+  { projectId, blocks, blockedBy, pullRequests, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const by = caller.actor;
   const lookup = await projectFor(
@@ -1001,6 +1012,7 @@ export async function createTask(
     "link",
   );
   const place = await allocatePlace(tx, projectId);
+  const pullRequestIds = await lockPullRequests(tx, { pullRequests });
   if (counterparts.length > 0) await lockTaskRows(tx, counterparts, "update");
   const ids = await newRowIds(tx);
   const seed = { ...place, id: ids.task, creatorId: by.id };
@@ -1011,8 +1023,10 @@ export async function createTask(
     by,
     members,
     await loadContext(tx, projectId, null, patch, labels, ids, linkedOutcome),
+    pullRequests && { stored: [], edits: { pullRequests } },
   );
   if ("refusal" in written) return written;
+  await saveLinks(tx, written.result, by.id, pullRequestIds);
   return withDependencyEdits(tx, caller, ids.task, located, written);
 }
 
@@ -1037,8 +1051,11 @@ export async function updateTask(
     removeBlockedBy,
     blocks,
     blockedBy,
+    pullRequests,
+    removePullRequests,
     ...fields
   } = request;
+  const linkEdits: PullRequestEdits = { pullRequests, removePullRequests };
   const moves =
     destinationId !== undefined && destinationId !== located.projectId;
   if (moves) {
@@ -1120,6 +1137,7 @@ export async function updateTask(
     "link",
   );
   const place = moves ? await allocatePlace(tx, target) : undefined;
+  const pullRequestIds = await lockPullRequests(tx, linkEdits);
   await lockTaskRows(tx, [located.id, ...subTasks, ...counterparts], "update");
   const confirmed = await locateCurrentTask(tx, caller, located.id);
   if (!confirmed) return { refusal: { problem: "not-found" } };
@@ -1150,8 +1168,12 @@ export async function updateTask(
     labels,
     place,
     linkedOutcome,
+    pullRequestIds.size > 0
+      ? { stored: await linksOf(tx, located.id), edits: linkEdits }
+      : undefined,
   );
   if ("refusal" in written) return written;
+  await saveLinks(tx, written.result, by.id, pullRequestIds);
   const subTaskEvents = await moveSubTasks(
     tx,
     subTasks,

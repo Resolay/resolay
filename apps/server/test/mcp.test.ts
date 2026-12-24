@@ -504,6 +504,54 @@ describe("the MCP server", () => {
     });
   });
 
+  test("save_task links and unlinks pull requests, and get_task answers them with include", async () => {
+    const { coder, project, mcp } = await team();
+    const url = "https://github.com/acme/web/pull/128";
+    const created = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          teamId: project.id,
+          title: "Export",
+          pullRequests: [{ url: `${url}/files`, title: "Exporter" }],
+        }),
+      ),
+    );
+    expect(created.task.pullRequestCount).toBe(1);
+    const read = TaskDetail.parse(
+      answered(
+        await call(mcp, "get_task", {
+          id: created.task.identifier,
+          include: "pullRequests",
+        }),
+      ),
+    );
+    expect(read.pullRequests).toEqual([
+      {
+        url,
+        repository: "acme/web",
+        number: 128,
+        title: "Exporter",
+        addedById: coder.id,
+        addedAt: created.task.updatedAt,
+        details: null,
+      },
+    ]);
+    const refusedAddress = await call(mcp, "save_task", {
+      id: created.task.identifier,
+      pullRequests: [{ url: "https://example.org/acme/web/pull/128" }],
+    });
+    expect(refusedAddress.isError).toBe(true);
+    const unlinked = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: created.task.identifier,
+          removePullRequests: [url],
+        }),
+      ),
+    );
+    expect(unlinked.task.pullRequestCount).toBe(0);
+  });
+
   test("save_task and save_comment check the fields with the route's own schema and refuse before any call", async () => {
     const { workspace, mia, asCoder, project, mcp } = await team();
     const withoutProject = await call(mcp, "save_task", { title: "Orphan" });

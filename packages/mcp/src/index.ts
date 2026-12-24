@@ -164,7 +164,7 @@ export function createMcpServer(
     "get_task",
     {
       description:
-        "Get a task by its identifier or ID, with `include` naming any of relay, graph, and comments.",
+        "Get a task by its identifier or ID, with `include` naming any of relay, graph, comments, and pullRequests.",
       inputSchema: z.object({
         id: getTaskRoute.request.params.shape.ref,
         ...getTaskRoute.request.query.shape,

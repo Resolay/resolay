@@ -34,6 +34,8 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 
 `list_projects` and `get_project` return the same Teams as `list_teams` and `get_team`. Use one name per input pair. Sending both names returns a tool error.
 
+`save_task` links pull requests with `pullRequests` and unlinks them with `removePullRequests`, as [the task write](guide/tasks.md) does. `get_task` answers the links when `include` names `pullRequests`.
+
 Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 
 `get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token that lacks the required scope, the tool answers with the API's `forbidden` problem, except that `/mcp` refuses `mark_notification` with `403` before it runs, as it does every tool that writes (see [Answers](#answers)). If the token has the scope, the tool answers with `humans-only`.

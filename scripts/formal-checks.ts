@@ -96,6 +96,10 @@ export const inventory = {
       "topologicalOrderCoversTasks",
     ],
   },
+  "github-links": {
+    actions: ["requestWrite", "lockTask", "commitWrite"],
+    invariants: ["linkChangesAlternate", "versionAndEventsCountChanges"],
+  },
   headers: {
     actions: [
       "requestUpdate",
@@ -452,6 +456,11 @@ export const checks = {
   "formal/graph.tla.ts": {
     inventory: inventory.graph,
     minimumStates: 900,
+    singleWorker: true,
+  },
+  "formal/github-links.tla.ts": {
+    inventory: inventory["github-links"],
+    minimumStates: 200,
     singleWorker: true,
   },
   "formal/headers.tla.ts": {
@@ -867,6 +876,20 @@ export const checks = {
     ),
   ),
 
+  "formal/mutants/github-links-read-before-task-lock.tla.ts": mutant(
+    "github-links",
+    "linkChangesAlternate",
+    'requestWrite(*,"link") requestWrite(*,"link") commitWrite(*) commitWrite(*)',
+    valueIs("history", "link", 0),
+    valueIs("history", "link", 1),
+  ),
+  "formal/mutants/github-links-count-unchanged-writes.tla.ts": mutant(
+    "github-links",
+    "versionAndEventsCountChanges",
+    'requestWrite(*,"unlink") lockTask(*) commitWrite(*)',
+    valueIs("version", 2),
+    valueIs("events", 1),
+  ),
   "formal/mutants/headers-compare-url-at-request.tla.ts": mutant(
     "headers",
     "headersMatchRequestUrl",

@@ -51,12 +51,18 @@ const rateLimitBucketTable = readFileSync(
   "utf8",
 );
 
+const pullRequestTables = readFileSync(
+  join(migrationsFolder, "0042_pull_request_links.sql"),
+  "utf8",
+);
+
 async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   const previous = await createDatabase("empty");
   await migrate(drizzle({ client: previous.pool }), {
     migrationsFolder: migrationsUpTo(lastTag),
   });
   await previous.pool.query(rateLimitBucketTable);
+  await previous.pool.query(pullRequestTables);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean",
@@ -68,6 +74,7 @@ async function migrateToThisRelease({
   pool,
 }: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
   await pool.query("DROP TABLE rate_limit_bucket");
+  await pool.query("DROP TABLE task_pull_request, pull_request");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
   await migrate(drizzle({ client: pool }), { migrationsFolder });
@@ -1341,6 +1348,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     projectId: team.id,
   });
   await pool.query("DROP TABLE rate_limit_bucket");
+  await pool.query("DROP TABLE task_pull_request, pull_request");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
   const db = drizzle({ client: pool });

@@ -32,10 +32,16 @@ import {
   shiftChildCounts,
   unblockedByResolving,
 } from "./graph.ts";
+import {
+  editLinks,
+  type LinkEdits,
+  type LinkPlan,
+  type PullRequestField,
+} from "./pull-requests.ts";
 
 export type TaskPatch = Omit<
   UpdateTask,
-  "parentId" | "projectId" | DependencyField
+  "parentId" | "projectId" | DependencyField | PullRequestField
 > & {
   parentId?: TaskId | null;
 };
@@ -84,6 +90,7 @@ export type TaskContext = {
   handoffMentions: readonly ActorId[];
   newDescriptionMentions: readonly ActorId[];
   graph: TaskGraphContext;
+  links?: LinkEdits | undefined;
   at: string;
   ids: { change: TaskChangeId; comment: CommentId };
 };
@@ -99,6 +106,7 @@ export type TaskRefusal =
   | { problem: "status-not-in-project" }
   | { problem: "team-not-in-outcome" }
   | { problem: "outcome-archived" }
+  | { problem: "too-many-pull-requests" }
   | { problem: "label-not-in-project"; labelIds: LabelId[] }
   | { problem: "labels-share-group"; labelIds: LabelId[] };
 
@@ -107,6 +115,7 @@ export type TaskWrite = {
   change: TaskChange | null;
   handoff: HandoffComment | null;
   events: NewEvent[];
+  links?: LinkPlan;
 };
 
 const blankFields: { [Field in TaskField]: Task[Field] | null } = {
@@ -293,6 +302,9 @@ export function applyTaskPatch(
       return { problem: "outcome-archived" };
     }
   }
+  const links = context.links && editLinks(context.links, by.id, at);
+  if (links && "problem" in links) return links;
+  const linked = links !== undefined && links.saved.length > 0;
   const statuses = context.statuses.filter(
     (status) => status.projectId === projectId,
   );
@@ -389,7 +401,8 @@ export function applyTaskPatch(
       delegateId: before?.delegateId ?? null,
     };
   }
-  if (before && !moved && changed.length === 0) {
+  const unchanged = before !== null && !moved && changed.length === 0;
+  if (unchanged && !linked) {
     return { task: before, change: null, handoff: null, events: [] };
   }
 
@@ -429,6 +442,7 @@ export function applyTaskPatch(
       context.graph.waitsOnBlocker,
     ),
     childCounts: before?.childCounts ?? noChildren,
+    pullRequestCount: links?.live.length ?? before?.pullRequestCount ?? 0,
     version: (before?.version ?? 0) + 1,
     updatedAt: at,
   };
@@ -467,6 +481,7 @@ export function applyTaskPatch(
   const scope = [task.projectId, task.id] as const;
   const handOff = { object: task, change, handoff };
   const mentions = [...context.newDescriptionMentions];
+  const pullRequests = linked && { pullRequests: links.live };
   const events: NewEvent[] = [
     before
       ? newEvent(
@@ -477,6 +492,7 @@ export function applyTaskPatch(
             object: task,
             previous: previousTaskValues(before, task),
             ...(changes.description && { mentions }),
+            ...pullRequests,
           },
           ...scope,
         )
@@ -484,7 +500,7 @@ export function applyTaskPatch(
           "task.created",
           by,
           subject,
-          { object: task, mentions },
+          { object: task, mentions, ...pullRequests },
           ...scope,
         ),
   ];
@@ -547,7 +563,13 @@ export function applyTaskPatch(
       ),
     );
   }
-  return { task, change, handoff, events };
+  return {
+    task,
+    change: unchanged ? null : change,
+    handoff,
+    events,
+    ...(linked && { links }),
+  };
 }
 
 function graphEvents(

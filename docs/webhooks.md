@@ -33,6 +33,10 @@ A webhook can send up to 20 secret headers with every delivery, such as the `Aut
 
 `task.created` and `task.updated` include `data.object.outcomeId`, the shared project's ID or `null`. When that field changes, `task.updated` includes its old value in `data.previous.outcomeId`. The event envelope's `projectId` still identifies the task's team and determines event visibility. When a move clears a link, the event goes to the destination team. Event reads and webhook deliveries replace a project ID with `null` when the reader or subscription owner cannot currently see that project.
 
+## Task pull request links
+
+`task.created` and `task.updated` include `data.object.pullRequestCount`, the number of pull requests linked to the task. A write that links or unlinks a pull request or replaces a link's title raises the task's version and sends one `task.created` or `task.updated`, also when it changes fields. That event carries `data.pullRequests`, the task's links after the write, each as `{ url, title }`. `data.previous.pullRequestCount` is present only when the number changed. An event stored before the count existed answers `pullRequestCount: 0`.
+
 ## Outbound address rule
 
 Webhook, chat integration, and push subscription URLs and identity provider issuers follow this rule. They must use `https`, subject to the exceptions below. The server refuses to connect to loopback, private, link-local, shared, reserved, and multicast addresses:
