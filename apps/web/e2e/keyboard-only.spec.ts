@@ -490,7 +490,7 @@ test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to 
   await keys.expectFocusOn(trigger);
 });
 
-test("below 1024 pixels Tab reaches the Properties and Relay trail toggles, each toggle identifies its region, Enter opens it, and Space closes it", async ({
+test("below 1024 pixels Tab reaches the Properties, Pull requests and Relay trail toggles, each toggle identifies its region, Enter opens it, and Space closes it", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({
@@ -532,7 +532,10 @@ test("below 1024 pixels Tab reaches the Properties and Relay trail toggles, each
   await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
   await expect(entry).toBeAttached();
   await expect(entry).toBeHidden();
-  await keys.tabThrough([trailToggle]);
+  await keys.tabThrough([
+    keys.screen.getByRole("button", { name: "Pull requests" }),
+    trailToggle,
+  ]);
   await keys.press("Enter");
   await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
   await expect(entry).toBeVisible();

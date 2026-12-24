@@ -576,7 +576,7 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
   const middle = rest.slice(0, -1);
   const last = rest.at(-1) ?? "";
   const opened = [
-    `/api/v1/tasks/${first}?include=relay,graph`,
+    `/api/v1/tasks/${first}?include=relay,graph,pullRequests`,
     `/api/v1/tasks/${first}/timeline`,
     `/api/v1/tasks/${first}/subscribers?limit=200`,
     `/api/v1/tasks/${second}`,

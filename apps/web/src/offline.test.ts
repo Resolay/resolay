@@ -49,7 +49,7 @@ describe("offlineRuleFor", () => {
   });
 
   test.each([
-    ["/api/v1/tasks/ENG-7?include=relay,graph", "ENG-7"],
+    ["/api/v1/tasks/ENG-7?include=relay,graph,pullRequests", "ENG-7"],
     ["/api/v1/tasks/ENG-7", "ENG-7"],
     ["/api/v1/tasks/ENG-7/timeline", "ENG-7"],
     ["/api/v1/tasks/ENG-7/subscribers?limit=200", "ENG-7"],

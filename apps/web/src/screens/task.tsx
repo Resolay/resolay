@@ -75,6 +75,7 @@ import {
 } from "../ui/markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityIcon, priorities, priorityOf } from "../ui/priority.tsx";
+import { PullRequests } from "../ui/pull-requests.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -235,10 +236,15 @@ function useTaskWrite(task: TaskDetail, project?: Project) {
       return queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
-  return { mutate: write.mutate, isPending: write.isPending, error };
+  return {
+    mutate: write.mutate,
+    isPending: write.isPending,
+    error,
+    clearError: () => setError(null),
+  };
 }
 
-type TaskWrite = ReturnType<typeof useTaskWrite>;
+export type TaskWrite = ReturnType<typeof useTaskWrite>;
 
 function TaskDetailView({
   task,
@@ -261,6 +267,7 @@ function TaskDetailView({
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties task={task} project={project} mentions={mentions} />
+        <PullRequests task={task} write={useTaskWrite(task)} />
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">

@@ -708,7 +708,12 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   const menu = commandMenu(page);
   await expect(
     menu.getByRole("group", { name: task.identifier }).getByRole("option"),
-  ).toHaveText(["Change status…", "Change priority…", "Subscribe"]);
+  ).toHaveText([
+    "Change status…",
+    "Change priority…",
+    "Link pull request…",
+    "Subscribe",
+  ]);
   await pressInTheMenu(page, "status", "Change status…");
   await expect(menu).toHaveCount(0);
   const statusMenu = page.getByRole("menu");
