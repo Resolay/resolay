@@ -1048,11 +1048,14 @@ describe("deliveries in flight", () => {
     );
   });
 
-  test("a webhook paused while its deliveries are in flight gets no further one", async () => {
+  test("a webhook paused while its requests are on their way gets their replies recorded and no further delivery", async () => {
     const { workspace, slow, held, hook } = await oneSlowAndOneQuietWebhook();
     const inFlight: InFlight = new Map();
     await appendEvents(workspace, maxInFlightPerReceiver + 1);
     const first = await startFannedOut(workspace, inFlight);
+    await vi.waitFor(() =>
+      expect(slow.requestsStarted).toBe(maxInFlightPerReceiver),
+    );
     await send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
       as: workspace.admin,
       body: { disabledReason: "paused" },

@@ -187,6 +187,10 @@ export const problemCatalog = {
     status: 422,
     title: "A task cannot block itself",
   },
+  "too-many-pull-requests": {
+    status: 422,
+    title: "A task links at most 20 pull requests",
+  },
   "handoff-needs-change": {
     status: 422,
     title: "A handoff note is written with its hand-off, as handoffNote",
