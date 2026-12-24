@@ -295,6 +295,13 @@
       "when": 1798122948882,
       "tag": "0041_app_user_email_trusted",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798142624823,
+      "tag": "0042_web_session_opened_with",
+      "breakpoints": true
     }
   ]
 }

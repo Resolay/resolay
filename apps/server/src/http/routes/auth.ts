@@ -274,7 +274,12 @@ export function registerAuthRoutes(
       }
       switch (verdict.outcome) {
         case "success": {
-          const sessionId = await startSession(tx, verdict.account.id, client);
+          const sessionId = await startSession(
+            tx,
+            verdict.account.id,
+            client,
+            "password",
+          );
           return {
             outcome: "signed-in",
             user: toUser(verdict.account),
@@ -318,7 +323,12 @@ export function registerAuthRoutes(
         const used = await useSignInLink(tx, token);
         await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
-        const sessionId = await startSession(tx, used.account.id, client);
+        const sessionId = await startSession(
+          tx,
+          used.account.id,
+          client,
+          "link",
+        );
         return {
           outcome: "signed-in",
           user: toUser(used.account),
