@@ -146,7 +146,7 @@ function ProjectTasks({
       ) : tasks.isError ? (
         <LoadError error={tasks.error} onRetry={() => void tasks.refetch()} />
       ) : (
-        <div className="mx-auto max-w-6xl">
+        <div className="mx-auto max-w-248">
           <LoadingRows />
         </div>
       )}
@@ -201,7 +201,7 @@ function ProjectTaskHeader({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto max-w-248">
       <ListHeader
         title={project.name}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
@@ -297,7 +297,7 @@ function ProjectTaskResults({
     );
   }
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto max-w-248">
       <TaskList groups={groups} presentation={presentation} />
     </div>
   );
