@@ -207,23 +207,39 @@ export const meQuery = queryOptions({
   },
 });
 
-function clientNotingSavedAnswers() {
+function clientNotingSavedAnswers(
+  readSaved: (saved: Response) => Response | Promise<Response> = (saved) =>
+    saved,
+) {
   const answers = { saved: false };
   const client = createClient({
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
-      if (savedAnswerReasonOf(response) !== null) answers.saved = true;
-      return response;
+      if (savedAnswerReasonOf(response) === null) return response;
+      answers.saved = true;
+      return readSaved(response);
     },
   });
   return { answers, client };
+}
+
+async function savedTeamsPage(saved: Response) {
+  const page: { data: object[] } = await saved.json();
+  return Response.json(
+    {
+      ...page,
+      data: page.data.map((team) => ({ visibility: "private", ...team })),
+    },
+    { status: saved.status },
+  );
 }
 
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
   queryFn: async ({ signal, client }) => {
     const pending = pendingTeams(client);
-    const { answers, client: listClient } = clientNotingSavedAnswers();
+    const { answers, client: listClient } =
+      clientNotingSavedAnswers(savedTeamsPage);
     const teams = await listClient.requestAll(listProjectsRoute, {
       query: { limit: 200 },
       signal,
