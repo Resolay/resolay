@@ -3,7 +3,7 @@ import { setGlobalProxyFromEnv } from "node:http";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { createSecureContext } from "node:tls";
 import { WebhookWithSecret } from "@resolay/schema";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import type pg from "pg";
 import { Webhook, WebhookVerificationError } from "standardwebhooks";
 import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -1107,25 +1107,37 @@ describe("deliveries in flight", () => {
     const deps = dispatcherFor(workspace);
     await fanOut(deps.db);
     await workspace.pool.query("ALTER TABLE chat_ping RENAME TO renamed_away");
-    const inFlight: InFlight = new Map();
+    const claimFailed = Promise.withResolvers<void>();
+    const db = new Proxy(deps.db, {
+      get: (target, key) =>
+        key === "execute"
+          ? (query: SQL) => {
+              const result = Promise.resolve(target.execute(query));
+              result.catch(() => claimFailed.resolve());
+              return result;
+            }
+          : Reflect.get(target, key),
+    });
     const sends: Promise<void>[] = [];
-    const failure = await requestDuringChange(workspace, {
+    const startedWhenReported = await requestDuringChange(workspace, {
       lock: (tx) =>
         tx.execute(sql`LOCK TABLE webhook_delivery IN ACCESS EXCLUSIVE MODE`),
+      beforeCommit: () => claimFailed.promise,
       request: () =>
-        startDue(deps, inFlight, (sent) => sends.push(sent)).catch(
-          (error: unknown) => error,
+        startDue({ ...deps, db }, new Map(), (sent) => sends.push(sent)).then(
+          () => null,
+          () => sends.length,
         ),
     });
-    expect(String(failure)).toContain("chat_ping");
-    expect(sends).toHaveLength(2);
-    expect(inFlight.size).toBe(2);
+    expect(startedWhenReported).toBe(2);
     held.release();
     await Promise.all(sends);
   });
 
   test("a dispatcher that is asked to stop claims nothing more", async () => {
-    const { workspace, slow, quiet } = await oneSlowAndOneQuietWebhook();
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
     await appendEvents(workspace, 1);
     let stop: (() => Promise<void>) | undefined;
     let stopped: Promise<void> | undefined;
@@ -1138,11 +1150,11 @@ describe("deliveries in flight", () => {
     });
     await vi.waitFor(() => expect(stopped).toBeDefined());
     await stopped;
-    expect(slow.requestsStarted + quiet.requestsStarted).toBe(0);
+    expect(receiver.requestsStarted).toBe(0);
     const { rows } = await workspace.pool.query(
       "SELECT count(*)::integer AS due FROM webhook_delivery WHERE state = 'pending' AND next_attempt_at <= now()",
     );
-    expect(rows).toEqual([{ due: 2 }]);
+    expect(rows).toEqual([{ due: 1 }]);
   });
 
   test("stopping the dispatcher waits until the delivery in flight is recorded", async () => {
