@@ -100,7 +100,7 @@ export const inventory = {
       "sendRequest",
       "recordFailure",
     ],
-    invariants: ["headersMatchRequestUrl", "onlyCurrentUrlDisables"],
+    invariants: ["headersMatchRequestUrl", "onlyCurrentReceiverDisables"],
   },
   inbox: {
     actions: [
@@ -827,12 +827,12 @@ export const checks = {
     valueIs("sent", "old", 0, "url"),
     valueIs("sent", "new", 0, "headersFor"),
   ),
-  "formal/mutants/headers-disable-after-move.tla.ts": mutant(
+  "formal/mutants/headers-compare-url-alone.tla.ts": mutant(
     "headers",
-    "onlyCurrentUrlDisables",
-    "readSubscription commitUpdate(*) recordFailure(true)",
-    valueIs("disabled", "old", "failedUrl"),
-    valueIs("disabled", "new", "url"),
+    "onlyCurrentReceiverDisables",
+    "readSubscription commitUpdate(*) commitUpdate(*) recordFailure(true)",
+    valueIs("disabled", "old", "failed", "headersFor"),
+    valueIs("disabled", null, "current", "headersFor"),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",

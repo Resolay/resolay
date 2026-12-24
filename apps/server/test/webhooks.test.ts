@@ -33,6 +33,7 @@ import {
   expectReceiverLockedFirst,
   expectRefusedSendsExhaustRetries,
   expectStalledWorkerLeavesLaterDeliveryIntact,
+  sendDueWhileMembershipsFail,
 } from "./delivery-claims.ts";
 import {
   addUser,
@@ -562,6 +563,7 @@ describe("webhook delivery", () => {
         { state: "pending", attempt: failedBefore, lastStatus: answer },
       ]);
 
+      expect(await sendDue(deps)).toBe(0);
       await makeDue(workspace);
       await sendDue(deps);
       expect(after.received).toHaveLength(1);
@@ -571,31 +573,38 @@ describe("webhook delivery", () => {
     },
   );
 
-  test("a 410 that waits on a URL change leaves the subscription on", async () => {
-    const workspace = await setUpWorkspace();
-    const receiver = await startReceiver();
-    const hook = await subscribe(workspace, receiver.url);
-    await addUser(workspace, "mia");
-    const deps = dispatcherFor(workspace);
-    await fanOut(deps.db);
-    const mover = await heldTransaction(workspace);
-    await mover.query(
-      "UPDATE webhook_subscription SET url = 'http://127.0.0.1/new'",
-    );
-    receiver.respondWith([{ status: 410 }]);
-    const sending = sendDue(deps);
-    settledBeforeTeardown(sending);
-    await untilWaitingOnALock(workspace, {
-      waiters: [sending],
-      blockedBy: mover.pid,
-    });
-    await mover.end("COMMIT");
-    await sending;
-    expect((await subscription(workspace, hook.id)).disabledReason).toBeNull();
-    expect(await deliveries(workspace, hook.id)).toMatchObject([
-      { state: "pending", attempt: 0, lastStatus: 410 },
-    ]);
-  });
+  test.each([
+    "url = 'http://127.0.0.1/new'",
+    "signing_secret = 'rotated'",
+    `custom_headers = '[{"name": "X-Key", "sealedValue": "c2VhbGVk"}]'`,
+  ])(
+    "a 410 that waits on a save of %s leaves the subscription on",
+    async (change) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      const mover = await heldTransaction(workspace);
+      await mover.query(`UPDATE webhook_subscription SET ${change}`);
+      receiver.respondWith([{ status: 410 }]);
+      const sending = sendDue(deps);
+      settledBeforeTeardown(sending);
+      await untilWaitingOnALock(workspace, {
+        waiters: [sending],
+        blockedBy: mover.pid,
+      });
+      await mover.end("COMMIT");
+      await sending;
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "pending", attempt: 0, lastStatus: 410 },
+      ]);
+    },
+  );
 
   test.each([0, maxAttempts - 1])(
     "a failure inside the server after %i failed attempts does not count as an attempt",
@@ -607,13 +616,7 @@ describe("webhook delivery", () => {
       const deps = dispatcherFor(workspace);
       await fanOut(deps.db);
       await setAttempts(workspace, failedBefore);
-      await workspace.pool.query(
-        "ALTER TABLE project_member RENAME TO project_member_offline",
-      );
-      await sendDue(deps);
-      await workspace.pool.query(
-        "ALTER TABLE project_member_offline RENAME TO project_member",
-      );
+      expect(await sendDueWhileMembershipsFail(workspace)).toBe(1);
       expect(receiver.received).toHaveLength(0);
       expect(await deliveries(workspace, hook.id)).toMatchObject([
         {
@@ -627,6 +630,7 @@ describe("webhook delivery", () => {
         (await subscription(workspace, hook.id)).disabledReason,
       ).toBeNull();
 
+      expect(await sendDue(deps)).toBe(0);
       await makeDue(workspace);
       await sendDue(deps);
       expect(receiver.received).toHaveLength(1);

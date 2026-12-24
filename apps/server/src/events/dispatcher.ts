@@ -81,6 +81,7 @@ import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
 import {
   isSecretAuthenticationFailure,
+  minSealedLength,
   open,
   type SecretKey,
 } from "../secret-box.ts";
@@ -967,6 +968,7 @@ async function sendDueOf(
 }
 
 function openedOrNull(key: SecretKey, sealed: Buffer): string | null {
+  if (sealed.length < minSealedLength) return null;
   try {
     return open(key, sealed);
   } catch (error) {
@@ -1007,6 +1009,11 @@ async function sendWebhook(
     });
     return;
   }
+  const receiverUnchanged = sql<boolean>`${and(
+    eq(webhookSubscription.url, subscription.url),
+    eq(webhookSubscription.signingSecret, subscription.signingSecret),
+    eq(webhookSubscription.customHeaders, subscription.customHeaders),
+  )}`;
   const signingSecret = openedOrNull(
     deps.secretKey,
     subscription.signingSecret,
@@ -1016,15 +1023,22 @@ async function sendWebhook(
     subscription.customHeaders,
   );
   if (signingSecret === null || customHeaders === null) {
-    await record(deps, webhookQueue, delivery, attempt, {
-      kind: "failed",
-      status: null,
-      error:
-        signingSecret === null
-          ? unreadableSigningSecret
-          : unreadableCustomHeader,
-      retryAfterSeconds: null,
-    });
+    await record(
+      deps,
+      webhookQueue,
+      delivery,
+      attempt,
+      {
+        kind: "failed",
+        status: null,
+        error:
+          signingSecret === null
+            ? unreadableSigningSecret
+            : unreadableCustomHeader,
+        retryAfterSeconds: null,
+      },
+      receiverUnchanged,
+    );
     return;
   }
   const body = JSON.stringify(
@@ -1100,7 +1114,7 @@ async function sendWebhook(
     delivery,
     attempt,
     outcome,
-    sql`${webhookSubscription.url} = ${subscription.url}`,
+    receiverUnchanged,
   );
 }
 
@@ -1163,7 +1177,7 @@ async function record(
   delivery: ClaimedDelivery,
   attempt: number,
   outcome: Outcome,
-  sentToCurrentReceiver: SQL<boolean> = sql`true`,
+  receiverUnchanged: SQL<boolean> = sql`true`,
 ): Promise<void> {
   if (outcome.kind === "succeeded") {
     await setDelivery(deps.db, queue, delivery, {
@@ -1209,11 +1223,11 @@ async function record(
     const receiver = queue.receiver;
     if (reason && receiver) {
       const [locked] = await tx
-        .select({ sentToCurrentReceiver })
+        .select({ receiverUnchanged })
         .from(receiver.table)
         .where(eq(receiver.table.id, delivery.owner_id))
         .for("update");
-      if (locked && !locked.sentToCurrentReceiver) {
+      if (locked && !locked.receiverUnchanged) {
         await setDelivery(tx, queue, delivery, {
           attempt: delivery.attempt,
           ...last,

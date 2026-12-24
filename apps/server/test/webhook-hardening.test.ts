@@ -9,6 +9,7 @@ import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
   fanOut,
+  maxAttempts,
   pruneExpired,
   retryDelaysSeconds,
   sendDue,
@@ -24,6 +25,7 @@ import {
   isSecretAuthenticationFailure,
   open,
   parseSecretKey,
+  type SecretKey,
   seal,
 } from "../src/secret-box.ts";
 import {
@@ -37,6 +39,11 @@ import { closePool } from "./database.ts";
 import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
 import { stubLookup } from "./dns.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { startReceiver } from "./receiver.ts";
 
@@ -97,6 +104,44 @@ async function expectWebhookBudgetRefused(
     after,
     retryDelaysSeconds[0],
   );
+}
+
+const lostKey = randomBytes(32) as SecretKey;
+const sealedUnderLostKey = seal(lostKey, "whsec_unreadable");
+const truncated = sealedUnderLostKey.subarray(0, 27);
+
+function storedHeader(sealedValue: Buffer): string {
+  return JSON.stringify([
+    { name: "Authorization", sealedValue: sealedValue.toString("base64") },
+  ]);
+}
+
+const unreadableSecretError =
+  "The signing secret does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or rotate the signing secret.";
+const unreadableHeaderError =
+  "A custom header does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or enter the custom headers again.";
+
+async function queueLastAttempt(
+  workspace: Workspace,
+  column: "signing_secret" | "custom_headers",
+  value: Buffer | string,
+) {
+  await workspace.pool.query(`UPDATE webhook_subscription SET ${column} = $1`, [
+    value,
+  ]);
+  await addUser(workspace, "mia");
+  await fanOut(database(workspace.pool));
+  await workspace.pool.query("UPDATE webhook_delivery SET attempt = $1", [
+    maxAttempts - 1,
+  ]);
+}
+
+async function onlyDelivery(workspace: Workspace) {
+  const { rows } = await workspace.pool.query(
+    `SELECT d.state, d.attempt, d.last_error, s.disabled_reason
+      FROM webhook_delivery d JOIN webhook_subscription s ON s.id = d.subscription_id`,
+  );
+  return rows;
 }
 
 const sockets: Socket[] = [];
@@ -675,6 +720,108 @@ describe("webhook hardening", () => {
           "A custom header does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or enter the custom headers again.",
       },
     ]);
+  });
+
+  test.each([
+    ["signing_secret", "sealed under another key", sealedUnderLostKey],
+    ["signing_secret", "truncated", truncated],
+    ["custom_headers", "sealed under another key", sealedUnderLostKey],
+    ["custom_headers", "truncated", truncated],
+  ] as const)(
+    "%s %s disables the subscription at the last attempt with an error that says how to fix it",
+    async (column, _state, sealed) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      await subscribe(workspace, receiver.url);
+      const inHeaders = column === "custom_headers";
+      await queueLastAttempt(
+        workspace,
+        column,
+        inHeaders ? storedHeader(sealed) : sealed,
+      );
+      expect(await sendDue(dispatcherFor(workspace))).toBe(1);
+      expect(receiver.received).toHaveLength(0);
+      expect(await onlyDelivery(workspace)).toEqual([
+        {
+          state: "dead",
+          attempt: maxAttempts,
+          last_error: inHeaders ? unreadableHeaderError : unreadableSecretError,
+          disabled_reason: "failing",
+        },
+      ]);
+    },
+  );
+
+  test.each([
+    {
+      repair: "a new URL without the unreadable header",
+      column: "custom_headers",
+      unreadable: storedHeader(sealedUnderLostKey),
+      change: "url = url || '/moved', custom_headers = $1",
+      value: "[]",
+    },
+    {
+      repair: "the header entered again for the same URL",
+      column: "custom_headers",
+      unreadable: storedHeader(sealedUnderLostKey),
+      change: "custom_headers = $1",
+      value: storedHeader(seal(secretKey, "Bearer readable")),
+    },
+    {
+      repair: "a rotated signing secret",
+      column: "signing_secret",
+      unreadable: sealedUnderLostKey,
+      change: "signing_secret = $1",
+      value: seal(secretKey, `whsec_${randomBytes(32).toString("base64")}`),
+    },
+  ] as const)(
+    "$repair, saved while the last attempt fails, keeps the subscription on and the delivery is sent",
+    async ({ column, unreadable, change, value }) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      await subscribe(workspace, receiver.url);
+      await queueLastAttempt(workspace, column, unreadable);
+      const repairing = await heldTransaction(workspace);
+      await repairing.query(`UPDATE webhook_subscription SET ${change}`, [
+        value,
+      ]);
+      const deps = dispatcherFor(workspace);
+      const sending = sendDue(deps);
+      settledBeforeTeardown(sending);
+      await untilWaitingOnALock(workspace, {
+        waiters: [sending],
+        blockedBy: repairing.pid,
+      });
+      await repairing.end("COMMIT");
+      expect(await sending).toBe(1);
+      expect(await onlyDelivery(workspace)).toMatchObject([
+        { state: "pending", attempt: maxAttempts - 1, disabled_reason: null },
+      ]);
+      await workspace.pool.query(
+        "UPDATE webhook_delivery SET next_attempt_at = now()",
+      );
+      expect(await sendDue(deps)).toBe(1);
+      expect(receiver.received).toHaveLength(1);
+      expect(await onlyDelivery(workspace)).toMatchObject([
+        { state: "succeeded", attempt: maxAttempts, disabled_reason: null },
+      ]);
+    },
+  );
+
+  test("a truncated previous secret is left out of the signatures", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
+    await workspace.pool.query(
+      "UPDATE webhook_subscription SET previous_secret = $1, secret_rotated_at = now()",
+      [truncated],
+    );
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toHaveLength(1);
+    expect(
+      String(receiver.received[0]?.headers["webhook-signature"]).split(" "),
+    ).toHaveLength(1);
   });
 
   test("a huge Retry-After is capped and the attempt still counts", async () => {
