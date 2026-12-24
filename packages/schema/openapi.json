@@ -5171,7 +5171,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Markdown. `@handle` mentions an actor."
+            "description": "Markdown. `@handle` outside code mentions an actor."
           },
           "type": {
             "allOf": [
@@ -5205,7 +5205,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Markdown. `@handle` mentions an actor."
+            "description": "Markdown. `@handle` outside code mentions an actor."
           }
         },
         "required": [
@@ -5757,6 +5757,12 @@
           },
           "fieldAssignee": {
             "type": "boolean"
+          },
+          "showEmptyGroupsList": {
+            "type": "boolean"
+          },
+          "showEmptyGroupsBoard": {
+            "type": "boolean"
           }
         },
         "description": "The keys and values the record's view type takes. A stored key or value the view type no longer takes is left out."
@@ -5812,6 +5818,12 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
                     "type": "boolean"
                   }
                 },
@@ -6139,6 +6151,12 @@
                 "type": "boolean"
               },
               "fieldAssignee": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
                 "type": "boolean"
               }
             },

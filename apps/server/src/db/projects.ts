@@ -25,6 +25,7 @@ import {
   projectMember,
   status,
 } from "./schema.ts";
+import { holdsAdminRole } from "./users.ts";
 
 export const defaultStatuses = [
   { name: "Backlog", type: "backlog", color: defaultStatusColors.backlog },
@@ -109,11 +110,17 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
 
 export type ProjectAccess = "none" | "read" | "manage";
 
+export function reachesEveryTeam(reader: Reader): SQL<boolean> | undefined {
+  return actsAsWorkspaceAdmin(reader)
+    ? holdsAdminRole(reader.actor.id)
+    : undefined;
+}
+
 function projectAccess(
-  reader: Reader,
   projectRole: ProjectRole | null,
+  reachesEvery: boolean,
 ): ProjectAccess {
-  if (projectRole === "admin" || actsAsWorkspaceAdmin(reader)) return "manage";
+  if (projectRole === "admin" || reachesEvery) return "manage";
   return projectRole === null ? "none" : "read";
 }
 
@@ -134,7 +141,11 @@ export async function projectFor(
   options: { lock?: boolean } = {},
 ): Promise<ProjectLookup> {
   const query = db
-    .select({ row: project, myRole: projectMember.role })
+    .select({
+      row: project,
+      myRole: projectMember.role,
+      reachesEvery: reachesEveryTeam(reader) ?? sql<boolean>`false`,
+    })
     .from(project)
     .leftJoin(
       projectMember,
@@ -148,11 +159,11 @@ export async function projectFor(
     ? await query.for("no key update", { of: project })
     : await query;
   const access = visible
-    ? projectAccess(reader, visible.myRole)
+    ? projectAccess(visible.myRole, visible.reachesEvery)
     : ("none" as const);
   if (!visible || access === "none") return { problem: "not-found" };
   if (need === "manage" && access !== "manage") return { problem: "forbidden" };
-  return { found: visible };
+  return { found: { row: visible.row, myRole: visible.myRole } };
 }
 
 export async function joinedProjects(

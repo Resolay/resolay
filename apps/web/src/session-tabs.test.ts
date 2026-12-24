@@ -54,14 +54,18 @@ const aborted = { name: "AbortError" };
 let requested: string[];
 let reported: unknown[];
 let openChannels: (BroadcastChannel & { heard: unknown[] })[];
+let signedIn: typeof ada;
 let reload: Mock;
+let replace: Mock;
 let answersMayArrive: Promise<void>;
 
 beforeEach(() => {
   requested = [];
   reported = [];
   openChannels = [];
+  signedIn = grace;
   reload = vi.fn();
+  replace = vi.fn();
   answersMayArrive = Promise.resolve();
   roots.length = 0;
   vi.stubGlobal("navigator", { onLine: true });
@@ -70,6 +74,7 @@ beforeEach(() => {
     "location",
     Object.assign(new URL("https://example.test/tasks/ENG-1"), {
       reload: () => reload(),
+      replace: (path: string) => replace(path),
     }),
   );
   vi.stubGlobal(
@@ -103,7 +108,7 @@ beforeEach(() => {
     await answersMayArrive;
     if (method !== "GET") return new Response(null, { status: 204 });
     return Response.json(
-      pathname === "/api/v1/me" ? grace : { data: [], nextCursor: null },
+      pathname === "/api/v1/me" ? signedIn : { data: [], nextCursor: null },
     );
   });
 });
@@ -127,13 +132,21 @@ async function openTab() {
   vi.resetModules();
   const app = await import("./api.ts");
   const drafts = await import("./compose-draft.ts");
+  const { startOverInEveryTab } = await import("./session-tabs.ts");
   await import("./main.tsx");
   const root = roots.at(-1);
   const channel = openChannels.at(-1);
   if (root === undefined || channel === undefined) {
     throw new Error("main.tsx renders the app and opens a channel");
   }
-  const tab = { ...app, ...drafts, ...root, window, heard: channel.heard };
+  const tab = {
+    ...app,
+    ...drafts,
+    ...root,
+    startOverInEveryTab,
+    window,
+    heard: channel.heard,
+  };
   tab.client.setQueryData(tab.meQuery.queryKey, ada as never);
   tab.client.setQueryData(teams, ["Ada's team"]);
   tab.keepComposeDraft(ada.id as never, {
@@ -155,16 +168,16 @@ const draftTitle = (tab: Tab) => tab.keptComposeDraft(ada.id as never).title;
 const staysOpen = (tab: Tab) =>
   !tab.window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 
-const signIn = (tab: Tab) => tab.startSession(tab.client, grace as never);
+const signIn = (tab: Tab) => tab.startOverInEveryTab("/tasks/ENG-2");
 
-const signOut = (tab: Tab) => tab.endSession(tab.client);
+const signOut = (tab: Tab) => tab.startOverInEveryTab("/sign-in");
 
 const untilHeard = (tab: Tab, messages: number) =>
   vi.waitFor(() => expect(tab.heard).toHaveLength(messages));
 
-for (const [action, act] of [
-  ["signing in", signIn],
-  ["signing out", signOut],
+for (const [action, act, path] of [
+  ["signing in", signIn, "/tasks/ENG-2"],
+  ["signing out", signOut, "/sign-in"],
 ] as const) {
   test(`${action} in one tab reloads every other tab without its page, data and compose draft`, async () => {
     const others = [await openTab(), await openTab()];
@@ -180,17 +193,32 @@ for (const [action, act] of [
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
-  test(`${action} sends one message without personal data and leaves its own tab open`, async () => {
+  test(`${action} sends one message without personal data and loads ${path} in its own tab without its page, data and compose draft`, async () => {
     const other = await openTab();
     const tab = await openTab();
     act(tab);
+    expect(replace.mock.calls).toEqual([[path]]);
+    expect(tab.unmount).toHaveBeenCalledTimes(1);
+    expect(tab.client.getQueryCache().getAll()).toEqual([]);
+    expect(draftTitle(tab)).toBe("");
+    expect(staysOpen(tab)).toBe(false);
+    await expect(write(tab)).rejects.toMatchObject(aborted);
     await untilHeard(other, 1);
-    await expect(readTeams(tab)).resolves.toBeDefined();
     expect(other.heard).toEqual(["changed"]);
     expect(tab.heard).toEqual([]);
-    expect(tab.unmount).not.toHaveBeenCalled();
-    expect(staysOpen(tab)).toBe(true);
+    expect(requested).toEqual([]);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  test(`${action} in a tab whose cleanup throws still loads ${path} and does not ask to stay open`, async () => {
+    const tab = await openTab();
+    const failure = new Error("Cleanup failed");
+    tab.unmount.mockImplementation(() => {
+      throw failure;
+    });
+    expect(() => act(tab)).toThrow(failure);
+    expect(replace.mock.calls).toEqual([[path]]);
+    expect(staysOpen(tab)).toBe(false);
   });
 }
 
@@ -229,8 +257,6 @@ test("a request after the message is refused before it is sent", async () => {
   await expect(write(other)).rejects.toMatchObject(aborted);
   await expect(readTeams(other)).rejects.toMatchObject(aborted);
   expect(requested).toEqual([]);
-  await write(tab);
-  expect(requested).toEqual(["PATCH /api/v1/workspace"]);
 });
 
 test("several messages in a row reload a tab once", async () => {
@@ -243,6 +269,48 @@ test("several messages in a row reload a tab once", async () => {
   expect(other.unmount).toHaveBeenCalledTimes(1);
   expect(reload).toHaveBeenCalledTimes(1);
 });
+
+test("a document that is being replaced does not reload when it is told afterwards", async () => {
+  const other = await openTab();
+  const tab = await openTab();
+  signOut(tab);
+  await untilHeard(other, 1);
+  signIn(other);
+  await untilHeard(tab, 1);
+  expect(replace.mock.calls).toEqual([["/sign-in"], ["/tasks/ENG-2"]]);
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+const fresh = { staleTime: 0, retry: false };
+
+const readMe = (tab: Tab) =>
+  tab.client.fetchQuery({ ...tab.meQuery, ...fresh });
+
+const readHasPassword = (tab: Tab) =>
+  tab.client.fetchQuery({ ...tab.hasPasswordQuery, ...fresh });
+
+for (const [query, read] of [
+  ["meQuery", readMe],
+  ["hasPasswordQuery", readHasPassword],
+] as const) {
+  test(`a page stays while /me names the same person, and starts over without its page, data and compose draft before ${query} gets an answer that names another`, async () => {
+    const tab = await openTab();
+    await expect(readMe(tab)).resolves.toEqual(grace);
+    await expect(readMe(tab)).resolves.toEqual(grace);
+    expect(reload).not.toHaveBeenCalled();
+    expect(tab.unmount).not.toHaveBeenCalled();
+    signedIn = ada;
+    await expect(read(tab)).rejects.toBeDefined();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+    expect(tab.unmount).toHaveBeenCalledTimes(1);
+    expect(tab.client.getQueryCache().getAll()).toEqual([]);
+    expect(draftTitle(tab)).toBe("");
+    expect(staysOpen(tab)).toBe(false);
+    await expect(write(tab)).rejects.toMatchObject(aborted);
+    expect(requested).toEqual(Array(3).fill("GET /api/v1/me"));
+  });
+}
 
 test("a tab whose cleanup throws still reloads and does not ask to stay open", async () => {
   const other = await openTab();
