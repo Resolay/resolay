@@ -1,9 +1,10 @@
 import { type SignInLinkPreview, signInWithLinkRoute } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { api, signInLinkQuery, startSession } from "../api.ts";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "@tanstack/react-router";
+import { api, signInLinkQuery } from "../api.ts";
 import { tokenInHash } from "../forms.ts";
+import { startOverInEveryTab } from "../session-tabs.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -42,14 +43,9 @@ function ConfirmSignIn({
   token: string;
   preview: SignInLinkPreview;
 }) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const signIn = useMutation({
     mutationFn: () => api.request(signInWithLinkRoute, { params: { token } }),
-    onSuccess: async (user) => {
-      startSession(queryClient, user);
-      await navigate({ to: "/" });
-    },
+    onSuccess: () => startOverInEveryTab("/"),
   });
   if (isProblem(signIn.error, "not-found")) return <UnusableLink />;
   return (

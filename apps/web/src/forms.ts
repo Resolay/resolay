@@ -32,7 +32,11 @@ export function tokenInHash(hash: string): string | null {
 }
 
 export function localPath(target: string | undefined): string | null {
-  return target !== undefined && /^\/(?![/\\])/.test(target) ? target : null;
+  if (target === undefined) return null;
+  const url = URL.parse(target, location.origin);
+  if (url?.origin !== location.origin) return null;
+  const path = url.pathname + url.search + url.hash;
+  return path.startsWith("//") ? null : path;
 }
 
 export function returnAfterSignIn(target: string | undefined): {
