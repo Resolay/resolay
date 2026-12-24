@@ -185,7 +185,7 @@ export async function joinedProjects(
 }
 
 export function toProject({ row, myRole }: VisibleProject): Project {
-  return { ...toProjectSnapshot(row), myRole };
+  return { ...toProjectSnapshot(row), visibility: row.visibility, myRole };
 }
 
 export function statusesOf(db: Queryable, projectId: ProjectId) {

@@ -47,6 +47,7 @@ test("statuses are needed only for the projects of listed tasks", () => {
       name: key,
       agentGuidance: null,
       createdAt: at,
+      visibility: "private",
       myRole: "member",
     });
   const task = ListedTask.parse({
