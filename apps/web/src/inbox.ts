@@ -1,4 +1,5 @@
 import type {
+  InboxTab,
   Notification,
   NotificationId,
   NotificationType,
@@ -88,6 +89,25 @@ export function unreadBadgeOf(page: {
     return `${unreadBadgePageSize - 1}+`;
   }
   return page.data.length === 0 ? null : String(page.data.length);
+}
+
+type Tabbed = Pick<Notification, "inboxTab" | "readAt" | "snoozedUntilAt">;
+
+export function everyItemHasATab(
+  items: readonly Pick<Tabbed, "inboxTab">[],
+): boolean {
+  return items.every(({ inboxTab }) => inboxTab !== undefined);
+}
+
+export function unreadCountOf(
+  tab: InboxTab,
+  items: readonly Tabbed[],
+): string | null {
+  const unread = items.filter(
+    ({ inboxTab, readAt, snoozedUntilAt }) =>
+      inboxTab === tab && readAt === null && snoozedUntilAt === null,
+  );
+  return unreadBadgeOf({ data: unread, nextCursor: null });
 }
 
 export function firstWakeAt(
