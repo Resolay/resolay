@@ -340,6 +340,50 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
   await expect(offlineBanner(page)).toBeHidden();
 });
 
+test("the app opens offline with a team list that an earlier version saved without a visibility", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const title = `Fold the map ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  const unsaved = savingOf(page);
+  await signInWithTheWorker(page, reader.credentials);
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await untilTheWorkerHasSaved(page, unsaved, [
+    "/api/v1/me",
+    "/api/v1/tasks",
+    "/api/v1/projects?limit=200",
+  ]);
+  const savedWithoutVisibility = await page.evaluate<number>(`(async () => {
+    const cache = await caches.open("resolay-api");
+    let teams = 0;
+    for (const request of await cache.keys()) {
+      if (new URL(request.url).pathname !== "/api/v1/projects") continue;
+      const saved = await cache.match(request);
+      const page = await saved.json();
+      for (const team of page.data) delete team.visibility;
+      teams += page.data.length;
+      await cache.put(
+        request,
+        new Response(JSON.stringify(page), {
+          status: saved.status,
+          headers: saved.headers,
+        }),
+      );
+    }
+    return teams;
+  })()`);
+  expect(savedWithoutVisibility).toBeGreaterThan(0);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+});
+
 test("offline, My tasks > Assigned opens from its saved list, and the tabs that are not saved say so instead of showing an empty list", async ({
   page,
   context,

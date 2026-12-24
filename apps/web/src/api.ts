@@ -177,6 +177,17 @@ export const meQuery = queryOptions({
   },
 });
 
+async function savedTeamsPage(saved: Response) {
+  const page: { data: object[] } = await saved.json();
+  return Response.json(
+    {
+      ...page,
+      data: page.data.map((team) => ({ visibility: "private", ...team })),
+    },
+    { status: saved.status },
+  );
+}
+
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
   queryFn: async ({ signal, client }) => {
@@ -185,8 +196,9 @@ export const projectsQuery = queryOptions({
     const listClient = createClient({
       fetch: async (input, init) => {
         const response = await apiFetch(input, init);
-        if (savedAnswerReasonOf(response) !== null) saved = true;
-        return response;
+        if (savedAnswerReasonOf(response) === null) return response;
+        saved = true;
+        return savedTeamsPage(response);
       },
     });
     const teams = await listClient.requestAll(listProjectsRoute, {
