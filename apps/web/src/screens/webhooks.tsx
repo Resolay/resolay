@@ -24,7 +24,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   actorsQuery,
@@ -562,12 +562,18 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
   );
   const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
   const errors = fieldErrors(update.error);
+  const submitter = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!update.isPending && document.activeElement === document.body)
+      submitter.current?.focus();
+  }, [update.isPending]);
   return (
     <form
       aria-label="Edit webhook"
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
+        submitter.current = event.nativeEvent.submitter;
         const form = event.currentTarget;
         update.mutate(webhookBodyOf(new FormData(form), replacement), {
           onSuccess: (saved) => {
@@ -580,17 +586,19 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
         });
       }}
     >
-      <WebhookFields
-        defaults={{ ...opened, ...opened.filter }}
-        errors={errors}
-      />
-      <CustomHeadersField
-        stored={opened.customHeaders}
-        replacement={replacement}
-        submitted={update.variables?.customHeaders}
-        onChange={setReplacement}
-        errors={errors}
-      />
+      <fieldset disabled={update.isPending} className="grid min-w-0 gap-4">
+        <WebhookFields
+          defaults={{ ...opened, ...opened.filter }}
+          errors={errors}
+        />
+        <CustomHeadersField
+          stored={opened.customHeaders}
+          replacement={replacement}
+          submitted={update.variables?.customHeaders}
+          onChange={setReplacement}
+          errors={errors}
+        />
+      </fieldset>
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex items-center gap-3">
         <Button type="submit" variant="primary" disabled={update.isPending}>

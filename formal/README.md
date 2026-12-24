@@ -158,16 +158,6 @@ The bound is one recipient, two readable tasks, up to three events, one request 
 
 The bound is one client, one approver, two agents, one approval in progress, and two grants in total. One action, `restoreApprover`, covers both reactivation and a new promotion. `reactivateAgent` and `restoreApprover` restore the account and no grant. In traces, `endedSlots` records each slot whose grant ended, apart from `grants`, `approval` is the approval in progress, and `choice` and `subject` separate what the admin chose from what the grant acts as. Exclusions include access levels and scopes, expiry, refresh token reuse, and the OAuth client policy.
 
-## Webhook form
-
-| Invariant         | Property                                                                                                                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `otherFieldsStay` | A save of the edit form never changes back a label it did not edit, nor events or teams it did not edit that were already stored when it read the webhook. |
-
-`openForm` captures the values that the form shows, `readCurrent` the read that starts a save, and `commitSave` the `PATCH`. The server replaces the filter as a whole, so a save that changes the events or the teams takes the other from the read. A change to the other that is stored between the read and the `PATCH` is overwritten, and `overwritten` records it with `storedWhenRead` false. [Form](../apps/web/src/screens/webhooks.tsx), [change](../apps/web/src/webhooks.ts), [update](../apps/server/src/http/routes/webhooks.ts)
-
-The search covers two admins who each open the form once, change one of the label, the events, and the teams, and save once, in every order. The URL and the custom headers are left out.
-
 ## Mutants
 
 Each mutant changes one modeled behavior and must report exit 12 for exactly the expected invariant. The trace must contain the listed calls in order and show the specified state evidence. An asterisk accepts any value for that argument.
@@ -229,7 +219,6 @@ The event-log mutants for stale records, failed retries, and changed retry ident
 | [oauth-grant-restore-after-promote](mutants/oauth-grant-restore-after-promote.tla.ts)       | `endedGrantsStayEnded`                 | `checkApproval("coder")` → `commitApproval` → `demoteApprover` → `restoreApprover`                                                                                                                                                                                                                                                  | approver = "admin", endedSlots.0 = true, grants.0.subject = "coder"                                               |
 | [oauth-grant-no-agent-lock](mutants/oauth-grant-no-agent-lock.tla.ts)                       | `liveAgentGrantIsEntitled`             | `checkApproval("coder")` → `deactivateAgent("coder")` → `commitApproval`                                                                                                                                                                                                                                                            | agentActive.coder = false, grants.0.subject = "coder"                                                             |
 | [oauth-grant-fall-back-to-approver](mutants/oauth-grant-fall-back-to-approver.tla.ts)       | `agentGrantNeedsChoice`                | `deactivateAgent("coder")` → `checkApproval("coder")` → `commitApproval`                                                                                                                                                                                                                                                            | grants.0.choice = "coder", grants.0.subject = "approver"                                                          |
-| [webhook-form-send-opened-values](mutants/webhook-form-send-opened-values.tla.ts)           | `otherFieldsStay`                      | `openForm(*,*)` → `openForm(*,*)` → `commitSave(*)` → `commitSave(*)`                                                                                                                                                                                                                                                               | stored.label = "original", overwritten.field = "label"                                                            |
 
 The unrestricted runs for the five recording and retry-identity mutants reach a pre-setup refusal. Each also runs twice against the replay-inserted first event. The HTTP witness allows worker 0 through both budget checks and preserves the original failure. The post-connect witness lets setup start and spends the remaining budget before the write. Both use the same mutations and check action arguments and final state.
 
@@ -296,7 +285,6 @@ The results cover the finite inputs and transitions specified above. The databas
 | [headers.tla.ts](headers.tla.ts)                                                                                       | PASS                                                     |           4,489 |   13.66 |
 | [inbox.tla.ts](inbox.tla.ts)                                                                                           | PASS                                                     |           2,001 |   63.62 |
 | [oauth-grant.tla.ts](oauth-grant.tla.ts)                                                                               | PASS                                                     |             468 |    9.22 |
-| [webhook-form.tla.ts](webhook-form.tla.ts)                                                                             | PASS                                                     |             195 |    0.93 |
 | [searches/inbox-alpha-beta.tla.ts](searches/inbox-alpha-beta.tla.ts)                                                   | PASS                                                     |           2,395 |   56.48 |
 | [searches/inbox-beta-alpha.tla.ts](searches/inbox-beta-alpha.tla.ts)                                                   | PASS                                                     |           3,116 |   79.81 |
 | [searches/inbox-beta-beta.tla.ts](searches/inbox-beta-beta.tla.ts)                                                     | PASS                                                     |           3,116 |   79.06 |
@@ -363,7 +351,6 @@ The results cover the finite inputs and transitions specified above. The databas
 | [mutants/oauth-grant-restore-after-promote.tla.ts](mutants/oauth-grant-restore-after-promote.tla.ts)                   | REJECTED (exit 12, endedGrantsStayEnded)                 |             114 |    2.71 |
 | [mutants/oauth-grant-no-agent-lock.tla.ts](mutants/oauth-grant-no-agent-lock.tla.ts)                                   | REJECTED (exit 12, liveAgentGrantIsEntitled)             |              47 |    1.93 |
 | [mutants/oauth-grant-fall-back-to-approver.tla.ts](mutants/oauth-grant-fall-back-to-approver.tla.ts)                   | REJECTED (exit 12, agentGrantNeedsChoice)                |              55 |    2.31 |
-| [mutants/webhook-form-send-opened-values.tla.ts](mutants/webhook-form-send-opened-values.tla.ts)                       | REJECTED (exit 12, otherFieldsStay)                      |             150 |    0.88 |
 | [coverage/event-log-poll-full-page.tla.ts](coverage/event-log-poll-full-page.tla.ts)                                   | REACHED (exit 12, notFullPollReached)                    |             449 |    8.01 |
 | [coverage/event-log-poll-short-page.tla.ts](coverage/event-log-poll-short-page.tla.ts)                                 | REACHED (exit 12, notShortPollReached)                   |             451 |    8.56 |
 | [coverage/event-log-poll-empty-page.tla.ts](coverage/event-log-poll-empty-page.tla.ts)                                 | REACHED (exit 12, notEmptyPollReached)                   |           1,095 |   21.67 |
@@ -391,7 +378,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [coverage/oauth-grant-two-agents.tla.ts](coverage/oauth-grant-two-agents.tla.ts)                                       | REACHED (exit 12, notTwoAgentsReached)                   |             435 |    8.45 |
 | [counterexamples/event-log-pause-after-budget-check.tla.ts](counterexamples/event-log-pause-after-budget-check.tla.ts) | KNOWN VIOLATION (exit 12, deliveredOnlyWithRetry)        |           2,222 |   20.58 |
 
-The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds. The two `webhook-form` entries also come from a separate run, which these counts leave out.
+The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
 
 The previous combined run reached the 180-second limit in both replay safety searches. The baseline below uses their completed isolated reruns. The current figures come from the single-worker replay searches within the combined run.
 

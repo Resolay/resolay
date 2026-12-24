@@ -16,7 +16,7 @@ import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
 
@@ -339,6 +339,64 @@ test("saving the edit form keeps what another admin changed in other fields sinc
   ).toBeVisible();
   await expect(edit.getByRole("status")).toHaveText("Saved.");
   expect(changes).toHaveLength(1);
+});
+
+test("the edit form's fields are disabled while a save runs, and usable again afterwards with the focus on Save", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const { api, project } = await workspace();
+  const { id } = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/held/${suffix}`,
+    customHeaders: [{ name: "Authorization", value: "Bearer test" }],
+  });
+  await signIn(page, admin);
+  await page.goto(`/settings/admin/webhooks/${id}`);
+  const edit = page.getByRole("form", { name: "Edit webhook" });
+  const label = edit.getByRole("textbox", { name: "Label" });
+  const url = edit.getByRole("textbox", { name: "URL" });
+  const save = edit.getByRole("button", { name: "Save" });
+  const fields = [
+    label,
+    url,
+    edit.getByRole("checkbox", { name: /^Tasks / }),
+    edit
+      .getByRole("group", { name: "Teams" })
+      .getByRole("checkbox", { name: project.key }),
+    edit.getByRole("button", { name: "Replace headers" }),
+  ];
+  const saveHeld = async (from: Locator) => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(`**/api/v1/webhooks/${id}`, async (route) => {
+      if (route.request().method() === "PATCH") {
+        reached.resolve();
+        await release.promise;
+      }
+      await route.fallback();
+    });
+    try {
+      await from.press("Enter");
+      await reached.promise;
+      for (const field of fields) await expect(field).toBeDisabled();
+    } finally {
+      release.resolve();
+    }
+    for (const field of fields) await expect(field).toBeEnabled();
+    await expect(save).toBeFocused();
+    await page.unroute(`**/api/v1/webhooks/${id}`);
+  };
+
+  await label.fill(`Held ${suffix}`);
+  await url.fill("http://10.0.0.1/refused");
+  await saveHeld(url);
+  await expect(edit.getByRole("alert")).toBeVisible();
+  await expect(label).toHaveValue(`Held ${suffix}`);
+
+  await url.fill(`http://127.0.0.1:9/held/${suffix}`);
+  await saveHeld(save);
+  await expect(edit.getByRole("status")).toHaveText("Saved.");
+  await expect(label).toHaveValue(`Held ${suffix}`);
 });
 
 test("going back from one webhook's page straight to another's shows the other's own values in the edit form", async ({
