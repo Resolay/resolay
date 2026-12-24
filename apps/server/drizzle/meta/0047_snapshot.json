@@ -1,6 +1,6 @@
 {
-  "id": "9b4dd053-375c-4e1b-90a4-ac8bfdf1fe50",
-  "prevId": "545d49c5-6869-4a62-8e96-c49232419891",
+  "id": "3df674f4-5555-4771-ba3f-ca4487fa1d7a",
+  "prevId": "9aab3441-0b6d-4d24-915e-5873ffd16ff0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -773,7 +773,7 @@
       "checkConstraints": {
         "auth_audit_known_action": {
           "name": "auth_audit_known_action",
-          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'auditRetentionChange', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke')"
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'auditRetentionChange', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke', 'teamCreationChange', 'teamVisibilityChange')"
         },
         "auth_audit_known_outcome": {
           "name": "auth_audit_known_outcome",
@@ -1763,6 +1763,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
+        },
+        "team_public": {
+          "name": "team_public",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -3698,6 +3705,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "visibility": {
+          "name": "visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'private'"
         }
       },
       "indexes": {},
@@ -3733,6 +3747,10 @@
         "project_key_format": {
           "name": "project_key_format",
           "value": "\"project\".\"key\" ~ '^[A-Z][A-Z0-9]{1,9}$'"
+        },
+        "project_visibility": {
+          "name": "project_visibility",
+          "value": "\"project\".\"visibility\" IN ('public', 'private')"
         },
         "project_next_number_positive": {
           "name": "project_next_number_positive",

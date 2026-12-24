@@ -311,9 +311,16 @@
       "breakpoints": true
     },
     {
+      "idx": 44,
+      "version": "7",
+      "when": 1798151112450,
+      "tag": "0044_team_visibility",
+      "breakpoints": true
+    },
+    {
       "idx": 47,
       "version": "7",
-      "when": 1798148516888,
+      "when": 1798154709052,
       "tag": "0047_known_browser",
       "breakpoints": true
     }

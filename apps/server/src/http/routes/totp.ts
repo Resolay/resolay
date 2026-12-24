@@ -387,6 +387,9 @@ export function registerTotpRoutes(
         .where(eq(actor.id, id))
         .for("no key update", { of: appUser });
       if (!target) return "not-found" as const;
+      if (target.owner && !auth.caller.owner) {
+        return "workspace-owner-required" as const;
+      }
       if (target.breakGlass) return "break-glass-protected" as const;
       if (target.id === auth.user.id) return "forbidden" as const;
       if (await turnOffTotp(tx, target.id)) {
