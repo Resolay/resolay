@@ -35,7 +35,7 @@ import {
   oauthGrantsQuery,
   totpQuery,
 } from "../api.ts";
-import { accessChoices } from "../oauth-access.ts";
+import { accessLabels } from "../oauth-access.ts";
 import {
   linkResultNotice,
   signInMethodsOf,
@@ -156,7 +156,7 @@ function AuthorizedApplications() {
                     {grant.client.host ?? "registered"}
                   </span>
                   <code className="font-mono">{grant.resource}</code>
-                  <span>{accessChoices[accessOf(grant.scopes)].label}</span>
+                  <span>{accessLabels[accessOf(grant.scopes)]}</span>
                   {grant.actingAs && (
                     <span className="wrap-anywhere">
                       Acts as {grant.actingAs.displayName} (@

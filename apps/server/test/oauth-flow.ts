@@ -117,13 +117,17 @@ export async function approvedCode(
   clientId: string,
   fields: Record<string, string | null> = {},
   access: "full" | "read" = "full",
+  agentId?: string,
 ) {
-  const { request, verifier } = await consentRequest(app, as, clientId, {
-    prompt: "consent",
-    ...fields,
-  });
+  const { request, verifier } = await consentRequest(app, as, clientId, fields);
   const back = locationOf(
-    await decide(app, as, { request, decision: "approve", access }),
+    await decide(app, as, {
+      request,
+      access,
+      ...(agentId === undefined
+        ? { decision: "approve" }
+        : { decision: "approve-as-agent", agent: agentId }),
+    }),
   );
   return { code: back.searchParams.get("code") ?? "", verifier, back };
 }

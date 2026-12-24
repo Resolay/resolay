@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, ActorSummary, clientIdPattern } from "./actors.ts";
+import { ActorId, ActorSummary, Agent, clientIdPattern } from "./actors.ts";
 import {
   authenticated,
   sessionOnly,
@@ -18,6 +18,7 @@ import {
   retryAfterHeader,
   validationResponse,
 } from "./problem.ts";
+import { Project } from "./projects.ts";
 import { adminOnlyResponse } from "./users.ts";
 
 export const oauthFormMaxFields = 32;
@@ -54,17 +55,17 @@ export const OAuthTokenResponse = z
     token_type: z.literal("Bearer"),
     expires_in: z.number().int().openapi({
       description:
-        "Whole seconds until the token expires: 30 days for an agent's token, 24 hours for a person's.",
+        "Whole seconds until the token expires: 30 days for a token from `client_credentials`, 24 hours for one from OAuth sign-in.",
       example: 2592000,
     }),
     scope: z.string().openapi({
       description:
-        "The granted scopes, separated by spaces. An agent's are API scopes such as `read tasks:write`; a person's are `read` or `read write`.",
+        "The granted scopes, separated by spaces. Those of `client_credentials` are API scopes such as `read tasks:write`; those of OAuth sign-in are `read` or `read write`.",
       example: "read tasks:write comments:write",
     }),
     refresh_token: z.string().optional().openapi({
       description:
-        "Only for a person's MCP client: an `rsr_…` refresh token that lasts 25 days and is replaced by each refresh.",
+        "Only from OAuth sign-in: an `rsr_…` refresh token that lasts 25 days and is replaced by each refresh.",
       example: "rsr_4kT9mQ2xW7vB1nR5cY8zL3hD6fJ0sA2qE4uW7iO9gH",
     }),
   })
@@ -443,13 +444,13 @@ export const oauthAuthorizeRoute = createRoute({
       }),
       prompt: z.string().optional().openapi({
         description:
-          "With `consent`, the consent page shows even when the person already granted this client as much on this resource.",
+          "Accepted and ignored: the consent page shows on every request, whatever the person approved before.",
       }),
     }),
   },
   responses: {
     302: redirectToClient(
-      "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`, or, when the person already holds a grant of this client on this resource with the same or wider scopes and `prompt` is not `consent`, straight to `redirect_uri` with `code`, `state`, and `iss`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
+      "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
     ),
     403: htmlPage("A page with a fixed explanation: the client is disabled."),
     400: htmlPage(
@@ -457,6 +458,9 @@ export const oauthAuthorizeRoute = createRoute({
     ),
   },
 });
+
+export const OAuthDecision = z.enum(["approve", "approve-as-agent", "cancel"]);
+export type OAuthDecision = z.infer<typeof OAuthDecision>;
 
 export const oauthDecisionRoute = createRoute({
   method: "post",
@@ -473,7 +477,14 @@ export const oauthDecisionRoute = createRoute({
               description:
                 "The sealed request from the consent page's URL, valid for 10 minutes and only in the sign-in it was made in.",
             }),
-            decision: z.enum(["approve", "cancel"]),
+            decision: OAuthDecision.openapi({
+              description:
+                "`approve` connects the client as the person, `approve-as-agent` as the agent that `agent` names, which only a workspace admin can choose, and `cancel` connects nothing.",
+            }),
+            agent: ActorId.optional().openapi({
+              description:
+                "The ID of an active agent. Required with `approve-as-agent`, and refused with `approve`.",
+            }),
             access: OAuthAccess.optional().openapi({
               description:
                 "`full` grants `read write` and is allowed only when the request asked `write` on `/mcp`; `read`, the default, grants `read`.",
@@ -488,11 +499,11 @@ export const oauthDecisionRoute = createRoute({
       "To `redirect_uri`: on approval with `code`, valid once for 10 minutes, `state`, and `iss`; on cancel with `error=access_denied`, `state`, and `iss`.",
     ),
     400: htmlPage(
-      "A page with a fixed explanation: the form is malformed, the sealed request is expired or another person's, or `access` is `full` where the request allows only `read`.",
+      "A page with a fixed explanation: the form is malformed, `approve-as-agent` has no `agent` or `approve` has one, the sealed request is expired or another person's, or `access` is `full` where the request allows only `read`.",
     ),
     401: htmlPage("A page with a fixed explanation: no session."),
     403: htmlPage(
-      "A page with a fixed explanation: the `Origin` header is missing or not the public URL's, or the client is disabled.",
+      "A page with a fixed explanation: the `Origin` header is missing or not the public URL's, the client is disabled, or, with `approve-as-agent`, the person is no workspace admin or no active agent has the ID. Nothing is granted, and never a grant that acts as the person instead.",
     ),
   },
 });
@@ -511,6 +522,20 @@ export const OAuthClientSummary = z
   })
   .openapi("OAuthClientSummary");
 export type OAuthClientSummary = z.infer<typeof OAuthClientSummary>;
+
+export const OAuthConsentAgent = Agent.pick({
+  id: true,
+  handle: true,
+  displayName: true,
+  description: true,
+})
+  .extend({
+    teams: z.array(Project.pick({ id: true, key: true, name: true })).openapi({
+      description: "The Teams the agent belongs to, which it can read.",
+    }),
+  })
+  .openapi("OAuthConsentAgent");
+export type OAuthConsentAgent = z.infer<typeof OAuthConsentAgent>;
 
 export const OAuthConsent = z
   .object({
@@ -538,6 +563,10 @@ export const OAuthConsent = z
       description:
         "The maximum access a workspace admin allows for this client.",
     }),
+    agents: z.array(OAuthConsentAgent).optional().openapi({
+      description:
+        "The active agents the person can connect the client as, by handle. Present only for a workspace admin.",
+    }),
   })
   .openapi("OAuthConsent");
 export type OAuthConsent = z.infer<typeof OAuthConsent>;
@@ -558,7 +587,7 @@ export const getOAuthConsentRoute = createRoute({
   responses: {
     200: {
       description:
-        "The client, where the approval goes, the account, and the access asked.",
+        "The client, where the approval goes, the account, the access asked, and, for a workspace admin, the agents to choose from.",
       content: { "application/json": { schema: OAuthConsent } },
     },
     400: validationResponse,

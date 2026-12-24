@@ -28,7 +28,7 @@ import {
   stacked,
 } from "./key-tables.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { callMcp, testClient } from "./mcp-client.ts";
+import { callMcp, chooseFullAccess, testClient } from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -601,20 +601,16 @@ test("an agent's page lists the app connections that act as the agent with their
   const tokens = new Map<string, string>();
   for (const name of ["Release helper", "Report writer", "Own client"]) {
     const client = await testClient(name);
-    const connected = await client.connect(page).finally(client.close);
+    const connected = await client
+      .connect(page, "/mcp", () =>
+        chooseFullAccess(
+          page,
+          name === "Own client" ? undefined : agent.handle,
+        ),
+      )
+      .finally(client.close);
     tokens.set(name, connected.access_token);
   }
-  await withDatabase((database) =>
-    database.query(
-      `WITH acting AS (
-        UPDATE oauth_grant SET agent_id = $1 FROM oauth_client
-        WHERE oauth_client.id = client_id AND user_id = $2 AND name <> 'Own client'
-        RETURNING oauth_grant.id
-      )
-      UPDATE api_token SET kind = 'agent', actor_id = $1 FROM acting WHERE grant_id = acting.id`,
-      [agent.id, reader.user.id],
-    ),
-  );
   const call = (name: string, tool?: Parameters<typeof callMcp>[2]) =>
     callMcp(
       new URL("/mcp", serverUrl).href,

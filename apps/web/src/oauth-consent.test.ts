@@ -1,5 +1,91 @@
+import { OAuthConsentAgent } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { approvalDestination } from "./oauth-consent.ts";
+import {
+  accessHint,
+  approvalDestination,
+  approvalOf,
+  chosenSubject,
+  readableTeams,
+} from "./oauth-consent.ts";
+
+const coder = OAuthConsentAgent.parse({
+  id: "0199a0d2-0000-7000-8000-000000000001",
+  handle: "coder",
+  displayName: "Coder",
+  description: "Writes code",
+  teams: [
+    { id: "0199a0d2-0000-7000-8000-000000000002", key: "ENG", name: "Eng" },
+    { id: "0199a0d2-0000-7000-8000-000000000003", key: "OPS", name: "Ops" },
+  ],
+});
+const asCoder = { kind: "agent", agent: coder } as const;
+const asSelf = { kind: "self" } as const;
+
+describe("who the app acts as", () => {
+  test("a person with no agent to choose connects as themselves without choosing", () => {
+    for (const consent of [{}, { agents: [] }]) {
+      const subject = chosenSubject(consent, null);
+      expect(subject).toEqual(asSelf);
+      expect(approvalOf(consent, subject)).toEqual({
+        decision: "approve",
+        label: "Approve",
+      });
+    }
+  });
+
+  test("an admin who can choose an agent starts with nothing chosen, and the approval names the choice", () => {
+    const consent = { agents: [coder] };
+    expect(chosenSubject(consent, null)).toBeNull();
+    expect(approvalOf(consent, null).label).toBe("Approve");
+    expect(chosenSubject(consent, "self")).toEqual(asSelf);
+    expect(approvalOf(consent, asSelf)).toEqual({
+      decision: "approve",
+      label: "Approve as yourself",
+    });
+    expect(chosenSubject(consent, coder.id)).toEqual(asCoder);
+    expect(approvalOf(consent, asCoder)).toEqual({
+      decision: "approve-as-agent",
+      label: "Approve as @coder",
+    });
+  });
+
+  test("a chosen agent that is no longer offered leaves nothing chosen, not the person", () => {
+    const other = OAuthConsentAgent.parse({
+      ...coder,
+      id: "0199a0d2-0000-7000-8000-000000000004",
+    });
+    expect(chosenSubject({ agents: [other] }, coder.id)).toBeNull();
+  });
+});
+
+describe("what the app can do", () => {
+  test("the Teams are the agent's own, every Team for an admin, and the joined ones for a member", () => {
+    const admin = { agents: [coder] };
+    expect(readableTeams(admin, asCoder)).toBe("Eng (ENG), Ops (OPS)");
+    expect(
+      readableTeams(admin, { kind: "agent", agent: { ...coder, teams: [] } }),
+    ).toBe("None until the agent joins a Team");
+    expect(readableTeams(admin, asSelf)).toBe(
+      "Every Team, as you are a workspace admin",
+    );
+    expect(readableTeams({}, asSelf)).toBe("The Teams you belong to");
+  });
+
+  test("the access of an agent names the agent and leaves out notifications, which only people have", () => {
+    expect(accessHint("read", asSelf)).toBe(
+      "Read what your account can see, and change nothing.",
+    );
+    expect(accessHint("full", asSelf)).toBe(
+      "Read what your account can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications.",
+    );
+    expect(accessHint("read", asCoder)).toBe(
+      "Read what @coder can see, and change nothing.",
+    );
+    expect(accessHint("full", asCoder)).toBe(
+      "Read what @coder can see; create and update tasks and task labels; and create, edit, and delete comments.",
+    );
+  });
+});
 
 describe("approvalDestination", () => {
   test("an https or http redirect URI is named by its host", () => {

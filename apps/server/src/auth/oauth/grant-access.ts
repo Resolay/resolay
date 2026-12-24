@@ -79,12 +79,30 @@ export type GrantEnding = {
     | "password-reset";
 };
 
+type AuditedGrant = Pick<
+  typeof oauthGrant.$inferSelect,
+  "id" | "userId" | "agentId" | "clientId" | "scopes"
+>;
+
+export function grantAuditDetail(
+  grant: AuditedGrant,
+  agentHandle: string | undefined,
+) {
+  return {
+    ...(grant.agentId && {
+      grantId: grant.id,
+      approvedBy: grant.userId,
+      agentId: grant.agentId,
+      agentHandle,
+    }),
+    clientId: grant.clientId,
+    scopes: grant.scopes,
+  };
+}
+
 export async function recordGrantEnd(
   tx: Transaction,
-  grant: Pick<
-    typeof oauthGrant.$inferSelect,
-    "id" | "userId" | "agentId" | "clientId" | "scopes"
-  >,
+  grant: AuditedGrant,
   { by, from, reason }: GrantEnding,
 ): Promise<void> {
   const [agent] = grant.agentId
@@ -100,14 +118,7 @@ export async function recordGrantEnd(
     userId: grant.agentId ?? grant.userId,
     ...(from && { client: from }),
     detail: {
-      ...(grant.agentId && {
-        grantId: grant.id,
-        approvedBy: grant.userId,
-        agentId: grant.agentId,
-        agentHandle: agent?.handle,
-      }),
-      clientId: grant.clientId,
-      scopes: grant.scopes,
+      ...grantAuditDetail(grant, agent?.handle),
       ...(reason && { reason }),
     },
   });

@@ -13,7 +13,7 @@ The server test suite keeps an access contract for every REST operation. Add an 
 
 ## Formal models
 
-Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, webhook headers, and inbox updates. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
+Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, webhook headers, inbox updates, and OAuth grants. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
 
 ## Agent end-to-end test across two hosts
 

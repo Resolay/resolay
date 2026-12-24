@@ -137,7 +137,7 @@ export const updateAgentRoute = createRoute({
   responses: {
     200: {
       description:
-        "The updated agent. Deactivating returns the tasks it holds as delegate to their assignees, and its tokens stop authenticating until it is reactivated.",
+        "The updated agent. Deactivating returns the tasks it holds as delegate to their assignees, ends its OAuth connections for good, and stops its tokens from authenticating until it is reactivated.",
       ...agentBody,
     },
     400: validationResponse,
@@ -175,7 +175,7 @@ export const rotateAgentSecretRoute = createRoute({
   responses: {
     200: {
       description:
-        "The agent's new client secret, which appears only in this response. The old secret stops working at once, and every access token the agent holds is revoked.",
+        "The agent's new client secret, which appears only in this response. The old secret stops working at once, and every access token issued for the client secret is revoked. The OAuth connections that act as the agent keep working.",
       content: { "application/json": { schema: AgentClientSecret } },
     },
     400: validationResponse,

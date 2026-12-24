@@ -649,10 +649,12 @@ test("a disable waits for code issuance and deletes the code and grant issued by
   let code = "";
   const response = await requestDuringChange(workspace, {
     lock: async (tx) => {
-      const issued = await issueCode(tx, pending, "full", "approved", {
-        ip: null,
-        userAgent: null,
-      });
+      const issued = await issueCode(
+        tx,
+        pending,
+        { access: "full", agentId: null },
+        { ip: null, userAgent: null },
+      );
       if (issued.outcome !== "issued")
         throw new Error("Expected code issuance");
       code = issued.code;
@@ -810,9 +812,7 @@ test("with the mode off consent can display a removed redirect URI but neither d
   doc.serve([cb1]);
   await approve(workspace, doc.clientId);
   doc.serve([cb1]);
-  const pending = await consentRequest(app, admin, doc.clientId, {
-    prompt: "consent",
-  });
+  const pending = await consentRequest(app, admin, doc.clientId);
   await doc.change([cb2]);
   await authorizationRefused(app, admin, doc.clientId, cb1, 400);
   const consentPath = `/api/v1/oauth/consent?request=${encodeURIComponent(pending.request)}`;
@@ -922,7 +922,7 @@ test.each(["dynamic", "document"] as const)(
     const id = doc?.clientId ?? (await registered(app)).client_id;
     const tokens = await connect(app, admin, id);
     const unspent = await approvedCode(app, admin, id);
-    const pending = await consentRequest(app, admin, id, { prompt: "consent" });
+    const pending = await consentRequest(app, admin, id);
     await policy(workspace, true);
     await authorizationRefused(app, admin, id);
     const consent = await send(

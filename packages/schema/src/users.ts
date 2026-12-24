@@ -200,7 +200,7 @@ export const updateUserRoute = createRoute({
   responses: {
     200: {
       description:
-        "The updated user. Deactivating ends the user's sessions and personal access tokens.",
+        "The updated user. Deactivating ends the user's sessions, personal access tokens, and OAuth connections, those that act as an agent included. Taking the workspace admin role ends the connections they approved that act as an agent. Neither reactivating the user nor giving the role back restores them.",
       content: { "application/json": { schema: User } },
     },
     400: validationResponse,
