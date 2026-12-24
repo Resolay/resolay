@@ -20,7 +20,6 @@ import {
   administrativePathScope,
   adminRoutes,
   excludedOperations,
-  expectedRuntimeAccess,
   type Observation,
   type OperationId,
   type ProbeKind,
@@ -198,7 +197,7 @@ function callers(
   operationId: OperationId,
   workspace: Awaited<ReturnType<typeof accessWorkspace>>,
 ): Caller[] {
-  const access = expectedRuntimeAccess(accessContract[operationId]);
+  const access = accessContract[operationId];
   const callers: Caller[] = [{ name: "anonymous" }];
   if (access.credentials === "none") return callers;
   const key =
@@ -319,16 +318,15 @@ describe("REST operations", () => {
   }, 30_000);
 
   for (const route of accessRoutes) {
-    const access = accessContract[route.operationId];
-    const runtime = expectedRuntimeAccess(access);
+    const access: Access = accessContract[route.operationId];
     const ordinarySessionScope =
-      runtime.credentials === "session" &&
-      runtime.scope !== null &&
-      runtime.scope !== "admin" &&
-      runtime.scope !== "webhooks:manage";
+      access.credentials === "session" &&
+      access.scope !== null &&
+      access.scope !== "admin" &&
+      access.scope !== "webhooks:manage";
     const name = `${route.operationId} enforces its access contract${
       ordinarySessionScope
-        ? ` (every browser session holds ${runtime.scope})`
+        ? ` (every browser session holds ${access.scope})`
         : ""
     }`;
     test(name, async () => {
