@@ -29,6 +29,7 @@ import {
   event,
   eventLogHead,
   type NotificationRecipient,
+  project,
   task,
 } from "../db/schema.ts";
 import {
@@ -221,6 +222,8 @@ async function appendEvents(
         notifiesChannel: notifiesChannel(newEvent),
         notifiedActorIds: notified[index],
         notifications: notifications[index],
+        teamPublic:
+          sql<boolean>`coalesce((select ${project.visibility} = 'public' from ${project} where ${project.id} = ${newEvent.projectId}), false)`.inlineParams(),
       })),
     )
     .returning({
