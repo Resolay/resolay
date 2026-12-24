@@ -75,35 +75,51 @@ function parseValue(source: string): Value {
   return value;
 }
 
-export function field(step: Step | undefined, name: string): Value | undefined {
+type Path = (string | number)[];
+
+class MissingValue extends Error {}
+
+export function field(step: Step | undefined, name: string): Value {
   const assignment = new RegExp(
     `^(?:/\\\\\\s+)?${name} = ([^\\r\\n]+(?:\\r?\\n[ \\t]+[^\\r\\n]+)*)`,
     "m",
   ).exec(step?.state ?? "");
   const source = assignment?.[1];
-  if (!source) return undefined;
+  if (!source) throw new MissingValue(name);
   try {
     return parseValue(source);
   } catch {
-    return undefined;
+    throw new MissingValue(name);
   }
 }
 
-export function at(
-  value: Value | undefined,
-  ...path: (string | number)[]
-): Value | undefined {
-  return path.reduce<Value | undefined>((current, key) => {
+export function at(value: Value | undefined, ...path: Path): Value {
+  const found = path.reduce<Value | undefined>((current, key) => {
     if (Array.isArray(current) && typeof key === "number")
       return current.at(key);
     if (current && typeof current === "object" && !Array.isArray(current))
       return current[key];
     return undefined;
   }, value);
+  if (found === undefined) throw new MissingValue(path.join("."));
+  return found;
 }
 
-export function tuple(value: Value | undefined): Value[] {
-  return Array.isArray(value) ? value : [];
+export function numberAt(value: Value | undefined, ...path: Path): number {
+  const found = at(value, ...path);
+  if (typeof found === "number") return found;
+  throw new MissingValue(path.join("."));
+}
+
+export function stringAt(value: Value | undefined, ...path: Path): string {
+  const found = at(value, ...path);
+  if (typeof found === "string") return found;
+  throw new MissingValue(path.join("."));
+}
+
+export function tuple(value: Value): Value[] {
+  if (!Array.isArray(value)) throw new MissingValue("tuple");
+  return value;
 }
 
 export type Evidence = {
@@ -111,17 +127,34 @@ export type Evidence = {
   matches: (last: Step, before: Step, steps: Step[]) => boolean;
 };
 
+export function describes(
+  description: string,
+  matches: Evidence["matches"],
+): Evidence {
+  return {
+    description,
+    matches: (...states) => {
+      try {
+        return matches(...states);
+      } catch (error) {
+        if (error instanceof MissingValue) return false;
+        throw error;
+      }
+    },
+  };
+}
+
 export function valueIs(
   name: string,
   expected: Value,
   ...path: (string | number)[]
 ): Evidence {
-  return {
-    description: `${[name, ...path].join(".")} = ${JSON.stringify(expected)}`,
-    matches: (last) =>
+  return describes(
+    `${[name, ...path].join(".")} = ${JSON.stringify(expected)}`,
+    (last) =>
       JSON.stringify(at(field(last, name), ...path)) ===
       JSON.stringify(expected),
-  };
+  );
 }
 
 export function orderedCalls(
