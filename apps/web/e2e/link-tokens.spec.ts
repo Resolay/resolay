@@ -30,7 +30,9 @@ test("an invite and a sign-in link keep their token out of request paths and que
   const myTasks = page.getByRole("heading", { name: "My tasks" });
 
   await page.goto("/sign-in");
-  await page.waitForFunction("navigator.serviceWorker.controller !== null");
+  await expect
+    .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
+    .toBe(true);
 
   await page.goto(invite.url);
   await page.getByLabel("Your name").fill("Link");
