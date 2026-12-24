@@ -60,37 +60,25 @@ export async function saveLinks(
 ): Promise<void> {
   if (!links) return;
   const idOf = (url: string) => ids.get(url) as string;
-  const { taskId, pullRequestId } = taskPullRequest;
-  if (links.removed.length > 0) {
-    await tx
-      .delete(taskPullRequest)
-      .where(
-        and(
-          eq(taskId, task.id),
-          inArray(pullRequestId, links.removed.map(idOf)),
-        ),
-      );
-  }
+  const changed = [...links.removed, ...links.saved.map(({ url }) => url)];
+  await tx
+    .delete(taskPullRequest)
+    .where(
+      and(
+        eq(taskPullRequest.taskId, task.id),
+        inArray(taskPullRequest.pullRequestId, changed.map(idOf)),
+      ),
+    );
   if (links.saved.length > 0) {
-    await tx
-      .insert(taskPullRequest)
-      .values(
-        links.saved.map((link) => ({
-          taskId: task.id,
-          pullRequestId: idOf(link.url),
-          title: link.title,
-          createdBy: link.createdBy,
-          createdAt: new Date(link.createdAt),
-        })),
-      )
-      .onConflictDoUpdate({
-        target: [taskId, pullRequestId],
-        set: {
-          title: sql`excluded.title`,
-          createdBy: sql`excluded.created_by`,
-          createdAt: sql`excluded.created_at`,
-        },
-      });
+    await tx.insert(taskPullRequest).values(
+      links.saved.map((link) => ({
+        taskId: task.id,
+        pullRequestId: idOf(link.url),
+        title: link.title,
+        createdBy: link.createdBy,
+        createdAt: new Date(link.createdAt),
+      })),
+    );
   }
   if (links.history.length === 0) return;
   await tx.insert(taskChange).values(

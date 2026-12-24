@@ -90,7 +90,7 @@ export function editLinks(
     (link) => added(link.url) || before.get(link.url)?.title !== link.title,
   );
   return {
-    removed: dropped.filter((url) => !links.has(url)),
+    removed: dropped,
     saved,
     history: [
       ...dropped.map((url) => ({ from: url, to: null })),
