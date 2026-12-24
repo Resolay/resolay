@@ -99,6 +99,11 @@ const ownerOnly: OperationId[] = [
   "disableOAuthClientApproval",
   "listAuditEntries",
   "listAuditEntryTypes",
+  "createGitHubManifest",
+  "connectGitHub",
+  "getGitHubConnection",
+  "replaceGitHubPrivateKey",
+  "disconnectGitHub",
 ];
 
 const unknownResource = new Set<OperationId>([

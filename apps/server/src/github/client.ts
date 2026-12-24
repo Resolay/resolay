@@ -11,7 +11,7 @@ import {
   tokenRequest,
 } from "./token.ts";
 
-const githubApiUrl = "https://api.github.com";
+export const githubApiUrl = "https://api.github.com";
 const limits = { timeoutMs: 10_000, maxResponseBytes: 4 * 1024 * 1024 };
 const minuteMs = 60_000;
 const secondaryLimit = /secondary rate limit/i;
@@ -79,14 +79,8 @@ function jsonOf(body: Buffer): unknown {
   }
 }
 
-export function githubClient(
-  app: GitHubApp,
-  allow: EgressAllowList,
-  { apiUrl = githubApiUrl, now = Date.now } = {},
-): GitHubClient {
-  const api = new URL(apiUrl);
+function transport(api: URL, allow: EgressAllowList, now: () => number) {
   const waits = new Map<string, number>();
-  const tokens = new Map<string, Held>();
 
   function limited(budget: string): GitHubAnswer | null {
     const until = waits.get(budget) ?? 0;
@@ -95,7 +89,7 @@ export function githubClient(
 
   async function send(
     budget: string,
-    credential: string,
+    credential: string | null,
     path: string,
     { etag, post }: { etag?: string | null | undefined; post?: unknown },
   ): Promise<GitHubAnswer> {
@@ -109,7 +103,9 @@ export function githubClient(
           accept: "application/vnd.github+json",
           "x-github-api-version": "2026-03-10",
           "user-agent": "resolay",
-          authorization: `Bearer ${credential}`,
+          ...(credential === null
+            ? {}
+            : { authorization: `Bearer ${credential}` }),
           ...(etag ? { "if-none-match": etag } : {}),
           ...(post === undefined ? {} : { "content-type": "application/json" }),
         },
@@ -134,6 +130,28 @@ export function githubClient(
     }
     return { kind: "answered", status, etag: headers.etag ?? null, body };
   }
+
+  return { waits, limited, send };
+}
+
+export function manifestConversion(
+  code: string,
+  allow: EgressAllowList,
+  { apiUrl = githubApiUrl, now = Date.now } = {},
+): Promise<GitHubAnswer> {
+  const path = `/app-manifests/${encodeURIComponent(code)}/conversions`;
+  const { send } = transport(new URL(apiUrl), allow, now);
+  return send("manifest", null, path, { post: {} });
+}
+
+export function githubClient(
+  app: GitHubApp,
+  allow: EgressAllowList,
+  { apiUrl = githubApiUrl, now = Date.now } = {},
+): GitHubClient {
+  const api = new URL(apiUrl);
+  const { waits, limited, send } = transport(api, allow, now);
+  const tokens = new Map<string, Held>();
 
   async function issue(scope: TokenScope): Promise<Issued> {
     const path = `/app/installations/${scope.installationId}/access_tokens`;

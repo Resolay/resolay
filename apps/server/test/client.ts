@@ -35,6 +35,8 @@ export function appFor(
       | "oauthClientRegistration"
       | "trustedProxies"
       | "publicUrl"
+      | "githubApiUrl"
+      | "secretKey"
       | "now"
     >
   > = {},
@@ -46,6 +48,7 @@ export function appFor(
     trustedProxies: parseTrustedProxies(undefined),
     secretKey,
     egressAllow: loopbackAllowed,
+    githubApiUrl: "http://127.0.0.1:1",
     webApp: null,
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),

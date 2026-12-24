@@ -8,6 +8,7 @@ export * from "./comments.ts";
 export * from "./deprecation.ts";
 export * from "./directory.ts";
 export * from "./events.ts";
+export * from "./github.ts";
 export * from "./health.ts";
 export * from "./identity-providers.ts";
 export * from "./labels.ts";

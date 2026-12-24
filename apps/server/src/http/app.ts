@@ -32,6 +32,7 @@ import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
 import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
+import { registerGitHubRoutes } from "./routes/github.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
 import { registerMcpRoutes } from "./routes/mcp.ts";
@@ -65,6 +66,7 @@ export type AppDependencies = {
   trustedProxies: TrustedProxies;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
+  githubApiUrl: string;
   webApp: WebApp | null;
   emailConfigured: boolean;
   oauthSignIn: boolean;
@@ -148,6 +150,7 @@ export function createApp(dependencies: AppDependencies) {
   registerSamlRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
   registerAuditRoutes(app, dependencies);
+  registerGitHubRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));
   app.all("/.well-known/*", (c) => problem(c, "not-found"));
 
