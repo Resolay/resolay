@@ -167,11 +167,11 @@ test("an admin who is not an owner gets 403 workspace-owner-required on every ow
       expect([401, 403], operationId).not.toContain(
         (await request(owner)).status,
       );
-    } else if (unknownResource.has(operationId)) {
-      expect(asAdmin.status, context).toBe(404);
-    } else {
-      expect(asAdmin.status, context).toBeGreaterThanOrEqual(200);
-      expect(asAdmin.status, context).toBeLessThan(300);
+    } else if (!ownerOnly.includes(operationId)) {
+      const answered = unknownResource.has(operationId)
+        ? asAdmin.status === 404
+        : asAdmin.status >= 200 && asAdmin.status < 300;
+      expect(answered, context).toBe(true);
     }
   }
   expect(refused.toSorted()).toEqual([...ownerOnly].toSorted());
