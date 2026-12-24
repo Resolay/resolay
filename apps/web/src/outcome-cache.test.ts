@@ -366,7 +366,7 @@ test("a denied detail stays denied through later failed reads until a read succe
 });
 
 test.each(["narrowed", "not-found", "forbidden"] as const)(
-  "a %s detail answer evicts the project from every cached list for that viewer",
+  "a %s detail answer drops every cached list of that viewer",
   async (answer) => {
     const client = signedIn();
     const remaining = sampleOutcome("Remaining");
@@ -381,66 +381,159 @@ test.each(["narrowed", "not-found", "forbidden"] as const)(
         slug: answer,
       });
     }
-    for (const key of lists) {
-      expect(client.getQueryData(key)).toEqual([remaining]);
-      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-    }
+    for (const key of lists) expect(client.getQueryData(key)).toBeUndefined();
     expect(client.getQueryData(otherList)).toEqual([wide]);
   },
 );
 
-test("a detail answer without a team evicts every cached row of other projects in that team", async () => {
-  const client = signedIn();
-  client.setQueryData(detail.queryKey, wide);
-  const onlySecond = {
-    ...sampleOutcome("Second only"),
-    teams: [secondTeam],
-    progress: 1,
-  };
-  const onlyFirst = { ...sampleOutcome("First only"), teams: [firstTeam] };
-  for (const key of lists)
-    client.setQueryData(key, [narrow, onlySecond, onlyFirst]);
-  answering(Response.json(narrow));
-  expect(await client.fetchQuery(detail)).toEqual(narrow);
-  for (const key of lists) {
-    expect(client.getQueryData(key)).toEqual([narrow, onlyFirst]);
-    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-  }
-});
-
 test.each(["not-found", "forbidden"] as const)(
-  "a %s detail answer evicts every cached row of other projects in the teams it had",
+  "a %s detail answer drops the other cached projects of the teams it had",
   async (answer) => {
     const client = signedIn();
     client.setQueryData(detail.queryKey, narrow);
     const sameTeam = { ...sampleOutcome("Same team"), teams: [firstTeam] };
-    const otherTeam = { ...sampleOutcome("Other team"), teams: [secondTeam] };
-    for (const key of lists)
-      client.setQueryData(key, [narrow, sameTeam, otherTeam]);
+    const sameTeamKey = outcomeQuery(person.id, sameTeam.id).queryKey;
+    client.setQueryData(sameTeamKey, sameTeam);
+    for (const key of lists) client.setQueryData(key, [sameTeam]);
     answering(denied(answer));
     await expect(client.fetchQuery(detail)).rejects.toMatchObject({
       slug: answer,
     });
-    for (const key of lists) {
-      expect(client.getQueryData(key)).toEqual([otherTeam]);
-      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-    }
+    for (const key of [...lists, sameTeamKey])
+      expect(client.getQueryData(key)).toBeUndefined();
   },
 );
 
-test("a list answer without a team drops the cached details that show it and keeps the others", async () => {
+test.each([
+  ["a team of a project", (kept: Outcome) => [narrow, kept]],
+  ["a whole project", (kept: Outcome) => [kept]],
+])(
+  "a list answer without %s drops the cached details",
+  async (_, rowsAfter) => {
+    const client = signedIn();
+    const kept = { ...sampleOutcome("First only"), teams: [firstTeam] };
+    const all = outcomesQuery(person.id);
+    client.setQueryData(detail.queryKey, wide);
+    client.setQueryData(all.queryKey, [wide, kept]);
+    const rows = rowsAfter(kept);
+    answering(
+      Response.json({ data: [wide, kept], nextCursor: null }),
+      Response.json({ data: rows, nextCursor: null }),
+    );
+    await client.fetchQuery(all);
+    expect(client.getQueryData(detail.queryKey)).toEqual(wide);
+    expect(await client.fetchQuery(all)).toEqual(rows);
+    expect(client.getQueryData(all.queryKey)).toEqual(rows);
+    expect(client.getQueryData(detail.queryKey)).toBeUndefined();
+  },
+);
+
+test("a shown list is emptied and read again when a project in it lost a team", async () => {
   const client = signedIn();
-  const kept = { ...sampleOutcome("First only"), teams: [firstTeam] };
-  const keptKey = outcomeQuery(person.id, kept.id).queryKey;
   client.setQueryData(detail.queryKey, wide);
-  client.setQueryData(keptKey, kept);
-  answering(Response.json({ data: [narrow, kept], nextCursor: null }));
-  expect(await client.fetchQuery(outcomesQuery(person.id))).toEqual([
-    narrow,
-    kept,
-  ]);
-  expect(client.getQueryData(detail.queryKey)).toBeUndefined();
-  expect(client.getQueryData(keptKey)).toEqual(kept);
+  const all = outcomesQuery(person.id);
+  client.setQueryData(all.queryKey, [wide]);
+  const observer = new QueryObserver(client, { ...all, refetchOnMount: false });
+  const stop = observer.subscribe(() => {});
+  const fresh = Promise.withResolvers<Response>();
+  answering(Response.json(narrow), fresh.promise);
+  await client.fetchQuery(detail);
+  expect(observer.getCurrentResult().data).toBeUndefined();
+  fresh.resolve(Response.json({ data: [narrow], nextCursor: null }));
+  await vi.waitFor(() =>
+    expect(observer.getCurrentResult().data).toEqual([narrow]),
+  );
+  stop();
+});
+
+function answeringById(answers: Record<string, Promise<Response>[]>) {
+  vi.stubGlobal("location", new URL("https://example.test/"));
+  const requests: Request[] = [];
+  vi.stubGlobal("fetch", (request: Request) => {
+    requests.push(request);
+    const id = new URL(request.url).pathname.split("/").at(-1) ?? "";
+    const answer = answers[id]?.shift();
+    if (!answer) throw new Error(`No answer is left for ${request.url}`);
+    return answer;
+  });
+  return requests;
+}
+
+const watching = (client: QueryClient, id: Outcome["id"]) =>
+  new QueryObserver(client, { ...outcomeQuery(person.id, id), retry: false });
+
+test("a cached project that was open when another one lost a team is confirmed by its next read", async () => {
+  const client = signedIn();
+  const other = { ...wide, ...sampleOutcome("Also shared"), teams: wide.teams };
+  const otherNow = { ...other, teams: narrow.teams };
+  client.setQueryData(detail.queryKey, wide);
+  client.setQueryData(outcomeQuery(person.id, other.id).queryKey, other);
+  const old = Promise.withResolvers<Response>();
+  const requests = answeringById({
+    [project.id]: [Promise.resolve(Response.json(narrow))],
+    [other.id]: [old.promise, Promise.resolve(Response.json(otherNow))],
+  });
+  const observer = watching(client, other.id);
+  const stop = observer.subscribe(() => {});
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  await client.fetchQuery(detail);
+  await vi.waitFor(() =>
+    expect(observer.getCurrentResult()).toMatchObject({
+      data: otherNow,
+      isSuccess: true,
+      isFetchedAfterMount: true,
+    }),
+  );
+  expect(requests[0]?.signal.aborted).toBe(true);
+  stop();
+});
+
+test("an open project keeps its data until the read that a list answer started ends", async () => {
+  const client = signedIn();
+  client.setQueryData(detail.queryKey, wide);
+  const fresh = Promise.withResolvers<Response>();
+  const requests = answeringById({
+    outcomes: [
+      Promise.resolve(Response.json({ data: [narrow], nextCursor: null })),
+    ],
+    [project.id]: [fresh.promise],
+  });
+  const observer = new QueryObserver(client, {
+    ...detail,
+    refetchOnMount: false,
+  });
+  const shown: unknown[] = [];
+  const stop = observer.subscribe(({ data }) => shown.push(data));
+  await client.fetchQuery(outcomesQuery(person.id));
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  fresh.resolve(Response.json(narrow));
+  await vi.waitFor(() =>
+    expect(observer.getCurrentResult().data).toEqual(narrow),
+  );
+  expect(shown).not.toContain(undefined);
+  stop();
+});
+
+test("a first read that started before a team was lost cannot fill the cache", async () => {
+  const client = signedIn();
+  const hidden = { ...sampleOutcome("Second only"), teams: [secondTeam] };
+  client.setQueryData(detail.queryKey, wide);
+  const old = Promise.withResolvers<Response>();
+  const requests = answeringById({
+    [project.id]: [Promise.resolve(Response.json(narrow))],
+    [hidden.id]: [old.promise, Promise.resolve(denied("not-found"))],
+  });
+  const observer = watching(client, hidden.id);
+  const stop = observer.subscribe(() => {});
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  await client.fetchQuery(detail);
+  old.resolve(Response.json(hidden));
+  await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(observer.getCurrentResult()).toMatchObject({
+    data: undefined,
+    error: { status: 404 },
+  });
+  stop();
 });
 
 test("a detail answer without a team asks for the person's teams again", async () => {
@@ -639,7 +732,9 @@ test.each([
         await settled();
         const shown = client.getQueryData(detail.queryKey);
         const cached = [
-          shown,
+          ...(client.getQueryState(detail.queryKey)?.isInvalidated
+            ? []
+            : [shown]),
           client.getQueryData(secondKey),
           ...lists.flatMap((key) => client.getQueryData(key)),
         ].flatMap((outcome) => outcome?.teams.map(({ id }) => id) ?? []);
