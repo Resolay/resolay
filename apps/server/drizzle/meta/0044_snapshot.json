@@ -1,6 +1,6 @@
 {
-  "id": "d28a6a4b-7591-4282-9a25-0bccae2e8705",
-  "prevId": "7f377c1f-b8a3-4cc9-a2e3-b8cc1e528f0a",
+  "id": "9aab3441-0b6d-4d24-915e-5873ffd16ff0",
+  "prevId": "545d49c5-6869-4a62-8e96-c49232419891",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -5979,6 +5979,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "opened_with": {
+          "name": "opened_with",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -6016,7 +6022,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "web_session_opened_with": {
+          "name": "web_session_opened_with",
+          "value": "\"web_session\".\"opened_with\" IN ('password', 'sso', 'link')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.webhook_delivery": {
@@ -6164,24 +6175,11 @@
           "notNull": true,
           "default": "''"
         },
-        "event_filter": {
-          "name": "event_filter",
+        "filter": {
+          "name": "filter",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
-        },
-        "resource": {
-          "name": "resource",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'legacy'"
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "custom_headers": {
           "name": "custom_headers",
@@ -6266,19 +6264,6 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "webhook_subscription_team_id_project_id_fk": {
-          "name": "webhook_subscription_team_id_project_id_fk",
-          "tableFrom": "webhook_subscription",
-          "tableTo": "project",
-          "columnsFrom": [
-            "team_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
         "webhook_subscription_owner_kind": {
           "name": "webhook_subscription_owner_kind",
           "tableFrom": "webhook_subscription",
@@ -6306,18 +6291,6 @@
         "webhook_subscription_previous_secret_has_rotation_time": {
           "name": "webhook_subscription_previous_secret_has_rotation_time",
           "value": "\"webhook_subscription\".\"previous_secret\" IS NULL OR \"webhook_subscription\".\"secret_rotated_at\" IS NOT NULL"
-        },
-        "webhook_subscription_resource": {
-          "name": "webhook_subscription_resource",
-          "value": "\"webhook_subscription\".\"resource\" IN ('legacy', 'team', 'workspace')"
-        },
-        "webhook_subscription_team_resource_has_team": {
-          "name": "webhook_subscription_team_resource_has_team",
-          "value": "(\"webhook_subscription\".\"resource\" = 'team') = (\"webhook_subscription\".\"team_id\" IS NOT NULL)"
-        },
-        "webhook_subscription_agent_is_legacy": {
-          "name": "webhook_subscription_agent_is_legacy",
-          "value": "\"webhook_subscription\".\"owner_kind\" <> 'agent' OR \"webhook_subscription\".\"resource\" = 'legacy'"
         }
       },
       "isRLSEnabled": false

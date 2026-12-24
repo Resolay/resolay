@@ -12,6 +12,11 @@ When you run several replicas, stop every replica older than 0.5.0 before anyone
 - SAML and Okta providers: sign-in through them fails.
 - [Custom headers](../webhooks.md#custom-headers) on a webhook: it sends deliveries without them.
 
+Stop every replica older than 0.6.0 before an admin uses one of these:
+
+- [Connections that act as an agent](../agents.md#app-connections): it answers their requests with `401`, and reads them as connections of the admin who approved them.
+- [Audit log retention](audit-log.md#retention): it still deletes entries after 90 days, and drops the setting when it saves another workspace setting.
+
 1. Note the version that runs now. You need it to go back:
 
    ```sh
@@ -66,13 +71,16 @@ Downgrades are not supported. To go back, restore the backup from step 3. Everyt
 
 The restore rewinds more than the data. [What a restore rewinds](backup-and-restore.md#what-a-restore-rewinds) and [After a restore: clients](backup-and-restore.md#after-a-restore-clients) apply to a rollback as well.
 
-Never go back with the image alone. Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
+### Never go back with the image alone
 
-### App connections that act as an agent
+The backup goes back together with the image. Version 0.5.0 starts on a database that 0.6.0 has updated, and `/readyz` answers `200`, but:
 
-Versions 0.5 and earlier do not know [connections that act as an agent](../agents.md#app-connections). On a database that holds one, they read it as a connection of the admin who approved it, and can then connect the same client as that admin without showing the consent page. Go back with the image and the database together, never with the image alone.
+- **Connections that act as an agent.** It reads one as a connection of the admin who approved it, and can then connect the same client as that admin without showing the consent page.
+- **Audit log.** A page of audit entries that holds a change of the audit log retention fails with `500`.
+- **Audit log retention.** It deletes audit entries, and the records of changes made through an app connection, after 90 days, whatever is set.
+- **Webhooks and notifications.** Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
 
-If only the image went back, stop the server. Until you restore the database, delete these connections before you start it again. Their clients have to sign in again:
+If only the image went back, stop the server and restore the backup. If you must start it before that, delete the connections that act as an agent first. Their clients have to sign in again. This does not help with the audit log:
 
 ```sh
 docker compose exec -T db psql -U resolay -d resolay \

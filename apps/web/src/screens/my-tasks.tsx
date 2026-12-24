@@ -15,7 +15,9 @@ import {
   Suspense,
   useContext,
   useRef,
+  useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   meQuery,
   myTasksQuery,
@@ -35,6 +37,7 @@ import {
   myTasksViews,
   projectKeysOf,
 } from "../my-tasks.ts";
+import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import {
   groupRows,
   localActivityDate,
@@ -76,49 +79,54 @@ export async function loadMyTasks(
   );
 }
 
-const AssignedTab = createContext<RefObject<HTMLAnchorElement | null>>({
-  current: null,
-});
+const Header = createContext<{
+  assignedTab: RefObject<HTMLAnchorElement | null>;
+  controls: HTMLElement | null;
+}>({ assignedTab: { current: null }, controls: null });
 
 export function MyTasksLayout() {
   const { pathname } = useLocation();
   const current = myTasksTabs.find((tab) => tab.path === pathname);
   const assignedTab = useRef<HTMLAnchorElement>(null);
+  const [controls, setControls] = useState<HTMLElement | null>(null);
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <header className="flex items-baseline gap-1.5 px-2">
-        <h1 className="text-base font-semibold">My tasks</h1>
-        <span aria-hidden className="text-ink-faint">
-          ›
-        </span>
-        <span className="text-ink-muted">{current?.label}</span>
-      </header>
-      <nav aria-label="My tasks" className="mt-3 flex flex-wrap gap-1 px-1">
-        {myTasksTabs.map(({ tab, label, path }) => (
+      <ListHeader
+        title="My tasks"
+        note={
+          <>
+            <span aria-hidden className="text-ink-faint">
+              ›
+            </span>
+            {current?.label}
+          </>
+        }
+        controls={<div ref={setControls} className="contents" />}
+        links={myTasksTabs.map(({ tab, label, path }) => (
           <Link
             key={tab}
             ref={tab === "assigned" ? assignedTab : undefined}
             to={path}
             activeOptions={{ includeSearch: false }}
-            className="relative rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-2 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:bg-primary"
+            className={headerLink}
           >
             {label}
           </Link>
         ))}
-      </nav>
-      <AssignedTab.Provider value={assignedTab}>
+      />
+      <Header value={{ assignedTab, controls }}>
         <Outlet />
-      </AssignedTab.Provider>
+      </Header>
     </div>
   );
 }
 
 function HolderIsMe() {
-  const assignedTab = useContext(AssignedTab);
+  const { assignedTab } = useContext(Header);
   const navigate = useNavigate();
   return (
-    <fieldset aria-label="Filters" className="flex">
+    <fieldset aria-label="Filters" className="mt-3 flex px-1">
       <span className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-surface pr-0.5 pl-2 text-[13px]">
         Holder is me
         <button
@@ -169,14 +177,11 @@ export function MyTasksError({ error }: ErrorComponentProps) {
 
 export function MyTasksList({ view }: { view: MyTasksView }) {
   const options = useDisplayOptions({ viewType: myTasksViews[view].viewType });
+  const { controls } = useContext(Header);
   return (
     <>
-      <div className="mt-3 flex min-h-8 flex-wrap items-center gap-2 px-1">
-        {view === "holder" ? <HolderIsMe /> : null}
-        <div className="ml-auto">
-          <DisplayMenu options={options} />
-        </div>
-      </div>
+      {controls && createPortal(<DisplayMenu options={options} />, controls)}
+      {view === "holder" ? <HolderIsMe /> : null}
       <Suspense fallback={<LoadingRows />}>
         <MyTasksResults view={view} display={options.display} />
       </Suspense>

@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { serverUrl } from "../instance.ts";
+import { propertyChip } from "../property-chips.ts";
 import { signIn } from "../sign-in.ts";
 import { fromItsOwnAddress } from "../test.ts";
 import { frozenNow, type PersonaId, personas, type World } from "./world.ts";
@@ -343,8 +344,8 @@ async function openComposer(page: Page, world: World) {
   await expect(
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeEditable();
-  for (const field of ["Status", "Priority", "Assignee"]) {
-    await expect(composer.getByLabel(field, { exact: true })).toBeEnabled();
+  for (const field of ["Status", "Priority", "Assignee"] as const) {
+    await expect(propertyChip(composer, field)).toBeEnabled();
   }
   return composer;
 }

@@ -59,7 +59,10 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(rateLimitBucketTable);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
-    "ALTER TABLE app_user ADD COLUMN email_trusted boolean",
+    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
+  );
+  await previous.pool.query(
+    "ALTER TABLE web_session ADD COLUMN opened_with text",
   );
   await previous.pool.query(
     "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private'",
@@ -79,7 +82,10 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
 async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
+  await pool.query(
+    "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
+  );
+  await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
   await pool.query("ALTER TABLE project DROP COLUMN visibility");
   await pool.query("ALTER TABLE event DROP COLUMN team_public");
   await pool.query(
@@ -1379,6 +1385,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
     task: `'{"outcome_id":null}'::jsonb`,
+    web_session: `'{"opened_with":null}'::jsonb`,
     project: `'{"visibility":"private"}'::jsonb`,
     event: `'{"team_public":false}'::jsonb`,
     webhook_subscription:
@@ -1697,11 +1704,47 @@ test("after the workspace owner migration, the statements with which the previou
   ]);
 });
 
-async function databaseWithATeamBeforeItsVisibility() {
+test("the session origin migration keeps every existing session with no stored origin, stores a session written without the column the same way, and refuses an origin it does not know", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0042_workspace_owner"),
+  });
+  const { rows } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  const userId = one(rows).id;
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [userId],
+  );
+  const startSession = (id: string) =>
+    pool.query(
+      "INSERT INTO web_session (id_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '30 days')",
+      [sha256(id), userId],
+    );
+  await startSession("before the migration");
+  const stored = async () =>
+    (await pool.query("SELECT * FROM web_session ORDER BY created_at")).rows;
+  const [before] = await stored();
+
+  await migrate(db, { migrationsFolder });
+
+  await startSession("by the previous release");
+  expect(await stored()).toEqual([
+    { ...before, opened_with: null },
+    expect.objectContaining({ opened_with: null }),
+  ]);
+  await expect(
+    pool.query("UPDATE web_session SET opened_with = 'token'"),
+  ).rejects.toThrow(/web_session_opened_with/);
+});
+
+async function databaseWithATeamBeforeItsVisibility() {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0043_web_session_opened_with"),
   });
   const { rows: actors } = await pool.query<{ id: string }>(
     "INSERT INTO actor (kind, handle, display_name) VALUES ('system', 'system', 'System') RETURNING id",
@@ -1795,7 +1838,7 @@ test("the team visibility migration makes every existing team private and no sto
   ).rejects.toMatchObject({ code: "23514", constraint: "project_visibility" });
 });
 
-test("after the team visibility migration, the statements with which the previous release creates a team, appends an event and writes each of its audit actions succeed, and the team is private and the event is not public", async () => {
+test("after the team visibility migration, statements written for the schema before it still create a team, append an event and write each earlier audit action, and the team is private and the event is not public", async () => {
   const {
     db,
     earlierAuditActions,
@@ -1819,7 +1862,7 @@ test("the webhook kinds migration keeps every stored webhook with its filter as 
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0043_team_visibility"),
+    migrationsFolder: migrationsUpTo("0044_team_visibility"),
   });
   const { rows: owners } = await pool.query<{ id: string }>(
     "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada'), ('agent', 'coder', 'Coder') RETURNING id",

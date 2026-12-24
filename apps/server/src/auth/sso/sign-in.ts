@@ -276,7 +276,7 @@ async function apply(
     return owner ? "identity-in-use" : "provider-already-linked";
   };
   const signIn = async (userId: ActorId): Promise<SsoOutcome> => {
-    const sessionId = await startSession(tx, userId, client);
+    const sessionId = await startSession(tx, userId, client, "sso");
     await record({ outcome: "success", actorId: userId }, userId, {
       decision: decision.kind,
     });

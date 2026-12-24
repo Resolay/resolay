@@ -245,7 +245,7 @@ export const resetUserTotpRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller is not a workspace admin or used a token instead of a session, the origin does not match, the target is the caller, who turns their own off with `DELETE /api/v1/me/totp`, or the target is the break-glass admin, whose two-factor authentication only the server CLI resets (`break-glass-protected`).",
+      "The caller is not a workspace admin or used a token instead of a session, the origin does not match, the target is a workspace owner and the caller is not (`workspace-owner-required`), the target is the caller, who turns their own off with `DELETE /api/v1/me/totp`, or the target is the break-glass admin, whose two-factor authentication only the server CLI resets (`break-glass-protected`).",
     ),
     404: problemResponse("No such user."),
   },

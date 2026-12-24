@@ -221,6 +221,8 @@ export const agent = pgTable(
   ],
 );
 
+export const sessionOrigins = ["password", "sso", "link"] as const;
+
 export const webSession = pgTable(
   "web_session",
   {
@@ -232,8 +234,15 @@ export const webSession = pgTable(
     expiresAt: instant().notNull(),
     ip: inet(),
     userAgent: text(),
+    openedWith: text({ enum: sessionOrigins }),
   },
-  (table) => [index("web_session_user").on(table.userId)],
+  (table) => [
+    index("web_session_user").on(table.userId),
+    check(
+      "web_session_opened_with",
+      sql`${table.openedWith} IN (${literalList(sessionOrigins)})`,
+    ),
+  ],
 );
 
 export const oauthClientAuthMethods = [

@@ -1,0 +1,2 @@
+ALTER TABLE "web_session" ADD COLUMN "opened_with" text;--> statement-breakpoint
+ALTER TABLE "web_session" ADD CONSTRAINT "web_session_opened_with" CHECK ("web_session"."opened_with" IN ('password', 'sso', 'link'));
