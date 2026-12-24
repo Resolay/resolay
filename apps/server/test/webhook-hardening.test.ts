@@ -623,7 +623,7 @@ describe("webhook hardening", () => {
     { elapsed: "23 hours", signatures: 2 },
     { elapsed: "25 hours", signatures: 1 },
   ])(
-    "$elapsed after a rotation, a delivery carries $signatures signature(s)",
+    "$elapsed after a rotation, the number of signatures on a delivery is $signatures",
     async ({ elapsed, signatures }) => {
       const workspace = await setUpWorkspace();
       const receiver = await startReceiver();
