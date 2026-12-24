@@ -310,28 +310,24 @@ describe("apiFetch", () => {
     },
   );
 
-  test.each([
-    ["cannot be reached", () => Promise.reject(networkError)],
-    ["answers 401", async () => new Response(null, { status: 401 })],
-  ])(
-    "a refusal for another person is returned as it is when /me %s",
-    async (_, me) => {
-      inABrowser();
-      const asked: string[] = [];
-      vi.stubGlobal("fetch", ({ url }: Request) => {
-        asked.push(new URL(url).pathname);
-        return asked.length === 1
-          ? Promise.resolve(refusedAs("session-user-changed"))
-          : me();
+  test("a refusal for another person is returned when the request is aborted while /me is asked", async () => {
+    inABrowser();
+    const aborting = new AbortController();
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", ({ url, signal }: Request) => {
+      asked.push(new URL(url).pathname);
+      if (asked.length === 1) {
+        return Promise.resolve(refusedAs("session-user-changed"));
+      }
+      queueMicrotask(() => aborting.abort());
+      return new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
       });
-      const answer = await apiFetch(tasksUrl, comment);
-      expect(await answer.json()).toMatchObject({
-        type: problemType("session-user-changed"),
-      });
-      expect(asked).toEqual(["/api/v1/tasks", "/api/v1/me"]);
-      expect(connectivity.current()).toBe("online");
-    },
-  );
+    });
+    const answer = await apiFetch(tasksUrl, { signal: aborting.signal });
+    expect(answer.status).toBe(409);
+    expect(asked).toEqual(["/api/v1/tasks", "/api/v1/me"]);
+  });
 
   test("a saved answer that arrives after a later request got an answer from the network does not count as offline", async () => {
     inABrowser();

@@ -1,5 +1,6 @@
 import {
   listProjectsRoute,
+  logoutRoute,
   problemCatalog,
   problemMediaType,
   problemType,
@@ -8,6 +9,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, type Mock, test, vi } from "vitest";
+import { savedAnswerHeader } from "./offline.ts";
 
 const NodeBroadcastChannel = BroadcastChannel;
 const roots: { unmount: Mock; client: QueryClient }[] = [];
@@ -54,6 +56,13 @@ const grace = {
   displayName: "Grace",
   email: "grace@example.test",
 };
+const hopper = {
+  ...ada,
+  id: "01890000-0000-7000-8000-000000000003",
+  handle: "hopper",
+  displayName: "Hopper",
+  email: "hopper@example.test",
+};
 const teams = ["projects"];
 const aborted = { name: "AbortError" };
 
@@ -71,6 +80,7 @@ let signedIn: typeof ada;
 let reload: Mock;
 let replace: Mock;
 let answersMayArrive: Promise<void>;
+let answerOfMe: (session: typeof ada) => Response;
 
 beforeEach(() => {
   requested = [];
@@ -81,6 +91,7 @@ beforeEach(() => {
   reload = vi.fn();
   replace = vi.fn();
   answersMayArrive = Promise.resolve();
+  answerOfMe = (session) => Response.json(session);
   roots.length = 0;
   vi.stubGlobal("navigator", { onLine: true });
   vi.stubGlobal("document", { getElementById: () => ({}) });
@@ -130,9 +141,9 @@ beforeEach(() => {
       });
     }
     if (method !== "GET") return new Response(null, { status: 204 });
-    return Response.json(
-      pathname === "/api/v1/me" ? session : { data: [], nextCursor: null },
-    );
+    return pathname === "/api/v1/me"
+      ? answerOfMe(session)
+      : Response.json({ data: [], nextCursor: null });
   });
 });
 
@@ -394,6 +405,71 @@ test("a refusal that arrives when the session is the shown person's again fails 
   expect(staysOpen(tab)).toBe(true);
   await write(tab);
   expect(requested.at(-1)).toBe("PATCH /api/v1/workspace");
+});
+
+test("two refusals whose questions to /me name different people start the page over once", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  const refuseTheWrite = holdAnswers();
+  const written = expect(write(tab)).rejects.toMatchObject(aborted);
+  await vi.waitFor(() => expect(requested).toHaveLength(2));
+  const refuseTheRead = holdAnswers();
+  const read = expect(readTeams(tab)).rejects.toMatchObject(aborted);
+  await vi.waitFor(() => expect(requested).toHaveLength(3));
+  const answerBothQuestions = holdAnswers();
+  refuseTheWrite();
+  await vi.waitFor(() => expect(requested).toHaveLength(4));
+  signedIn = hopper;
+  refuseTheRead();
+  await vi.waitFor(() => expect(requested).toHaveLength(5));
+  answerBothQuestions();
+  await Promise.all([written, read]);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(tab.unmount).toHaveBeenCalledTimes(1);
+});
+
+test.each<[string, (session: typeof ada) => Response]>([
+  [
+    "is a saved answer",
+    (session) =>
+      Response.json(session, { headers: { [savedAnswerHeader]: "network" } }),
+  ],
+  ["is 401", () => new Response(null, { status: 401 })],
+  ["cannot be read", () => new Response("<html>")],
+  ["names nobody", () => Response.json({ kind: "human" })],
+  ["is null", () => Response.json(null)],
+  [
+    "fails at the network",
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
+])(
+  "a refusal fails the request and leaves the page when the answer of /me %s",
+  async (_, answer) => {
+    const tab = await openTab();
+    await readMe(tab);
+    signedIn = ada;
+    answerOfMe = answer;
+    await expect(write(tab)).rejects.toMatchObject({
+      slug: "session-user-changed",
+    });
+    expect(requested.at(-1)).toBe("GET /api/v1/me");
+    expect(reload).not.toHaveBeenCalled();
+    expect(tab.unmount).not.toHaveBeenCalled();
+    expect(draftTitle(tab)).toBe("Unsaved");
+  },
+);
+
+test("signing out names no person, so it ends the session that the browser holds", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  await tab.api.request(logoutRoute);
+  expect(requested.at(-1)).toBe("POST /api/v1/auth/logout");
+  expect(pagesOf).toEqual([null, null]);
+  expect(reload).not.toHaveBeenCalled();
 });
 
 test("a tab whose cleanup throws still reloads and does not ask to stay open", async () => {

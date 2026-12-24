@@ -390,6 +390,19 @@ test("a description typed on a page that shows one person after another person s
   expect(await savedDescription()).toBe("");
 });
 
+test("Sign out on a page that shows one person after another person signed in elsewhere signs the browser out", async ({
+  page,
+}) => {
+  const { first, second } = await twoPeopleAndATaskOfTheSecond();
+  await signIn(page, first.credentials);
+  await signInElsewhere(page, second.credentials);
+  await signOut(page);
+  await expect(page).toHaveURL("/sign-in");
+  expect(
+    await page.evaluate('fetch("/api/v1/me").then((answer) => answer.status)'),
+  ).toBe(401);
+});
+
 test("a description typed just before signing out is saved", async ({
   page,
 }) => {

@@ -52,6 +52,7 @@ import {
   listUsersRoute,
   listViewPreferencesRoute,
   listWebhooksRoute,
+  logoutRoute,
   meRoute,
   type OutcomeId,
   type OutcomeState,
@@ -125,7 +126,7 @@ export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const request = requestAsSent(input, init);
   const person = confirmedPerson();
-  if (person !== undefined)
+  if (person !== undefined && !request.url.endsWith(logoutRoute.path))
     request.headers.set("Resolay-Expected-User", person);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
@@ -157,10 +158,15 @@ export const apiFetch: typeof fetch = async (input, init) => {
       .json()
       .catch(() => ({}));
     if (refusal.type === problemType("session-user-changed")) {
-      const me = await fetch(requestAsSent(meRoute.path, undefined)).catch(
-        () => response,
-      );
-      if (me.ok) confirmThePerson((await me.json()).id);
+      const me: { id?: unknown } | null = await fetch(
+        requestAsSent(meRoute.path, { signal: request.signal }),
+      )
+        .then((answer) =>
+          savedAnswerReasonOf(answer) === null ? answer.json() : null,
+        )
+        .catch(() => null);
+      startingOver.signal.throwIfAborted();
+      if (typeof me?.id === "string") confirmThePerson(me.id);
     }
   }
   return response;

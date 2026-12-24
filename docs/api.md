@@ -12,15 +12,15 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ### The person a page shows
 
-A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route or renewing the session. The header is optional. A request with a token ignores it, and a request with no session or an ended one answers `401 unauthenticated` with or without it.
+A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route or renewing the session. The header is optional, and it changes nothing for a request with a token or without a live session.
 
-The web app sends the ID of the person its page shows, on every request once `GET /api/v1/me` has named that person. After this refusal it asks `GET /api/v1/me` without the header, and loads the page again if the answer names another person than the page shows.
+The web app sends the ID of the person its page shows, on every request once `GET /api/v1/me` has named that person. After this refusal it asks `GET /api/v1/me` without the header, and loads the page again if the answer names another person than the page shows. It sends no header with `POST /api/v1/auth/logout`, so signing out ends the session that the browser holds, whoever it belongs to.
 
 No route under `/api/v1/` streams its answer or serves a file to download. These requests carry the session cookie and cannot carry the header, and the server processes them as the person of the session:
 
 - The pages a browser opens by itself: `GET /oauth/authorize`, the single sign-on and SAML routes under `/api/v1/auth/`, and `GET /api/v1/auth/saml/{slug}/link`. A link completes only in the session that started it.
 - The form on the OAuth consent page, `POST /oauth/authorize`.
-- The service worker's `POST /api/v1/me/push-subscriptions` after the browser replaced a push subscription.
+- The service worker's `GET /api/v1/instance` and `POST /api/v1/me/push-subscriptions` after the browser replaced a push subscription.
 
 ### Administrative automation
 

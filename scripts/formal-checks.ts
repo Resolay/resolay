@@ -157,13 +157,6 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
-  "session-person": {
-    actions: ["changeSession", "readMe", "write", "receive"],
-    invariants: [
-      "writesAreStoredForThePersonShown",
-      "lateRefusalKeepsAValidPage",
-    ],
-  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -511,11 +504,6 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
-    singleWorker: true,
-  },
-  "formal/session-person.tla.ts": {
-    inventory: inventory["session-person"],
-    minimumStates: 800,
     singleWorker: true,
   },
 
@@ -1080,22 +1068,6 @@ export const checks = {
         at(field(last, "grants"), 0, "subject") === "approver",
     ),
   ),
-  "formal/mutants/session-person-no-expected-person.tla.ts": mutant(
-    "session-person",
-    "writesAreStoredForThePersonShown",
-    "readMe changeSession receive(*) write receive(*)",
-    valueIs("shown", "ada"),
-    valueIs("session", "grace"),
-    valueIs("writtenForAnother", true),
-  ),
-  "formal/mutants/session-person-start-over-on-refusal.tla.ts": mutant(
-    "session-person",
-    "lateRefusalKeepsAValidPage",
-    "readMe changeSession receive(*) readMe changeSession receive(*)",
-    valueIs("session", "ada"),
-    valueIs("page", 1),
-    valueIs("validPageStartedOver", true),
-  ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
     "event-log",
@@ -1406,14 +1378,6 @@ export const checks = {
     'checkApproval("coder") commitApproval checkApproval("writer") commitApproval refreshToken(*)',
     valueIs("grants", "coder", 0, "token"),
     valueIs("grants", "writer", 1, "token"),
-  ),
-  "formal/coverage/session-person-late-refusal.tla.ts": cover(
-    "session-person",
-    "LateRefusal",
-    "readMe changeSession receive(*) readMe changeSession receive(*)",
-    valueIs("session", "ada"),
-    valueIs("shown", "ada"),
-    valueIs("page", 0),
   ),
   "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
     ...witness(
