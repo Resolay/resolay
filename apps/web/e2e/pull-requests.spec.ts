@@ -222,6 +222,7 @@ test("a link that does not fit is refused in the dialog, and nothing is linked",
     "A task links at most 20 pull requests",
   );
   await page.keyboard.press("Escape");
+  await expect(shown.add).toBeFocused();
   await expect(shown.section.getByRole("alert")).toHaveCount(0);
   expect(await linked()).toHaveLength(20);
 });
