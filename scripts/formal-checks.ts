@@ -1,8 +1,11 @@
 import {
   at,
+  describes,
   type Evidence,
   field,
+  numberAt,
   type Step,
+  stringAt,
   tuple,
   type Value,
   valueIs,
@@ -254,13 +257,9 @@ function recordingMutant(
   const refusal = [
     valueIs("claims", "recorded", 0, "phase"),
     valueIs("claims", "failed", 0, "outcome"),
-    describes("the refusal wrote no request", (last) => {
-      const sent = field(last, "sent");
-      return (
-        Array.isArray(sent) &&
-        tuple(sent).every((wire) => at(wire, "worker") === 1)
-      );
-    }),
+    describes("the refusal wrote no request", (last) =>
+      tuple(field(last, "sent")).every((wire) => at(wire, "worker") === 1),
+    ),
   ];
   return {
     ...mutant(
@@ -303,20 +302,13 @@ function cover(
   );
 }
 
-function describes(
-  description: string,
-  matches: Evidence["matches"],
-): Evidence {
-  return { description, matches };
-}
-
 function lastWire(key: string, value: Value) {
   return valueIs("sent", value, -1, key);
 }
 
 function rowOf(step: Step) {
   return tuple(field(step, "deliveries")).find(
-    (row) => at(row, "seq") === field(step, "deliverySearch"),
+    (row) => numberAt(row, "seq") === numberAt(field(step, "deliverySearch")),
   );
 }
 
@@ -337,7 +329,8 @@ const claimed = describes(
   "the durable row retains the first claim's token",
   (last) =>
     rowOf(last) !== undefined &&
-    at(rowOf(last), "nextAttemptAt") === at(field(last, "claims"), 0, "token"),
+    numberAt(rowOf(last), "nextAttemptAt") ===
+      numberAt(field(last, "claims"), 0, "token"),
 );
 
 const missingRetry = describes(
@@ -403,15 +396,16 @@ const expiredWorkerSendsSecond = [
   describes(
     "both workers wrote the same event ID",
     (last) =>
-      at(field(last, "sent"), 0, "id") === at(field(last, "sent"), 1, "id"),
+      stringAt(field(last, "sent"), 0, "id") ===
+      stringAt(field(last, "sent"), 1, "id"),
   ),
   describes(
     "the pending row retains worker 1's token and has no recorded attempt",
     (last) =>
       at(rowOf(last), "state") === "pending" &&
       at(rowOf(last), "attempt") === 0 &&
-      at(rowOf(last), "nextAttemptAt") ===
-        at(field(last, "claims"), 1, "token"),
+      numberAt(rowOf(last), "nextAttemptAt") ===
+        numberAt(field(last, "claims"), 1, "token"),
   ),
 ];
 const mixedPatch =
@@ -715,14 +709,16 @@ export const checks = {
         const rows = tuple(field(last, "eventRows"));
         return (
           at(wire, "worker") === 1 &&
-          at(wire, "seq") !== seq &&
+          numberAt(wire, "seq") !== seq &&
           rows.some(
             (row) =>
-              at(row, "seq") === at(wire, "seq") &&
-              at(row, "id") === at(wire, "id"),
+              at(row, "seq") === numberAt(wire, "seq") &&
+              stringAt(row, "id") === stringAt(wire, "id"),
           ) &&
           rows.some(
-            (row) => at(row, "seq") === seq && at(row, "id") !== at(wire, "id"),
+            (row) =>
+              at(row, "seq") === seq &&
+              stringAt(row, "id") !== stringAt(wire, "id"),
           )
         );
       }),
@@ -733,12 +729,12 @@ export const checks = {
         const first = at(field(last, "sent"), 0);
         const second = at(field(last, "sent"), 1);
         return (
-          at(first, "seq") !== at(second, "seq") &&
-          at(first, "id") !== at(second, "id") &&
+          numberAt(first, "seq") !== numberAt(second, "seq") &&
+          stringAt(first, "id") !== stringAt(second, "id") &&
           tuple(field(last, "eventRows")).some(
             (row) =>
-              at(row, "seq") === at(second, "seq") &&
-              at(row, "id") === at(second, "id"),
+              at(row, "seq") === numberAt(second, "seq") &&
+              stringAt(row, "id") === stringAt(second, "id"),
           )
         );
       },
@@ -1149,7 +1145,8 @@ export const checks = {
     describes(
       "the retry sends the same ID",
       (last) =>
-        at(field(last, "sent"), 0, "id") === at(field(last, "sent"), 1, "id"),
+        stringAt(field(last, "sent"), 0, "id") ===
+        stringAt(field(last, "sent"), 1, "id"),
     ),
   ),
   "formal/coverage/event-log-replay-before-fanout.tla.ts": cover(
