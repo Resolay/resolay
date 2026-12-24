@@ -34,6 +34,7 @@ import {
   type TaskChangeId,
   type TaskChanges,
   type TaskId,
+  TeamVisibility,
   type ViewPreferencesId,
   ViewPreferencesType,
   ViewType,
@@ -726,6 +727,7 @@ export const event = pgTable(
       .notNull()
       .default([])
       .$type<NotificationRecipient[]>(),
+    teamPublic: boolean().notNull().default(false),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
@@ -949,9 +951,14 @@ export const project = pgTable(
     nextNumber: integer().notNull().default(1),
     agentGuidance: text(),
     createdAt: instant().notNull().defaultNow(),
+    visibility: text().notNull().default("private").$type<TeamVisibility>(),
   },
   (table) => [
     check("project_key_format", matches(table.key, projectKeyPattern)),
+    check(
+      "project_visibility",
+      sql`${table.visibility} IN (${literalList(TeamVisibility.options)})`,
+    ),
     check("project_next_number_positive", sql`${table.nextNumber} >= 1`),
     foreignKey({
       name: "project_current_key_reserved",

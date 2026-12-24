@@ -2643,6 +2643,9 @@
             "type": "string",
             "format": "date-time"
           },
+          "visibility": {
+            "$ref": "#/components/schemas/TeamVisibility"
+          },
           "myRole": {
             "type": [
               "string",
@@ -2662,8 +2665,17 @@
           "name",
           "agentGuidance",
           "createdAt",
+          "visibility",
           "myRole"
         ]
+      },
+      "TeamVisibility": {
+        "type": "string",
+        "enum": [
+          "public",
+          "private"
+        ],
+        "description": "Whether the team is public or private. Every team is `private`, and no request changes that."
       },
       "CreateProject": {
         "type": "object",
@@ -7276,6 +7288,16 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "visibility": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamVisibility"
+              },
+              {
+                "description": "Absent from an event that was stored before teams had a visibility."
+              }
+            ]
           }
         },
         "required": [
@@ -7396,6 +7418,16 @@
                   "createdAt": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "visibility": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/TeamVisibility"
+                      },
+                      {
+                        "description": "Absent from an event that was stored before teams had a visibility."
+                      }
+                    ]
                   }
                 }
               }
@@ -12177,7 +12209,9 @@
           "oauthClientDisable",
           "oauthClientEnable",
           "oauthClientSecretRotate",
-          "oauthRevoke"
+          "oauthRevoke",
+          "teamCreationChange",
+          "teamVisibilityChange"
         ]
       },
       "AuditEntryTypeDescription": {

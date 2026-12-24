@@ -13,7 +13,7 @@ import {
   withTeamId,
   withVisibleTeamId,
 } from "@resolay/schema";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 import {
   type Database,
@@ -29,6 +29,7 @@ import {
   event,
   eventLogHead,
   type NotificationRecipient,
+  project,
   task,
 } from "../db/schema.ts";
 import {
@@ -180,6 +181,21 @@ async function inboxRecipientsPerEvent(
   );
 }
 
+async function publicTeamIds(
+  tx: Transaction,
+  events: readonly NewEvent[],
+): Promise<ReadonlySet<ProjectId | null>> {
+  const teamIds = events.flatMap((each) =>
+    each.projectId ? [each.projectId] : [],
+  );
+  if (teamIds.length === 0) return new Set();
+  const rows = await tx
+    .select({ id: project.id })
+    .from(project)
+    .where(and(inArray(project.id, teamIds), eq(project.visibility, "public")));
+  return new Set(rows.map((row) => row.id));
+}
+
 async function appendEvents(
   tx: Transaction,
   written: readonly NewEvent[],
@@ -197,6 +213,7 @@ async function appendEvents(
       })
       .returning({ lastSeq: eventLogHead.lastSeq }),
   );
+  const publicTeams = await publicTeamIds(tx, events);
   const firstSeq = head.lastSeq - events.length + 1;
   const seqs = events.map((_, index) => firstSeq + index);
   const notified = notifiedActorIdsPerEvent(events);
@@ -221,6 +238,7 @@ async function appendEvents(
         notifiesChannel: notifiesChannel(newEvent),
         notifiedActorIds: notified[index],
         notifications: notifications[index],
+        teamPublic: publicTeams.has(newEvent.projectId),
       })),
     )
     .returning({
