@@ -33,6 +33,7 @@ import {
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
+import { chatTestBucket, spendRequest } from "../rate-limit.ts";
 import { registerTeamRoute } from "../team-routes.ts";
 import { urlAllowed } from "./webhooks.ts";
 
@@ -112,7 +113,7 @@ async function managedBy(
 
 export function registerChatIntegrationRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, secretKey, egressAllow }: AppDependencies,
+  { db, secretKey, egressAllow, now }: AppDependencies,
 ): void {
   async function insert(
     values: Omit<
@@ -306,14 +307,22 @@ export function registerChatIntegrationRoutes(
     const integration = await managedBy(db, auth.caller, id);
     if (!integration) return problem(c, "not-found");
     if (integration.disabledReason === null) {
-      await db.transaction(async (tx) => {
+      const retryAfter = await db.transaction(async (tx) => {
         await tx
           .select({ id: chatIntegration.id })
           .from(chatIntegration)
           .where(eq(chatIntegration.id, id))
           .for("key share");
+        const bucket = chatTestBucket(auth.caller.actor.id);
+        const spend = await spendRequest(tx, bucket, now());
+        if (!spend.allowed) return spend.retryAfterSeconds;
         await tx.insert(chatPing).values({ integrationId: id });
+        return null;
       });
+      if (retryAfter !== null) {
+        c.header("retry-after", String(retryAfter));
+        return problem(c, "rate-limited");
+      }
       await notifyEvents(db);
     }
     return c.body(null, 202);

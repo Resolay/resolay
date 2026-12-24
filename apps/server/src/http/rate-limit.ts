@@ -49,6 +49,10 @@ export function bucketOf(
   }
 }
 
+export function chatTestBucket(actorId: string) {
+  return { key: `chat-test:${actorId}`, requestsPerHour: 180, burst: 3 };
+}
+
 export type Spend = {
   limit: number;
   remaining: number;
@@ -57,14 +61,14 @@ export type Spend = {
 
 export async function spendRequest(
   db: Queryable,
-  bucket: Bucket,
+  bucket: Bucket & { burst?: number },
   now: Date,
 ): Promise<Spend> {
-  const limit = bucket.requestsPerHour;
+  const limit = bucket.burst ?? bucket.requestsPerHour;
   const at = sql`${now.toISOString()}::timestamptz`;
   const drained = (row: "b" | "old") => {
     const stored = sql.raw(row);
-    return sql`greatest(0, ${stored}.level - (greatest(0, extract(epoch FROM ${at} - ${stored}.updated_at)) * ${limit}::int / ${secondsPerHour}::int)::double precision)`;
+    return sql`greatest(0, ${stored}.level - (greatest(0, extract(epoch FROM ${at} - ${stored}.updated_at)) * ${bucket.requestsPerHour}::int / ${secondsPerHour}::int)::double precision)`;
   };
   const fits = (row: "b" | "old") =>
     sql`${drained(row)} + 1 <= ${limit}::int + ${roundingTolerance}::double precision`;
@@ -82,7 +86,7 @@ export async function spendRequest(
       (extract(epoch FROM new.updated_at) * 1000)::double precision AS "levelAt",
       (old.key IS NULL OR ${fits("old")}) AS allowed`);
   const { level, levelAt, allowed } = one(rows);
-  const msPerRequest = (secondsPerHour * 1000) / limit;
+  const msPerRequest = (secondsPerHour * 1000) / bucket.requestsPerHour;
   const roundedUp = (value: number) => Math.ceil(value - roundingTolerance);
   const resetAt = levelAt + roundedUp(level * msPerRequest);
   if (allowed) {

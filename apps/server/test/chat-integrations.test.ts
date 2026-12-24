@@ -218,6 +218,16 @@ function ping(
   });
 }
 
+function withOwnClock(workspace: Workspace) {
+  let at = Date.now();
+  return {
+    app: appFor(workspace, { now: () => new Date(at) }),
+    advance: (ms: number) => {
+      at += ms;
+    },
+  };
+}
+
 const connectedLine = "Resolay is connected to this channel.";
 
 function posted(receiver: Receiver): Record<string, unknown>[] {
@@ -1260,6 +1270,96 @@ describe("pinging a chat channel", () => {
     expect(spoken(receiver)).toEqual(
       Array(managers.length).fill(connectedLine),
     );
+  });
+
+  test("a person sends 3 test messages in a row over all their channels, then one every 20 seconds, and a refused one queues nothing", async () => {
+    const { workspace, ada } = await teamWithProject();
+    const { app, advance } = withOwnClock(workspace);
+    const projectChannel = await connectProjectChannel(
+      workspace,
+      "ENG",
+      "http://127.0.0.1:1/",
+    );
+    const adasChannel = await connectMyChannel(
+      workspace,
+      ada.credentials,
+      "http://127.0.0.1:1/",
+    );
+    const clocked = { ...workspace, app };
+    const adaPings = (id: string) => ping(clocked, id, ada.credentials);
+    const queued = async () =>
+      (await pingsOf(workspace, projectChannel.id)).length +
+      (await pingsOf(workspace, adasChannel.id)).length;
+
+    expect((await adaPings(projectChannel.id)).status).toBe(202);
+    expect((await adaPings(adasChannel.id)).status).toBe(202);
+    expect((await adaPings(projectChannel.id)).status).toBe(202);
+    for (const { id } of [projectChannel, adasChannel]) {
+      const over = await adaPings(id);
+      refused(over, "rate-limited");
+      expect(over.headers.get("retry-after")).toBe("20");
+    }
+    expect(await queued()).toBe(3);
+
+    expect((await ping(clocked, projectChannel.id)).status).toBe(202);
+    expect(await queued()).toBe(4);
+
+    advance(19_000);
+    const early = await adaPings(projectChannel.id);
+    refused(early, "rate-limited");
+    expect(early.headers.get("retry-after")).toBe("1");
+    advance(1_000);
+    expect((await adaPings(projectChannel.id)).status).toBe(202);
+    refused(await adaPings(projectChannel.id), "rate-limited");
+    advance(60_000);
+    for (let sent = 0; sent < 3; sent++) {
+      expect((await adaPings(projectChannel.id)).status).toBe(202);
+    }
+    refused(await adaPings(projectChannel.id), "rate-limited");
+    expect(await queued()).toBe(8);
+  });
+
+  test("a ping that is not found or meets a paused channel does not count toward the limit", async () => {
+    const { workspace, ada } = await teamWithProject();
+    const { app } = withOwnClock(workspace);
+    const clocked = { ...workspace, app };
+    const url = "http://127.0.0.1:1/";
+    const paused = await connectProjectChannel(workspace, "ENG", url);
+    await patchChannel(workspace, paused.id, { disabledReason: "paused" });
+    const active = await connectProjectChannel(workspace, "ENG", url);
+    for (let sent = 0; sent < 4; sent++) {
+      refused(await ping(clocked, randomUUID(), ada.credentials), "not-found");
+      const quiet = await ping(clocked, paused.id, ada.credentials);
+      expect(quiet.status).toBe(202);
+    }
+    for (let sent = 0; sent < 3; sent++) {
+      const sentNow = await ping(clocked, active.id, ada.credentials);
+      expect(sentNow.status).toBe(202);
+    }
+    const over = await ping(clocked, active.id, ada.credentials);
+    refused(over, "rate-limited");
+    const quiet = await ping(clocked, paused.id, ada.credentials);
+    expect(quiet.status).toBe(202);
+  });
+
+  test("an agent that manages a team's channel has a limit of its own, apart from its hourly requests", async () => {
+    const { workspace } = await teamWithProject();
+    const { app } = withOwnClock(workspace);
+    const clocked = { ...workspace, app };
+    const url = "http://127.0.0.1:1/";
+    const channel = await connectProjectChannel(workspace, "ENG", url);
+    const buildBot = await addAgent(workspace, "build-bot");
+    await setMember(workspace, "ENG", buildBot.id, "admin");
+    const asAgent = await agentToken(workspace, buildBot);
+    for (let sent = 0; sent < 3; sent++) {
+      const queued = await ping(clocked, channel.id, asAgent);
+      expect(queued.status, JSON.stringify(queued.body)).toBe(202);
+    }
+    const over = await ping(clocked, channel.id, asAgent);
+    refused(over, "rate-limited");
+    expect(over.headers.get("x-ratelimit-requests-limit")).toBe("5000");
+    expect(over.headers.get("x-ratelimit-requests-remaining")).toBe("4996");
+    expect((await ping(clocked, channel.id)).status).toBe(202);
   });
 
   test("a ping to an unknown chat integration is not-found", async () => {
