@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
-  acceptInviteRoute,
+  acceptInviteWithTokenRoute,
   createInviteRoute,
   listProjectsRoute,
   type Project,
@@ -85,9 +85,9 @@ export async function joinByInvite(
     "token",
   );
   if (token === null) throw new Error("An invite URL carries its token");
-  return fromTheApp(address).request(acceptInviteRoute, {
-    params: { token },
+  return fromTheApp(address).request(acceptInviteWithTokenRoute, {
     body: {
+      token,
       handle: person.handle,
       displayName: person.displayName,
       password: person.password,
