@@ -166,6 +166,35 @@ describe("GET /events", () => {
     expect(page.lastSeq).toBe((await pull(workspace, "after=0")).lastSeq);
   });
 
+  test("a workspace admin's token reads events about other people and unjoined projects only with the admin scope", async () => {
+    const workspace = await setUpWorkspace();
+    const { app, admin } = workspace;
+    const mia = await addUser(workspace, "mia", "member", "mia@example.test");
+    const ops = await createProject(workspace, mia.credentials, "OPS");
+    const own = await createProject(workspace, admin, "OWN");
+    const read = async (as: Credentials, headers = {}) => {
+      const sent = await send(app, "GET", "/api/v1/events?limit=500", {
+        as,
+        headers,
+      });
+      expect(sent.status).toBe(200);
+      return sent.text;
+    };
+    const limited = await personalToken(workspace, admin, ["read"]);
+    for (const headers of [{}, { "Resolay-Client": "mcp" }]) {
+      const seen = await read(limited, headers);
+      expect(seen).toContain(own.id);
+      expect(seen).not.toContain(ops.id);
+      expect(seen).not.toContain("mia@example.test");
+    }
+    const full = await personalToken(workspace, admin, ["read", "admin"]);
+    for (const as of [full, admin]) {
+      const seen = await read(as);
+      expect(seen).toContain(ops.id);
+      expect(seen).toContain("mia@example.test");
+    }
+  });
+
   test("types filter by exact name and by glob", async () => {
     const workspace = await setUpWorkspace();
     await appendPings(workspace, 2);

@@ -118,7 +118,7 @@ async function lockedStatuses(
     tx,
     caller.actor,
     eq(project.id, found.projectId),
-    { manage: caller.authority },
+    { manage: caller.scopes },
     { lock: true },
   );
   if ("problem" in lookup) return lookup;
@@ -168,7 +168,7 @@ export function registerStatusRoutes(
               tx,
               actor,
               projectKeyIs(key),
-              { manage: auth.caller.authority },
+              { manage: auth.caller.scopes },
               { lock: true },
             );
             if ("problem" in lookup) return { result: lookup, events: [] };

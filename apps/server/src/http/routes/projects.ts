@@ -164,7 +164,7 @@ export function registerProjectRoutes(
         tx,
         me,
         projectKeyIs(key),
-        { manage: auth.caller.authority },
+        { manage: auth.caller.scopes },
         { lock: true },
       );
       if ("problem" in lookup) return { result: lookup, events: [] };
@@ -253,7 +253,7 @@ export function registerProjectRoutes(
         | { member: ProjectMember; added: boolean }
       >(db, async (tx) => {
         const lookup = await projectFor(tx, me, projectKeyIs(key), {
-          manage: auth.caller.authority,
+          manage: auth.caller.scopes,
         });
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
@@ -333,7 +333,7 @@ export function registerProjectRoutes(
             tx,
             me,
             projectKeyIs(key),
-            actorId === me.id ? "read" : { manage: auth.caller.authority },
+            actorId === me.id ? "read" : { manage: auth.caller.scopes },
           );
           if ("problem" in lookup) return { result: lookup, events: [] };
           const projectId = lookup.found.row.id;

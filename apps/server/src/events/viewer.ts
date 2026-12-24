@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
+import { hasAdminScope } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
 import { actor, appUser, projectMember } from "../db/schema.ts";
+import type { Caller } from "../http/caller.ts";
 import type { Viewer } from "./matching.ts";
 
 export async function viewerOf(
@@ -27,4 +29,12 @@ export async function viewerOf(
     isAgent: found?.kind === "agent",
     projectIds: new Set(memberships.map((row) => row.projectId)),
   };
+}
+
+export async function viewerOfCaller(
+  db: Queryable,
+  caller: Caller,
+): Promise<Viewer> {
+  const viewer = await viewerOf(db, caller.actor.id);
+  return { ...viewer, isAdmin: viewer.isAdmin && hasAdminScope(caller) };
 }
