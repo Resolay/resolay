@@ -78,6 +78,9 @@ export type AuthPolicy = z.infer<typeof AuthPolicy>;
 export const adminOnlyResponse = problemResponse(
   "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
 );
+export const ownerOnlyResponse = problemResponse(
+  "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
+);
 const inviteTokenParams = z.object({ token: z.string().min(1) });
 
 export const listInvitesRoute = createRoute({
@@ -240,7 +243,7 @@ export const updateUserRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller is not a workspace admin, the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
+      "The caller is not a workspace admin, the target is a workspace owner and the caller is not (`workspace-owner-required`), the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
     ),
     404: problemResponse("No such user."),
   },
@@ -257,7 +260,7 @@ export const getAuthPolicyRoute = createRoute({
       content: { "application/json": { schema: AuthPolicy } },
     },
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });
 
@@ -279,7 +282,7 @@ export const updateAuthPolicyRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
     409: problemResponse(
       "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
     ),
