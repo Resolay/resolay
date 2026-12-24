@@ -3,7 +3,7 @@ import { setGlobalProxyFromEnv } from "node:http";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { createSecureContext } from "node:tls";
 import { WebhookWithSecret } from "@resolay/schema";
-import { Webhook } from "standardwebhooks";
+import { Webhook, WebhookVerificationError } from "standardwebhooks";
 import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
@@ -45,7 +45,7 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
-import { startReceiver } from "./receiver.ts";
+import { type Received, startReceiver } from "./receiver.ts";
 
 async function subscribe(
   workspace: Workspace,
@@ -142,6 +142,49 @@ async function onlyDelivery(workspace: Workspace) {
       FROM webhook_delivery d JOIN webhook_subscription s ON s.id = d.subscription_id`,
   );
   return rows;
+}
+
+async function rotate(
+  workspace: Workspace,
+  id: string,
+): Promise<WebhookWithSecret> {
+  const sent = await send(
+    workspace.app,
+    "POST",
+    `/api/v1/webhooks/${id}/rotate-secret`,
+    { as: workspace.admin },
+  );
+  expect(sent.status).toBe(200);
+  return WebhookWithSecret.parse(sent.body);
+}
+
+async function previousSecret(workspace: Workspace): Promise<Buffer | null> {
+  const { rows } = await workspace.pool.query(
+    "SELECT previous_secret FROM webhook_subscription",
+  );
+  expect(rows).toHaveLength(1);
+  return rows[0].previous_secret;
+}
+
+function signatureCount(delivery: Received | undefined): number {
+  return String(delivery?.headers["webhook-signature"]).split(" ").length;
+}
+
+function verifies(secret: string, delivery: Received | undefined): boolean {
+  if (!delivery) throw new Error("There is no delivery to verify");
+  const headers = Object.fromEntries(
+    Object.entries(delivery.headers).map(([name, value]) => [
+      name,
+      String(value),
+    ]),
+  );
+  try {
+    new Webhook(secret).verify(delivery.body, headers);
+    return true;
+  } catch (error) {
+    if (error instanceof WebhookVerificationError) return false;
+    throw error;
+  }
 }
 
 const sockets: Socket[] = [];
@@ -576,74 +619,76 @@ describe("webhook hardening", () => {
     expect(sent.body).toMatchObject({ id: hook.id, url: hook.url });
   });
 
-  test("the previous secret stops signing 24 hours after a rotation", async () => {
-    const workspace = await setUpWorkspace();
-    const receiver = await startReceiver();
-    const hook = await subscribe(workspace, receiver.url);
-    await send(
-      workspace.app,
-      "POST",
-      `/api/v1/webhooks/${hook.id}/rotate-secret`,
-      {
-        as: workspace.admin,
-      },
-    );
-    await workspace.pool.query(
-      "UPDATE webhook_subscription SET secret_rotated_at = now() - interval '25 hours'",
-    );
-    await addUser(workspace, "mia");
-    await dispatchOnce(dispatcherFor(workspace));
-    const [delivery] = await receiver.waitFor(1);
-    expect(
-      String(delivery?.headers["webhook-signature"]).split(" "),
-    ).toHaveLength(1);
-  });
+  test.each([
+    { elapsed: "23 hours", signatures: 2 },
+    { elapsed: "25 hours", signatures: 1 },
+  ])(
+    "$elapsed after a rotation, a delivery carries $signatures signature(s)",
+    async ({ elapsed, signatures }) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      const rotated = await rotate(workspace, hook.id);
+      await workspace.pool.query(
+        "UPDATE webhook_subscription SET secret_rotated_at = now() - $1::interval",
+        [elapsed],
+      );
+      await addUser(workspace, "mia");
+      await dispatchOnce(dispatcherFor(workspace));
+      const [delivery] = await receiver.waitFor(1);
+      expect(signatureCount(delivery)).toBe(signatures);
+      expect(verifies(rotated.secret, delivery)).toBe(true);
+      expect(verifies(hook.secret, delivery)).toBe(signatures === 2);
+    },
+  );
 
-  test("after a rotation, a previous secret sealed under another key is left out: the delivery succeeds with the current secret's signature alone and the stored previous secret stays as it was", async () => {
+  test.each([
+    ["sealed under a lost key", sealedUnderLostKey],
+    ["truncated", truncated],
+  ])(
+    "one rotation replaces a signing secret that is %s: it is not kept as the previous secret, and the next delivery verifies with the new secret",
+    async (_state, unreadable) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await workspace.pool.query(
+        "UPDATE webhook_subscription SET signing_secret = $1, previous_secret = $1, secret_rotated_at = now()",
+        [unreadable],
+      );
+      const rotated = await rotate(workspace, hook.id);
+      expect(await previousSecret(workspace)).toBeNull();
+      await addUser(workspace, "mia");
+      await dispatchOnce(dispatcherFor(workspace));
+      const [delivery] = await receiver.waitFor(1);
+      expect(signatureCount(delivery)).toBe(1);
+      expect(verifies(rotated.secret, delivery)).toBe(true);
+      expect(await onlyDelivery(workspace)).toMatchObject([
+        { state: "succeeded", attempt: 1, disabled_reason: null },
+      ]);
+    },
+  );
+
+  test("a rotation that waits for another one keeps the secret that the other one saved as the previous secret", async () => {
     const workspace = await setUpWorkspace();
-    const receiver = await startReceiver();
-    const hook = await subscribe(workspace, receiver.url);
-    const lostKey = parseSecretKey(randomBytes(32).toString("base64"));
-    if (lostKey === null) throw new Error("the lost key did not parse");
-    const sealedUnderLostKey = seal(lostKey, hook.secret);
+    const hook = await subscribe(workspace, (await startReceiver()).url);
     await workspace.pool.query(
-      "UPDATE webhook_subscription SET signing_secret = $1 WHERE id = $2",
-      [sealedUnderLostKey, hook.id],
+      "UPDATE webhook_subscription SET signing_secret = $1",
+      [sealedUnderLostKey],
     );
-    const rotated = WebhookWithSecret.parse(
-      (
-        await send(
-          workspace.app,
-          "POST",
-          `/api/v1/webhooks/${hook.id}/rotate-secret`,
-          { as: workspace.admin },
-        )
-      ).body,
-    );
-    await addUser(workspace, "mia");
-    await dispatchOnce(dispatcherFor(workspace));
-    const [delivery] = await receiver.waitFor(1);
-    expect(
-      String(delivery?.headers["webhook-signature"]).split(" "),
-    ).toHaveLength(1);
-    const headers = Object.fromEntries(
-      Object.entries(delivery?.headers ?? {}).map(([name, value]) => [
-        name,
-        String(value),
-      ]),
-    );
-    const body = delivery?.body ?? "";
-    expect(() =>
-      new Webhook(rotated.secret).verify(body, headers),
-    ).not.toThrow();
-    expect(() => new Webhook(hook.secret).verify(body, headers)).toThrow();
-    const { rows } = await workspace.pool.query(
-      "SELECT d.state, s.previous_secret FROM webhook_delivery d JOIN webhook_subscription s ON s.id = d.subscription_id WHERE s.id = $1",
-      [hook.id],
-    );
-    expect(rows).toEqual([
-      { state: "succeeded", previous_secret: sealedUnderLostKey },
+    const saved = seal(secretKey, hook.secret);
+    const other = await heldTransaction(workspace);
+    await other.query("UPDATE webhook_subscription SET signing_secret = $1", [
+      saved,
     ]);
+    const rotating = rotate(workspace, hook.id);
+    settledBeforeTeardown(rotating);
+    await untilWaitingOnALock(workspace, {
+      waiters: [rotating],
+      blockedBy: other.pid,
+    });
+    await other.end("COMMIT");
+    await rotating;
+    expect(await previousSecret(workspace)).toEqual(saved);
   });
 
   test("an unreadable current secret fails the attempt even when the previous secret is readable", async () => {
@@ -808,21 +853,29 @@ describe("webhook hardening", () => {
     },
   );
 
-  test("a truncated previous secret is left out of the signatures", async () => {
-    const workspace = await setUpWorkspace();
-    const receiver = await startReceiver();
-    await subscribe(workspace, receiver.url);
-    await workspace.pool.query(
-      "UPDATE webhook_subscription SET previous_secret = $1, secret_rotated_at = now()",
-      [truncated],
-    );
-    await addUser(workspace, "mia");
-    await dispatchOnce(dispatcherFor(workspace));
-    expect(receiver.received).toHaveLength(1);
-    expect(
-      String(receiver.received[0]?.headers["webhook-signature"]).split(" "),
-    ).toHaveLength(1);
-  });
+  test.each([
+    ["sealed under a lost key", sealedUnderLostKey],
+    ["truncated", truncated],
+  ])(
+    "a stored previous secret that is %s is left out of the signatures, and the delivery verifies with the current secret",
+    async (_state, unreadable) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await workspace.pool.query(
+        "UPDATE webhook_subscription SET previous_secret = $1, secret_rotated_at = now()",
+        [unreadable],
+      );
+      await addUser(workspace, "mia");
+      await dispatchOnce(dispatcherFor(workspace));
+      const [delivery] = await receiver.waitFor(1);
+      expect(signatureCount(delivery)).toBe(1);
+      expect(verifies(hook.secret, delivery)).toBe(true);
+      expect(await onlyDelivery(workspace)).toMatchObject([
+        { state: "succeeded", attempt: 1, disabled_reason: null },
+      ]);
+    },
+  );
 
   test("a huge Retry-After is capped and the attempt still counts", async () => {
     const workspace = await setUpWorkspace();
