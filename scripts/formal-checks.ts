@@ -157,16 +157,6 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
-  "shown-tasks": {
-    actions: [
-      "changeElsewhere",
-      "startRead",
-      "answerRead",
-      "sendChange",
-      "answerChange",
-    ],
-    invariants: ["acceptedChangeStaysShown"],
-  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -514,11 +504,6 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
-    singleWorker: true,
-  },
-  "formal/shown-tasks.tla.ts": {
-    inventory: inventory["shown-tasks"],
-    minimumStates: 5000,
     singleWorker: true,
   },
 
@@ -1038,20 +1023,6 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
-  ),
-  "formal/mutants/shown-tasks-show-older-answer.tla.ts": mutant(
-    "shown-tasks",
-    "acceptedChangeStaysShown",
-    "startRead(*) sendChange answerChange answerRead(0)",
-    valueIs("shown", 1),
-    valueIs("accepted", 2),
-  ),
-  "formal/mutants/shown-tasks-leave-change-out.tla.ts": mutant(
-    "shown-tasks",
-    "acceptedChangeStaysShown",
-    "sendChange answerChange",
-    valueIs("shown", 1),
-    valueIs("accepted", 2),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

@@ -323,10 +323,12 @@ export function showSavedTask(
   );
   const cache = queryClient.getQueryCache();
   for (const query of cache.findAll({ queryKey: ["tasks"] })) {
-    const rows = query.state.data;
-    if (!Array.isArray(rows)) continue;
-    const data = withNewerVersions<Task>(rows, [saved], "id", "version");
-    query.setState({ data });
+    const { data, dataUpdatedAt: updatedAt, isInvalidated } = query.state;
+    if (!Array.isArray(data) || !data.some(({ id }) => id === saved.id))
+      continue;
+    const rows = withNewerVersions<Task>(data, [saved], "id", "version");
+    queryClient.setQueryData(query.queryKey, rows, { updatedAt });
+    if (isInvalidated) query.invalidate();
   }
 }
 

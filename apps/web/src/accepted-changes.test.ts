@@ -14,6 +14,7 @@ import {
   outcomeTasksQuery,
   projectTasksQuery,
   showSavedTask,
+  timelineQuery,
   viewPreferencesQuery,
 } from "./api.ts";
 import { displayViews } from "./display-options.ts";
@@ -93,6 +94,15 @@ function answers(body: object, from: "the server" | "the worker") {
   );
 }
 
+function answersLater(body: object) {
+  let answer = () => {};
+  const answered = new Promise<Response>((resolve) => {
+    answer = () => resolve(Response.json(body));
+  });
+  vi.stubGlobal("fetch", () => answered);
+  return () => answer();
+}
+
 const listed = (...data: ListedTask[]) => ({ data, nextCursor: null });
 
 afterEach(() => {
@@ -139,6 +149,26 @@ for (const { list, query } of lists) {
     expect(await read(client)).toEqual([newer, other]);
   });
 
+  test(`${list} keeps a saved task when a read that started before the save ends after it, or is cancelled`, async () => {
+    const client = signedIn();
+    answers(listed(task(1, "Before")), "the server");
+    await read(client);
+    const answerTheRead = answersLater(listed(task(1, "Before")));
+    const ended = read(client);
+    const saved = task(2, "Saved");
+    showSavedTask(client, saved, captureSession(client));
+    answerTheRead();
+    expect(await ended).toEqual([saved]);
+
+    answersLater(listed(task(2, "Saved")));
+    const cancelled = read(client).catch(() => {});
+    const savedAgain = task(3, "Saved again");
+    showSavedTask(client, savedAgain, captureSession(client));
+    await client.cancelQueries({ queryKey: query.queryKey });
+    await cancelled;
+    expect(client.getQueryData(query.queryKey)).toEqual([savedAgain]);
+  });
+
   test(`${list} drops a saved task that an answer no longer contains`, async () => {
     const client = signedIn();
     answers(listed(task(1, "Before")), "the server");
@@ -167,6 +197,15 @@ test("a saved task changes neither a newer row nor when its list is read again, 
     isInvalidated: true,
   });
   expect(client.getQueryData(newer)).toEqual([task(3, "Newer")]);
+});
+
+test("a saved task leaves cached arrays without the task untouched", () => {
+  const client = signedIn();
+  const { queryKey } = timelineQuery("ENG-1");
+  client.setQueryData(queryKey, []);
+  const before = client.getQueryState(queryKey);
+  showSavedTask(client, task(2, "Saved"), captureSession(client));
+  expect(client.getQueryState(queryKey)).toBe(before);
 });
 
 const mine = record("user", 1, "priority");
