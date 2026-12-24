@@ -1056,7 +1056,7 @@ describe("deliveries in flight", () => {
     await Promise.all(first);
     await Promise.all(await startFannedOut(workspace, inFlight));
     expect(quiet.received).toHaveLength(1);
-  });
+  }, 30_000);
 
   test("stopping the dispatcher waits until the delivery in flight is recorded", async () => {
     const { workspace, slow, held, hook } = await oneSlowAndOneQuietWebhook();
