@@ -1,5 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { DisplayName, Email, Handle, Password, User } from "./actors.ts";
+import { deprecatedOperation } from "./deprecation.ts";
 import { SsoProviderSummary } from "./identity-providers.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
@@ -161,11 +162,27 @@ export type SignInLinkPreview = z.infer<typeof SignInLinkPreview>;
 
 const signInLinkParams = z.object({ token: z.string().min(1) });
 
+export const LinkToken = z
+  .object({
+    token: z.string().min(1).openapi({
+      description: "The token after `#token=` in the link.",
+    }),
+  })
+  .openapi("LinkToken");
+
+export const linkTokenRequest = {
+  body: {
+    required: true,
+    content: { "application/json": { schema: LinkToken } },
+  },
+} as const;
+
 const unusableSignInLinkResponse = problemResponse(
   "The link is unknown, used, or expired, or its admin is no longer an active admin.",
 );
 
 export const getSignInLinkRoute = createRoute({
+  ...deprecatedOperation("previewSignInLink"),
   method: "get",
   path: "/api/v1/sign-in-links/{token}",
   operationId: "getSignInLink",
@@ -181,6 +198,7 @@ export const getSignInLinkRoute = createRoute({
 });
 
 export const signInWithLinkRoute = createRoute({
+  ...deprecatedOperation("signInWithLinkToken"),
   method: "post",
   path: "/api/v1/sign-in-links/{token}",
   operationId: "signInWithLink",
@@ -194,6 +212,26 @@ export const signInWithLinkRoute = createRoute({
     403: problemResponse("The origin does not match."),
     404: unusableSignInLinkResponse,
   },
+});
+
+export const previewSignInLinkRoute = createRoute({
+  method: "post",
+  path: "/api/v1/sign-in-link-preview",
+  operationId: "previewSignInLink",
+  request: linkTokenRequest,
+  responses: {
+    ...getSignInLinkRoute.responses,
+    400: validationResponse,
+    403: problemResponse("The origin does not match."),
+  },
+});
+
+export const signInWithLinkTokenRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/sign-in-link",
+  operationId: "signInWithLinkToken",
+  request: linkTokenRequest,
+  responses: { ...signInWithLinkRoute.responses, 400: validationResponse },
 });
 
 export const logoutRoute = createRoute({

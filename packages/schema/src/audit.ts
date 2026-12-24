@@ -4,7 +4,7 @@ import { authenticated, unauthenticatedResponse } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { validationResponse } from "./problem.ts";
 import { BooleanQuery } from "./tasks.ts";
-import { adminOnlyResponse } from "./users.ts";
+import { ownerOnlyResponse } from "./users.ts";
 
 export const auditEntryTypes = {
   setup:
@@ -59,6 +59,8 @@ export const auditEntryTypes = {
   oauthClientSecretRotate: "An admin replaced an OAuth client's secret.",
   oauthRevoke:
     "An MCP client's OAuth access as a person or as an agent ended. The client or the person who approved it revoked it, or the client presented a used refresh token outside its 30-minute repeat, with `reason` `refresh-reuse`. A connection that acts as an agent also ends when an admin revokes it, with `agent-deactivated` when the agent is deactivated, with `approver-deactivated` or `approver-lost-admin` when its approver is deactivated or stops being a workspace admin, and with `password-reset` when the server CLI resets the approver's password. Records the client ID and the scopes, and for an agent the grant, the approver, and the agent.",
+  teamCreationChange: "The setting for who can create teams changed.",
+  teamVisibilityChange: "A team changed between private and public.",
 } as const;
 
 export type AuditEntryType = keyof typeof auditEntryTypes;
@@ -155,7 +157,7 @@ export const listAuditEntriesRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });
 
@@ -174,6 +176,6 @@ export const listAuditEntryTypesRoute = createRoute({
       },
     },
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });

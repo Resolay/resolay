@@ -1,4 +1,7 @@
-import { type SignInLinkPreview, signInWithLinkRoute } from "@resolay/schema";
+import {
+  type SignInLinkPreview,
+  signInWithLinkTokenRoute,
+} from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
@@ -44,7 +47,8 @@ function ConfirmSignIn({
   preview: SignInLinkPreview;
 }) {
   const signIn = useMutation({
-    mutationFn: () => api.request(signInWithLinkRoute, { params: { token } }),
+    mutationFn: () =>
+      api.request(signInWithLinkTokenRoute, { body: { token } }),
     onSuccess: () => startOverInEveryTab("/"),
   });
   if (isProblem(signIn.error, "not-found")) return <UnusableLink />;

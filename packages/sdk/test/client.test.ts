@@ -403,6 +403,7 @@ test("requestAll follows nextCursor and collects every item", async () => {
     name: key,
     agentGuidance: null,
     createdAt: at,
+    visibility: "private",
     myRole: "admin",
   });
   const server = fakeServer(
@@ -771,6 +772,7 @@ describe("moves, key changes, and hidden tasks", () => {
         name: "Core",
         agentGuidance: null,
         createdAt: at,
+        visibility: "private",
         myRole: "admin",
       }),
     );

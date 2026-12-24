@@ -65,23 +65,35 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(pullRequestTables);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
-    "ALTER TABLE app_user ADD COLUMN email_trusted boolean",
+    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
   );
   await previous.pool.query(
     "ALTER TABLE web_session ADD COLUMN opened_with text",
   );
+  await previous.pool.query(
+    "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private'",
+  );
+  await previous.pool.query(
+    "ALTER TABLE event ADD COLUMN team_public boolean NOT NULL DEFAULT false",
+  );
   return previous;
 }
 
-async function migrateToThisRelease({
-  pool,
-}: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
+async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("DROP TABLE task_pull_request, pull_request");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
+  await pool.query(
+    "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
+  );
   await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
-  await migrate(drizzle({ client: pool }), { migrationsFolder });
+  await pool.query("ALTER TABLE project DROP COLUMN visibility");
+  await pool.query("ALTER TABLE event DROP COLUMN team_public");
+}
+
+async function migrateToThisRelease(previous: TestDatabase): Promise<void> {
+  await dropTheColumnsOfLaterReleases(previous);
+  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
 }
 
 async function acceptAuditRowsOfThisRelease({ pool }: TestDatabase) {
@@ -1351,11 +1363,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     title: "Keep the number",
     projectId: team.id,
   });
-  await pool.query("DROP TABLE rate_limit_bucket");
-  await pool.query("DROP TABLE task_pull_request, pull_request");
-  await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE app_user DROP COLUMN email_trusted");
-  await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
+  await dropTheColumnsOfLaterReleases(workspace);
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1368,6 +1376,8 @@ test("the outcomes migration preserves every stored row and leaves every task wi
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
     task: `'{"outcome_id":null}'::jsonb`,
     web_session: `'{"opened_with":null}'::jsonb`,
+    project: `'{"visibility":"private"}'::jsonb`,
+    event: `'{"team_public":false}'::jsonb`,
   };
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
@@ -1715,4 +1725,122 @@ test("the session origin migration keeps every existing session with no stored o
   await expect(
     pool.query("UPDATE web_session SET opened_with = 'token'"),
   ).rejects.toThrow(/web_session_opened_with/);
+});
+
+async function databaseWithATeamBeforeItsVisibility() {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0043_web_session_opened_with"),
+  });
+  const { rows: actors } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('system', 'system', 'System') RETURNING id",
+  );
+  const { rows: accepted } = await pool.query<{ action: string }>(
+    String.raw`SELECT (regexp_matches(pg_get_constraintdef(oid), '''(\w+)''::text', 'g'))[1] AS action FROM pg_constraint WHERE conname = 'auth_audit_known_action'`,
+  );
+  const earlierAuditActions = accepted.map((row) => row.action);
+  expect(earlierAuditActions).toHaveLength(31);
+  expect(earlierAuditActions).toContain("auditRetentionChange");
+  const addTeamWithAnEvent = async (key: string, seq: number) => {
+    const { rows } = await pool.query<{ id: string }>("SELECT uuidv7() AS id");
+    const { id } = one(rows);
+    await pool.query(
+      "INSERT INTO project_key (key, project_id) VALUES ($1, $2)",
+      [key, id],
+    );
+    await pool.query(
+      "INSERT INTO project (id, key, name) VALUES ($2, $1, $1)",
+      [key, id],
+    );
+    await pool.query(
+      "INSERT INTO event (seq, type, actor_id, actor_kind, subject_type, subject_id, project_id, data) VALUES ($1, 'project.created', $2, 'system', 'project', $3, $3, '{}')",
+      [seq, one(actors).id, id],
+    );
+  };
+  const addAuditEntries = (actions: readonly string[]) =>
+    pool.query(
+      "INSERT INTO auth_audit (action, outcome) SELECT action, 'success' FROM unnest($1::text[]) AS action",
+      [actions],
+    );
+  const stored = async () => ({
+    teams: (
+      await pool.query("SELECT key, visibility FROM project ORDER BY key")
+    ).rows,
+    events: (
+      await pool.query(
+        "SELECT seq::integer, team_public FROM event ORDER BY seq",
+      )
+    ).rows,
+    auditActions: (
+      await pool.query<{ action: string }>(
+        "SELECT action FROM auth_audit ORDER BY id",
+      )
+    ).rows.map((row) => row.action),
+  });
+  return {
+    pool,
+    db,
+    earlierAuditActions,
+    addTeamWithAnEvent,
+    addAuditEntries,
+    stored,
+  };
+}
+
+test("the team visibility migration makes every existing team private and no stored event public, keeps every stored audit action, and then accepts the two new audit actions and refuses an unknown action or visibility", async () => {
+  const {
+    pool,
+    db,
+    earlierAuditActions,
+    addTeamWithAnEvent,
+    addAuditEntries,
+    stored,
+  } = await databaseWithATeamBeforeItsVisibility();
+  await addTeamWithAnEvent("ENG", 1);
+  await addTeamWithAnEvent("OPS", 2);
+  await addAuditEntries(earlierAuditActions);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await stored()).toEqual({
+    teams: [
+      { key: "ENG", visibility: "private" },
+      { key: "OPS", visibility: "private" },
+    ],
+    events: [
+      { seq: 1, team_public: false },
+      { seq: 2, team_public: false },
+    ],
+    auditActions: earlierAuditActions,
+  });
+  await addAuditEntries(["teamCreationChange", "teamVisibilityChange"]);
+  await expect(addAuditEntries(["teamRename"])).rejects.toMatchObject({
+    code: "23514",
+    constraint: "auth_audit_known_action",
+  });
+  await pool.query("UPDATE project SET visibility = 'public'");
+  await expect(
+    pool.query("UPDATE project SET visibility = 'secret'"),
+  ).rejects.toMatchObject({ code: "23514", constraint: "project_visibility" });
+});
+
+test("after the team visibility migration, statements written for the schema before it still create a team, append an event and write each earlier audit action, and the team is private and the event is not public", async () => {
+  const {
+    db,
+    earlierAuditActions,
+    addTeamWithAnEvent,
+    addAuditEntries,
+    stored,
+  } = await databaseWithATeamBeforeItsVisibility();
+  await migrate(db, { migrationsFolder });
+
+  await addTeamWithAnEvent("ENG", 1);
+  await addAuditEntries(earlierAuditActions);
+
+  expect(await stored()).toEqual({
+    teams: [{ key: "ENG", visibility: "private" }],
+    events: [{ seq: 1, team_public: false }],
+    auditActions: earlierAuditActions,
+  });
 });
