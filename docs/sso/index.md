@@ -33,7 +33,7 @@ Before these rules, the callback refuses a sign-in with `state-mismatch` when th
 
 `emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified` for OpenID Connect only, `always` trusts every email, and `never` trusts none. SAML accepts `never` or `always`. Sign-in never changes a role.
 
-Resolay records whether an account's email was trusted when the account was created. It always is for an account from workspace setup, the `admin create` command, or an invite. For an account that JIT created, it depends on the provider's `emailTrust` at that sign-in. Linking a provider later does not change the record. Accounts created before migration `0041_app_user_email_trusted` count as created with a trusted email.
+Resolay records whether an account's email was trusted when the account was created. It always is for an account from workspace setup, the `admin create` command, or an invite. For an account that JIT created, it depends on the provider's `emailTrust` at that sign-in. Linking a provider later does not change the record. Accounts created before migration `0041_app_user_email_trusted` count as created with a trusted email. To review the ones that JIT created, look in the [audit log](../operating/audit-log.md) for successful `ssoLogin` entries whose `metadata.decision` is `provision`, for as long as the log keeps them.
 
 ## Sign-in methods
 
