@@ -1,6 +1,7 @@
 import { and, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { type Database, one, type Queryable } from "../db/client.ts";
+import { queryFailure } from "../db/query-failure.ts";
 import { failureLimitAddress, rateLimitBucket } from "../db/schema.ts";
 import type { AppEnv, Caller } from "./caller.ts";
 
@@ -173,7 +174,9 @@ export function startPruningIdleBuckets(
   const pass = async () => {
     const pruned = await pruneIdleBuckets(db, now(), pace.batch).catch(
       (error) => {
-        process.stderr.write(`rate limit pruning: ${String(error)}\n`);
+        process.stderr.write(
+          `rate limit pruning: ${queryFailure(error) ?? error}\n`,
+        );
         return 0;
       },
     );

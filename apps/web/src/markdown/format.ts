@@ -10,9 +10,9 @@ import {
   MarkdownSerializer,
   type MarkdownSerializerState,
 } from "prosemirror-markdown";
-import { Mark, type Node } from "prosemirror-model";
+import { Fragment, Mark, type Node } from "prosemirror-model";
 import { safeHref } from "./links.ts";
-import { type CellAlignment, nodes, schema } from "./schema.ts";
+import { type CellAlignment, marks, nodes, schema } from "./schema.ts";
 
 const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
@@ -454,6 +454,15 @@ function cellMarkdown(cell: Node): string {
     .replace(/\|/g, "\\|");
 }
 
+function withoutEscapesInCode(node: Node): Node {
+  if (marks.code.isInSet(node.marks)) {
+    return node.mark(marks.escapedUnderscore.removeFromSet(node.marks));
+  }
+  return node.isLeaf
+    ? node
+    : node.copy(Fragment.from(node.children.map(withoutEscapesInCode)));
+}
+
 export function serializeMarkdown(doc: Node): string {
-  return serializer.serialize(doc).trimEnd();
+  return serializer.serialize(withoutEscapesInCode(doc)).trimEnd();
 }
