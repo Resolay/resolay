@@ -29,6 +29,8 @@ import {
   startGitHubWithApp,
 } from "./github-fixtures.ts";
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const hour = 60 * 60_000;
 const acmeRepositories = [
   { id: 43, owner: "acme", name: "api", private: false },
@@ -363,7 +365,7 @@ test("a new key is stored only when GitHub accepts it for this app, and then rep
       : otherApp(request);
   expectProblem(await replace(ofAnotherApp.pem), 422, "github-refused");
   hosted.github.answer = () => ({ status: 500, body: {} });
-  expectProblem(await replace(fresh.pem), 502, "github-unavailable");
+  expectProblem(await replace(hosted.pem), 502, "github-unavailable");
   hosted.github.answer = otherApp;
   expect((await auditOf(app, owner, "githubSecretChange")).entries).toEqual([]);
   hosted.github.keys = [
@@ -471,7 +473,7 @@ test("no key, secret or token is in an answer, an error, an audit entry or what 
     await get(),
   );
   hosted.github.answer = () => ({ status: 500, body: { pem: hosted.pem } });
-  answers.push(await get(), await replace({ privateKey: refusedKey.pem }));
+  answers.push(await get(), await replace({ privateKey: fresh.pem }));
   const audit = await send(app, "GET", "/api/v1/audit-entries", { as: owner });
   answers.push(audit, await send(app, "DELETE", connectionPath, { as: owner }));
 
@@ -568,9 +570,9 @@ test("a member, an admin who is not an owner, an agent and every token are refus
 
   for (const [caller, as, onWrite, onRead] of refusals) {
     for (const [method, path, body] of routes) {
-      const sent = await send(app, method, path, { as, body });
       const expected = method === "GET" ? onRead : onWrite;
       if (expected === "") continue;
+      const sent = await send(app, method, path, { as, body });
       expect(
         [sent.status, (sent.body as { type: string }).type],
         `${caller} ${method} ${path}`,

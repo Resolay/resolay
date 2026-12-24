@@ -11,7 +11,6 @@ export const GitHubRepository = z
     private: z.boolean(),
   })
   .openapi("GitHubRepository");
-export type GitHubRepository = z.infer<typeof GitHubRepository>;
 
 export const GitHubConnection = z
   .object({
@@ -66,7 +65,6 @@ export const GitHubManifest = z
     }),
   })
   .openapi("GitHubManifest");
-export type GitHubManifest = z.infer<typeof GitHubManifest>;
 
 export const ConnectGitHub = z
   .strictObject({

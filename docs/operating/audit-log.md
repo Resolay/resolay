@@ -78,6 +78,18 @@ A connection that acts as an agent writes `oauthRevoke` in every one of these ca
 
 The admin is the actor in each entry. A maximum access change counts the grants it narrowed and their distinct people. Raising the maximum records zero for both counts.
 
+## GitHub connection
+
+| Type                 | Records                                                                                                          | Metadata                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `githubConnect`      | A workspace owner connected the server to a GitHub App.                                                          | `appId`, `slug`, `account`.                        |
+| `githubDisconnect`   | A workspace owner disconnected the server from its GitHub App, which deleted its key, secrets, and repositories. | `appId`, `slug`, `account`.                        |
+| `githubSecretChange` | A workspace owner replaced the GitHub App's private key.                                                         | `appId`, and `secret` with the value `privateKey`. |
+
+The owner is the actor in each entry. No entry holds a key or a secret.
+
+A replica that runs a version without these types fails on a page of audit entries that holds one. Stop such replicas before an owner connects the server to GitHub.
+
 ## Changes made through an app connection
 
 When someone approves an MCP client in the browser, every event written through that connection stores a copy of the connection's ID, the person who approved it, the agent it acts as if any, the app's client ID, and the app's name. The copy stays readable after the connection ends or the app is deleted, for as long as an audit entry. See [Retention](#retention). **Event retention** doesn't apply to the copy, so the list can include an event that the event API no longer returns.

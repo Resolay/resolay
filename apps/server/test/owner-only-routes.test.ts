@@ -102,6 +102,9 @@ const ownerAnswers: Partial<Record<OperationId, number>> = {
   approveOAuthClientDocument: 400,
   getOAuthClientApproval: 404,
   disableOAuthClientApproval: 404,
+  connectGitHub: 400,
+  getGitHubConnection: 404,
+  replaceGitHubPrivateKey: 404,
 };
 
 const adminAnswers: Partial<Record<OperationId, number>> = {

@@ -309,6 +309,13 @@
       "when": 1798144873441,
       "tag": "0043_web_session_opened_with",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798153206047,
+      "tag": "0048_github_connection",
+      "breakpoints": true
     }
   ]
 }

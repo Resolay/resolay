@@ -157,6 +157,23 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
+  "github-connection": {
+    actions: [
+      "convertCode",
+      "storeConnection",
+      "disconnect",
+      "beginList",
+      "storeList",
+      "pasteKey",
+      "storeKey",
+    ],
+    invariants: [
+      "everyConnectedAnswerHasItsConnection",
+      "repositoriesBelongToTheConnectedApp",
+      "storedListIsTheNewestStored",
+      "keyBelongsToTheConnectedApp",
+    ],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -504,6 +521,11 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
+    singleWorker: true,
+  },
+  "formal/github-connection.tla.ts": {
+    inventory: inventory["github-connection"],
+    minimumStates: 2000,
     singleWorker: true,
   },
 
@@ -1023,6 +1045,34 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/github-connection-replace-connection.tla.ts": mutant(
+    "github-connection",
+    "everyConnectedAnswerHasItsConnection",
+    "convertCode(*) convertCode(*) storeConnection(*) storeConnection(*)",
+    valueIs("answers", "connected", 0),
+    valueIs("answers", "connected", 1),
+  ),
+  "formal/mutants/github-connection-list-of-another-app.tla.ts": mutant(
+    "github-connection",
+    "repositoriesBelongToTheConnectedApp",
+    "convertCode(*) convertCode(*) storeConnection(*) beginList(*) disconnect storeConnection(*) storeList(*)",
+    valueIs("app", 2),
+    valueIs("repositories", 1, "app"),
+  ),
+  "formal/mutants/github-connection-older-list-wins.tla.ts": mutant(
+    "github-connection",
+    "storedListIsTheNewestStored",
+    "convertCode(*) storeConnection(*) beginList(*) beginList(*) storeList(*) storeList(*)",
+    valueIs("repositories", 1, "started"),
+    valueIs("newestStored", 2),
+  ),
+  "formal/mutants/github-connection-key-of-another-app.tla.ts": mutant(
+    "github-connection",
+    "keyBelongsToTheConnectedApp",
+    "convertCode(*) convertCode(*) storeConnection(*) pasteKey disconnect storeConnection(*) storeKey",
+    valueIs("key", 1),
+    valueIs("app", 2),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

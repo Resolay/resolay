@@ -1,6 +1,7 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  type AuditEntryType,
   connectGitHubRoute,
   createGitHubManifestRoute,
   disconnectGitHubRoute,
@@ -12,7 +13,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
 import { sessionHashOf } from "../../auth/sessions.ts";
-import { readSnapshot } from "../../db/client.ts";
+import { type Queryable, readSnapshot } from "../../db/client.ts";
 import {
   deleteGitHubApp,
   findGitHubApp,
@@ -95,6 +96,20 @@ export function registerGitHubRoutes(
   { db, publicUrl, secretKey, egressAllow, githubApiUrl, now }: AppDependencies,
 ): void {
   const reach = { apiUrl: githubApiUrl, now: () => now().getTime() };
+  const record = (
+    tx: Queryable,
+    c: Context<AppEnv>,
+    actorId: string,
+    action: AuditEntryType,
+    detail: Record<string, unknown>,
+  ) =>
+    audit(tx, {
+      action,
+      outcome: "success",
+      actorId,
+      client: clientInfo(c),
+      detail,
+    });
 
   app.openapi(createGitHubManifestRoute, (c) => {
     const auth = authorizeOwnerSession(c);
@@ -166,14 +181,8 @@ export function registerGitHubRoutes(
         privateKey: seal(secretKey, created.pem),
         webhookSecrets: seal(secretKey, JSON.stringify(secrets)),
       });
-      if (!inserted) return null;
-      await audit(tx, {
-        action: "githubConnect",
-        outcome: "success",
-        actorId: auth.user.id,
-        client: clientInfo(c),
-        detail: { appId, slug, account },
-      });
+      const detail = { appId, slug, account };
+      if (inserted) await record(tx, c, auth.user.id, "githubConnect", detail);
       return inserted;
     });
     if (!stored) return problem(c, "github-already-connected");
@@ -218,17 +227,11 @@ export function registerGitHubRoutes(
     }
     const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     const replaced = await db.transaction(async (tx) => {
-      if (!(await replacePrivateKey(tx, appId, seal(secretKey, pem)))) {
-        return false;
-      }
-      await audit(tx, {
-        action: "githubSecretChange",
-        outcome: "success",
-        actorId: auth.user.id,
-        client: clientInfo(c),
-        detail: { appId, secret: "privateKey" },
-      });
-      return true;
+      const stored = await replacePrivateKey(tx, appId, seal(secretKey, pem));
+      const detail = { appId, secret: "privateKey" };
+      if (stored)
+        await record(tx, c, auth.user.id, "githubSecretChange", detail);
+      return stored;
     });
     return replaced ? c.body(null, 204) : problem(c, "not-found");
   });
@@ -240,13 +243,8 @@ export function registerGitHubRoutes(
       const removed = await deleteGitHubApp(tx);
       if (!removed) return;
       const { appId, slug, account } = removed;
-      await audit(tx, {
-        action: "githubDisconnect",
-        outcome: "success",
-        actorId: auth.user.id,
-        client: clientInfo(c),
-        detail: { appId, slug, account },
-      });
+      const detail = { appId, slug, account };
+      await record(tx, c, auth.user.id, "githubDisconnect", detail);
     });
     return c.body(null, 204);
   });
