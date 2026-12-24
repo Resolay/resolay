@@ -189,7 +189,7 @@ test("a notification opens its task from the Inbox with the comment in Activity,
     .toEqual(["taskNewComment"]);
 
   await signIn(page, reader.credentials);
-  await page.goto("/inbox");
+  await page.goto("/inbox?tab=other");
   const notification = page
     .getByRole("list", { name: "Notifications" })
     .getByRole("link", { name: title });
@@ -201,7 +201,7 @@ test("a notification opens its task from the Inbox with the comment in Activity,
   await expect(activity(page)).toContainText("Flour is on the top shelf.");
 
   await page.goBack();
-  await expect(page).toHaveURL("/inbox");
+  await expect(page).toHaveURL("/inbox?tab=other");
   await expect(notification).toBeFocused();
 });
 
