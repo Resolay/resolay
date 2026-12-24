@@ -184,3 +184,51 @@ test("a direct task link opens the task after signing in, and Sign out in the wo
   await menu.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/sign-in");
 });
+
+test("signing out in one tab takes the other tab from its task to the sign-in page, and signing in as another person there opens the task again for that person", async ({
+  page,
+  context,
+}) => {
+  const { api, project } = await workspace();
+  const first = await newReader(api, project);
+  const second = await newReader(api, project);
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: `Paint the fence ${suffix()}` },
+  });
+  const taskPath = `/tasks/${task.identifier}`;
+  await signIn(page, first.credentials);
+  await page.goto(taskPath);
+  await page.route(`**/api/v1${taskPath}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 500, body: "" })
+      : route.fallback(),
+  );
+  const description = page.getByRole("region", { name: "Description" });
+  await description.getByRole("textbox").click();
+  await page.keyboard.type("Not saved yet.");
+  await expect(description.getByRole("alert")).toBeVisible();
+
+  const otherTab = await context.newPage();
+  await otherTab.goto("/");
+  const menu = await openWorkspaceMenu(otherTab);
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET" && request.url().includes("/api/v1/tasks/"))
+      writes.push(`${request.method()} ${request.url()}`);
+  });
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(otherTab).toHaveURL("/sign-in");
+  await expect(page).toHaveURL(
+    ({ pathname, searchParams }) =>
+      pathname === "/sign-in" && searchParams.get("redirect") === taskPath,
+  );
+
+  await signIn(otherTab, second.credentials);
+  await expect(page).toHaveURL(taskPath);
+  await expect(description).toBeVisible();
+  await expect(description).not.toContainText("Not saved yet.");
+  expect(writes).toEqual([]);
+  await expect(await openWorkspaceMenu(page)).toContainText(
+    second.credentials.email,
+  );
+});
