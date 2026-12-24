@@ -7,6 +7,7 @@ import {
   viewPreferencesOf,
 } from "@resolay/schema";
 import { z } from "zod";
+import { holdCallerRole } from "../../db/locks.ts";
 import {
   deleteViewPreferences,
   namedViewPreferences,
@@ -78,7 +79,12 @@ export function registerViewPreferencesRoutes(
       const { errors } = validationProblem("json", change.error);
       return problem(c, "validation", { errors });
     }
-    const updated = await replacePreferences(db, id, change.data.preferences);
+    const updated = await db.transaction(async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      return (await visibleTo(tx, auth.caller, row))
+        ? replacePreferences(tx, id, change.data.preferences)
+        : undefined;
+    });
     if (!updated) return problem(c, "not-found");
     return c.json(updated, 200);
   });

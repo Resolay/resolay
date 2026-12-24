@@ -28,7 +28,7 @@ import {
 } from "../domain/graph.ts";
 import type { NewEvent, Refusable } from "../events/log.ts";
 import type { Transaction } from "./client.ts";
-import { lockTaskGraph } from "./locks.ts";
+import { holdCallerRole, lockTaskGraph } from "./locks.ts";
 import { dependency, project, task } from "./schema.ts";
 import {
   dependentsWhere,
@@ -59,6 +59,7 @@ async function locatePair(
   ref: TaskRef,
   blockerRef: TaskRef,
 ): Promise<{ blockedId: TaskId; blockerId: TaskId } | null> {
+  await holdCallerRole(tx, reader);
   const blocked = await locateTask(tx, reader, ref);
   const blocker = blocked && (await locateTask(tx, reader, blockerRef));
   return blocked && blocker

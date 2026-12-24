@@ -15,6 +15,7 @@ import {
   updateNotificationSettingsRoute,
 } from "@resolay/schema";
 import { and, eq } from "drizzle-orm";
+import { holdCallerRole } from "../../db/locks.ts";
 import {
   archiveGroup,
   archiveReadUpTo,
@@ -172,10 +173,16 @@ export function registerNotificationRoutes(
         .where(memberKey(located.projectId, targetId));
       if (!member) return problem(c, "actor-not-member");
     }
-    await db
-      .insert(taskSubscriber)
-      .values({ taskId: located.id, userId: targetId })
-      .onConflictDoNothing();
+    const subscribed = await db.transaction(async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      if (!(await locateTask(tx, auth.caller, located.id))) return false;
+      await tx
+        .insert(taskSubscriber)
+        .values({ taskId: located.id, userId: targetId })
+        .onConflictDoNothing();
+      return true;
+    });
+    if (!subscribed) return problem(c, "not-found");
     return c.body(null, 204);
   });
 
@@ -189,14 +196,20 @@ export function registerNotificationRoutes(
     if (personNamed(userId, caller).toLowerCase() !== caller.id) {
       return problem(c, "forbidden");
     }
-    await db
-      .delete(taskSubscriber)
-      .where(
-        and(
-          eq(taskSubscriber.taskId, located.id),
-          eq(taskSubscriber.userId, caller.id),
-        ),
-      );
+    const unsubscribed = await db.transaction(async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      if (!(await locateTask(tx, auth.caller, located.id))) return false;
+      await tx
+        .delete(taskSubscriber)
+        .where(
+          and(
+            eq(taskSubscriber.taskId, located.id),
+            eq(taskSubscriber.userId, caller.id),
+          ),
+        );
+      return true;
+    });
+    if (!unsubscribed) return problem(c, "not-found");
     return c.body(null, 204);
   });
 
