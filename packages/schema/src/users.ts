@@ -179,7 +179,7 @@ export const acceptInviteRoute = createRoute({
 
 export const previewInviteRoute = createRoute({
   method: "post",
-  path: "/api/v1/auth/invite/preview",
+  path: "/api/v1/invite-preview",
   operationId: "previewInvite",
   request: linkTokenRequest,
   responses: {

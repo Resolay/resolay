@@ -181,7 +181,7 @@ export const accessContract = defineAccessContract({
     publicAccess(200),
   ),
   previewSignInLink: operation(
-    "post /api/v1/auth/sign-in-link/preview",
+    "post /api/v1/sign-in-link-preview",
     publicAccess(200),
   ),
   signInWithLinkToken: operation(
@@ -250,10 +250,7 @@ export const accessContract = defineAccessContract({
     "post /api/v1/invite-tokens/{token}/accept",
     publicAccess(201),
   ),
-  previewInvite: operation(
-    "post /api/v1/auth/invite/preview",
-    publicAccess(200),
-  ),
+  previewInvite: operation("post /api/v1/invite-preview", publicAccess(200)),
   acceptInviteWithToken: operation(
     "post /api/v1/auth/invite/accept",
     publicAccess(201),

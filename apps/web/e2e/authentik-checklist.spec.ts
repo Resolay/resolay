@@ -1029,7 +1029,7 @@ test.describe("the Authentik checklist script", () => {
       memberEmailVerified: true,
       passwordOnIdentification: false,
     });
-    const linkPreview = /^POST \/api\/v1\/auth\/sign-in-link\/preview$/;
+    const linkPreview = /^POST \/api\/v1\/sign-in-link-preview$/;
     let previews = 0;
     world.gate.unavailableWhen = (call) => {
       if (!linkPreview.test(call)) return false;

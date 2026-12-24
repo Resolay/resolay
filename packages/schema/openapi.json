@@ -13403,7 +13403,7 @@
         }
       }
     },
-    "/api/v1/auth/sign-in-link/preview": {
+    "/api/v1/sign-in-link-preview": {
       "post": {
         "operationId": "previewSignInLink",
         "requestBody": {
@@ -15497,7 +15497,7 @@
         }
       }
     },
-    "/api/v1/auth/invite/preview": {
+    "/api/v1/invite-preview": {
       "post": {
         "operationId": "previewInvite",
         "requestBody": {

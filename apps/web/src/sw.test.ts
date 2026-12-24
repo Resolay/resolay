@@ -174,12 +174,17 @@ async function browser(
     if (request.method === "DELETE") return new Response(null, { status: 204 });
     if (
       pathname === "/api/v1/auth/login" ||
-      pathname === "/api/v1/auth/sign-in-link"
+      pathname === "/api/v1/auth/sign-in-link" ||
+      (pathname.startsWith("/api/v1/sign-in-links/") &&
+        request.method === "POST")
     ) {
       server.signedIn = (await request.json()).person;
       return Response.json({});
     }
-    if (pathname === "/api/v1/auth/sign-in-link/preview") {
+    if (
+      pathname.startsWith("/api/v1/sign-in-links/") ||
+      pathname === "/api/v1/sign-in-link-preview"
+    ) {
       return Response.json({});
     }
     if (pathname === "/api/v1/auth/logout") {
@@ -284,14 +289,14 @@ async function browser(
         method: "POST",
         body: JSON.stringify({ person }),
       }),
-    signInByLink: (person: string) =>
-      send("/api/v1/auth/sign-in-link", {
+    signInByLink: (person: string, path: string) =>
+      send(path, {
         method: "POST",
         body: JSON.stringify({ person }),
       }),
     signOut: () => send("/api/v1/auth/logout", { method: "POST" }),
-    previewTheSignInLink: () =>
-      send("/api/v1/auth/sign-in-link/preview", { method: "POST" }),
+    previewTheSignInLink: (method: string, path: string) =>
+      send(path, { method }),
     openTheApp: () => send("/api/v1/me"),
     openProjects: () => send("/api/v1/projects?limit=200"),
     personShownOffline: async (): Promise<string | null> =>
@@ -360,7 +365,13 @@ describe("push when one person's session replaces another's", () => {
     { how: "signs in", signIn: (device: Device) => device.signIn("grace") },
     {
       how: "opens a sign-in link",
-      signIn: (device: Device) => device.signInByLink("grace"),
+      signIn: (device: Device) =>
+        device.signInByLink("grace", "/api/v1/auth/sign-in-link"),
+    },
+    {
+      how: "uses the deprecated operation of a sign-in link",
+      signIn: (device: Device) =>
+        device.signInByLink("grace", "/api/v1/sign-in-links/token"),
     },
   ])(
     "the outgoing person's subscription ends before the next person, who $how, can turn push on",
@@ -380,15 +391,21 @@ describe("push when one person's session replaces another's", () => {
     },
   );
 
-  test("the preview of a sign-in link keeps the person's push and saved answers", async () => {
-    const device = await adaWithPush();
-    const saved = device.cache.savedOfThePerson();
+  test.each([
+    ["POST", "/api/v1/sign-in-link-preview"],
+    ["GET", "/api/v1/sign-in-links/token"],
+  ])(
+    "the preview of a sign-in link by %s %s keeps the person's push and saved answers",
+    async (method, path) => {
+      const device = await adaWithPush();
+      const saved = device.cache.savedOfThePerson();
 
-    await device.previewTheSignInLink();
+      await device.previewTheSignInLink(method, path);
 
-    await expectPushToReach(device, "ada");
-    expect(device.cache.savedOfThePerson()).toEqual(saved);
-  });
+      await expectPushToReach(device, "ada");
+      expect(device.cache.savedOfThePerson()).toEqual(saved);
+    },
+  );
 
   test("a cleanup lookup that answers late keeps the subscription of the next person, when the outgoing person had push off", async () => {
     const device = await adaSignedIn();

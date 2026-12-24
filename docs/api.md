@@ -224,9 +224,9 @@ Resolay does not version its API beyond `/api/v1`. An item that will be removed 
 
 A later release removes these operations. Each replacement takes the token of the link in the request body.
 
-| Deprecated                                  | Use instead                              |
-| ------------------------------------------- | ---------------------------------------- |
-| `GET /api/v1/sign-in-links/{token}`         | `POST /api/v1/auth/sign-in-link/preview` |
-| `POST /api/v1/sign-in-links/{token}`        | `POST /api/v1/auth/sign-in-link`         |
-| `GET /api/v1/invite-tokens/{token}`         | `POST /api/v1/auth/invite/preview`       |
-| `POST /api/v1/invite-tokens/{token}/accept` | `POST /api/v1/auth/invite/accept`        |
+| Deprecated                                  | Use instead                         |
+| ------------------------------------------- | ----------------------------------- |
+| `GET /api/v1/sign-in-links/{token}`         | `POST /api/v1/sign-in-link-preview` |
+| `POST /api/v1/sign-in-links/{token}`        | `POST /api/v1/auth/sign-in-link`    |
+| `GET /api/v1/invite-tokens/{token}`         | `POST /api/v1/invite-preview`       |
+| `POST /api/v1/invite-tokens/{token}/accept` | `POST /api/v1/auth/invite/accept`   |

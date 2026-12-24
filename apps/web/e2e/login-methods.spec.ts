@@ -63,7 +63,7 @@ test("an admin turns password sign-in off, the choice survives a reload, invites
           const previewed = answered(
             visitor,
             "POST",
-            /^\/api\/v1\/auth\/invite\/preview$/,
+            /^\/api\/v1\/invite-preview$/,
           );
           await visitor.goto(invite.url);
           const preview = InvitePreview.parse(await (await previewed).json());

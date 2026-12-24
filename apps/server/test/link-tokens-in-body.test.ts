@@ -42,7 +42,7 @@ const signInLink: Link = {
   },
   inBody: {
     preview: (app, token) =>
-      send(app, "POST", "/api/v1/auth/sign-in-link/preview", {
+      send(app, "POST", "/api/v1/sign-in-link-preview", {
         body: { token },
       }),
     use: (app, token) =>
@@ -63,7 +63,7 @@ const inviteLink: Link = {
   },
   inBody: {
     preview: (app, token) =>
-      send(app, "POST", "/api/v1/auth/invite/preview", { body: { token } }),
+      send(app, "POST", "/api/v1/invite-preview", { body: { token } }),
     use: (app, token, handle = "ada") =>
       send(app, "POST", "/api/v1/auth/invite/accept", {
         body: { token, ...account(handle) },

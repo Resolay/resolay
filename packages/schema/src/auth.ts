@@ -216,7 +216,7 @@ export const signInWithLinkRoute = createRoute({
 
 export const previewSignInLinkRoute = createRoute({
   method: "post",
-  path: "/api/v1/auth/sign-in-link/preview",
+  path: "/api/v1/sign-in-link-preview",
   operationId: "previewSignInLink",
   request: linkTokenRequest,
   responses: {
