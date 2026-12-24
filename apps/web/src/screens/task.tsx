@@ -74,8 +74,8 @@ import {
   useMentionSource,
 } from "../ui/markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
-import { PriorityIcon, priorities, priorityOf } from "../ui/priority.tsx";
-import { StatusDot } from "../ui/status-dot.tsx";
+import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
+import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
@@ -368,17 +368,10 @@ function Properties({
             {statusName}
           </MenuTrigger>
           <MenuContent align="start">
-            {[...statuses]
-              .sort((a, b) => a.position - b.position)
-              .map((each) => (
-                <MenuItem
-                  key={each.id}
-                  onSelect={() => write.mutate(() => ({ statusId: each.id }))}
-                >
-                  <StatusDot status={each} />
-                  {each.name}
-                </MenuItem>
-              ))}
+            <StatusChoices
+              statuses={statuses}
+              onChoose={(statusId) => write.mutate(() => ({ statusId }))}
+            />
           </MenuContent>
         </Menu>
       </Property>
@@ -392,15 +385,9 @@ function Properties({
             {priorityLabel}
           </MenuTrigger>
           <MenuContent align="start">
-            {priorities.map((each) => (
-              <MenuItem
-                key={each.value}
-                onSelect={() => write.mutate(() => ({ priority: each.value }))}
-              >
-                <PriorityIcon priority={each.value} decorative />
-                {each.label}
-              </MenuItem>
-            ))}
+            <PriorityChoices
+              onChoose={(priority) => write.mutate(() => ({ priority }))}
+            />
           </MenuContent>
         </Menu>
       </Property>
