@@ -12,7 +12,9 @@ import {
   setProjectMemberRoute,
   updateNotificationRoute,
 } from "@resolay/schema";
+import { controlHits, smallestHitArea } from "./acceptance/hit-area.ts";
 import {
+  appliesTo,
   openPageAs,
   screens,
   showScreen,
@@ -24,7 +26,7 @@ import { signedInApi } from "./api.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
-import { expect, type Locator, test } from "./test.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 
 let world: World;
 test.beforeAll(async ({ browser }) => {
@@ -911,6 +913,240 @@ test("project name and member fields take the full row at narrow widths", async 
         expect(personBox.width).toBeCloseTo(roleBox.width, 0);
         expect(personBox.y + personBox.height).toBeLessThanOrEqual(roleBox.y);
       }).toPass();
+    },
+  );
+});
+
+const checklist =
+  "- [ ] Copy the images\n- [x] Point the domain\n- [ ] Tell the team";
+
+async function teamsWithChecklists() {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const lead = await api.request(createProjectRoute, {
+    body: { key: `H${suffix}`, name: `Harbor ${suffix}` },
+  });
+  const other = await api.request(createProjectRoute, {
+    body: { key: `I${suffix}`, name: `Island ${suffix}` },
+  });
+  const member = await newReader(api, lead);
+  await api.request(setProjectMemberRoute, {
+    params: { key: other.key, actorId: member.user.id },
+    body: { role: "member" },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Ferry ${suffix}`,
+      leadTeamId: lead.id,
+      teamIds: [lead.id, other.id],
+    },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: lead.id, title: "Move it", description: checklist },
+  });
+  await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: checklist },
+  });
+  return { member, outcome, task };
+}
+
+const settingsPages: {
+  path: string;
+  heading: string;
+  opens?: { button: string; shows: (page: Page) => Locator };
+}[] = [
+  { path: "members", heading: "Members" },
+  {
+    path: "security",
+    heading: "Security",
+    opens: {
+      button: "Add identity provider",
+      shows: (page) =>
+        page
+          .getByRole("form", { name: "New identity provider" })
+          .getByRole("checkbox")
+          .first(),
+    },
+  },
+  {
+    path: "oauth-clients",
+    heading: "OAuth clients",
+    opens: {
+      button: "New OAuth client",
+      shows: (page) => page.getByRole("dialog").getByRole("radio").first(),
+    },
+  },
+  { path: "agents", heading: "Agents" },
+  { path: "audit-log", heading: "Audit log" },
+  {
+    path: "webhooks",
+    heading: "Webhooks",
+    opens: {
+      button: "New webhook",
+      shows: (page) =>
+        page
+          .getByRole("form", { name: "New webhook" })
+          .getByRole("checkbox")
+          .first(),
+    },
+  },
+];
+
+for (const size of sizes.filter(
+  ({ deviceScaleFactor }) => deviceScaleFactor === 1,
+)) {
+  test(`every checkbox, radio, switch and icon button takes clicks on at least 24 by 24 pixels, and a disabled button takes its own, at ${size.label}`, async ({
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    const look = { ...size, colorScheme: "light" } as const;
+    const seen = new Set<string>();
+    const check = async (page: Page, place: string) => {
+      const hits = await page.evaluate(controlHits);
+      for (const { kind, state } of hits) seen.add(`${state} ${kind}`);
+      expect
+        .soft(
+          hits
+            .filter(
+              ({ kind, state, width, height, takesClickAtCenter }) =>
+                (kind !== "text button" &&
+                  Math.min(width, height) < smallestHitArea) ||
+                (state === "disabled" && !takesClickAtCenter),
+            )
+            .map(
+              ({ kind, state, name, width, height }) =>
+                `${state} ${kind} "${name}": ${width}x${height}`,
+            ),
+          `${place} at ${size.id}`,
+        )
+        .toEqual([]);
+    };
+
+    for (const each of screens) {
+      if (!appliesTo(each, size)) continue;
+      await showScreen(browser, look, each, world, (page) =>
+        check(page, each.id),
+      );
+    }
+
+    const admin = await openPageAs(browser, look, "viewer");
+    try {
+      for (const { path, heading, opens } of settingsPages) {
+        await admin.page.goto(`/settings/admin/${path}`);
+        await expect(
+          admin.page.getByRole("heading", {
+            name: heading,
+            level: 1,
+            exact: true,
+          }),
+        ).toBeVisible();
+        await check(admin.page, path);
+        if (opens === undefined) continue;
+        await admin.page
+          .getByRole("button", { name: opens.button, exact: true })
+          .click();
+        await expect(opens.shows(admin.page)).toBeVisible();
+        await check(admin.page, `${path}, ${opens.button}`);
+      }
+    } finally {
+      await admin.context.close();
+    }
+
+    const { member, outcome, task } = await teamsWithChecklists();
+    const { context, page } = await openPageAs(
+      browser,
+      look,
+      member.credentials,
+    );
+    try {
+      await page.goto(`/tasks/${task.identifier}`);
+      const editable = page
+        .getByRole("textbox", { name: "Description" })
+        .getByRole("checkbox");
+      await expect(editable).toHaveCount(3);
+      await expect(
+        page.getByRole("region", { name: "Activity" }).getByRole("checkbox", {
+          disabled: true,
+        }),
+      ).toHaveCount(3);
+      await check(page, "checklists");
+      await editable.first().click({ position: { x: -4, y: -4 }, force: true });
+      await expect(editable.first()).toBeChecked();
+
+      await page.goto(`/project/${outcome.id}`);
+      await expect(page.getByLabel("Project name")).toHaveValue(outcome.name);
+      if (size.viewport.width < 1024) {
+        await page.getByRole("button", { name: "Properties" }).click();
+      }
+      await expect(
+        page.getByRole("button", { name: /^Remove Island/ }),
+      ).toBeEnabled();
+      await check(page, "project with two teams");
+
+      await page.goto("/projects");
+      await page
+        .getByRole("button", { name: "Create project" })
+        .first()
+        .click();
+      await expect(page.getByRole("dialog").getByRole("checkbox")).toHaveCount(
+        1,
+      );
+      await check(page, "create project with two teams");
+    } finally {
+      await context.close();
+    }
+
+    expect([...seen]).toEqual(
+      expect.arrayContaining([
+        "enabled checkbox",
+        "disabled checkbox",
+        "enabled radio",
+        "enabled switch",
+        "enabled icon button",
+        "disabled icon button",
+      ]),
+    );
+  });
+}
+
+test("a click on a disabled button does nothing, not even to a control below it", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    {
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+      colorScheme: "light",
+    },
+    screen("settings-project"),
+    world,
+    async (page) => {
+      const disabled = page
+        .getByRole("button", { name: /^Move .* up$/ })
+        .first();
+      await expect(disabled).toBeDisabled();
+      await disabled.evaluate((button) => {
+        const below = document.createElement("button");
+        below.textContent = "Below";
+        below.style.cssText = "position: absolute; inset: 0; z-index: -1";
+        below.addEventListener("click", () => {
+          below.textContent = "Clicked";
+        });
+        const row = button.closest("li");
+        if (row === null) throw new Error("Missing row");
+        row.style.cssText = "position: relative; isolation: isolate";
+        row.append(below);
+      });
+      const below = page.getByRole("button", { name: "Below" });
+      const box = await disabled.boundingBox();
+      if (box === null) throw new Error("Missing button box");
+      const y = box.y + box.height / 2;
+      await page.mouse.click(box.x + box.width / 2, y);
+      await expect(below).toBeVisible();
+      await page.mouse.click(box.x - 6, y);
+      await expect(page.getByRole("button", { name: "Clicked" })).toBeVisible();
     },
   );
 });
