@@ -10,6 +10,7 @@ import {
   apiToken,
   appUser,
   oauthGrant,
+  type sessionOrigins,
   webSession,
 } from "../db/schema.ts";
 import { endAgentGrants, type GrantEnding } from "./oauth/grant-access.ts";
@@ -27,6 +28,7 @@ export async function startSession(
   tx: Transaction,
   userId: string,
   client: ClientInfo,
+  openedWith: (typeof sessionOrigins)[number],
 ): Promise<string> {
   await lockUserAccount(tx, userId, "share");
   const [active] = await tx
@@ -41,6 +43,7 @@ export async function startSession(
     expiresAt: sql`now() + ${sessionLifetime}`,
     ip: client.ip,
     userAgent: client.userAgent,
+    openedWith,
   });
   return sessionId;
 }

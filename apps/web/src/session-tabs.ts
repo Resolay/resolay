@@ -14,6 +14,8 @@ export function startOverInEveryTab(path: string): void {
   startOver(() => location.replace(path));
 }
 
+export const confirmedPerson = (): string | undefined => person;
+
 export function confirmThePerson(id: string): void {
   if (person !== undefined && person !== id) startOver(() => location.reload());
   person = id;

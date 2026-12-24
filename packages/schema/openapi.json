@@ -3609,7 +3609,7 @@
       },
       "PullRequestUrl": {
         "type": "string",
-        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9-]{1,39})\\/([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
+        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
         "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
         "example": "https://github.com/acme/web/pull/128"
       },
@@ -4338,7 +4338,7 @@
               "additionalProperties": false
             },
             "maxItems": 20,
-            "description": "Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. A task links at most 20."
+            "description": "Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. More than 20 in one request answer `400`, and a write that would leave more than 20 on the task answers `422 too-many-pull-requests`."
           }
         },
         "required": [
@@ -4378,7 +4378,7 @@
                 "items": {
                   "$ref": "#/components/schemas/PullRequestLink"
                 },
-                "description": "With `include=pullRequests`: the linked pull requests, in the order they were linked."
+                "description": "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address."
               }
             }
           }
@@ -4819,9 +4819,6 @@
           "addedAt": {
             "type": "string",
             "format": "date-time"
-          },
-          "details": {
-            "type": "null"
           }
         },
         "required": [
@@ -4830,8 +4827,7 @@
           "number",
           "title",
           "addedById",
-          "addedAt",
-          "details"
+          "addedAt"
         ],
         "description": "A pull request linked to the task. The server does not ask GitHub whether it exists."
       },
@@ -5012,7 +5008,7 @@
               "additionalProperties": false
             },
             "maxItems": 20,
-            "description": "Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. A task links at most 20."
+            "description": "Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. More than 20 in one request answer `400`, and a write that would leave more than 20 on the task answers `422 too-many-pull-requests`."
           },
           "removePullRequests": {
             "type": "array",
@@ -5349,6 +5345,9 @@
           "category": {
             "$ref": "#/components/schemas/NotificationCategory"
           },
+          "inboxTab": {
+            "$ref": "#/components/schemas/InboxTab"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -5486,6 +5485,14 @@
           "commentsAndReplies",
           "statusChanges"
         ]
+      },
+      "InboxTab": {
+        "type": "string",
+        "enum": [
+          "priority",
+          "other"
+        ],
+        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, or a mention, read or not. Every other group is `other`."
       },
       "UpdateNotification": {
         "type": "object",

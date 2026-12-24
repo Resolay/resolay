@@ -1,9 +1,8 @@
-import type { ActorId, TaskId } from "@resolay/schema";
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import type { ActorId, CreateTask, TaskId } from "@resolay/schema";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   addressOf,
   canonical,
-  type PullRequestEdits,
   type StoredLink,
   urlOf,
 } from "../domain/pull-requests.ts";
@@ -13,15 +12,13 @@ import { pullRequest, taskChange, taskPullRequest } from "./schema.ts";
 
 export async function lockPullRequests(
   tx: Transaction,
-  { pullRequests = [], removePullRequests = [] }: PullRequestEdits,
+  pullRequests: CreateTask["pullRequests"] = [],
 ): Promise<Map<string, string>> {
-  const added = [...new Set(pullRequests.map(({ url }) => canonical(url)))];
-  const named = [...added, ...removePullRequests.map(canonical)];
-  if (named.length === 0) return new Map();
-  if (added.length > 0) {
-    const inAddressOrder = added.sort().map(addressOf);
-    await tx.insert(pullRequest).values(inAddressOrder).onConflictDoNothing();
-  }
+  const added = [...new Set(pullRequests.map(({ url }) => canonical(url)))]
+    .sort()
+    .map(addressOf);
+  if (added.length === 0) return new Map();
+  await tx.insert(pullRequest).values(added).onConflictDoNothing();
   const { owner, name, number } = pullRequest;
   const rows = await tx
     .select()
@@ -29,9 +26,7 @@ export async function lockPullRequests(
     .where(
       inArray(
         sql`(${owner}, ${name}, ${number})`,
-        named
-          .map(addressOf)
-          .map((at) => sql`(${at.owner}, ${at.name}, ${at.number})`),
+        added.map((at) => sql`(${at.owner}, ${at.name}, ${at.number})`),
       ),
     )
     .orderBy(asc(owner), asc(name), asc(number))
@@ -42,19 +37,18 @@ export async function lockPullRequests(
 export async function linksOf(
   db: Queryable,
   taskId: TaskId,
-): Promise<StoredLink[]> {
+): Promise<(StoredLink & { id: string })[]> {
   const rows = await db
     .select({ at: pullRequest, link: taskPullRequest })
     .from(taskPullRequest)
     .innerJoin(pullRequest, eq(pullRequest.id, taskPullRequest.pullRequestId))
     .where(eq(taskPullRequest.taskId, taskId));
   return rows.map(({ at, link }) => ({
+    id: at.id,
     url: urlOf(at),
     title: link.title,
     createdBy: link.createdBy,
     createdAt: link.createdAt.toISOString(),
-    removedBy: link.removedBy,
-    removedAt: link.removedAt?.toISOString() ?? null,
   }));
 }
 
@@ -65,29 +59,27 @@ export async function saveLinks(
   ids: ReadonlyMap<string, string>,
 ): Promise<void> {
   if (!links) return;
+  const idOf = (url: string) => ids.get(url) as string;
+  const changed = [...links.removed, ...links.saved.map(({ url }) => url)];
   await tx
-    .insert(taskPullRequest)
-    .values(
+    .delete(taskPullRequest)
+    .where(
+      and(
+        eq(taskPullRequest.taskId, task.id),
+        inArray(taskPullRequest.pullRequestId, changed.map(idOf)),
+      ),
+    );
+  if (links.saved.length > 0) {
+    await tx.insert(taskPullRequest).values(
       links.saved.map((link) => ({
         taskId: task.id,
-        pullRequestId: ids.get(link.url) as string,
+        pullRequestId: idOf(link.url),
         title: link.title,
         createdBy: link.createdBy,
         createdAt: new Date(link.createdAt),
-        removedBy: link.removedBy,
-        removedAt: link.removedAt === null ? null : new Date(link.removedAt),
       })),
-    )
-    .onConflictDoUpdate({
-      target: [taskPullRequest.taskId, taskPullRequest.pullRequestId],
-      set: {
-        title: sql`excluded.title`,
-        createdBy: sql`excluded.created_by`,
-        createdAt: sql`excluded.created_at`,
-        removedBy: sql`excluded.removed_by`,
-        removedAt: sql`excluded.removed_at`,
-      },
-    });
+    );
+  }
   if (links.history.length === 0) return;
   await tx.insert(taskChange).values(
     links.history.map((changes) => ({

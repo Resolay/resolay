@@ -19,6 +19,7 @@ import {
 import { answered } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
+import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
@@ -231,13 +232,14 @@ async function expectOnlyFailedRead(
   dialog: Locator,
   failed: "Status" | "Assignee",
 ) {
-  for (const name of ["Status", "Assignee", "Project"])
-    await expect(dialog.getByRole("combobox", { name })).toBeEnabled({
+  await expect(dialog.getByRole("combobox", { name: "Project" })).toBeEnabled();
+  for (const name of ["Status", "Assignee"] as const)
+    await expect(propertyChip(dialog, name)).toBeEnabled({
       enabled: name !== failed,
     });
-  await expect(
-    dialog.getByRole("combobox", { name: failed }),
-  ).toHaveAccessibleDescription("Couldn't load options.");
+  await expect(propertyChip(dialog, failed)).toHaveAccessibleDescription(
+    "Couldn't load options.",
+  );
   await expect(dialog.getByRole("button", { name: "Retry" })).toHaveCount(1);
   await expect(
     dialog.getByRole("button", { name: "Create task" }),
@@ -661,13 +663,15 @@ test.describe("Compose lookup failures", () => {
     await dialog
       .getByRole("textbox", { name: "Title" })
       .fill("Keep the assignee");
-    const assignee = dialog.getByRole("combobox", { name: "Assignee" });
-    await assignee.selectOption(reader.user.id);
+    const assignee = propertyChip(dialog, "Assignee");
+    await chooseFromChip(assignee, reader.user.displayName);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     const { failed, recover } = await failRead(page, membersPath);
     await open.click();
     expect((await failed).status()).toBe(429);
-    await expect(assignee).toHaveValue(reader.user.id);
+    await expect(assignee).toHaveAccessibleName(
+      `Assignee: ${reader.user.displayName}`,
+    );
     await expectOnlyFailedRead(dialog, "Assignee");
     const create = dialog.getByRole("button", { name: "Create task" });
     await recover();
@@ -679,7 +683,9 @@ test.describe("Compose lookup failures", () => {
       .getByRole("button", { name: "Retry" })
       .click();
     expect((await retried).status()).toBe(200);
-    await expect(assignee).toHaveValue(reader.user.id);
+    await expect(assignee).toHaveAccessibleName(
+      `Assignee: ${reader.user.displayName}`,
+    );
     await expect(create).toBeEnabled();
     const created = answered(page, "POST", /\/api\/v1\/tasks$/);
     await create.click();
@@ -702,7 +708,7 @@ test.describe("Compose lookup failures", () => {
     await dialog.getByRole("textbox", { name: "Title" }).fill("Keep the title");
     await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
     expect((await failed).status()).toBe(429);
-    const status = dialog.getByRole("combobox", { name: "Status" });
+    const status = propertyChip(dialog, "Status");
     await expectOnlyFailedRead(dialog, "Status");
     const create = dialog.getByRole("button", { name: "Create task" });
     await recover();
@@ -737,8 +743,8 @@ test.describe("Compose lookup failures", () => {
     const dialog = page.getByRole("dialog", { name: "New task" });
     await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
     await dialog.getByRole("textbox", { name: "Title" }).fill("Keep going");
-    const status = dialog.getByRole("combobox", { name: "Status" });
-    await status.selectOption(deleted.id);
+    const status = propertyChip(dialog, "Status");
+    await chooseFromChip(status, deleted.name);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     const { failed, recover } = await failRead(
       page,
@@ -747,7 +753,7 @@ test.describe("Compose lookup failures", () => {
     await page.clock.setFixedTime(Date.now() + 31_000);
     await open.click();
     expect((await failed).status()).toBe(429);
-    await expect(status).toHaveValue(deleted.id);
+    await expect(status).toHaveAccessibleName(`Status: ${deleted.name}`);
     await expectOnlyFailedRead(dialog, "Status");
     const moveTo = kept.find(({ type }) => type === "started")?.id;
     if (moveTo === undefined) throw new Error("The team has no started status");
@@ -758,7 +764,7 @@ test.describe("Compose lookup failures", () => {
     await recover();
     await dialog.getByRole("button", { name: "Retry" }).click();
     await expect(status).toBeEnabled();
-    await expect(status).toHaveValue("");
+    await expect(status).toHaveAccessibleName("Status: Default (Backlog)");
     const created = answered(page, "POST", /\/api\/v1\/tasks$/);
     await dialog.getByRole("button", { name: "Create task" }).click();
     const response = await created;
@@ -785,9 +791,7 @@ test.describe("Compose lookup failures", () => {
     await description.fill("Ask ");
     await recover();
     await dialog.getByRole("button", { name: "Retry" }).click();
-    await expect(
-      dialog.getByRole("combobox", { name: "Assignee" }),
-    ).toBeEnabled();
+    await expect(propertyChip(dialog, "Assignee")).toBeEnabled();
     await expect(
       dialog.getByRole("button", { name: "Create task" }),
     ).toBeEnabled();
@@ -865,7 +869,7 @@ for (const slug of ["team-not-in-outcome", "outcome-archived"] as const) {
     const project = dialog.getByRole("combobox", { name: "Project" });
     const create = dialog.getByRole("button", { name: "Create task" });
     await title.fill("Keep the rest of the task");
-    await dialog.getByLabel("Priority").selectOption("2");
+    await chooseFromChip(propertyChip(dialog, "Priority"), "High");
     await project.selectOption(shared.id);
     if (slug === "outcome-archived") {
       await api.request(archiveOutcomeRoute, { params: { id: shared.id } });
@@ -1116,13 +1120,13 @@ test.describe("Requests held during task edits", () => {
     await open.click();
     const dialog = page.getByRole("dialog", { name: "New task" });
     const teamSelect = dialog.getByRole("combobox", { name: "Team" });
-    const assignee = dialog.getByRole("combobox", { name: "Assignee" });
+    const assignee = propertyChip(dialog, "Assignee");
     const create = dialog.getByRole("button", { name: "Create task" });
     await teamSelect.selectOption(team.id);
     await dialog
       .getByRole("textbox", { name: "Title" })
       .fill("Recheck the assignee");
-    await assignee.selectOption(reader.user.id);
+    await chooseFromChip(assignee, reader.user.displayName);
     const path = `/api/v1/projects/${other.key}/members`;
     const lookup = await holdRequest(page, (url) => url.pathname === path);
     const members = page.waitForResponse(
@@ -1131,10 +1135,8 @@ test.describe("Requests held during task edits", () => {
     try {
       await teamSelect.selectOption(other.id);
       await lookup.requested;
-      await expect(dialog.getByLabel("Status", { exact: true })).toHaveCount(1);
-      await expect(dialog.getByLabel("Assignee", { exact: true })).toHaveCount(
-        1,
-      );
+      await expect(propertyChip(dialog, "Status")).toHaveCount(1);
+      await expect(assignee).toHaveCount(1);
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect(dialog).toHaveCount(0);
       const options = projectsAnswered(page, other.key);
@@ -1154,10 +1156,15 @@ test.describe("Requests held during task edits", () => {
     expect((await members).status()).toBe(200);
     await expect(create).toBeEnabled();
     await expect(assignee).toBeEnabled();
-    await expect(assignee).toHaveValue("");
+    await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+    const offered = await openChip(assignee);
     await expect(
-      assignee.getByRole("option", { name: reader.user.displayName }),
+      offered.getByRole("menuitem", { name: admin.displayName }),
+    ).toBeVisible();
+    await expect(
+      offered.getByRole("menuitem", { name: reader.user.displayName }),
     ).toHaveCount(0);
+    await page.keyboard.press("Escape");
     const created = answered(page, "POST", /\/api\/v1\/tasks$/);
     await create.click();
     const response = await created;

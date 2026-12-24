@@ -57,7 +57,7 @@ import {
   noChildren,
   type ParentNode,
 } from "../domain/graph.ts";
-import { addressOf, type PullRequestEdits } from "../domain/pull-requests.ts";
+import { addressOf } from "../domain/pull-requests.ts";
 import {
   applyTaskPatch,
   archiveTask,
@@ -147,7 +147,7 @@ const taskColumns = {
   childCounts: sql<
     Partial<ChildCounts>
   >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where child.parent_id = ${task.id} group by child_status.type) as counted)`,
-  pullRequestCount: sql<number>`(select count(*)::integer from ${taskPullRequest} where ${taskPullRequest.taskId} = ${task.id} and ${taskPullRequest.removedAt} is null)`,
+  pullRequestCount: sql<number>`(select count(*)::integer from ${taskPullRequest} where ${taskPullRequest.taskId} = ${task.id})`,
   dueOn: task.dueOn,
   version: task.version,
   createdAt: task.createdAt,
@@ -1021,7 +1021,7 @@ export async function createTask(
     "link",
   );
   const place = await allocatePlace(tx, projectId);
-  const pullRequestIds = await lockPullRequests(tx, { pullRequests });
+  const pullRequestIds = await lockPullRequests(tx, pullRequests);
   if (counterparts.length > 0) await lockTaskRows(tx, counterparts, "update");
   const ids = await newRowIds(tx);
   const seed = { ...place, id: ids.task, creatorId: by.id };
@@ -1064,7 +1064,6 @@ export async function updateTask(
     removePullRequests,
     ...fields
   } = request;
-  const linkEdits: PullRequestEdits = { pullRequests, removePullRequests };
   const moves =
     destinationId !== undefined && destinationId !== located.projectId;
   if (moves) {
@@ -1146,7 +1145,7 @@ export async function updateTask(
     "link",
   );
   const place = moves ? await allocatePlace(tx, target) : undefined;
-  const pullRequestIds = await lockPullRequests(tx, linkEdits);
+  const pullRequestIds = await lockPullRequests(tx, pullRequests);
   await lockTaskRows(tx, [located.id, ...subTasks, ...counterparts], "update");
   const confirmed = await locateCurrentTask(tx, caller, located.id);
   if (!confirmed) return { refusal: { problem: "not-found" } };
@@ -1168,6 +1167,9 @@ export async function updateTask(
     patch.outcomeId === undefined && before.task.outcomeId
       ? carried.get(before.task.outcomeId)
       : requestedOutcome;
+  const stored =
+    (pullRequests ?? removePullRequests) && (await linksOf(tx, located.id));
+  for (const { url, id } of stored ?? []) pullRequestIds.set(url, id);
   const written = await writeTask(
     tx,
     before,
@@ -1177,9 +1179,7 @@ export async function updateTask(
     labels,
     place,
     linkedOutcome,
-    pullRequestIds.size > 0
-      ? { stored: await linksOf(tx, located.id), edits: linkEdits }
-      : undefined,
+    stored && { stored, edits: { pullRequests, removePullRequests } },
   );
   if ("refusal" in written) return written;
   await saveLinks(tx, written.result, by.id, pullRequestIds);
@@ -1432,7 +1432,7 @@ function linksTo(url: string): SQL {
   const { owner, name, number } = addressOf(url);
   return inArray(
     task.id,
-    sql`(select ${taskPullRequest.taskId} from ${taskPullRequest} join ${pullRequest} on ${pullRequest.id} = ${taskPullRequest.pullRequestId} where ${pullRequest.owner} = ${owner} and ${pullRequest.name} = ${name} and ${pullRequest.number} = ${number} and ${taskPullRequest.removedAt} is null)`,
+    sql`(select ${taskPullRequest.taskId} from ${taskPullRequest} join ${pullRequest} on ${pullRequest.id} = ${taskPullRequest.pullRequestId} where ${pullRequest.owner} = ${owner} and ${pullRequest.name} = ${name} and ${pullRequest.number} = ${number})`,
   );
 }
 

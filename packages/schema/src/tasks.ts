@@ -67,7 +67,7 @@ export type ActorRef = z.infer<typeof ActorRef>;
 const nullableOutcomeId = z.union([OutcomeId, z.null()]);
 
 export const pullRequestUrlPattern =
-  /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,8})(?:[/?#].*)?$/;
+  /^https:\/\/github\.com\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\/(?!\.{1,2}\/|[^/]*\.[Gg][Ii][Tt]\/)([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,8})(?:[/?#].*)?$/;
 
 export const PullRequestUrl = z
   .string()
@@ -91,7 +91,6 @@ export const PullRequestLink = z
     title: z.nullable(z.string()),
     addedById: ActorId,
     addedAt: z.iso.datetime(),
-    details: z.null(),
   })
   .openapi("PullRequestLink", {
     description:
@@ -454,7 +453,7 @@ const pullRequestEdits = {
     )
     .max(pullRequestsPerTask)
     .openapi({
-      description: `Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. A task links at most ${pullRequestsPerTask}.`,
+      description: `Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. More than ${pullRequestsPerTask} in one request answer \`400\`, and a write that would leave more than ${pullRequestsPerTask} on the task answers \`422 too-many-pull-requests\`.`,
     }),
   removePullRequests: z
     .array(PullRequestUrl)
@@ -747,7 +746,7 @@ export const TaskDetail = Task.extend({
     }),
   pullRequests: z.array(PullRequestLink).optional().openapi({
     description:
-      "With `include=pullRequests`: the linked pull requests, in the order they were linked.",
+      "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address.",
   }),
 }).openapi("TaskDetail");
 export type TaskDetail = z.infer<typeof TaskDetail>;

@@ -1,7 +1,7 @@
 import {
   ActorSummary,
   Notification,
-  type NotificationType,
+  NotificationType,
   page,
   type Task,
   UpdateNotification,
@@ -884,6 +884,69 @@ describe("the inbox", () => {
     expect(
       await inbox(workspace, ada.credentials, "unreadOnly=true"),
     ).toHaveLength(1);
+  });
+
+  test("each type alone puts its group in its tab", async () => {
+    const { workspace, project, ada } = await team();
+    await workspace.pool.query(
+      `INSERT INTO task_alias (project_id, number, task_id)
+       SELECT $1, n, uuidv7() FROM generate_series(1, $2::int) AS n`,
+      [project.id, NotificationType.options.length],
+    );
+    await workspace.pool.query(
+      `INSERT INTO task (id, project_id, number, title, status_id, creator_id)
+       SELECT task_id, project_id, number, ($2::text[])[number], $3, $4 FROM task_alias WHERE project_id = $1`,
+      [project.id, NotificationType.options, project.statuses.started, ada.id],
+    );
+    await workspace.pool.query(
+      `INSERT INTO notification (user_id, event_seq, type, task_id, created_at)
+       SELECT $2, number, title, id, now() FROM task WHERE project_id = $1`,
+      [project.id, ada.id],
+    );
+    const shown = await inbox(workspace, ada.credentials);
+    expect(
+      Object.fromEntries(shown.map((each) => [each.type, each.inboxTab])),
+    ).toEqual({
+      taskAssignedToYou: "priority",
+      taskDelegatedToYou: "priority",
+      taskReturnedToYou: "priority",
+      taskMention: "priority",
+      taskCommentMention: "priority",
+      taskUnassignedFromYou: "other",
+      taskNewComment: "other",
+      taskStatusChanged: "other",
+      taskPriorityUrgent: "other",
+      taskUnblocked: "other",
+    });
+  });
+
+  test("a group with a mention stays in the priority tab after a comment, a read and a snooze, until the mention is archived", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "@ada one");
+    const [mention] = await inbox(workspace, ada.credentials);
+    const path = `/api/v1/notifications/${mention?.id}`;
+    const patched = async (body: unknown) =>
+      Notification.parse(
+        (await act(workspace, ada.credentials, "PATCH", path, body)).body,
+      ).inboxTab;
+    expect(await patched({ read: true })).toBe("priority");
+    expect(
+      await patched({
+        snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+    ).toBe("priority");
+    await comment(workspace, bob.credentials, task.id, "two");
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { type: "taskNewComment", inboxTab: "priority" },
+    ]);
+    await act(workspace, ada.credentials, "POST", `${path}/archive`);
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { type: "taskNewComment", inboxTab: "other" },
+    ]);
   });
 
   test("a snoozed group is hidden until the snooze ends or new activity arrives", async () => {
