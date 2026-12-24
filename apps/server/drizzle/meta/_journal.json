@@ -311,10 +311,10 @@
       "breakpoints": true
     },
     {
-      "idx": 44,
+      "idx": 47,
       "version": "7",
       "when": 1798148516888,
-      "tag": "0044_known_browser",
+      "tag": "0047_known_browser",
       "breakpoints": true
     }
   ]

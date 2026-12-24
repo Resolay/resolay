@@ -51,7 +51,7 @@ const rateLimitBucketTable = readFileSync(
   "utf8",
 );
 const knownBrowserTable = readFileSync(
-  join(migrationsFolder, "0044_known_browser.sql"),
+  join(migrationsFolder, "0047_known_browser.sql"),
   "utf8",
 );
 
