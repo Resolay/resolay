@@ -1,13 +1,18 @@
 import type { ActorId, Outcome, OutcomeId } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import type { Query, QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import type { Session } from "./api.ts";
+
+export type ShownOutcome = Outcome & { teamsUnread?: boolean };
 
 export const outcomeListsKey = (userId: ActorId) =>
   ["outcomes", userId, "list"] as const;
 
+const outcomeDetailsKey = (userId: ActorId) =>
+  ["outcomes", userId, "detail"] as const;
+
 export const outcomeDetailKey = (userId: ActorId, id: OutcomeId) =>
-  ["outcomes", userId, "detail", id] as const;
+  [...outcomeDetailsKey(userId), id] as const;
 
 export const outcomeTasksKey = (userId: ActorId, id: OutcomeId) =>
   ["tasks", "outcome", userId, id] as const;
@@ -30,12 +35,16 @@ function evictRows(
   client: QueryClient,
   userId: ActorId,
   hidden: (row: Outcome) => boolean,
+  reading?: Query,
 ) {
-  const lists = listFilter(userId);
+  const lists = {
+    ...listFilter(userId),
+    predicate: (query: Query) => query !== reading,
+  };
   void client.cancelQueries(lists);
   client.removeQueries({
     ...lists,
-    predicate: (query) => query.state.status === "error",
+    predicate: (query) => query !== reading && query.state.status === "error",
   });
   client.setQueriesData<Outcome[]>(lists, (rows) =>
     rows?.some(hidden) ? rows.filter((row) => !hidden(row)) : undefined,
@@ -61,34 +70,67 @@ function forgetOutcome(client: QueryClient, userId: ActorId, id: OutcomeId) {
   forgetTasksAndRows(client, userId, id);
 }
 
-function teamsNoLongerVisible(
+function forgetLostTeams(
   client: QueryClient,
   userId: ActorId,
-  shown: Outcome | undefined,
-  next: Outcome,
+  reading: Query | undefined,
+  answers: readonly Pick<Outcome, "id" | "teams">[],
 ) {
-  const cachedRows = client
-    .getQueriesData<Outcome[]>(listFilter(userId))
-    .flatMap(([, rows]) => rows?.filter((row) => row.id === next.id) ?? []);
-  const lost = new Set(
-    [shown, ...cachedRows].flatMap((outcome) =>
-      (outcome?.teams ?? []).map((team) => team.id),
-    ),
+  const details = { queryKey: outcomeDetailsKey(userId) };
+  const answered = new Map(
+    answers.map(({ id, teams }) => [id, new Set(teams.map((team) => team.id))]),
   );
-  for (const team of next.teams) lost.delete(team.id);
-  return lost;
+  const lost = new Set(
+    [
+      ...client.getQueriesData<Outcome>(details).map(([, shown]) => shown),
+      ...client
+        .getQueriesData<Outcome[]>(listFilter(userId))
+        .flatMap(([, rows]) => rows),
+    ].flatMap((shown) => {
+      const visible = shown && answered.get(shown.id);
+      return visible
+        ? shown.teams.map(({ id }) => id).filter((id) => !visible.has(id))
+        : [];
+    }),
+  );
+  if (!lost.size) return;
+  const hidden = (shown: Outcome | undefined) =>
+    shown?.teams.some((team) => lost.has(team.id)) ?? false;
+  evictRows(client, userId, hidden, reading);
+  void client.resetQueries({
+    ...details,
+    predicate: (query) =>
+      query !== reading && hidden(query.state.data as Outcome | undefined),
+  });
+  void client.invalidateQueries({ queryKey: ["projects"], exact: true });
 }
 
-function seenThrough(outcome: Outcome, visible: Outcome): Outcome {
+function seenThrough(outcome: Outcome, visible: Outcome): ShownOutcome {
   return {
     ...outcome,
     teams: visible.teams,
+    teamsUnread: true,
     taskCounts: visible.taskCounts,
     progress: visible.progress,
     leadTeamId: visible.teams.some((team) => team.id === outcome.leadTeamId)
       ? outcome.leadTeamId
       : null,
   };
+}
+
+export async function readOutcomes(
+  client: QueryClient,
+  session: Session,
+  userId: ActorId,
+  queryKey: QueryKey,
+  signal: AbortSignal,
+  load: () => Promise<Outcome[]>,
+) {
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  const rows = await load();
+  if (!signal.aborted && session?.userId === userId && session.isCurrent())
+    forgetLostTeams(client, userId, query, rows);
+  return rows;
 }
 
 export async function readOutcome(
@@ -98,7 +140,7 @@ export async function readOutcome(
   id: OutcomeId,
   signal: AbortSignal,
   load: () => Promise<Outcome>,
-): Promise<Outcome> {
+): Promise<ShownOutcome> {
   const queryKey = outcomeDetailKey(userId, id);
   const query = client.getQueryCache().find({ queryKey, exact: true });
   const isCurrentRead = () =>
@@ -109,6 +151,8 @@ export async function readOutcome(
   } catch (error) {
     if (!isCurrentRead() || !query) throw error;
     if (accessDenied(error)) {
+      if (!standingDenials.has(query))
+        forgetLostTeams(client, userId, query, [{ id, teams: [] }]);
       standingDenials.set(query, error);
       forgetTasksAndRows(client, userId, id);
       throw error;
@@ -118,11 +162,7 @@ export async function readOutcome(
   if (!isCurrentRead()) return next;
   if (query) standingDenials.delete(query);
   const shown = client.getQueryData<Outcome>(queryKey);
-  const lost = teamsNoLongerVisible(client, userId, shown, next);
-  if (lost.size)
-    evictRows(client, userId, (row) =>
-      row.teams.some((team) => lost.has(team.id)),
-    );
+  forgetLostTeams(client, userId, query, [next]);
   return shown && shown.version > next.version
     ? seenThrough(shown, next)
     : next;
@@ -136,7 +176,9 @@ export async function refreshOutcomeAfterWrite(
 ) {
   if (!session?.isCurrent()) return;
   const queryKey = outcomeDetailKey(session.userId, id);
-  await client.invalidateQueries({ queryKey, exact: true, refetchType: "all" });
+  const detail = { queryKey, exact: true };
+  void client.cancelQueries(detail);
+  await client.invalidateQueries({ ...detail, refetchType: "all" });
   if (
     !session.isCurrent() ||
     !outcomeNotFound(client.getQueryState(queryKey)?.error)
@@ -163,8 +205,8 @@ export async function showSavedOutcome(
   const query = client.getQueryCache().find<Outcome>({ queryKey, exact: true });
   const shown = query?.state.data;
   if (
-    query?.state.status === "success" &&
     shown &&
+    !accessDenied(query.state.error) &&
     shown.version <= saved.version
   )
     client.setQueryData(queryKey, seenThrough(saved, shown));

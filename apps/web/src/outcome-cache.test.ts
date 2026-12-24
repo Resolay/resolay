@@ -8,7 +8,7 @@ import {
   type User,
 } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   captureSession,
@@ -17,6 +17,7 @@ import {
   outcomeQuery,
   outcomesQuery,
   outcomeTasksQuery,
+  projectsQuery,
   showSavedTask,
 } from "./api.ts";
 import { refreshOutcomeAfterWrite, showSavedOutcome } from "./outcome-cache.ts";
@@ -259,10 +260,11 @@ test("an older detail read finishing after a save and a lower version arriving l
   expect(fetch.mock.calls[0]?.[0].signal.aborted).toBe(true);
   pending.resolve(Response.json(earlier));
   await read;
-  expect(client.getQueryData(detail.queryKey)).toEqual(project);
-  expect(await client.fetchQuery(detail)).toEqual(project);
+  const savedOnly = { ...project, teamsUnread: true };
+  expect(client.getQueryData(detail.queryKey)).toEqual(savedOnly);
+  expect(await client.fetchQuery(detail)).toEqual(savedOnly);
   await showSavedOutcome(client, session, project.id, earlier, vi.fn());
-  expect(client.getQueryData(detail.queryKey)).toEqual(project);
+  expect(client.getQueryData(detail.queryKey)).toEqual(savedOnly);
 });
 
 test.each(["the detail read", "the edit"])(
@@ -302,6 +304,7 @@ test.each(["the detail read", "the edit"])(
     expect(client.getQueryData(detail.queryKey)).toEqual({
       ...narrow,
       name: "Renamed",
+      teamsUnread: true,
     });
     refresh.resolve(Response.json({ ...narrow, name: "Renamed" }));
     await save;
@@ -329,6 +332,7 @@ test("an edit response with a newer version updates fields but keeps the teams, 
     ...narrow,
     version: 3,
     state: "started",
+    teamsUnread: true,
   });
   held.resolve(Response.json({ ...narrow, version: 3, state: "started" }));
   await saving;
@@ -403,6 +407,265 @@ test("a detail answer without a team evicts every cached row of other projects i
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   }
 });
+
+test.each(["not-found", "forbidden"] as const)(
+  "a %s detail answer evicts every cached row of other projects in the teams it had",
+  async (answer) => {
+    const client = signedIn();
+    client.setQueryData(detail.queryKey, narrow);
+    const sameTeam = { ...sampleOutcome("Same team"), teams: [firstTeam] };
+    const otherTeam = { ...sampleOutcome("Other team"), teams: [secondTeam] };
+    for (const key of lists)
+      client.setQueryData(key, [narrow, sameTeam, otherTeam]);
+    answering(denied(answer));
+    await expect(client.fetchQuery(detail)).rejects.toMatchObject({
+      slug: answer,
+    });
+    for (const key of lists) {
+      expect(client.getQueryData(key)).toEqual([otherTeam]);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    }
+  },
+);
+
+test("a list answer without a team drops the cached details that show it and keeps the others", async () => {
+  const client = signedIn();
+  const kept = { ...sampleOutcome("First only"), teams: [firstTeam] };
+  const keptKey = outcomeQuery(person.id, kept.id).queryKey;
+  client.setQueryData(detail.queryKey, wide);
+  client.setQueryData(keptKey, kept);
+  answering(Response.json({ data: [narrow, kept], nextCursor: null }));
+  expect(await client.fetchQuery(outcomesQuery(person.id))).toEqual([
+    narrow,
+    kept,
+  ]);
+  expect(client.getQueryData(detail.queryKey)).toBeUndefined();
+  expect(client.getQueryData(keptKey)).toEqual(kept);
+});
+
+test("a detail answer without a team asks for the person's teams again", async () => {
+  const client = signedIn();
+  client.setQueryData(detail.queryKey, wide);
+  client.setQueryData(projectsQuery.queryKey, []);
+  answering(Response.json(narrow));
+  await client.fetchQuery(detail);
+  expect(client.getQueryState(projectsQuery.queryKey)?.isInvalidated).toBe(
+    true,
+  );
+});
+
+test("a saved name is shown at once after a detail read failed", async () => {
+  const client = signedIn();
+  answering(unavailable(), unavailable());
+  await expect(client.fetchQuery(detail)).rejects.toBeDefined();
+  const saving = showSavedOutcome(
+    client,
+    captureSession(client),
+    project.id,
+    { ...project, version: 3, name: "Renamed" },
+    vi.fn(),
+  );
+  expect(client.getQueryData(detail.queryKey)?.name).toBe("Renamed");
+  await saving;
+  expect(client.getQueryState(detail.queryKey)?.status).toBe("error");
+  expect(client.getQueryData(detail.queryKey)?.name).toBe("Renamed");
+});
+
+test.each(["not-found", "forbidden"] as const)(
+  "a saved name stays out of the cache after a %s detail answer",
+  async (answer) => {
+    const client = signedIn();
+    answering(denied(answer), unavailable());
+    await expect(client.fetchQuery(detail)).rejects.toBeDefined();
+    const saving = showSavedOutcome(
+      client,
+      captureSession(client),
+      project.id,
+      { ...project, version: 3, name: "Renamed" },
+      vi.fn(),
+    );
+    const shownName = () => client.getQueryData(detail.queryKey)?.name;
+    expect(shownName()).toBe(project.name);
+    await saving;
+    expect(shownName()).not.toBe("Renamed");
+  },
+);
+
+test("the teams wait for a detail read after a team was added, also through later saves and failed reads", async () => {
+  const client = signedIn();
+  client.setQueryData(detail.queryKey, narrow);
+  answering(unavailable(), unavailable());
+  const session = captureSession(client);
+  const teamsUnread = () =>
+    client.getQueryData(detail.queryKey)?.teamsUnread ?? false;
+  expect(teamsUnread()).toBe(false);
+  await showSavedOutcome(client, session, project.id, wide, vi.fn());
+  expect(teamsUnread()).toBe(true);
+  const renamed = { ...wide, version: 3, name: "Renamed" };
+  await showSavedOutcome(client, session, project.id, renamed, vi.fn());
+  expect(teamsUnread()).toBe(true);
+  answering(Response.json(renamed));
+  expect(await client.fetchQuery(detail)).toEqual(renamed);
+  expect(teamsUnread()).toBe(false);
+});
+
+const steps = [
+  "a team is lost",
+  "a detail read starts",
+  "the detail answers",
+  "a list read starts",
+  "the list answers",
+  "a save starts",
+  "the save answers",
+] as const;
+type Step = (typeof steps)[number];
+
+function ordersOf(left: readonly Step[]): Step[][] {
+  if (!left.length) return [[]];
+  return left.flatMap((step) => {
+    const before = steps[steps.indexOf(step) - 1];
+    return step.endsWith("answers") && before && left.includes(before)
+      ? []
+      : ordersOf(left.filter((each) => each !== step)).map((rest) => [
+          step,
+          ...rest,
+        ]);
+  });
+}
+
+test.each([
+  ["answers", false],
+  ["fails once", true],
+])(
+  "no order of a list read, a detail read and a save restores a lost team or offers old teams for editing when the detail read %s",
+  async (_, failsOnce) => {
+    const orders = ordersOf(steps);
+    expect(orders).toHaveLength(630);
+    for (const order of orders) {
+      const at = (moment: string) => `${order.join(", ")}: ${moment}`;
+      const addedTeam = {
+        ...firstTeam,
+        id: crypto.randomUUID() as ProjectId,
+      };
+      const second = { ...sampleOutcome("Second only"), teams: [secondTeam] };
+      let stored = { ...project, teams: [firstTeam, secondTeam] };
+      let lost = false;
+      let failing = failsOnce;
+      const seen = (outcome: Outcome) => ({
+        ...outcome,
+        teams: outcome.teams.filter(({ id }) => !lost || id !== secondTeam.id),
+      });
+      const client = signedIn();
+      const secondKey = outcomeQuery(person.id, second.id).queryKey;
+      client.setQueryData(detail.queryKey, stored);
+      client.setQueryData(secondKey, second);
+      for (const key of lists) client.setQueryData(key, [stored, second]);
+      type Read = { list: boolean; fresh: boolean; answer: () => boolean };
+      const open = new Set<Read>();
+      vi.stubGlobal("location", new URL("https://example.test/"));
+      vi.stubGlobal("fetch", (request: Request) => {
+        const pending = Promise.withResolvers<Response>();
+        const list = request.url.includes("/outcomes?");
+        const body = list
+          ? {
+              data: [seen(stored), seen(second)].filter((o) => o.teams.length),
+              nextCursor: null,
+            }
+          : seen(stored);
+        const read = {
+          list,
+          fresh: lost,
+          answer: () => {
+            open.delete(read);
+            const refused = !list && failing;
+            failing &&= !refused;
+            pending.resolve(refused ? unavailable() : Response.json(body));
+            return !refused;
+          },
+        };
+        open.add(read);
+        request.signal.addEventListener("abort", () => {
+          open.delete(read);
+          pending.reject(request.signal.reason);
+        });
+        return pending.promise;
+      });
+      const observers = [detail, outcomesQuery(person.id)].map(
+        (options) =>
+          new QueryObserver<unknown>(client, {
+            ...(options as object),
+            queryKey: options.queryKey,
+            refetchOnMount: false,
+          }),
+      );
+      const stops = observers.map((observer) => observer.subscribe(() => {}));
+      const settled = async () => {
+        while (client.isFetching() !== open.size)
+          await new Promise((resolve) => setTimeout(resolve));
+      };
+      let shrunk = false;
+      let saved: Outcome | undefined;
+      let saving: Promise<void> | undefined;
+      const answer = async (list: boolean) => {
+        const read = [...open].find((each) => each.list === list);
+        if (read?.answer() && read.fresh) shrunk = true;
+        await settled();
+      };
+      for (const step of order) {
+        if (step === "a team is lost") lost = true;
+        if (step === "a detail read starts")
+          void observers[0]?.refetch({ cancelRefetch: false });
+        if (step === "a list read starts")
+          void observers[1]?.refetch({ cancelRefetch: false });
+        if (step === "the detail answers") await answer(false);
+        if (step === "the list answers") await answer(true);
+        if (step === "a save starts") {
+          stored = {
+            ...stored,
+            version: stored.version + 1,
+            name: "Renamed",
+            teams: [...stored.teams, addedTeam],
+          };
+          saved = seen(stored);
+        }
+        if (step === "the save answers")
+          saving = showSavedOutcome(
+            client,
+            captureSession(client),
+            project.id,
+            saved,
+            vi.fn(),
+          );
+        await settled();
+        const shown = client.getQueryData(detail.queryKey);
+        const cached = [
+          shown,
+          client.getQueryData(secondKey),
+          ...lists.flatMap((key) => client.getQueryData(key)),
+        ].flatMap((outcome) => outcome?.teams.map(({ id }) => id) ?? []);
+        if (shrunk) expect(cached, at(step)).not.toContain(secondTeam.id);
+        if (saving && shown) {
+          expect(shown.name, at(step)).toBe("Renamed");
+          if (!shown.teams.some(({ id }) => id === addedTeam.id))
+            expect(shown.teamsUnread, at(step)).toBe(true);
+        }
+      }
+      const answerAll = async () => {
+        while (open.size) await answer([...open][0]?.list ?? false);
+      };
+      await answerAll();
+      await saving;
+      failing = false;
+      const last = client.fetchQuery(detail);
+      await settled();
+      await answerAll();
+      expect(await last, at("a later read")).toEqual(seen(stored));
+      for (const stop of stops) stop();
+      client.clear();
+    }
+  },
+  60_000,
+);
 
 test("saving a linked task invalidates cached project detail and every list before navigation", () => {
   const client = signedIn();
