@@ -1,5 +1,6 @@
 import { OAuthConsent, OAuthGrant } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { sql } from "drizzle-orm";
+import { describe, expect, test, vi } from "vitest";
 import { openConsent } from "../src/auth/oauth/authorization.ts";
 import {
   applyRefresh,
@@ -11,10 +12,11 @@ import {
   lockGrant,
   lockGrantOfToken,
   lockRefresh,
+  pruneOAuthSignIn,
   spendCode,
 } from "../src/auth/oauth/grants.ts";
 import { sha256 } from "../src/auth/secrets.ts";
-import { one, type Transaction } from "../src/db/client.ts";
+import { database, one, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import {
@@ -532,6 +534,52 @@ describe("a person's authorized applications", () => {
     expect(await grantsOf(app, mia.credentials)).toEqual([]);
     refused(await revoke(app, mia.credentials, grant.id), "not-found");
   });
+
+  test("a refresh that starts just before its refresh and access tokens expire succeeds while the cleanup of expired rows runs after that expiry, and the cleanup deletes another grant that expired at the same time", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    await signedIn(app, mia.credentials, client.client_id);
+    const [idle, refreshed] = await grantsOf(app, mia.credentials);
+    if (idle === undefined || refreshed === undefined) {
+      throw new Error("Both approvals are listed");
+    }
+    await workspace.pool.query(
+      `WITH soon AS (SELECT clock_timestamp() + interval '3 seconds' AS at),
+        access AS (UPDATE api_token SET expires_at = soon.at FROM soon WHERE grant_id IS NOT NULL)
+        UPDATE oauth_refresh_token SET expires_at = soon.at FROM soon`,
+    );
+
+    await workspace.pool.query(
+      `CREATE FUNCTION wait_to_issue() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END $$;
+        CREATE TRIGGER wait_to_issue BEFORE INSERT ON api_token FOR EACH ROW EXECUTE FUNCTION wait_to_issue()`,
+    );
+
+    const answer = await requestDuringChange(workspace, {
+      lock: (tx) => tx.execute(sql`SELECT pg_advisory_xact_lock(1)`),
+      request: () => refresh(app, client.client_id, tokens.refresh_token),
+      beforeCommit: async () => {
+        await vi.waitFor(
+          async () => {
+            const { rows } = await workspace.pool.query(
+              "SELECT bool_and(expires_at <= clock_timestamp()) AS expired FROM oauth_refresh_token",
+            );
+            expect(rows[0].expired).toBe(true);
+          },
+          { timeout: 10_000 },
+        );
+        await pruneOAuthSignIn(database(workspace.pool));
+      },
+    });
+
+    const next = issued(answer);
+    expect((await whoamiOver(app, "/mcp", bearerOf(next))).status).toBe(200);
+    expect((await whoamiOver(app, "/mcp", bearerOf(tokens))).status).toBe(401);
+    expect(
+      (await grantsOf(app, mia.credentials)).map((grant) => grant.id),
+    ).toEqual([refreshed.id]);
+    expect(await grantRows(workspace)).toEqual({ grants: 1, tokens: 2 });
+  }, 15_000);
 
   test("an admin cannot see or revoke another person's grants: the admin's list holds only the admin's own, and DELETE answers 404 and leaves the grant working", async () => {
     const { workspace, app, mia } = await team();

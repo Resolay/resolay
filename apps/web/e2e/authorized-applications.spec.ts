@@ -266,6 +266,93 @@ test("Revoke access confirmed on an open page for a grant already revoked throug
   );
 });
 
+async function revokeWithNextEndedElsewhere(
+  page: Page,
+  names: readonly string[],
+) {
+  const reader = await signedInReader(page);
+  for (const name of names) await connect(page, name);
+  const [first, next] = await grantsOf(reader);
+  if (first === undefined || next === undefined) {
+    throw new Error("Two grants are listed");
+  }
+  await page.goto("/settings/account/security");
+  const section = authorizedApplications(page);
+  await expect(section.getByRole("listitem")).toHaveCount(names.length);
+  await reader.api.request(revokeOAuthGrantRoute, { params: { id: next.id } });
+  const reload = Promise.withResolvers<void>();
+  await page.route(`**${listOAuthGrantsRoute.path}`, async (route) => {
+    await reload.promise;
+    await route.continue();
+  });
+  const revokeOf = (grant: OAuthGrant) =>
+    section.getByRole("button", { name: revokeNameOf(grant), exact: true });
+
+  await moveFocusTo(page, "Tab", revokeOf(first));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const reloading = page.waitForRequest(`**${listOAuthGrantsRoute.path}`);
+  await page.keyboard.press("Enter");
+  await reloading;
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expectFocusShown(page, revokeOf(next));
+
+  return {
+    section,
+    loadAgain: async () => {
+      reload.resolve();
+      await expect(revokeOf(next)).toHaveCount(0);
+    },
+  };
+}
+
+test("when the list loads again after Revoke access and the grant that took the focus has ended elsewhere, focus moves on to the next remaining Revoke access", async ({
+  page,
+}) => {
+  const { section, loadAgain } = await revokeWithNextEndedElsewhere(page, [
+    "First test client",
+    "Second test client",
+    "Third test client",
+  ]);
+  await loadAgain();
+  await expectFocusShown(
+    page,
+    section.getByRole("button", {
+      name: "Revoke access for First test client on",
+    }),
+  );
+});
+
+test("when the list loads again after Revoke access and the last remaining grant has ended elsewhere, focus moves to the section heading", async ({
+  page,
+}) => {
+  const { section, loadAgain } = await revokeWithNextEndedElsewhere(page, [
+    "First test client",
+    "Second test client",
+  ]);
+  await loadAgain();
+  await expectFocusShown(
+    page,
+    section.getByRole("heading", { name: "Authorized applications" }),
+  );
+});
+
+test("when the person has clicked away from the button that took the focus after Revoke access, loading the list again does not move the focus", async ({
+  page,
+}) => {
+  const { section, loadAgain } = await revokeWithNextEndedElsewhere(page, [
+    "First test client",
+    "Second test client",
+    "Third test client",
+  ]);
+  await section
+    .getByText("MCP clients you approved to connect to Resolay.")
+    .click();
+  await expect(page.locator("body")).toBeFocused();
+  await loadAgain();
+  await expect(page.locator("body")).toBeFocused();
+});
+
 test("after Revoke access succeeds, the row leaves the list and focus moves to the section heading even when the list fails to load again", async ({
   page,
 }) => {
