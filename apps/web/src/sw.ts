@@ -34,6 +34,7 @@ const appShell = "/index.html";
 const openedTasksKey = "/offline/opened-tasks";
 
 let session = 0;
+let cleanups = 0;
 let pendingWrites: Promise<unknown> = Promise.resolve();
 let cleanupPending = false;
 
@@ -155,6 +156,7 @@ async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
 
 function endSession(event: FetchEvent): void {
   session += 1;
+  cleanups += 1;
   event.waitUntil(endPushIf(Promise.resolve(true)));
   event.waitUntil(afterPendingWrites(forgetThePerson));
 }
@@ -181,6 +183,7 @@ async function networkFirst(
 ): Promise<Response> {
   const { request } = event;
   const startedIn = session;
+  const startedAfter = cleanups;
   const { response, savable } = await answerNetworkFirst(
     () => fetch(request),
     (reason) =>
@@ -195,11 +198,11 @@ async function networkFirst(
   );
   if (savable && startedIn === session) {
     if (rule.kind !== "owner") {
-      event.waitUntil(save(request, response.clone(), rule, startedIn));
+      event.waitUntil(save(request, response.clone(), rule, startedAfter));
     } else if (response.status === 401) {
       endSession(event);
     } else if (response.ok) {
-      saveSignedInUser(event, response.clone(), startedIn);
+      saveSignedInUser(event, response.clone(), startedIn, startedAfter);
     }
   }
   return response;
@@ -209,11 +212,11 @@ function save(
   request: Request,
   response: Response,
   rule: OfflineRule,
-  startedIn: number,
+  startedAfter: number,
 ): Promise<void> {
   return afterPendingWrites(async () => {
     const cache = await openCleanCache();
-    if (startedIn !== session || !response.ok) return;
+    if (startedAfter !== cleanups || !response.ok) return;
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
     await cache.put(request, response);
   });
@@ -223,22 +226,30 @@ function saveSignedInUser(
   event: FetchEvent,
   response: Response,
   startedIn: number,
+  startedAfter: number,
 ): void {
   const { request } = event;
   let anotherPerson = false;
   const saved = afterPendingWrites(async () => {
     if (startedIn !== session) return;
     const user: { id: string; kind: string } = await response.clone().json();
-    let cache = await openCleanCache().catch(() => null);
-    const owner = await cache?.match(request);
-    anotherPerson =
-      user.kind !== "human" ||
-      (owner !== undefined && (await owner.json()).id !== user.id);
-    if (cache === null || anotherPerson) {
-      session += 1;
+    const compared = await openCleanCache()
+      .then(async (cache) => {
+        const owner = await cache.match(request);
+        const ownerId = owner === undefined ? user.id : (await owner.json()).id;
+        return { cache, samePerson: ownerId === user.id };
+      })
+      .catch(() => null);
+    if (startedIn !== session) return;
+    anotherPerson = user.kind !== "human" || compared?.samePerson === false;
+    const savable = user.kind === "human" && startedAfter === cleanups;
+    let cache = compared?.cache;
+    if (cache === undefined || anotherPerson) {
+      cleanups += 1;
+      if (anotherPerson) session += 1;
       cache = await forgetThePerson();
     }
-    if (user.kind === "human") await cache.put(request, response);
+    if (savable) await cache.put(request, response);
   });
   event.waitUntil(saved);
   event.waitUntil(

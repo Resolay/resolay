@@ -756,6 +756,28 @@ describe("saved answers when the worker compares the signed-in person with the s
   );
 
   test.each(uncertain)(
+    "an answer requested before $failure that names the next person still ends the session",
+    async ({ fail }) => {
+      const device = await adaWithPush();
+      const lateAnswer = holdNext(device.answer);
+      const opened = device.openTheApp();
+      await lateAnswer.reached;
+      fail(device);
+      await device.openTheApp();
+      expect(await device.failures()).toEqual([]);
+      device.server.signedIn = "grace";
+
+      lateAnswer.release();
+      await opened;
+      const failures = await device.failures();
+
+      expect(await device.personShownOffline()).not.toBe("ada");
+      expect(device.push.endpoint()).toBeNull();
+      expect(failures).toEqual([]);
+    },
+  );
+
+  test.each(uncertain)(
     "an answer requested before $failure is not saved for the next person",
     async ({ fail }) => {
       const device = await adaSignedIn();
@@ -772,6 +794,28 @@ describe("saved answers when the worker compares the signed-in person with the s
 
       expect(await device.failures()).toEqual([]);
       expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+    },
+  );
+
+  test.each(uncertain)(
+    "an answer requested before $failure that names the outgoing person is not saved",
+    async ({ fail }) => {
+      const device = await adaSignedIn();
+      const lateAnswer = holdNext(device.answer);
+      const opened = device.openTheApp();
+      await lateAnswer.reached;
+      device.server.signedIn = "grace";
+      fail(device);
+      await device.openTheApp();
+      expect(await device.failures()).toEqual([]);
+      device.server.signedIn = "ada";
+
+      lateAnswer.release();
+      await opened;
+      const failures = await device.failures();
+
+      expect(await device.personShownOffline()).not.toBe("ada");
+      expect(failures).toEqual([]);
     },
   );
 
@@ -802,6 +846,22 @@ describe("saved answers when the worker compares the signed-in person with the s
       expect(failures).toEqual([]);
     },
   );
+});
+
+test("an answer still waiting to be saved when the session ends is not saved, even when the cleanup fails", async () => {
+  const device = await adaSignedIn();
+  const write = holdNext(device.cache.put);
+  await device.openTheApp();
+  await write.reached;
+  await device.openProjects();
+  device.cache.keys.mockRejectedValueOnce(cacheUnavailable);
+  device.caches.delete.mockRejectedValueOnce(cacheUndeletable);
+
+  await device.signIn("grace");
+  write.release();
+
+  expect(await device.failures()).toEqual([cacheUndeletable]);
+  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
 });
 
 test("the next person's first saved answer replaces the outgoing person's answers that could not be deleted", async () => {
