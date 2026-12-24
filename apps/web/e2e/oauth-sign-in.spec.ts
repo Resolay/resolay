@@ -6,7 +6,6 @@ import {
   OAuthTokenResponse,
   ProtectedResourceMetadata,
 } from "@resolay/schema";
-import { answered } from "./api.ts";
 import { serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { callMcp, json, loopbackCallback, pkce } from "./mcp-client.ts";
@@ -79,12 +78,15 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
     await expect(page).toHaveURL(/\/sign-in\?redirect=/);
     await page.getByLabel("Email").fill(reader.credentials.email);
     await page.getByLabel("Password").fill(reader.credentials.password);
-    const consentPage = answered(page, "GET", /^\/oauth\/consent$/);
+    const landing = page.waitForResponse(
+      (response) => response.request().isNavigationRequest() && response.ok(),
+    );
     await page.getByRole("button", { name: "Sign in" }).click();
 
-    expect((await consentPage).headers()["content-security-policy"]).toContain(
+    expect((await landing).headers()["content-security-policy"]).toContain(
       "frame-ancestors 'none'",
     );
+    await expect(page).toHaveURL(/\/oauth\/consent\?/);
     await expect(
       page.getByRole("heading", { name: "Connect Test client to Resolay" }),
     ).toBeVisible();

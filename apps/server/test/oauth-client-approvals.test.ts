@@ -19,6 +19,7 @@ import { issueCode, pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
 import { clientAllowed, registrationOpen } from "../src/auth/oauth/policy.ts";
 import { sha256 } from "../src/auth/secrets.ts";
 import { database } from "../src/db/client.ts";
+import { callerOfBearer } from "../src/http/caller.ts";
 import {
   appFor,
   type Credentials,
@@ -46,11 +47,13 @@ import {
   consentRequest,
   decide,
   exchange,
+  issued,
   pkce,
   redirectUri,
   refresh,
   register,
   registered,
+  signedIn,
 } from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
 
@@ -565,6 +568,7 @@ test.each([true, false])(
     expect(OAuthClientApproval.parse(disabled.body).connections).toEqual({
       grants: 0,
       people: 0,
+      writable: { grants: 0, people: 0 },
     });
     expect((await disable(workspace, approval.id)).status).toBe(200);
     for (const tokens of [first, other]) {
@@ -1119,4 +1123,271 @@ test("policy counts live disallowed grants and distinct people across all client
   );
   expect(next.data.map(({ id }) => id)).toEqual([allowed.id]);
   expect(next.nextCursor).toBeNull();
+});
+
+test("an explicit maximum on approval narrows existing grants, and reapproval keeps it unless specified", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  const old = await signedIn(app, admin, doc.clientId);
+  expect(old.scope).toBe("read write");
+
+  doc.serve([cb1]);
+  const shown = await fetched(workspace, doc.clientId);
+  expect(shown.maximumAccess).toBe("full");
+  const created = await send(app, "POST", approvals, {
+    as: admin,
+    body: { preview: shown.preview, maximumAccess: "read" },
+  });
+  expect(created.status).toBe(201);
+  const approval = OAuthClientApproval.parse(created.body);
+  expect(approval).toMatchObject({
+    maximumAccess: "read",
+    connections: { grants: 1, people: 1, writable: { grants: 0, people: 0 } },
+  });
+  expect((await use(app, old.access_token)).status).toBe(401);
+  await policy(workspace, true);
+  expect((await signedIn(app, admin, doc.clientId)).scope).toBe("read");
+  await policy(workspace, false);
+  expect((await signedIn(app, admin, doc.clientId)).scope).toBe("read");
+  const otherId = `${doc.clientId}/`;
+  doc.serve([cb1], otherId);
+  expect((await signedIn(app, admin, otherId)).scope).toBe("read write");
+
+  const path = `${approvals}/${approval.id}`;
+  for (const body of [
+    {},
+    { disabled: false },
+    { disabled: true, maximumAccess: "read" },
+    { maximumAccess: "full", extra: true },
+    { disabled: true, extra: true },
+  ]) {
+    const sent = await send(app, "PATCH", path, { as: admin, body });
+    expect([sent.status, Problem.parse(sent.body).type]).toEqual([
+      400,
+      "urn:resolay:problem:validation",
+    ]);
+  }
+  const unchanged = await send(app, "PATCH", path, {
+    as: admin,
+    body: { maximumAccess: "read" },
+  });
+  expect(unchanged.status).toBe(200);
+  doc.serve([cb1]);
+  const again = await fetched(workspace, doc.clientId);
+  expect(again.maximumAccess).toBe("read");
+  expect(
+    OAuthClientApproval.parse((await confirm(workspace, again.preview)).body)
+      .maximumAccess,
+  ).toBe("read");
+  const raised = await send(app, "POST", approvals, {
+    as: admin,
+    body: { preview: again.preview, maximumAccess: "full" },
+  });
+  expect(raised.status).toBe(200);
+  expect(OAuthClientApproval.parse(raised.body).maximumAccess).toBe("full");
+  expect(
+    issued(await refresh(app, doc.clientId, old.refresh_token)).scope,
+  ).toBe("read");
+
+  const identity = {
+    clientId: doc.clientId,
+    name: doc.name,
+    approvalId: approval.id,
+  };
+  const actor_id = await workspaceAdminId(workspace);
+  expect(
+    (
+      await pool.query(
+        "SELECT actor_id, detail FROM auth_audit WHERE action = 'oauthClientAccessChange' ORDER BY id",
+      )
+    ).rows,
+  ).toEqual([
+    {
+      actor_id,
+      detail: {
+        ...identity,
+        maximumAccess: { from: "full", to: "read" },
+        grantsNarrowed: 1,
+        people: 1,
+      },
+    },
+    {
+      actor_id,
+      detail: {
+        ...identity,
+        maximumAccess: { from: "read", to: "full" },
+        grantsNarrowed: 0,
+        people: 0,
+      },
+    },
+  ]);
+});
+
+test.each(["while disabled", "on re-approval"])(
+  "a read limit set %s narrows writable grants only when the approval is enabled again",
+  async (when) => {
+    const workspace = await setUpWorkspace();
+    const { app, admin, pool } = workspace;
+    const doc = await document(workspace);
+    doc.serve([cb1]);
+    const { id } = await approve(workspace, doc.clientId);
+    expect((await disable(workspace, id)).status).toBe(200);
+    doc.serve([cb1]);
+    const pair = await signedIn(app, admin, doc.clientId);
+    expect(pair.scope).toBe("read write");
+
+    if (when === "while disabled") {
+      const saved = await send(app, "PATCH", `${approvals}/${id}`, {
+        as: admin,
+        body: { maximumAccess: "read" },
+      });
+      expect(saved.status).toBe(200);
+      expect(OAuthClientApproval.parse(saved.body)).toMatchObject({
+        disabled: true,
+        maximumAccess: "read",
+        connections: { writable: { grants: 1, people: 1 } },
+      });
+      const audit = await pool.query(
+        "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange'",
+      );
+      expect(audit.rows).toMatchObject([
+        {
+          detail: {
+            approvalId: id,
+            maximumAccess: { from: "full", to: "read" },
+            grantsNarrowed: 0,
+            people: 0,
+          },
+        },
+      ]);
+    }
+    const caller = await callerOfBearer(
+      database(pool),
+      `Bearer ${pair.access_token}`,
+      "/mcp",
+      "mcp",
+    );
+    expect(caller?.scopes).toEqual(
+      new Set(["read", "tasks:write", "comments:write"]),
+    );
+
+    doc.serve([cb1]);
+    const { preview } = await fetched(workspace, doc.clientId);
+    const reapproved = await send(app, "POST", approvals, {
+      as: admin,
+      body:
+        when === "while disabled"
+          ? { preview }
+          : { preview, maximumAccess: "read" },
+    });
+    expect(reapproved.status).toBe(200);
+    expect(OAuthClientApproval.parse(reapproved.body)).toMatchObject({
+      disabled: false,
+      maximumAccess: "read",
+      connections: { grants: 1, people: 1, writable: { grants: 0, people: 0 } },
+    });
+    expect((await use(app, pair.access_token)).status).toBe(401);
+    expect(
+      issued(await refresh(app, doc.clientId, pair.refresh_token)).scope,
+    ).toBe("read");
+  },
+);
+
+test("lowering an approval narrows expired grants but counts only live grants and their people", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const member = await addUser(workspace, "member");
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  const { id } = await approve(workspace, doc.clientId);
+  doc.serve([cb1]);
+  await approvedCode(app, member.credentials, doc.clientId);
+  await pool.query(
+    "UPDATE oauth_code SET expires_at = now() - interval '1 minute'",
+  );
+  await signedIn(app, admin, doc.clientId);
+
+  const lowered = await send(app, "PATCH", `${approvals}/${id}`, {
+    as: admin,
+    body: { maximumAccess: "read" },
+  });
+  expect(lowered.status).toBe(200);
+  const grants = await pool.query(
+    "SELECT scopes FROM oauth_grant WHERE client_id = $1",
+    [doc.clientId],
+  );
+  expect(grants.rows).toEqual([{ scopes: ["read"] }, { scopes: ["read"] }]);
+  const audit = await pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange'",
+  );
+  expect(audit.rows).toMatchObject([
+    { detail: { approvalId: id, grantsNarrowed: 1, people: 1 } },
+  ]);
+});
+
+test("lowering an approval narrows its writable grants, including connections made while disabled when re-enabled", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  const { id } = await approve(workspace, doc.clientId);
+  doc.serve([cb1]);
+  const before = await signedIn(app, admin, doc.clientId);
+  expect(before.scope).toBe("read write");
+  const path = `${approvals}/${id}`;
+  const beforeLowering = OAuthClientApproval.parse(
+    (await view(workspace, id)).body,
+  );
+  expect(beforeLowering.connections.writable).toEqual({ grants: 1, people: 1 });
+  const lowered = await send(app, "PATCH", path, {
+    as: admin,
+    body: { maximumAccess: "read" },
+  });
+  expect(lowered.status).toBe(200);
+  expect(OAuthClientApproval.parse(lowered.body).connections.writable).toEqual({
+    grants: 0,
+    people: 0,
+  });
+  expect((await use(app, before.access_token)).status).toBe(401);
+  expect(
+    issued(await refresh(app, doc.clientId, before.refresh_token)).scope,
+  ).toBe("read");
+  expect((await disable(workspace, id)).status).toBe(200);
+  doc.serve([cb1]);
+  const whileDisabled = await signedIn(app, admin, doc.clientId);
+  expect(whileDisabled.scope).toBe("read write");
+  doc.serve([cb1]);
+  const shown = await fetched(workspace, doc.clientId);
+  expect(shown.connections.writable).toEqual({ grants: 1, people: 1 });
+  const reapproved = await send(app, "POST", approvals, {
+    as: admin,
+    body: { preview: shown.preview },
+  });
+  expect(OAuthClientApproval.parse(reapproved.body).maximumAccess).toBe("read");
+  expect((await use(app, whileDisabled.access_token)).status).toBe(401);
+  const audits = await workspace.pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange' ORDER BY id",
+  );
+  expect(audits.rows.at(-1)?.detail).toMatchObject({
+    approvalId: id,
+    maximumAccess: { from: "full", to: "read" },
+    grantsNarrowed: 1,
+    people: 1,
+  });
+  doc.serve([cb1]);
+  await approve(workspace, doc.clientId, 200);
+  const afterUnchanged = await workspace.pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange' ORDER BY id",
+  );
+  expect(afterUnchanged.rows).toEqual(audits.rows);
+  const raised = await send(app, "PATCH", path, {
+    as: admin,
+    body: { maximumAccess: "full" },
+  });
+  expect(raised.status).toBe(200);
+  expect(
+    issued(await refresh(app, doc.clientId, whileDisabled.refresh_token)).scope,
+  ).toBe("read");
 });

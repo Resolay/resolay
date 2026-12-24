@@ -11,7 +11,10 @@ const fromOneAddress = { [forwardedFor]: ownAddress() };
 export function callMcp(
   url: string,
   authorization?: string,
-  tool: { name: string; arguments: object } = { name: "whoami", arguments: {} },
+  tool: { name: string; arguments: Record<string, unknown> } = {
+    name: "whoami",
+    arguments: {},
+  },
 ): Promise<Response> {
   return fetch(url, {
     method: "POST",
@@ -101,12 +104,14 @@ export async function connectOAuthClient(
   redirectUri: string,
   endpoint: "/mcp" | "/mcp/readonly" = "/mcp",
   baseUrl = serverUrl,
+  checkConsent?: () => Promise<void>,
 ): Promise<OAuthTokenResponse> {
   const { verifier, challenge } = pkce();
   await page.goto(
     clientAuthorization(clientId, redirectUri, challenge, endpoint, baseUrl)
       .href,
   );
+  await checkConsent?.();
   const [callback] = await Promise.all([
     page.waitForResponse((response) => {
       const url = new URL(response.url());

@@ -1,0 +1,7 @@
+ALTER TABLE "auth_audit" DROP CONSTRAINT "auth_audit_known_action";--> statement-breakpoint
+ALTER TABLE "oauth_client" ADD COLUMN "maximum_access" text DEFAULT 'full' NOT NULL;--> statement-breakpoint
+ALTER TABLE "oauth_client_approval" ADD COLUMN "maximum_access" text DEFAULT 'full' NOT NULL;--> statement-breakpoint
+ALTER TABLE "auth_audit" ADD CONSTRAINT "auth_audit_known_action" CHECK ("auth_audit"."action" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke'));--> statement-breakpoint
+ALTER TABLE "oauth_client" ADD CONSTRAINT "oauth_client_maximum_access" CHECK ("oauth_client"."maximum_access" IN ('full', 'read'));--> statement-breakpoint
+ALTER TABLE "oauth_client" ADD CONSTRAINT "oauth_client_only_admin_maximum_access" CHECK ("oauth_client"."registration" = 'admin' OR "oauth_client"."maximum_access" = 'full');--> statement-breakpoint
+ALTER TABLE "oauth_client_approval" ADD CONSTRAINT "oauth_client_approval_maximum_access" CHECK ("oauth_client_approval"."maximum_access" IN ('full', 'read'));

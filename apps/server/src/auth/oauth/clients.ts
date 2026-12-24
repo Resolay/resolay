@@ -11,16 +11,7 @@ import {
   type RegisterAdminOAuthClient,
   type RotatedOAuthClientSecret,
 } from "@resolay/schema";
-import {
-  and,
-  asc,
-  count,
-  countDistinct,
-  desc,
-  eq,
-  max,
-  sql,
-} from "drizzle-orm";
+import { and, desc, eq, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import { one, type Queryable, type Transaction } from "../../db/client.ts";
 import { toActorSummary } from "../../db/projects.ts";
@@ -28,16 +19,20 @@ import {
   actor,
   type OAuthClientSource,
   oauthClient,
-  oauthCode,
   oauthGrant,
-  oauthRefreshToken,
 } from "../../db/schema.ts";
-import { lockWindowKey } from "../../db/sliding-window.ts";
 import { checkedRequest } from "../../events/checked-request.ts";
 import type { EgressAllowList } from "../../events/egress.ts";
 import { audit } from "../audit.ts";
 import { sameHash, sha256 } from "../secrets.ts";
 import { newClientSecret } from "../tokens.ts";
+import type { Access } from "./access.ts";
+import {
+  applyMaximumAccessChange,
+  describeConnections,
+  holdClientGrants,
+  liveConnections,
+} from "./grant-access.ts";
 import type { OAuthAdmin } from "./policy.ts";
 import {
   isRegisteredRedirectUri,
@@ -56,6 +51,7 @@ export type OAuthClient = {
   name: string;
   redirectUris: readonly string[];
   registration: OAuthClientSource;
+  maximumAccess: Access;
   disabled: boolean;
 } & (
   | { kind: "secret"; method: SecretMethod; secretHash: Buffer }
@@ -144,6 +140,7 @@ export async function findClient(
       authMethod: oauthClient.authMethod,
       secretHash: oauthClient.secretHash,
       registration: oauthClient.registration,
+      maximumAccess: oauthClient.maximumAccess,
       disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
       fresh: sql<boolean>`coalesce(${oauthClient.metadataExpiresAt} > now(), false)`,
     })
@@ -151,18 +148,17 @@ export async function findClient(
     .where(eq(oauthClient.id, id));
   const [row] = lock ? await query.for(lock) : await query;
   if (!row) return null;
-  const { id: clientId, name, redirectUris, registration, disabled } = row;
-  const held = { id: clientId, name, redirectUris, registration, disabled };
-  if (registration === "document")
-    return { ...held, kind: "document", fresh: row.fresh };
-  if (row.authMethod === "none" || row.secretHash === null) {
+  const { authMethod, secretHash, fresh, ...held } = row;
+  if (held.registration === "document")
+    return { ...held, kind: "document", fresh };
+  if (authMethod === "none" || secretHash === null) {
     return { ...held, kind: "public" };
   }
   return {
     ...held,
     kind: "secret",
-    method: row.authMethod,
-    secretHash: row.secretHash,
+    method: authMethod,
+    secretHash,
   };
 }
 
@@ -333,28 +329,13 @@ export async function fetchClientDocument(
     redirectUris: values.redirectUris,
     kind: "document",
     registration: "document",
+    maximumAccess: "full",
     disabled: false,
     fresh: lifetime > 0,
   };
 }
 
-export const liveGrant = sql`(EXISTS (SELECT 1 FROM ${oauthCode} WHERE ${oauthCode.grantId} = ${oauthGrant.id} AND ${oauthCode.expiresAt} > now())
-  OR EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.expiresAt} > now()))`;
-
 const adminClient = eq(oauthClient.registration, "admin");
-
-function liveConnections(
-  db: Queryable,
-  clientId: string | typeof oauthClient.id,
-) {
-  return db
-    .select({
-      grants: count().as("grants"),
-      people: countDistinct(oauthGrant.userId).as("people"),
-    })
-    .from(oauthGrant)
-    .where(and(eq(oauthGrant.clientId, clientId), liveGrant));
-}
 
 function adminClientsQuery(db: Queryable) {
   const connections = liveConnections(db, oauthClient.id).as("connections");
@@ -368,6 +349,7 @@ function adminClientsQuery(db: Queryable) {
       name: oauthClient.name,
       redirectUris: oauthClient.redirectUris,
       tokenEndpointAuthMethod: oauthClient.authMethod,
+      maximumAccess: oauthClient.maximumAccess,
       disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
       createdAt: oauthClient.createdAt,
       createdBy: {
@@ -378,7 +360,12 @@ function adminClientsQuery(db: Queryable) {
         ownerId: sql<null>`NULL`,
         deactivatedAt: actor.deactivatedAt,
       },
-      connections: { grants: connections.grants, people: connections.people },
+      connections: {
+        grants: connections.grants,
+        people: connections.people,
+        writableGrants: connections.writableGrants,
+        writablePeople: connections.writablePeople,
+      },
       lastUsedAt: sql`(${lastUsedAt})`.mapWith(oauthGrant.lastUsedAt),
     })
     .from(oauthClient)
@@ -391,6 +378,7 @@ type AdminClientRow = Awaited<ReturnType<typeof adminClientsQuery>>[number];
 function toAdminOAuthClient(row: AdminClientRow): AdminOAuthClient {
   return {
     ...row,
+    connections: describeConnections(row.connections),
     createdAt: row.createdAt.toISOString(),
     createdBy: toActorSummary(row.createdBy),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
@@ -434,7 +422,12 @@ export async function registerAdminClient(
   input: RegisterAdminOAuthClient,
   by: OAuthAdmin,
 ): Promise<CreatedAdminOAuthClient> {
-  const { name, redirectUris, tokenEndpointAuthMethod } = input;
+  const {
+    name,
+    redirectUris,
+    tokenEndpointAuthMethod,
+    maximumAccess = "full",
+  } = input;
   const secret = tokenEndpointAuthMethod === "none" ? null : newClientSecret();
   const { id } = one(
     await tx
@@ -445,6 +438,7 @@ export async function registerAdminClient(
         redirectUris,
         authMethod: tokenEndpointAuthMethod,
         registration: "admin",
+        maximumAccess,
         createdBy: by.userId,
         secretHash: secret?.hash ?? null,
       })
@@ -456,30 +450,34 @@ export async function registerAdminClient(
     actorId: by.userId,
     userId: by.userId,
     client: by.client,
-    detail: { clientId: id, name, redirectUris, tokenEndpointAuthMethod },
+    detail: {
+      clientId: id,
+      name,
+      redirectUris,
+      tokenEndpointAuthMethod,
+      maximumAccess,
+    },
   });
   const registered = await findAdminClient(tx, id);
   if (!registered) throw new Error("OAuth client registration was not saved");
   return { ...registered, clientSecret: secret?.secret ?? null };
 }
 
-export function lockClientGrantCreation(
+function adminClientRow(
   tx: Transaction,
   id: string,
-): Promise<void> {
-  return lockWindowKey(tx, `oauth-client-grant-creation:${id}`);
-}
-
-function adminClientRow(tx: Transaction, id: string) {
+  lock: "update" | "no key update" = "no key update",
+) {
   return tx
     .select({
       name: oauthClient.name,
       disabledAt: oauthClient.disabledAt,
       method: oauthClient.authMethod,
+      maximumAccess: oauthClient.maximumAccess,
     })
     .from(oauthClient)
     .where(and(adminClient, eq(oauthClient.id, id)))
-    .for("no key update");
+    .for(lock);
 }
 
 export async function disableAdminClient(
@@ -487,13 +485,7 @@ export async function disableAdminClient(
   id: string,
   by: OAuthAdmin,
 ): Promise<AdminOAuthClient | null> {
-  await lockClientGrantCreation(tx, id);
-  await tx
-    .select({ id: oauthGrant.id })
-    .from(oauthGrant)
-    .where(eq(oauthGrant.clientId, id))
-    .orderBy(asc(oauthGrant.id))
-    .for("update");
+  await holdClientGrants(tx, id);
   const [client] = await adminClientRow(tx, id);
   if (!client) return null;
   if (client.disabledAt === null) {
@@ -516,6 +508,31 @@ export async function disableAdminClient(
         people,
       },
     });
+  }
+  return findAdminClient(tx, id);
+}
+
+export async function changeAdminClientMaximum(
+  tx: Transaction,
+  id: string,
+  maximumAccess: Access,
+  by: OAuthAdmin,
+): Promise<AdminOAuthClient | null> {
+  await holdClientGrants(tx, id);
+  const [client] = await adminClientRow(tx, id, "update");
+  if (!client) return null;
+  if (client.maximumAccess !== maximumAccess) {
+    await tx
+      .update(oauthClient)
+      .set({ maximumAccess })
+      .where(eq(oauthClient.id, id));
+    await applyMaximumAccessChange(
+      tx,
+      { clientId: id, name: client.name, approvalId: null },
+      client.maximumAccess,
+      maximumAccess,
+      by,
+    );
   }
   return findAdminClient(tx, id);
 }

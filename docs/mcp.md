@@ -76,7 +76,7 @@ A person connects an MCP client that supports OAuth with the URL alone: `<public
 5. The person approves the client on the consent page.
 6. The browser returns to the client's redirect URI with `code`, `state`, and `iss`. The client exchanges the code and its PKCE verifier at `POST /oauth/token` for an access token and a refresh token.
 
-Each approval creates a grant: one client, one endpoint, and the access the person chose. Two devices that connect the same client hold two grants.
+Each approval creates a grant for one client and one endpoint. The connection's access is limited by the person's permissions and consent, the scopes the client requested, the endpoint, and any [maximum access](#maximum-access) set by a workspace admin. Two devices that connect the same client hold two grants.
 
 #### Public URL
 
@@ -103,11 +103,11 @@ The person chooses the access:
 | **Full access** | `read`, `tasks:write`, `comments:write` | Read what the person can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications. |
 | **Read only**   | `read`                                  | Read what the person can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                       |
 
-The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp`, the page offers both choices with **Full access** selected. When it asks only for `read`, or connects to `/mcp/readonly`, the page offers **Read only** alone. An OAuth token never holds `webhooks:manage` or `admin`.
+The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp` and the client’s maximum allows write access, the page offers both choices with **Full access** selected. The page offers **Read only** alone when the client asks only for `read`, connects to `/mcp/readonly`, or an admin limits the client to Read only. When the admin sets that limit, the page also shows “A workspace admin allows this app to read only.” An OAuth token never holds `webhooks:manage` or `admin`.
 
 **Approve** sends the browser to the client with a code. **Cancel** sends it with `error=access_denied`. Both first check the redirect URI against the client's redirect URIs again, and show an error page instead when the client is gone or no longer has it. The request on the page lasts 10 minutes and works only in the sign-in it was made in. A code is issued only while that sign-in lasts and the person is active: a deactivation or a password reset that ends the sign-in first wins, and the browser shows a page saying the person is signed out.
 
-The page is skipped when the person already holds a grant of the same client on the same endpoint with as much access, unless the request carries `prompt=consent`. Every answer under `/oauth/`, the consent page included, carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot show the page in a frame.
+The page is skipped when the person already holds a grant of the same client on the same endpoint that covers the access the client requests within its maximum, unless the request carries `prompt=consent`. Every answer under `/oauth/`, the consent page included, carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot show the page in a frame.
 
 #### Redirect URIs
 
@@ -120,7 +120,7 @@ A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhos
 | Access token, `rso_…`  | 24 hours               |
 | Refresh token, `rsr_…` | 25 days from its issue |
 
-- **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. A used refresh token that the client presents at any other time ends the grant: every token of the grant stops working, and the person signs in again. The earlier access token keeps working until it expires or the grant ends, unless the refresh narrows the grant.
+- **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. A used refresh token that the client presents at any other time ends the grant: every token of the grant stops working, and the person signs in again. An earlier access token keeps working until it expires, its grant ends, or the grant is narrowed below the token’s access.
 - **Scope.** A refresh with `scope` `read` narrows the grant itself to `read`: the grant's earlier access tokens that can write stop working at once, the new pair and every later refresh of the grant hold `read`, and asking for `read write` again gets `invalid_scope`. Full access takes a new sign-in.
 - **Bound to its endpoint.** A token works only on the MCP endpoint of its grant. The other MCP endpoint and every `/api/v1` route answer it `401` with `error="invalid_token"`.
 - **Apart from API keys.** `GET /api/v1/me/tokens` does not list a person's OAuth tokens, and `DELETE /api/v1/me/tokens/{id}` does not revoke them.
@@ -132,7 +132,7 @@ The person revokes a grant on **Settings > Security & access**. **Authorized app
 
 From a signed-in browser session, `GET /api/v1/me/oauth-grants` lists the same grants, and `DELETE /api/v1/me/oauth-grants/{id}` revokes one. A token cannot call either route.
 
-The client revokes a grant at `POST /oauth/revoke` with either of its tokens that Resolay still stores, also one that has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role. A pair that a [repeated refresh](#tokens-of-a-grant) replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh [narrows the grant](#tokens-of-a-grant) to `read`. A token no longer stored, an unknown token, or another client's gets the same answer and changes nothing.
+The client revokes a grant at `POST /oauth/revoke` with either of its tokens that Resolay still stores, also one that has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role. A pair that a [repeated refresh](#tokens-of-a-grant) replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh [narrows the grant](#tokens-of-a-grant) to `read` or an admin lowers the app's maximum access to **Read only**. A token no longer stored, an unknown token, or another client's gets the same answer and changes nothing.
 
 Either way, every token of the grant stops working at once, and the [audit log](operating/audit-log.md#oauth-sign-in-for-mcp-clients) records `oauthRevoke`. Revoking one grant leaves the person's other grants working, those of the same client on another device included. Deactivating the person ends all of the person's grants.
 
@@ -169,6 +169,12 @@ An approval holds the redirect URIs the document listed when the admin approved 
 With the mode on, self-registered clients and unapproved metadata documents cannot authorize, show or answer consent, exchange a code, refresh, or use their OAuth access tokens on MCP. The same applies to a document client through a redirect URI its approval does not list. A document grant made before redirect URIs were recorded may require a new connection. The server keeps blocked grants and their **Authorized applications** entries. Turning the mode off makes grants that have not expired usable again. Disabling a client or an approval ends its grants. Re-enabling the client or approving the document again lets people make new connections.
 
 An empty allow list blocks every MCP client from signing in with OAuth. Turning the mode on pauses dynamic client registration when the variable is on. Turning the mode off lets registration accept again if the variable is on. The confirmation dialog shows whether registration will reopen. The metadata continues to advertise `client_id_metadata_document_supported: true`. Personal API keys and agent client credentials keep working in either mode.
+
+#### Maximum access
+
+In **Settings > Administration > OAuth clients**, a workspace admin can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
+
+To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
 
 ### Tokens
 
@@ -220,7 +226,7 @@ The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `ma
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
 ```
 
-An OAuth client can then ask the person again for **Full access**. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
+An OAuth client can then ask the person again for **Full access** unless a workspace admin has set its [maximum access](#maximum-access) to **Read only**. In that case, signing in again still grants only read access. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
 
 No answer carries a CORS header, so a web page on another site cannot call `/mcp`.
 

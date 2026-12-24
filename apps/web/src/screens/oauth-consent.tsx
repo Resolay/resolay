@@ -109,6 +109,11 @@ function Consent({
               chosen={access === offered[0]}
             />
           ))}
+          {consent.maximumAccess === "read" && (
+            <p className="text-[13px] text-ink-muted">
+              A workspace admin allows this app to read only.
+            </p>
+          )}
         </fieldset>
         <div className="flex gap-2">
           <Button
