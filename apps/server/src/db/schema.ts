@@ -737,7 +737,7 @@ export const connectionEvent = pgTable(
     seq: seq().primaryKey(),
     eventId: uuid().notNull().unique("connection_event_event_id_unique"),
     type: text().notNull(),
-    occurredAt: instant().notNull(),
+    occurredAt: instant().notNull().defaultNow(),
     actorId: uuid().notNull(),
     actorKind: actorKind().notNull(),
     subjectType: text().notNull().$type<SubjectType>(),
@@ -746,6 +746,7 @@ export const connectionEvent = pgTable(
     connection: jsonb().notNull().$type<EventConnection>(),
   },
   (table) => [
+    index("connection_event_occurred_at").on(table.occurredAt),
     index("connection_event_task")
       .on(table.taskId, table.seq)
       .where(sql`${table.taskId} IS NOT NULL`),
@@ -763,6 +764,10 @@ export const webhookSubscription = pgTable(
     url: text().notNull(),
     description: text().notNull().default(""),
     filter: jsonb().notNull().$type<WebhookFilter>(),
+    customHeaders: jsonb()
+      .notNull()
+      .default([])
+      .$type<{ name: string; sealedValue: string }[]>(),
     signingSecret: bytea().notNull(),
     previousSecret: bytea(),
     secretRotatedAt: instant(),

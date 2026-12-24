@@ -227,7 +227,6 @@ async function appendEvents(
       seq: event.seq,
       eventId: event.id,
       type: event.type,
-      occurredAt: event.occurredAt,
       actorId: event.actorId,
       actorKind: event.actorKind,
       subjectType: event.subjectType,

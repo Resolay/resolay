@@ -1,6 +1,6 @@
 {
-  "id": "1b7a5923-0910-481a-ac01-e3f5a6176800",
-  "prevId": "baaca3bb-2ea1-4817-baa7-cfa1b66315cc",
+  "id": "0e644592-4ad3-4fe3-80e5-f1c1f91029d3",
+  "prevId": "36894b5a-308b-443c-9dc9-31c79e8f961d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -760,7 +760,7 @@
       "checkConstraints": {
         "auth_audit_known_action": {
           "name": "auth_audit_known_action",
-          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'auditRetentionChange', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke')"
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke')"
         },
         "auth_audit_known_outcome": {
           "name": "auth_audit_known_outcome",
@@ -1426,7 +1426,8 @@
           "name": "occurred_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "now()"
         },
         "actor_id": {
           "name": "actor_id",
@@ -1467,6 +1468,21 @@
         }
       },
       "indexes": {
+        "connection_event_occurred_at": {
+          "name": "connection_event_occurred_at",
+          "columns": [
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "connection_event_task": {
           "name": "connection_event_task",
           "columns": [
@@ -6077,6 +6093,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "custom_headers": {
+          "name": "custom_headers",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "signing_secret": {
           "name": "signing_secret",

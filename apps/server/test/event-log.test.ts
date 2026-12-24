@@ -274,7 +274,7 @@ function connectionOf(
 }
 
 describe("the app connection stored with an event", () => {
-  test("every write with a person's grant stores its connection: a task created and changed over /mcp, a comment, a change of Project, and an idempotent request, whose replay under another grant stores nothing", async () => {
+  test("every write with a person's grant stores its connection and a copy of the event: a task created with an assignee and changed over /mcp, a comment, a change of Project, and an idempotent request, whose replay under another grant stores nothing", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const outcome = result(
       await outcomes(workspace, workspace.admin).create({
@@ -288,6 +288,7 @@ describe("the app connection stored with an event", () => {
       await callTool(workspace, grant, "save_task", {
         projectId: project.id,
         title: "Parse",
+        assigneeId: await adminId(workspace),
       }),
     );
     await callTool(workspace, grant, "save_task", {
@@ -317,11 +318,22 @@ describe("the app connection stored with an event", () => {
     const connection = connectionOf(grant, mia.id);
     expect(await storedConnections(workspace, start)).toEqual([
       { type: "task.created", connection },
+      { type: "task.assigned", connection },
       { type: "task.updated", connection },
       { type: "comment.created", connection },
       { type: "task.updated", connection },
       { type: "task.created", connection },
     ]);
+    const envelopes = async (table: string, id: string) =>
+      (
+        await workspace.pool.query(
+          `SELECT seq, ${id} AS id, type, occurred_at::text, actor_id, actor_kind, subject_type, subject_id, task_id FROM ${table} WHERE seq > $1 ORDER BY seq`,
+          [start],
+        )
+      ).rows;
+    expect(await envelopes("connection_event", "event_id")).toEqual(
+      await envelopes("event", "id"),
+    );
   });
 
   test("requests at the same time, two of them with grants of one person, each store their own connection", async () => {
@@ -404,8 +416,9 @@ describe("the app connection stored with an event", () => {
 });
 
 describe("GET /connection-events", () => {
-  test("an admin pages through the events of one task, newest first, after the events themselves are deleted, and still reads the approver and the app after the connection expires and after its app is deleted, and a cursor whose record is gone is refused", async () => {
+  test("an admin pages through the events of one task, newest first, after the events themselves are deleted, and still reads the approver and the app after the connection expires and after its app is deleted while the person's other connection stays live, and a cursor whose record is too old or gone is refused", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
+    await oauthToken(workspace, mia.id);
     const create = async (title: string) =>
       taskOf(
         await callTool(workspace, grant, "save_task", {
@@ -425,8 +438,7 @@ describe("GET /connection-events", () => {
     );
     await workspace.pool.query("DELETE FROM event");
     await workspace.pool.query(
-      "INSERT INTO oauth_refresh_token (hash, grant_id, expires_at) VALUES ('\\x01', $1, now() + interval '1 day')",
-      [grant.grantId],
+      "INSERT INTO oauth_refresh_token (hash, grant_id, expires_at) SELECT uuid_send(id), id, now() + interval '1 day' FROM oauth_grant",
     );
     const read = (query: string) =>
       send(workspace.app, "GET", `/api/v1/connection-events?${query}`, {
@@ -460,37 +472,47 @@ describe("GET /connection-events", () => {
 
     const ended = { ...connectionOf(grant, mia.id), active: false };
     for (const end of [
-      "UPDATE oauth_refresh_token SET expires_at = now()",
-      "DELETE FROM oauth_client",
+      `UPDATE oauth_refresh_token SET expires_at = now() WHERE grant_id = '${grant.grantId}'`,
+      `DELETE FROM oauth_client WHERE id = '${grant.clientId}'`,
     ]) {
       await workspace.pool.query(end);
       expect((await list("")).data.map(({ connection }) => connection)).toEqual(
         [ended, ended, ended],
       );
     }
-    await workspace.pool.query(
+    for (const end of [
+      "UPDATE connection_event SET occurred_at = now() - interval '2160 hours 1 minute' WHERE event_id = $1",
       "DELETE FROM connection_event WHERE event_id = $1",
-      [newest.data[0]?.id],
-    );
-    expect(refused(await read(next), "validation").errors).toEqual([
-      unknownCursor,
-    ]);
+    ]) {
+      await workspace.pool.query(end, [newest.data[0]?.id]);
+      expect(refused(await read(next), "validation").errors).toEqual([
+        unknownCursor,
+      ]);
+    }
   });
 
   test.each([
     {
+      setting: { eventRetentionDays: 365 },
+      ages: ["2160 hours 1 minute", "89 days"],
+      records: ["Recent"],
+      events: ["Old", "Recent"],
+    },
+    {
       setting: { auditRetentionDays: 30 },
+      ages: ["721 hours", "0 hours"],
       records: ["Recent"],
       events: ["Old", "Recent"],
     },
     {
       setting: { eventRetentionDays: 1 },
+      ages: ["721 hours", "0 hours"],
       records: ["Old", "Recent"],
       events: ["Recent"],
     },
   ])(
-    "with the setting $setting and the other retention at 90 days, the changes $records are listed before and after pruning, which keeps the events $events",
-    async ({ setting, records, events }) => {
+    "with the setting $setting and the other retention at 90 days, of an old and a recent change from $ages ago $records are listed before and after pruning, which keeps the events $events",
+    async ({ setting, ages, records, events }) => {
       const { workspace, project, grant } = await connectedTeam();
       const { app, admin, pool } = workspace;
       const start = await lastSeq(workspace);
@@ -504,8 +526,8 @@ describe("GET /connection-events", () => {
       }
       for (const table of ["event", "connection_event"]) {
         await pool.query(
-          `UPDATE ${table} SET occurred_at = now() - interval '721 hours' WHERE seq = $1`,
-          [start + 1],
+          `UPDATE ${table} SET occurred_at = now() - ($2::interval[])[(seq - $1)::int] WHERE seq > $1`,
+          [start, ages],
         );
       }
       await send(app, "PATCH", "/api/v1/workspace", {

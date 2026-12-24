@@ -116,7 +116,12 @@ export function registerEventRoutes(
         : await db
             .select({ seq: connectionEvent.seq })
             .from(connectionEvent)
-            .where(eq(connectionEvent.eventId, after));
+            .where(
+              and(
+                eq(connectionEvent.eventId, after),
+                gte(connectionEvent.occurredAt, auditCutoff),
+              ),
+            );
     if (after !== null && !last) {
       return problem(c, "validation", { errors: [unknownCursor] });
     }
