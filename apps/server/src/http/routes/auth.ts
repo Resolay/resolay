@@ -6,12 +6,15 @@ import {
   loginRoute,
   logoutRoute,
   meRoute,
+  previewSignInLinkRoute,
   Scope,
   setupRoute,
   signInWithLinkRoute,
+  signInWithLinkTokenRoute,
   type User,
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
+import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import {
   passwordHashForUnknownUser,
@@ -303,15 +306,19 @@ export function registerAuthRoutes(
     }
   });
 
-  app.openapi(getSignInLinkRoute, async (c) => {
-    const { token } = c.req.valid("param");
+  const previewSignInLink = async (c: Context<AppEnv>, token: string) => {
     const account = await signInLinkAdmin(db, token);
     if (!account) return problem(c, "not-found");
     return c.json({ email: toUser(account).email }, 200);
-  });
+  };
+  app.openapi(getSignInLinkRoute, (c) =>
+    previewSignInLink(c, c.req.valid("param").token),
+  );
+  app.openapi(previewSignInLinkRoute, (c) =>
+    previewSignInLink(c, c.req.valid("json").token),
+  );
 
-  app.openapi(signInWithLinkRoute, async (c) => {
-    const { token } = c.req.valid("param");
+  const signInWithLink = async (c: Context<AppEnv>, token: string) => {
     const client = clientInfo(c);
     const attempt = await db.transaction(
       async (tx): Promise<SignInLinkAttempt> => {
@@ -329,7 +336,13 @@ export function registerAuthRoutes(
     if (attempt.outcome === "unusable") return problem(c, "not-found");
     setSessionCookie(c, attempt.sessionId, publicUrl);
     return c.json(attempt.user, 200);
-  });
+  };
+  app.openapi(signInWithLinkRoute, (c) =>
+    signInWithLink(c, c.req.valid("param").token),
+  );
+  app.openapi(signInWithLinkTokenRoute, (c) =>
+    signInWithLink(c, c.req.valid("json").token),
+  );
 
   app.openapi(logoutRoute, async (c) => {
     const caller = c.get("caller");

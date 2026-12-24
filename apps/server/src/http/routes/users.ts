@@ -1,6 +1,8 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  type AcceptInvite,
   acceptInviteRoute,
+  acceptInviteWithTokenRoute,
   createInviteRoute,
   deleteInviteRoute,
   getAuthPolicyRoute,
@@ -8,11 +10,13 @@ import {
   Invite,
   listInvitesRoute,
   listUsersRoute,
+  previewInviteRoute,
   type User,
   updateAuthPolicyRoute,
   updateUserRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import { endAgentGrants } from "../../auth/oauth/grant-access.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
@@ -156,8 +160,7 @@ export function registerUserRoutes(
     return c.body(null, 204);
   });
 
-  app.openapi(getInviteRoute, async (c) => {
-    const { token } = c.req.valid("param");
+  const previewInvite = async (c: Context<AppEnv>, token: string) => {
     const [[row], passwordSignIn] = await Promise.all([
       pendingInviteByToken(db, token),
       passwordSignInOf(db),
@@ -165,11 +168,19 @@ export function registerUserRoutes(
     if (!row) return problem(c, "not-found");
     const { email, role, expiresAt } = toInvite(row);
     return c.json({ email, role, expiresAt, passwordSignIn }, 200);
-  });
+  };
+  app.openapi(getInviteRoute, (c) =>
+    previewInvite(c, c.req.valid("param").token),
+  );
+  app.openapi(previewInviteRoute, (c) =>
+    previewInvite(c, c.req.valid("json").token),
+  );
 
-  app.openapi(acceptInviteRoute, async (c) => {
-    const { token } = c.req.valid("param");
-    const account = c.req.valid("json");
+  const acceptInvite = async (
+    c: Context<AppEnv>,
+    token: string,
+    account: AcceptInvite,
+  ) => {
     const client = clientInfo(c);
     const { result } = await transactWithEvents<AcceptOutcome>(
       db,
@@ -230,6 +241,13 @@ export function registerUserRoutes(
     if (result.outcome !== "accepted") return problem(c, result.outcome);
     setSessionCookie(c, result.sessionId, publicUrl);
     return c.json(result.user, 201);
+  };
+  app.openapi(acceptInviteRoute, (c) =>
+    acceptInvite(c, c.req.valid("param").token, c.req.valid("json")),
+  );
+  app.openapi(acceptInviteWithTokenRoute, (c) => {
+    const { token, ...account } = c.req.valid("json");
+    return acceptInvite(c, token, account);
   });
 
   app.openapi(listUsersRoute, async (c) => {

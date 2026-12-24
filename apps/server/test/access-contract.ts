@@ -200,6 +200,14 @@ export const accessContract = defineAccessContract({
     "post /api/v1/sign-in-links/{token}",
     publicAccess(200),
   ),
+  previewSignInLink: operation(
+    "post /api/v1/auth/sign-in-link/preview",
+    publicAccess(200),
+  ),
+  signInWithLinkToken: operation(
+    "post /api/v1/auth/sign-in-link",
+    publicAccess(200),
+  ),
   startSingleSignOn: operation(
     "get /api/v1/auth/sso/{slug}/start",
     publicAccess(302),
@@ -267,6 +275,14 @@ export const accessContract = defineAccessContract({
   getInvite: operation("get /api/v1/invite-tokens/{token}", publicAccess(200)),
   acceptInvite: operation(
     "post /api/v1/invite-tokens/{token}/accept",
+    publicAccess(201),
+  ),
+  previewInvite: operation(
+    "post /api/v1/auth/invite/preview",
+    publicAccess(200),
+  ),
+  acceptInviteWithToken: operation(
+    "post /api/v1/auth/invite/accept",
     publicAccess(201),
   ),
   listUsers: operation("get /api/v1/users", admin),
@@ -989,9 +1005,20 @@ async function seedAccessResources(
   );
   const inviteToken = await invite(workspace, "lookup@example.test");
   const inviteTokenToAccept = await invite(workspace, "accept@example.test");
+  const inviteTokenToAcceptInBody = await invite(
+    workspace,
+    "accept-in-body@example.test",
+  );
   const db = database(pool);
   const signInToken = await issueSignInLink(db, operatorId);
   const signInTokenToUse = await issueSignInLink(db, initialAdminId);
+  const secondAdmin = await addUser(
+    workspace,
+    "second-admin",
+    "admin",
+    "second-admin@example.test",
+  );
+  const signInTokenToUseInBody = await issueSignInLink(db, secondAdmin.id);
   const personalKey = await create(
     "/api/v1/me/tokens",
     {
@@ -1169,8 +1196,10 @@ async function seedAccessResources(
     pending,
     inviteToken,
     inviteTokenToAccept,
+    inviteTokenToAcceptInBody,
     signInToken,
     signInTokenToUse,
+    signInTokenToUseInBody,
     personalKey,
     grant,
     managedClient,
@@ -1408,6 +1437,8 @@ function requestFixtures(
     logOut: {},
     getSignInLink: { params: { token: r.signInToken } },
     signInWithLink: { params: { token: r.signInTokenToUse } },
+    previewSignInLink: { body: { token: r.signInToken } },
+    signInWithLinkToken: { body: { token: r.signInTokenToUseInBody } },
     startSingleSignOn: { params: oidc, query: {} },
     finishSingleSignOn: { params: oidc, query: {} },
     startSamlSignOn: { params: saml, query: {} },
@@ -1437,6 +1468,15 @@ function requestFixtures(
       params: { token: r.inviteTokenToAccept },
       body: {
         handle: "invited",
+        displayName: "Invited",
+        password: memberPassword,
+      },
+    },
+    previewInvite: { body: { token: r.inviteToken } },
+    acceptInviteWithToken: {
+      body: {
+        token: r.inviteTokenToAcceptInBody,
+        handle: "invited-in-body",
         displayName: "Invited",
         password: memberPassword,
       },
