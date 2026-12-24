@@ -121,12 +121,12 @@ async function withSecondFactor(
 ): Promise<LoginVerdict> {
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
+  const passwordSignIn = await holdPasswordSignIn(tx);
   await lockUserAccount(tx, userId, "share");
   const enrolled = await lockEnrolledTotp(tx, userId);
   if (enrolled && code !== undefined) {
     await lockAccountFailureLimit(tx, userId);
   }
-  const passwordSignIn = await holdPasswordSignIn(tx);
   const [account] = await loginAccounts(tx).where(eq(appUser.actorId, userId));
   const verdict = loginVerdict(
     account,
