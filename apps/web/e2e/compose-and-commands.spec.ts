@@ -10,6 +10,7 @@ import {
   setProjectMemberRoute,
   type Task,
   updateProjectRoute,
+  updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -561,6 +562,26 @@ test("changing the project clears a status and an assignee the new project does 
   await expect(assignee.locator("option:checked")).toHaveText(
     reader.user.displayName,
   );
+});
+
+test("pasting the address of a pull request into the command menu finds the task that links it", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const task = await newTask(api, garden, "Repair the gate");
+  const url = `https://github.com/acme/${suffix()}/pull/128`;
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { pullRequests: [{ url }] },
+  });
+  await signIn(page, reader.credentials);
+  await page.keyboard.press("Control+k");
+  await commandMenu(page).getByRole("combobox").fill(`${url}/files`);
+  await expect(activeOption(page)).toContainText(task.title);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
 });
 
 test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({

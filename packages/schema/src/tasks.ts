@@ -586,6 +586,12 @@ export const TaskListQuery = PageQuery.extend({
     enum: ["true", "false"],
     description: "Keeps the tasks whose `isBlocked` matches.",
   }),
+  pullRequest: PullRequestUrl.optional().openapi({
+    param: {
+      description:
+        "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
+    },
+  }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
   updatedAfter: z.iso.datetime({ offset: true }).optional().openapi({
     description:
@@ -593,7 +599,7 @@ export const TaskListQuery = PageQuery.extend({
   }),
   q: z.string().trim().min(1).max(200).optional().openapi({
     description:
-      "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
+      "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request finds the tasks linked to it.",
   }),
   archived: BooleanQuery.default(false).openapi({
     type: "string",

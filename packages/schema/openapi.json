@@ -3607,6 +3607,12 @@
         ],
         "description": "Keeps the direct children of this task."
       },
+      "PullRequestUrl": {
+        "type": "string",
+        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9-]{1,39})\\/([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
+        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
+        "example": "https://github.com/acme/web/pull/128"
+      },
       "TaskSort": {
         "type": "string",
         "enum": [
@@ -4341,12 +4347,6 @@
         ],
         "additionalProperties": false,
         "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
-      },
-      "PullRequestUrl": {
-        "type": "string",
-        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9-]{1,39})\\/([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
-        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
-        "example": "https://github.com/acme/web/pull/128"
       },
       "TaskDetail": {
         "allOf": [
@@ -21301,6 +21301,15 @@
           },
           {
             "schema": {
+              "$ref": "#/components/schemas/PullRequestUrl"
+            },
+            "required": false,
+            "description": "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
+            "name": "pullRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": [
                 "integer",
                 "null"
@@ -21328,10 +21337,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
+              "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request finds the tasks linked to it."
             },
             "required": false,
-            "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
+            "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request finds the tasks linked to it.",
             "name": "q",
             "in": "query"
           },

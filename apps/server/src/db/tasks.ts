@@ -10,6 +10,7 @@ import {
   type ListedTask,
   type OutcomeId,
   type ProjectId,
+  PullRequestUrl,
   StatusId,
   type StatusType,
   Task,
@@ -56,7 +57,7 @@ import {
   noChildren,
   type ParentNode,
 } from "../domain/graph.ts";
-import type { PullRequestEdits } from "../domain/pull-requests.ts";
+import { addressOf, type PullRequestEdits } from "../domain/pull-requests.ts";
 import {
   applyTaskPatch,
   archiveTask,
@@ -102,6 +103,7 @@ import {
   project,
   projectKey,
   projectMember,
+  pullRequest,
   status,
   task,
   taskAlias,
@@ -1426,7 +1428,16 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
+function linksTo(url: string): SQL {
+  const { owner, name, number } = addressOf(url);
+  return inArray(
+    task.id,
+    sql`(select ${taskPullRequest.taskId} from ${taskPullRequest} join ${pullRequest} on ${pullRequest.id} = ${taskPullRequest.pullRequestId} where ${pullRequest.owner} = ${owner} and ${pullRequest.name} = ${name} and ${pullRequest.number} = ${number} and ${taskPullRequest.removedAt} is null)`,
+  );
+}
+
 function searchCondition(q: string): SQL {
+  if (PullRequestUrl.safeParse(q).success) return linksTo(q);
   const words = sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${q})`;
   const identifier = TaskIdentifier.safeParse(q);
   return identifier.success
@@ -1550,6 +1561,9 @@ async function taskPage(
         query.blocked === undefined
           ? undefined
           : sql`${isBlockedColumn} = ${query.blocked}`,
+        query.pullRequest === undefined
+          ? undefined
+          : linksTo(query.pullRequest),
         query.status === undefined
           ? undefined
           : eq(task.statusId, query.status),
