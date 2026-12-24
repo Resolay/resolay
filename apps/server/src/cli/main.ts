@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseConfig } from "../config.ts";
+import { queryFailure } from "../db/query-failure.ts";
 import { serve } from "../serve.ts";
 import { serverVersion } from "../version.ts";
 import { adminCommands, runAdmin, UsageError } from "./admin.ts";
@@ -29,6 +30,11 @@ async function main(argv: readonly string[]): Promise<void> {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
+  const failure = queryFailure(error);
+  if (failure) {
+    process.stderr.write(`${failure}\n`);
+    process.exit(1);
+  }
   if (!(error instanceof UsageError)) throw error;
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 2;
