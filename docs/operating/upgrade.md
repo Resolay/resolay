@@ -12,8 +12,6 @@ When you run several replicas, stop every replica older than 0.5.0 before anyone
 - SAML and Okta providers: sign-in through them fails.
 - [Custom headers](../webhooks.md#custom-headers) on a webhook: it sends deliveries without them.
 
-Stop every replica of version 0.6 or earlier before a later version starts. On the database that the later version migrated, an older replica delivers no webhook, and while any webhook is on it sends no chat notification, email or push notification either. The new replicas send all of them.
-
 1. Note the version that runs now. You need it to go back:
 
    ```sh
@@ -67,6 +65,8 @@ Downgrades are not supported. To go back, restore the backup from step 3. Everyt
 4. Build the agents' side from the tag of the earlier version.
 
 The restore rewinds more than the data. [What a restore rewinds](backup-and-restore.md#what-a-restore-rewinds) and [After a restore: clients](backup-and-restore.md#after-a-restore-clients) apply to a rollback as well.
+
+Never go back with the image alone. Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
 
 ### App connections that act as an agent
 
