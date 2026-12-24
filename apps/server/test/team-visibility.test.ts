@@ -3,7 +3,15 @@ import { expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import { createProject, setUpWorkspace, type Workspace } from "./fixtures.ts";
-import { commentOn, newTask } from "./task-fixtures.ts";
+import {
+  commentOn,
+  lastSeq,
+  link,
+  newTask,
+  patchTask,
+  statusIdOf,
+  written,
+} from "./task-fixtures.ts";
 
 const routes = ["/api/v1/projects", "/api/v1/teams"] as const;
 
@@ -141,6 +149,54 @@ test("the events of a new and of a renamed team carry its visibility, and an eve
   expect(await eventsOfTeam(workspace, team.id)).toStrictEqual([
     { type: "project.created", object: earlier },
     { ...current[1], object: { ...earlier, name: "Engineering" } },
+  ]);
+});
+
+async function storedAfter({ pool }: Workspace, seq: number) {
+  const { rows } = await pool.query(
+    "SELECT e.type, p.key AS team, e.team_public AS public FROM event e LEFT JOIN project p ON p.id = e.project_id WHERE e.seq > $1 ORDER BY e.seq",
+    [seq],
+  );
+  return rows;
+}
+
+test("one write with events of a public and of a private team stores for each event the flag of its own team, and a move stores the flag of the team the task moves to", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin, pool } = workspace;
+  const eng = await createProject(workspace, admin, "ENG");
+  const ops = await createProject(workspace, admin, "OPS");
+  await pool.query(
+    "UPDATE project SET visibility = 'public' WHERE key = 'ENG'",
+  );
+  const blocker = await newTask(workspace, admin, {
+    projectId: eng.id,
+    title: "Blocks a task of the private team",
+  });
+  const waiting = await newTask(workspace, admin, {
+    projectId: ops.id,
+    title: "Waits for a task of the public team",
+  });
+  expect((await link(workspace, admin, waiting.id, blocker.id)).status).toBe(
+    201,
+  );
+
+  const beforeCompletion = await lastSeq(workspace);
+  written(
+    await patchTask(workspace, admin, blocker.id, {
+      statusId: await statusIdOf(workspace, "ENG", "completed"),
+    }),
+  );
+  expect(await storedAfter(workspace, beforeCompletion)).toEqual([
+    { type: "task.updated", team: "ENG", public: true },
+    { type: "task.unblocked", team: "OPS", public: false },
+  ]);
+
+  const beforeMoves = await lastSeq(workspace);
+  written(await patchTask(workspace, admin, blocker.id, { projectId: ops.id }));
+  written(await patchTask(workspace, admin, waiting.id, { projectId: eng.id }));
+  expect(await storedAfter(workspace, beforeMoves)).toEqual([
+    { type: "task.updated", team: "OPS", public: false },
+    { type: "task.updated", team: "ENG", public: true },
   ]);
 });
 
