@@ -17,6 +17,8 @@ Stop every replica older than 0.6.0 before an admin uses one of these:
 - [Connections that act as an agent](../agents.md#app-connections): it answers their requests with `401`, and reads them as connections of the admin who approved them.
 - [Audit log retention](audit-log.md#retention): it still deletes entries after 90 days, and drops the setting when it saves another workspace setting.
 
+Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, because the task search answers an error on a database with another encoding.
+
 1. Note the version that runs now. You need it to go back:
 
    ```sh
