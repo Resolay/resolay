@@ -73,6 +73,7 @@ export const taskFixture: Task = {
     completed: 0,
     canceled: 0,
   },
+  pullRequestCount: 0,
   completedAt: null,
   canceledAt: null,
   archivedAt: null,

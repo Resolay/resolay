@@ -46,6 +46,14 @@ export const AgentGuidance = z.string().max(20_000).openapi({
   description: "Markdown that agents read before working in this project.",
 });
 
+export const TeamVisibility = z
+  .enum(["public", "private"])
+  .openapi("TeamVisibility", {
+    description:
+      "Whether the team is public or private. Every team is `private`, and no request changes that.",
+  });
+export type TeamVisibility = z.infer<typeof TeamVisibility>;
+
 const projectFields = {
   id: ProjectId,
   key: ProjectKey,
@@ -55,7 +63,13 @@ const projectFields = {
 };
 
 export const ProjectSnapshot = z
-  .object(projectFields)
+  .object({
+    ...projectFields,
+    visibility: TeamVisibility.optional().openapi({
+      description:
+        "Absent from an event that was stored before teams had a visibility.",
+    }),
+  })
   .openapi("ProjectSnapshot", {
     description: "A project as events carry it, without a caller's role.",
   });
@@ -64,6 +78,7 @@ export type ProjectSnapshot = z.infer<typeof ProjectSnapshot>;
 export const Project = z
   .object({
     ...projectFields,
+    visibility: TeamVisibility,
     myRole: z.nullable(ProjectRole).openapi({
       description:
         "The caller's role in the project. Null for a workspace admin who has not joined it.",

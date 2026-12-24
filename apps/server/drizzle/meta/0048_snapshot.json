@@ -1,6 +1,6 @@
 {
-  "id": "aad047aa-17c0-4fa4-a13a-9570d747b2b0",
-  "prevId": "545d49c5-6869-4a62-8e96-c49232419891",
+  "id": "5e928f37-148e-4cdd-a867-2cd31f2cbfaf",
+  "prevId": "a22682fd-935f-41b2-8ea3-7977ae6128d9",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -773,7 +773,7 @@
       "checkConstraints": {
         "auth_audit_known_action": {
           "name": "auth_audit_known_action",
-          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'auditRetentionChange', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke', 'githubConnect', 'githubDisconnect', 'githubSecretChange')"
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'auditRetentionChange', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke', 'teamCreationChange', 'teamVisibilityChange', 'githubConnect', 'githubDisconnect', 'githubSecretChange')"
         },
         "auth_audit_known_outcome": {
           "name": "auth_audit_known_outcome",
@@ -1763,6 +1763,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
+        },
+        "team_public": {
+          "name": "team_public",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -3723,6 +3730,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "visibility": {
+          "name": "visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'private'"
         }
       },
       "indexes": {},
@@ -3758,6 +3772,10 @@
         "project_key_format": {
           "name": "project_key_format",
           "value": "\"project\".\"key\" ~ '^[A-Z][A-Z0-9]{1,9}$'"
+        },
+        "project_visibility": {
+          "name": "project_visibility",
+          "value": "\"project\".\"visibility\" IN ('public', 'private')"
         },
         "project_next_number_positive": {
           "name": "project_next_number_positive",
@@ -3900,6 +3918,66 @@
         "project_member_role": {
           "name": "project_member_role",
           "value": "\"project_member\".\"role\" IN ('admin', 'member')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pull_request": {
+      "name": "pull_request",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "owner": {
+          "name": "owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pull_request_address": {
+          "name": "pull_request_address",
+          "nullsNotDistinct": false,
+          "columns": [
+            "owner",
+            "name",
+            "number"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pull_request_lower_case": {
+          "name": "pull_request_lower_case",
+          "value": "\"pull_request\".\"owner\" = lower(\"pull_request\".\"owner\") AND \"pull_request\".\"name\" = lower(\"pull_request\".\"name\")"
         }
       },
       "isRLSEnabled": false
@@ -5517,6 +5595,102 @@
       },
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.task_pull_request": {
+      "name": "task_pull_request",
+      "schema": "",
+      "columns": {
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pull_request_id": {
+          "name": "pull_request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "task_pull_request_task_id_task_id_fk": {
+          "name": "task_pull_request_task_id_task_id_fk",
+          "tableFrom": "task_pull_request",
+          "tableTo": "task",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "task_pull_request_pull_request_id_pull_request_id_fk": {
+          "name": "task_pull_request_pull_request_id_pull_request_id_fk",
+          "tableFrom": "task_pull_request",
+          "tableTo": "pull_request",
+          "columnsFrom": [
+            "pull_request_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "task_pull_request_created_by_actor_id_fk": {
+          "name": "task_pull_request_created_by_actor_id_fk",
+          "tableFrom": "task_pull_request",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "task_pull_request_task_id_pull_request_id_pk": {
+          "name": "task_pull_request_task_id_pull_request_id_pk",
+          "columns": [
+            "task_id",
+            "pull_request_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "task_pull_request_title_length": {
+          "name": "task_pull_request_title_length",
+          "value": "char_length(\"task_pull_request\".\"title\") BETWEEN 1 AND 256"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.task_subscriber": {

@@ -12,6 +12,7 @@ import {
   type InFlight,
   maxInFlightPerReceiver,
   pruneExpired,
+  sendDue,
   startDue,
 } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
@@ -30,6 +31,7 @@ import {
   expectLeaseExpiresWhileBlocked,
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
+  expectNoRequestAfterReceiverChange,
   expectReceiverLockedFirst,
   expectRefusedSendsExhaustRetries,
   expectStalledWorkerLeavesLaterDeliveryIntact,
@@ -846,6 +848,39 @@ describe("what a personal channel posts", () => {
     expect(quiet.received).toEqual([]);
   });
 
+  test("a message queued before the person left the Team is not posted and ends dead as not-visible", async () => {
+    const { workspace, project, ada, mia } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectMyChannel(
+      workspace,
+      mia.credentials,
+      receiver.url,
+      { mentions: true },
+    );
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Add CSV export",
+    });
+    await comment(workspace, ada.credentials, task.id, "@mia any thoughts?");
+    const deps = dispatcherFor(workspace);
+    await fanOut(deps.db);
+    expect(
+      (
+        await send(
+          workspace.app,
+          "DELETE",
+          `/api/v1/projects/ENG/members/${mia.id}`,
+          { as: workspace.admin },
+        )
+      ).status,
+    ).toBe(204);
+    expect(await sendDue(deps)).toBe(1);
+    expect(receiver.received).toEqual([]);
+    expect(await deliveriesOf(workspace, channel.id)).toMatchObject([
+      { state: "dead", attempt: 1, lastStatus: null, lastError: "not-visible" },
+    ]);
+  });
+
   test("a personal channel posts nothing about an event the user may not read", async () => {
     const { workspace, project, ada } = await teamWithProject();
     const receiver = await startReceiver();
@@ -1025,6 +1060,29 @@ describe("chat delivery", () => {
     async (table) => {
       const { workspace, receiver } = await oneChatDelivery(table);
       await expectLostClaimBeforeSend(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a channel paused after its %s was claimed gets no request",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectNoRequestAfterReceiverChange(workspace, receiver, async () =>
+        expect(
+          (
+            await patchChannel(workspace, channel.id, {
+              disabledReason: "paused",
+            })
+          ).status,
+        ).toBe(200),
+      );
+      const queued =
+        table === "chat_ping"
+          ? await pingsOf(workspace, channel.id)
+          : await deliveriesOf(workspace, channel.id);
+      expect(queued).toMatchObject([
+        { state: "pending", attempt: 0, lastError: null },
+      ]);
     },
   );
 

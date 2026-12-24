@@ -157,6 +157,17 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
+  visibility: {
+    actions: [
+      "lockHead",
+      "readVisibility",
+      "commitWrite",
+      "beginChange",
+      "lockHeadForChange",
+      "commitChange",
+    ],
+    invariants: ["teamPublicMatchesLogOrder"],
+  },
   "github-connection": {
     actions: [
       "convertCode",
@@ -521,6 +532,11 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
+    singleWorker: true,
+  },
+  "formal/visibility.tla.ts": {
+    inventory: inventory.visibility,
+    minimumStates: 100,
     singleWorker: true,
   },
   "formal/github-connection.tla.ts": {
@@ -1053,7 +1069,7 @@ export const checks = {
     valueIs("answers", "connected", 0),
     valueIs("answers", "connected", 1),
   ),
-  "formal/mutants/github-connection-list-of-another-app.tla.ts": mutant(
+  "formal/mutants/github-connection-list-of-other-app.tla.ts": mutant(
     "github-connection",
     "repositoriesBelongToTheConnectedApp",
     "convertCode(*) convertCode(*) storeConnection(*) beginList(*) disconnect storeConnection(*) storeList(*)",
@@ -1067,7 +1083,7 @@ export const checks = {
     valueIs("repositories", 1, "started"),
     valueIs("newestStored", 2),
   ),
-  "formal/mutants/github-connection-key-of-another-app.tla.ts": mutant(
+  "formal/mutants/github-connection-key-of-other-app.tla.ts": mutant(
     "github-connection",
     "keyBelongsToTheConnectedApp",
     "convertCode(*) convertCode(*) storeConnection(*) pasteKey disconnect storeConnection(*) storeKey",
@@ -1117,6 +1133,14 @@ export const checks = {
         at(field(last, "grants"), 0, "choice") !== "approver" &&
         at(field(last, "grants"), 0, "subject") === "approver",
     ),
+  ),
+  "formal/mutants/visibility-read-before-head-lock.tla.ts": mutant(
+    "visibility",
+    "teamPublicMatchesLogOrder",
+    "readVisibility(*) beginChange lockHeadForChange commitChange lockHead(*) commitWrite(*)",
+    valueIs("visibility", "public"),
+    valueIs("log", "public", 0, "to"),
+    valueIs("log", false, 1, "teamPublic"),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
