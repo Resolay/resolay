@@ -4,7 +4,9 @@ import {
   getInviteRoute,
   getTaskRoute,
   listCommentsRoute,
+  listDeliveriesRoute,
   listIdentitiesRoute,
+  meRoute,
   pingChatIntegrationRoute,
   unlinkIdentityRoute,
   updateTaskRoute,
@@ -18,6 +20,7 @@ import {
   type Difference,
   deliveredEventDifferences,
   differencesFromSeeded,
+  headerCaller,
   itemsAt,
   type Json,
   manifestGaps,
@@ -96,6 +99,16 @@ const idOf = (event: Json) => textAt(event, "id");
 
 const receiver = await startReceiver(listen);
 try {
+  for (const [name, held] of Object.entries(manifest.signedIn)) {
+    const what = `the ${name}'s session or token from before the upgrade`;
+    await step(what, async () => {
+      const as = headerCaller(baseUrl, name as CallerName, held.headers);
+      const me = await as.call(meRoute);
+      if (textAt(me, "id") !== held.id) throw new Error("now another actor's");
+      ok(`${what} still works before anyone signs in again`);
+    });
+  }
+
   const callers = new Map<CallerName, SignedIn>();
   for (const [name, credential] of Object.entries(manifest.callers)) {
     if (!credential) continue;
@@ -438,8 +451,29 @@ try {
             );
           }
         }
+        const { lastSeq, receiverPath, webhookId } = webhook;
+        const listed = await callerOf("admin").caller.call(
+          listDeliveriesRoute,
+          { params: { id: webhookId }, query: { limit: 200 } },
+        );
+        const seqs = itemsAt(listed, "data")
+          .map((delivery) => numberAt(delivery, "eventSeq"))
+          .filter((seq) => seq > lastSeq);
+        const first = String(Math.min(...seqs));
+        const { headers } = await receiver.waitFor(
+          `event seq ${first} at ${receiverPath}`,
+          () =>
+            receiver
+              .at(receiverPath)
+              .find((each) => each.headers["resolay-event-seq"] === first),
+        );
+        const previous = headers["resolay-prev-seq"];
+        if (previous !== String(lastSeq))
+          throw new Error(
+            `its first delivery after the upgrade, seq ${first}, has resolay-prev-seq ${previous ?? "absent"}, not ${lastSeq}, the last event the seed made for it`,
+          );
         ok(
-          `the ${webhook.section} delivers the hand-off and the comment, signed with its seeded secret, each with the id, type, task, subject, actor payload ids, comment body and hand-off body that the API lists`,
+          `the ${webhook.section} delivers the hand-off and the comment, signed with its seeded secret, each with the id, type, task, subject, actor payload ids, comment body and hand-off body that the API lists, and its first delivery after the upgrade, seq ${first}, names seq ${lastSeq} as the previous one`,
         );
       });
     }
