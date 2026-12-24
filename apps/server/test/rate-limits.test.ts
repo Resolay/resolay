@@ -8,6 +8,7 @@ import { parseTrustedProxies } from "../src/http/client-address.ts";
 import {
   addressBucket,
   type Bucket,
+  chatTestBucket,
   pruneIdleBuckets,
   requestsPerHour,
   spendRequest,
@@ -978,6 +979,16 @@ describe("rate limit buckets in the database", () => {
     ]);
     expect(await pruneIdleBuckets(db, minutesIn(65))).toBe(1);
     expect(await bucketLevels({ pool })).toEqual([]);
+  });
+
+  test("the bucket of chat test messages is pruned like the others", async () => {
+    const { pool, db } = await migrated();
+    await spendRequest(db, chatTestBucket("idle"), minutesIn(0));
+    await spendRequest(db, chatTestBucket("recent"), minutesIn(2));
+    expect(await pruneIdleBuckets(db, minutesIn(66))).toBe(1);
+    expect(await bucketLevels({ pool })).toEqual([
+      { key: "chat-test:recent", level: 1 },
+    ]);
   });
 
   test("pruning removes the idle buckets by the server's clock, not the database's, and keeps newer ones, before a workspace exists too", async () => {

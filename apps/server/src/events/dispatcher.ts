@@ -81,12 +81,7 @@ import {
 } from "../push/send.ts";
 import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
-import {
-  isSecretAuthenticationFailure,
-  minSealedLength,
-  open,
-  type SecretKey,
-} from "../secret-box.ts";
+import { open, openedOrNull, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
@@ -970,23 +965,13 @@ async function sendDueOf(
           await record(pass, queue, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
-            error: `dispatcher: ${String(error)}`,
+            error: `dispatcher: ${queryFailure(error, { frames: false }) ?? error}`,
             retryAfterSeconds: null,
           });
         }),
     ),
   );
   return claimed.length;
-}
-
-function openedOrNull(key: SecretKey, sealed: Buffer): string | null {
-  if (sealed.length < minSealedLength) return null;
-  try {
-    return open(key, sealed);
-  } catch (error) {
-    if (isSecretAuthenticationFailure(error)) return null;
-    throw error;
-  }
 }
 
 function openedHeadersOrNull(

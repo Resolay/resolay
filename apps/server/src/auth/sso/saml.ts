@@ -9,6 +9,7 @@ import { Email, type SsoDenyReason } from "@resolay/schema";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../../db/client.ts";
+import { queryFailure } from "../../db/query-failure.ts";
 import { samlAssertion, samlRequest } from "../../db/schema.ts";
 import { type SamlProvider, samlAcsUrl } from "./providers.ts";
 import type { SsoClaims } from "./resolve.ts";
@@ -328,7 +329,8 @@ export async function claimsOfResponse(
     }));
   } catch (error) {
     const message = withEchoedValuesShortened(
-      error instanceof Error ? error.message : String(error),
+      queryFailure(error, { frames: false }) ??
+        (error instanceof Error ? error.message : String(error)),
     );
     return !provider.config.allowIdpInitiated &&
       !received.hasAttribute("InResponseTo")

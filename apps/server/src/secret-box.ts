@@ -11,7 +11,7 @@ export type SecretKey = Buffer & { readonly __brand: "SecretKey" };
 const keyLength = 32;
 const ivLength = 12;
 const tagLength = 16;
-export const minSealedLength = ivLength + tagLength;
+const minSealedLength = ivLength + tagLength;
 
 export function parseSecretKey(base64: string): SecretKey | null {
   const key = Buffer.from(base64, "base64");
@@ -49,6 +49,16 @@ export function isSecretAuthenticationFailure(error: unknown): boolean {
     error instanceof Error &&
     error.message === "Unsupported state or unable to authenticate data"
   );
+}
+
+export function openedOrNull(key: SecretKey, sealed: Buffer): string | null {
+  if (sealed.length < minSealedLength) return null;
+  try {
+    return open(key, sealed);
+  } catch (error) {
+    if (isSecretAuthenticationFailure(error)) return null;
+    throw error;
+  }
 }
 
 export function keyedHash(

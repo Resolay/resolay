@@ -30,12 +30,13 @@ async function main(argv: readonly string[]): Promise<void> {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
+  process.stderr.on("error", () => {});
   const failure = queryFailure(error);
   if (failure) {
-    process.stderr.write(`${failure}\n`);
-    process.exit(1);
+    process.stderr.write(`${failure}\n`, () => process.exit(1));
+  } else {
+    if (!(error instanceof UsageError)) throw error;
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 2;
   }
-  if (!(error instanceof UsageError)) throw error;
-  process.stderr.write(`${error.message}\n`);
-  process.exitCode = 2;
 }

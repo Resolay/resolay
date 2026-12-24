@@ -41,7 +41,7 @@ import {
   subscriptionMatches,
 } from "../../events/matching.ts";
 import { viewerOf } from "../../events/viewer.ts";
-import { type SecretKey, seal } from "../../secret-box.ts";
+import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -244,20 +244,36 @@ export function registerWebhookRoutes(
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
     const secret = newSecret();
-    const [row] = await db
-      .update(webhookSubscription)
-      .set({
-        signingSecret: seal(secretKey, secret),
-        previousSecret: sql`${webhookSubscription.signingSecret}`,
-        secretRotatedAt: sql`now()`,
-      })
-      .where(
-        and(
-          eq(webhookSubscription.id, c.req.valid("param").id),
-          ownedBy(auth.caller),
-        ),
-      )
-      .returning();
+    const row = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({
+          id: webhookSubscription.id,
+          signingSecret: webhookSubscription.signingSecret,
+        })
+        .from(webhookSubscription)
+        .where(
+          and(
+            eq(webhookSubscription.id, c.req.valid("param").id),
+            ownedBy(auth.caller),
+          ),
+        )
+        .for("update");
+      if (!current) return null;
+      const opens = openedOrNull(secretKey, current.signingSecret) !== null;
+      return one(
+        await tx
+          .update(webhookSubscription)
+          .set({
+            signingSecret: seal(secretKey, secret),
+            previousSecret: opens
+              ? sql`${webhookSubscription.signingSecret}`
+              : null,
+            secretRotatedAt: sql`now()`,
+          })
+          .where(eq(webhookSubscription.id, current.id))
+          .returning(),
+      );
+    });
     if (!row) return problem(c, "not-found");
     return c.json({ ...toSubscription(row), secret }, 200);
   });

@@ -88,12 +88,18 @@ remove_stacks_left_by_earlier_attempts_of_this_run() {
 
 server_url() {
   local published
-  published=$("${compose[@]}" port resolay 3000)
+  published=$("${compose[@]}" port resolay 3000) || true
+  if [[ ! $published =~ :[1-9][0-9]*$ ]]; then
+    echo "Docker Compose reports no published port for port 3000 of the resolay service, so the test cannot reach the server." >&2
+    return 1
+  fi
   echo "http://127.0.0.1:${published##*:}"
 }
 
 run_script() {
-  RESOLAY_URL=$(server_url) \
+  local url
+  url=$(server_url)
+  RESOLAY_URL=$url \
     UPGRADE_START_POINT=$1 \
     UPGRADE_RECEIVER_URL=http://host.docker.internal:$receiver_port/ \
     UPGRADE_MANIFEST=$work/manifest.json \
@@ -131,10 +137,10 @@ require_only_the_later_identity_marked_as_predating_one_per_provider() {
     --command "SELECT subject, predates_one_per_provider FROM user_identity WHERE subject LIKE 'upgrade-%' ORDER BY linked_at")
   expected=$'upgrade-earlier|f\nupgrade-later|t'
   if [ "$marks" != "$expected" ]; then
-    echo "The migration marked the seeded identities as $marks, not $expected." >&2
+    echo "After the upgrade the seeded identities are marked $marks, not $expected." >&2
     return 1
   fi
-  echo "The migration left the earlier identity counting for the provider and marked the later one."
+  echo "After the upgrade only the later identity is marked as predating the limit of one identity per provider."
 }
 
 require_seeded_client_secret_to_open_with_the_same_key() {
@@ -214,8 +220,9 @@ upgrade_from() {
   "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180
   require_image_under_test
   require_server_version "$version_under_test"
-  local readiness
-  readiness=$(curl --silent --show-error --fail "$(server_url)/readyz")
+  local url readiness
+  url=$(server_url)
+  readiness=$(curl --silent --show-error --fail "$url/readyz")
   echo "readyz: $readiness"
   test "$readiness" = '{"status":"ready"}'
   require_only_the_later_identity_marked_as_predating_one_per_provider

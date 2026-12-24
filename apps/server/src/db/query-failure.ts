@@ -1,7 +1,10 @@
 import { DrizzleQueryError } from "drizzle-orm";
 import pg from "pg";
 
-export function queryFailure(error: unknown): string | undefined {
+export function queryFailure(
+  error: unknown,
+  { frames } = { frames: true },
+): string | undefined {
   if (!(error instanceof DrizzleQueryError)) return undefined;
   const { query, message, stack, cause } = error;
   const { code, constraint } = (cause ?? {}) as {
@@ -14,5 +17,5 @@ export function queryFailure(error: unknown): string | undefined {
     ...(code ? [`code: ${code}`] : []),
     ...(constraint ? [`constraint: ${constraint}`] : []),
   ];
-  return lines.join("\n") + (stack?.split(message)[1] ?? "");
+  return lines.join("\n") + ((frames && stack?.split(message)[1]) || "");
 }
