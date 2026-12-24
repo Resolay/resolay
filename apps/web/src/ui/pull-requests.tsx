@@ -1,7 +1,7 @@
 import type { PullRequestLink, TaskDetail } from "@resolay/schema";
 import { useRef, useState } from "react";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
-import type { TaskWrite } from "../screens/task.tsx";
+import { useTaskWrite } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { Button } from "./button.tsx";
 import { DetailDisclosure } from "./detail-properties.tsx";
@@ -11,24 +11,19 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { TextField } from "./text-field.tsx";
 import { useOnline } from "./use-online.ts";
 
-type SectionProps = { task: TaskDetail; write: TaskWrite };
-type Editor = { link: PullRequestLink | null; opener: HTMLElement | null };
-type FormProps = { editor: Editor; write: TaskWrite; onDone: () => void };
+type Editor = { link: PullRequestLink | null; opener?: HTMLElement | null };
 
 const nameOf = ({ repository, number }: PullRequestLink) =>
   `${repository}#${number}`;
 
-export function PullRequests({ task, write }: SectionProps) {
+export function PullRequests({ task }: { task: TaskDetail }) {
+  const write = useTaskWrite(task);
   const editable = useOnline();
   const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const linkButton = useRef<HTMLButtonElement>(null);
   const links = task.pullRequests ?? [];
-  const edit = (next: Editor | null) => {
-    write.clearError();
-    setEditor(next);
-  };
-  const add = () => edit({ link: null, opener: linkButton.current });
+  const add = () => setEditor({ link: null });
   const command = {
     id: "link-pull-request",
     label: "Link pull request…",
@@ -43,7 +38,7 @@ export function PullRequests({ task, write }: SectionProps) {
       label="Pull requests"
       expanded={expanded}
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
-      error={editor === null ? write.error : null}
+      error={write.error}
     >
       {links.length === 0 ? (
         <p className="text-[13px] text-ink-muted">No linked pull requests.</p>
@@ -63,7 +58,7 @@ export function PullRequests({ task, write }: SectionProps) {
               {editable ? (
                 <LinkActions
                   name={nameOf(link)}
-                  onEdit={(opener) => edit({ link, opener })}
+                  onEdit={(opener) => setEditor({ link, opener })}
                   onRemove={() => {
                     linkButton.current?.focus();
                     write.mutate(() => ({ removePullRequests: [link.url] }));
@@ -79,12 +74,17 @@ export function PullRequests({ task, write }: SectionProps) {
           {command.label}
         </Button>
       ) : null}
-      <Dialog open={editor !== null} onOpenChange={() => edit(null)}>
+      <Dialog open={editor !== null} onOpenChange={() => setEditor(null)}>
         {editor === null ? null : (
           <LinkForm
-            editor={editor}
-            write={write}
-            onDone={() => setEditor((now) => (now === editor ? null : now))}
+            task={task}
+            link={editor.link}
+            onDone={() => setEditor(null)}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const { opener } = editor;
+              (opener?.isConnected ? opener : linkButton.current)?.focus();
+            }}
           />
         )}
       </Dialog>
@@ -137,17 +137,31 @@ function LinkActions({
   );
 }
 
-function LinkForm({ editor: { link, opener }, write, onDone }: FormProps) {
-  const errors = fieldErrors(write.error);
+function LinkForm({
+  task,
+  link,
+  onDone,
+  onCloseAutoFocus,
+}: {
+  task: TaskDetail;
+  link: PullRequestLink | null;
+  onDone: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const write = useTaskWrite(task);
+  const removalIn = ({ pullRequests }: TaskDetail) =>
+    link && !pullRequests?.some(({ url }) => url === link.url)
+      ? new Error("This link was removed, so its title cannot be changed.")
+      : null;
+  const error = removalIn(task) ?? write.error;
+  const errors = fieldErrors(error);
   const urlError = errorAt(errors, "/pullRequests/0/url");
   const titleError = errorAt(errors, "/pullRequests/0/title");
   return (
     <DialogContent
-      title={link ? `Edit the title of ${nameOf(link)}` : "Link pull request"}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        opener?.focus();
-      }}
+      title={link ? "Edit title" : "Link pull request"}
+      {...(link ? { description: nameOf(link) } : {})}
+      onCloseAutoFocus={onCloseAutoFocus}
     >
       <form
         className="grid gap-4"
@@ -157,9 +171,14 @@ function LinkForm({ editor: { link, opener }, write, onDone }: FormProps) {
           const url = link?.url ?? textOf(form, "url").trim();
           const title = textOf(form, "title").trim();
           const pullRequest = link || title ? { url, title } : { url };
-          write.mutate(() => ({ pullRequests: [pullRequest] }), {
-            onSuccess: onDone,
-          });
+          write.mutate(
+            (seen) => {
+              const removal = removalIn(seen);
+              if (removal) throw removal;
+              return { pullRequests: [pullRequest] };
+            },
+            { onSuccess: onDone },
+          );
         }}
       >
         {link ? null : (
@@ -180,7 +199,7 @@ function LinkForm({ editor: { link, opener }, write, onDone }: FormProps) {
           defaultValue={link?.title ?? ""}
           error={titleError}
         />
-        <ErrorAlert error={urlError || titleError ? null : write.error} />
+        <ErrorAlert error={urlError || titleError ? null : error} />
         <Button type="submit" variant="primary">
           {link ? "Save" : "Link"}
         </Button>

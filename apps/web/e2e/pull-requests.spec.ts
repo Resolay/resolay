@@ -227,6 +227,63 @@ test("a link that does not fit is refused in the dialog, and nothing is linked",
   expect(await linked()).toHaveLength(20);
 });
 
+test("at 390 pixels the title of a pull request with the longest name is edited in a dialog that does not scroll sideways", async ({
+  page,
+}) => {
+  const repository = `${"o".repeat(39)}/${"r".repeat(100)}`;
+  const { reader, task } = await taskWith([
+    { url: `https://github.com/${repository}/pull/999999999` },
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const shown = parts(page);
+  await shown.toggle.click();
+  await shown.section.getByRole("button", { name: /^Actions for/ }).click();
+  await page.getByRole("menuitem", { name: "Edit title…" }).click();
+  await expect(shown.dialog.getByText(`${repository}#999999999`)).toBeVisible();
+  expect(
+    await shown.dialog.evaluate(
+      (dialog) => dialog.scrollWidth - dialog.clientWidth,
+    ),
+  ).toBe(0);
+});
+
+test("a link that somebody else removes while its title is edited stays removed, the dialog says so, and focus moves to Link pull request", async ({
+  page,
+}) => {
+  const { api, reader, task, linked } = await taskWith([{ url: address }]);
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const shown = parts(page);
+  await shown.actions.click();
+  await page.getByRole("menuitem", { name: "Edit title…" }).click();
+  await shown.title.fill("Print faster");
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { removePullRequests: [address] },
+  });
+  const answers: number[] = [];
+  page.on("response", (response) => {
+    if (response.request().method() === "PATCH")
+      answers.push(response.status());
+  });
+  const save = shown.dialog.getByRole("button", { name: "Save" });
+  const removed = shown.dialog.getByRole("alert").filter({
+    hasText: "This link was removed, so its title cannot be changed.",
+  });
+  await save.click();
+  await expect(removed).toBeVisible();
+  await save.click();
+  await expect(removed).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shown.add).toBeFocused();
+  await page.reload();
+  await expect(shown.section).toContainText("No linked pull requests.");
+  expect(answers).toEqual([412]);
+  expect(await linked()).toEqual([]);
+});
+
 test("offline, when the task cannot be edited, its links stay and every control for them is gone", async ({
   page,
   context,
