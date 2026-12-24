@@ -18,6 +18,7 @@ It fails on a breaking change that the two files show, unless the change removes
 - A narrowed type.
 - A removed enum value or union alternative.
 - A tightened limit or a new or changed pattern.
+- A new optional property that accepts less than the released `additionalProperties` schema, unless that schema accepts everything.
 
 The check compares event payloads defined in the OpenAPI document. An existing response union can gain a tagged object variant if its discriminator value is distinct and it keeps the guarantees shared by the released variants. This includes every field they all require and, recursively, the guarantees common to those fields. A new event type can have its own payload fields while keeping the shared event envelope. Changes to existing variants still go through the OpenAPI comparison.
 
@@ -40,9 +41,7 @@ The check uses oasdiff 1.46.0. Outside CI it uses that version from `PATH` if av
 Check these in review:
 
 - **Anything outside the two files.** Examples include an unlisted problem type, an undocumented webhook header, and event behavior outside the payload schema.
-- **Removed constraints on response array items.** Removing the `items` schema from a response array can pass.
-- **Changes to response header schemas.** A change such as a header moving from a string to an integer can pass. Removing the header fails.
-- **Newly named optional request properties in a map.** Adding an optional property with a tighter schema can pass even if the released `additionalProperties` schema already accepted that name with more values. This also applies to MCP tool inputs.
+- **Some keywords of a response header schema.** The check compares its type, format and limits, but not `pattern`, `enum`, `anyOf` or `oneOf`. A string header that loses its type also passes.
 - **The direction of a pattern change.** Replacing a request or tool input pattern fails even if it accepts more values. Removing a tool input pattern passes. Acknowledge a replacement that only widens the pattern. [Acknowledge a finding](#acknowledge-a-finding)
 - **A deprecated field that moves.** A deprecated field that moves to another schema counts as a new field there.
 

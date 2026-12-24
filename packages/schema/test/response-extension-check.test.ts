@@ -98,6 +98,33 @@ test(
 );
 
 test(
+  "compares the field that an extended response component rewrites",
+  comparingGeneratedResponses,
+  () => {
+    const rewriting = (displayName: z.ZodType) => {
+      const head = document(
+        User.extend({
+          totpEnabled: ListedUser.shape.totpEnabled,
+          displayName,
+        }).openapi("ListedUser"),
+      );
+      expect(head.components?.schemas?.ListedUser).toHaveProperty(
+        "allOf.1.properties.displayName",
+      );
+      return openApiBreakingChanges(
+        document(ListedUser) as never,
+        head as never,
+        oasdiff,
+      );
+    };
+    expect(
+      rewriting(z.string().max(100).openapi({ description: "The name." })),
+    ).toEqual([]);
+    expect(rewriting(z.number())).not.toEqual([]);
+  },
+);
+
+test(
   "fails when a nested closed response object gains an optional field",
   comparingGeneratedResponses,
   () => {
