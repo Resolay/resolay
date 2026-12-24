@@ -108,6 +108,7 @@ describe("projects", () => {
         name: "ENG project",
         agentGuidance: null,
         createdAt: created.createdAt,
+        visibility: "private",
       },
     });
   });
