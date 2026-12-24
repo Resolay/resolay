@@ -3,8 +3,12 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
+  getTaskRoute,
   getTaskTimelineRoute,
   listNotificationsRoute,
+  listTasksRoute,
+  listViewPreferencesRoute,
   loginRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -65,6 +69,20 @@ async function answerServiceUnavailable(route: Route) {
     headers: { "resolay-saved-answer": "network" },
     json: serviceUnavailable,
   });
+}
+
+async function failReads(route: Route) {
+  if (route.request().method() === "GET") await answerServiceUnavailable(route);
+  else await route.fallback();
+}
+
+async function nextRead(page: Page, path: string) {
+  const response = await page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === path,
+  );
+  await response.finished();
 }
 
 function answerTo(
@@ -693,6 +711,123 @@ test.describe("when the worker's own requests fail", () => {
     await page.getByRole("link", { name: title }).click();
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     await expect(notRespondingBanner(page)).toBeHidden();
+  });
+
+  for (const { list, path } of [
+    { list: "My tasks", path: async () => "/my-tasks/assigned" },
+    {
+      list: "a team's task list",
+      path: async () => `/teams/${(await workspace()).project.key}`,
+    },
+  ]) {
+    test(`while reads answer 5xx, a row of ${list} keeps an accepted change, and the next change of the row is accepted`, async ({
+      page,
+      context,
+    }) => {
+      const title = `Mend the net ${randomBytes(4).toString("hex")}`;
+      const reader = await readerHolding(title);
+      const unsaved = savingOf(page);
+      await signInWithTheWorker(page, reader.credentials);
+      await page.goto(await path());
+      const row = page
+        .getByRole("main")
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("link", { name: title }) });
+      await expect(row).toBeVisible();
+      const href = await row.getByRole("link").getAttribute("href");
+      await untilTheWorkerHasSaved(page, unsaved, [
+        "/api/v1/me",
+        "/api/v1/tasks",
+      ]);
+      const changePriority = async (from: string, to: string) => {
+        const read = nextRead(page, listTasksRoute.path);
+        await row.getByRole("button", { name: `Priority: ${from}` }).click();
+        await page
+          .getByRole("menu", { name: "Priority" })
+          .getByRole("menuitem", { name: to })
+          .click();
+        await read;
+      };
+
+      await context.route(everyApiRequest, failReads);
+      await changePriority("No priority", "High");
+      await changePriority("High", "Low");
+      await expect(
+        row.getByRole("button", { name: "Priority: Low" }),
+      ).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      expect(
+        await reader.api.request(getTaskRoute, {
+          params: { ref: (href ?? "").replace("/tasks/", "") },
+        }),
+      ).toMatchObject({ priority: 4 });
+    });
+  }
+
+  test("while reads answer 5xx, a saved Display option stays after leaving My tasks, and Reset to default removes it", async ({
+    page,
+    context,
+  }) => {
+    const title = `Sort the buoys ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    const options = { viewType: "myTasks" } as const;
+    await reader.api.request(createViewPreferencesRoute, {
+      body: {
+        ...options,
+        type: "user",
+        preferences: { taskGrouping: "priority" },
+      },
+    });
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+    const group = (name: string) => page.getByRole("region", { name });
+    const leaveAndComeBack = async () => {
+      await page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: /^Inbox/ })
+        .click();
+      await expect(
+        page.getByRole("list", { name: "Notifications" }),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(
+        page.getByRole("heading", { name: "My tasks" }),
+      ).toBeVisible();
+      await expect(page.getByRole("link", { name: title })).toBeVisible();
+    };
+    await expect(group("No priority")).toBeVisible();
+    await leaveAndComeBack();
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/me",
+      "/api/v1/tasks",
+      "/api/v1/notifications",
+      listViewPreferencesRoute.path,
+    ]);
+
+    await context.route(everyApiRequest, failReads);
+    const menu = page.getByRole("menu", { name: "Display options" });
+    await page.getByRole("button", { name: "Display options" }).click();
+    const readAfterTheSave = nextRead(page, listViewPreferencesRoute.path);
+    await menu.getByRole("menuitemradio", { name: "No grouping" }).click();
+    await readAfterTheSave;
+    await page.keyboard.press("Escape");
+    await leaveAndComeBack();
+    await expect(group("No priority")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Display options" }).click();
+    const readAfterTheReset = nextRead(page, listViewPreferencesRoute.path);
+    await menu.getByRole("menuitem", { name: "Reset to default" }).click();
+    await readAfterTheReset;
+    await page.getByRole("button", { name: "Display options" }).click();
+    await expect(
+      menu.getByRole("menuitem", { name: "Reset to default" }),
+    ).toBeDisabled();
+    await expect(
+      menu.getByRole("menuitemradio", { name: "Status" }),
+    ).toBeChecked();
+    expect(
+      await reader.api.request(listViewPreferencesRoute, { query: options }),
+    ).toEqual({ data: [] });
   });
 
   test("when the network drops while navigator.onLine stays true, the offline banner shows and a comment fails with the offline message and is not sent", async ({

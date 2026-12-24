@@ -1,5 +1,6 @@
-import type { Status, StatusType } from "@resolay/schema";
+import type { Status, StatusId, StatusType } from "@resolay/schema";
 import { type ReactNode, useId } from "react";
+import { MenuItem } from "./menu.tsx";
 
 const disc = <circle cx="7" cy="7" r="7" fill="currentColor" />;
 
@@ -75,4 +76,21 @@ export function StatusDot({
       {status === undefined ? disc : shapes[status.type](maskId)}
     </svg>
   );
+}
+
+export function StatusChoices({
+  statuses,
+  onChoose,
+}: {
+  statuses: readonly Status[];
+  onChoose: (id: StatusId) => void;
+}) {
+  return [...statuses]
+    .sort((a, b) => a.position - b.position)
+    .map((status) => (
+      <MenuItem key={status.id} onSelect={() => onChoose(status.id)}>
+        <StatusDot status={status} />
+        <span className="truncate">{status.name}</span>
+      </MenuItem>
+    ));
 }
