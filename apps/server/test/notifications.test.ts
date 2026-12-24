@@ -1,7 +1,7 @@
 import {
   ActorSummary,
   Notification,
-  type NotificationType,
+  NotificationType,
   page,
   type Task,
   UpdateNotification,
@@ -886,6 +886,69 @@ describe("the inbox", () => {
     ).toHaveLength(1);
   });
 
+  test("each type alone puts its group in its tab", async () => {
+    const { workspace, project, ada } = await team();
+    await workspace.pool.query(
+      `INSERT INTO task_alias (project_id, number, task_id)
+       SELECT $1, n, uuidv7() FROM generate_series(1, $2::int) AS n`,
+      [project.id, NotificationType.options.length],
+    );
+    await workspace.pool.query(
+      `INSERT INTO task (id, project_id, number, title, status_id, creator_id)
+       SELECT task_id, project_id, number, ($2::text[])[number], $3, $4 FROM task_alias WHERE project_id = $1`,
+      [project.id, NotificationType.options, project.statuses.started, ada.id],
+    );
+    await workspace.pool.query(
+      `INSERT INTO notification (user_id, event_seq, type, task_id, created_at)
+       SELECT $2, number, title, id, now() FROM task WHERE project_id = $1`,
+      [project.id, ada.id],
+    );
+    const shown = await inbox(workspace, ada.credentials);
+    expect(
+      Object.fromEntries(shown.map((each) => [each.type, each.inboxTab])),
+    ).toEqual({
+      taskAssignedToYou: "priority",
+      taskDelegatedToYou: "priority",
+      taskReturnedToYou: "priority",
+      taskMention: "priority",
+      taskCommentMention: "priority",
+      taskUnassignedFromYou: "other",
+      taskNewComment: "other",
+      taskStatusChanged: "other",
+      taskPriorityUrgent: "other",
+      taskUnblocked: "other",
+    });
+  });
+
+  test("a group with a mention stays in the priority tab after a comment, a read and a snooze, until the mention is archived", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "@ada one");
+    const [mention] = await inbox(workspace, ada.credentials);
+    const path = `/api/v1/notifications/${mention?.id}`;
+    const patched = async (body: unknown) =>
+      Notification.parse(
+        (await act(workspace, ada.credentials, "PATCH", path, body)).body,
+      ).inboxTab;
+    expect(await patched({ read: true })).toBe("priority");
+    expect(
+      await patched({
+        snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+    ).toBe("priority");
+    await comment(workspace, bob.credentials, task.id, "two");
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { type: "taskNewComment", inboxTab: "priority" },
+    ]);
+    await act(workspace, ada.credentials, "POST", `${path}/archive`);
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { type: "taskNewComment", inboxTab: "other" },
+    ]);
+  });
+
   test("a snoozed group is hidden until the snooze ends or new activity arrives", async () => {
     const { workspace, ada, bob } = await team();
     const task = await newTask(workspace, ada.credentials, {
@@ -1370,6 +1433,110 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
       ),
     ).toBe(true);
     expect(loaded.id).not.toBe(newest?.id);
+  });
+});
+
+describe.each([
+  ["read-all", "read_at"],
+  ["archive-read", "archived_at"],
+] as const)("%s for one tab", (action, column) => {
+  async function twoGroups() {
+    const setup = await team();
+    const { workspace, ada, bob } = setup;
+    const create = (title: string) =>
+      newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title,
+      });
+    const mentioned = await create("Mentioned");
+    const followed = await create("Followed");
+    const say = (task: Task, body: string) =>
+      comment(workspace, bob.credentials, task.id, body);
+    const load = async () => {
+      const shown = await inbox(workspace, ada.credentials);
+      if (action === "archive-read") {
+        await workspace.pool.query(
+          "UPDATE notification SET read_at = now() WHERE user_id = $1",
+          [ada.id],
+        );
+      }
+      return shown;
+    };
+    const apply = async (body: {
+      upToId: string | undefined;
+      inboxTab?: string;
+    }) => {
+      await fanOut(database(workspace.pool));
+      const sent = await act(
+        workspace,
+        ada.credentials,
+        "POST",
+        `/api/v1/notifications/${action}`,
+        body,
+      );
+      expect(sent.status, JSON.stringify(sent.body)).toBe(204);
+      return (await rowsOf(workspace, ada.id)).map(
+        (row) => row[column] !== null,
+      );
+    };
+    return { ...setup, mentioned, followed, say, load, apply };
+  }
+
+  test("changes only the groups of that tab", async () => {
+    const { mentioned, followed, say, load, apply } = await twoGroups();
+    await say(mentioned, "one");
+    await say(followed, "two");
+    await say(mentioned, "@ada three");
+    const [priority, other] = await load();
+    expect(await apply({ upToId: other?.id, inboxTab: "other" })).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(await apply({ upToId: priority?.id, inboxTab: "priority" })).toEqual(
+      [true, true, true],
+    );
+  });
+
+  test("changes the groups of both tabs without inboxTab", async () => {
+    const { mentioned, followed, say, load, apply } = await twoGroups();
+    await say(followed, "one");
+    await say(mentioned, "@ada two");
+    const [newest] = await load();
+    expect(await apply({ upToId: newest?.id })).toEqual([true, true]);
+  });
+
+  test("leaves a group alone that gets a mention after the list was loaded", async () => {
+    const { mentioned, followed, say, load, apply } = await twoGroups();
+    await say(followed, "one");
+    await say(mentioned, "@ada two");
+    const [priority, other] = await load();
+    await say(followed, "@ada three");
+    expect(await apply({ upToId: other?.id, inboxTab: "other" })).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(await apply({ upToId: priority?.id, inboxTab: "priority" })).toEqual(
+      [false, true, false],
+    );
+  });
+
+  test("treats a group as Other once its mention is archived and a comment follows", async () => {
+    const { workspace, ada, mentioned, say, load, apply } = await twoGroups();
+    await say(mentioned, "@ada one");
+    const [mention] = await load();
+    await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      `/api/v1/notifications/${mention?.id}/archive`,
+    );
+    await say(mentioned, "two");
+    const [followUp] = await load();
+    const upToId = followUp?.id;
+    expect((await apply({ upToId, inboxTab: "priority" })).at(-1)).toBe(false);
+    expect((await apply({ upToId, inboxTab: "other" })).at(-1)).toBe(true);
   });
 });
 

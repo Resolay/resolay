@@ -13,6 +13,7 @@ import {
   type AppEnv,
   authorize,
   authorizeHuman,
+  authorizeOwner,
   clientInfo,
   holdScope,
 } from "../caller.ts";
@@ -40,10 +41,13 @@ export function registerWorkspaceRoutes(
   });
 
   app.openapi(updateWorkspaceRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const change = c.req.valid("json");
+    const ownerOnly = Object.keys(change).some(
+      (field) => field !== "agentGuidance",
+    );
+    const auth = ownerOnly ? authorizeOwner(c) : authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const { eventRetentionDays, auditRetentionDays, ...columns } =
-      c.req.valid("json");
+    const { eventRetentionDays, auditRetentionDays, ...columns } = change;
     const updated = await db.transaction(async (tx) => {
       await readWorkspace(tx, { lock: "update" });
       await holdScope(tx, auth.caller);

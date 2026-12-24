@@ -43,6 +43,10 @@ export const problemCatalog = {
     title: "This needs a signed-in browser session, not a token",
   },
   "humans-only": { status: 403, title: "Only a person can do this" },
+  "workspace-owner-required": {
+    status: 403,
+    title: "Only a workspace owner can do this",
+  },
   "sso-denied": { status: 403, title: "Single sign-on refused" },
   "oauth-registration-changed": {
     status: 409,
@@ -115,6 +119,11 @@ export const problemCatalog = {
   "vapid-key-changed": {
     status: 409,
     title: "The push subscription was made with a key that is not current",
+  },
+  "session-user-changed": {
+    status: 409,
+    title:
+      "The session belongs to another person than Resolay-Expected-User names",
   },
   "labels-would-share-group": {
     status: 409,

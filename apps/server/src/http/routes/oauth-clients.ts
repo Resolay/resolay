@@ -46,7 +46,7 @@ import { sha256 } from "../../auth/secrets.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
-  authorizeHuman,
+  authorizeOwner,
   clientInfo,
   holdScope,
 } from "../caller.ts";
@@ -59,7 +59,7 @@ export function registerOAuthClientRoutes(
 ): void {
   const { db } = dependencies;
   app.openapi(getOAuthClientPolicyRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     return c.json(
       await describeOAuthClientPolicy(
@@ -72,7 +72,7 @@ export function registerOAuthClientRoutes(
   });
 
   app.openapi(updateOAuthClientPolicyRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const change = c.req.valid("json");
     const by = { userId: auth.user.id, client: clientInfo(c) };
@@ -90,7 +90,7 @@ export function registerOAuthClientRoutes(
   });
 
   app.openapi(listAdminOAuthClientsRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor, clientIdPattern);
@@ -103,7 +103,7 @@ export function registerOAuthClientRoutes(
   });
 
   app.openapi(registerAdminOAuthClientRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const input = c.req.valid("json");
     const errors = input.redirectUris.flatMap((uri, index) =>
@@ -129,14 +129,14 @@ export function registerOAuthClientRoutes(
   });
 
   app.openapi(getAdminOAuthClientRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const client = await findAdminClient(db, c.req.valid("param").id);
     return client ? c.json(client, 200) : problem(c, "not-found");
   });
 
   app.openapi(updateAdminOAuthClientRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
@@ -153,7 +153,7 @@ export function registerOAuthClientRoutes(
   });
 
   app.openapi(rotateAdminOAuthClientSecretRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const by = { userId: auth.user.id, client: clientInfo(c) };
@@ -201,7 +201,7 @@ function registerApprovalRoutes(
 ) {
   const { db } = dependencies;
   app.openapi(previewOAuthClientApprovalRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { clientId } = c.req.valid("json");
     const preview = await previewApproval(
@@ -219,7 +219,7 @@ function registerApprovalRoutes(
   });
 
   app.openapi(approveOAuthClientDocumentRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const input = c.req.valid("json");
     const by = previewAdmin(c, auth.user.id);
@@ -235,7 +235,7 @@ function registerApprovalRoutes(
   });
 
   app.openapi(listOAuthClientApprovalsRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -251,14 +251,14 @@ function registerApprovalRoutes(
   });
 
   app.openapi(getOAuthClientApprovalRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const approval = await findOAuthClientApproval(db, c.req.valid("param").id);
     return approval ? c.json(approval, 200) : problem(c, "not-found");
   });
 
   app.openapi(disableOAuthClientApprovalRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const { id } = c.req.valid("param");

@@ -2,10 +2,13 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { ActorId, Email, User, WorkspaceRole } from "./actors.ts";
 import {
   authenticated,
+  LinkToken,
+  linkTokenRequest,
   NewAccount,
   PasswordSignIn,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { deprecatedOperation } from "./deprecation.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 
@@ -50,6 +53,10 @@ export type InvitePreview = z.infer<typeof InvitePreview>;
 export const AcceptInvite = NewAccount.openapi("AcceptInvite");
 export type AcceptInvite = z.infer<typeof AcceptInvite>;
 
+export const AcceptInviteWithToken = AcceptInvite.extend(
+  LinkToken.shape,
+).openapi("AcceptInviteWithToken");
+
 export const ListedUser = User.extend({
   totpEnabled: z.boolean().openapi({
     description: "Whether the user has two-factor authentication on.",
@@ -70,6 +77,9 @@ export type AuthPolicy = z.infer<typeof AuthPolicy>;
 
 export const adminOnlyResponse = problemResponse(
   "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+);
+export const ownerOnlyResponse = problemResponse(
+  "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
 );
 const inviteTokenParams = z.object({ token: z.string().min(1) });
 
@@ -129,6 +139,7 @@ export const deleteInviteRoute = createRoute({
 });
 
 export const getInviteRoute = createRoute({
+  ...deprecatedOperation("previewInvite"),
   method: "get",
   path: "/api/v1/invite-tokens/{token}",
   operationId: "getInvite",
@@ -143,6 +154,7 @@ export const getInviteRoute = createRoute({
 });
 
 export const acceptInviteRoute = createRoute({
+  ...deprecatedOperation("acceptInviteWithToken"),
   method: "post",
   path: "/api/v1/invite-tokens/{token}/accept",
   operationId: "acceptInvite",
@@ -166,6 +178,31 @@ export const acceptInviteRoute = createRoute({
     404: problemResponse("The link is unknown, used, or expired."),
     409: problemResponse("The handle or email is already in use."),
   },
+});
+
+export const previewInviteRoute = createRoute({
+  method: "post",
+  path: "/api/v1/invite-preview",
+  operationId: "previewInvite",
+  request: linkTokenRequest,
+  responses: {
+    ...getInviteRoute.responses,
+    400: validationResponse,
+    403: problemResponse("The origin does not match."),
+  },
+});
+
+export const acceptInviteWithTokenRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/invite/accept",
+  operationId: "acceptInviteWithToken",
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: AcceptInviteWithToken } },
+    },
+  },
+  responses: acceptInviteRoute.responses,
 });
 
 export const listUsersRoute = createRoute({
@@ -206,7 +243,7 @@ export const updateUserRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller is not a workspace admin, the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
+      "The caller is not a workspace admin, the target is a workspace owner and the caller is not (`workspace-owner-required`), the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
     ),
     404: problemResponse("No such user."),
   },
@@ -223,7 +260,7 @@ export const getAuthPolicyRoute = createRoute({
       content: { "application/json": { schema: AuthPolicy } },
     },
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });
 
@@ -245,7 +282,7 @@ export const updateAuthPolicyRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
     409: problemResponse(
       "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
     ),

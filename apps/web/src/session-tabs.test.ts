@@ -1,7 +1,15 @@
-import { listProjectsRoute, updateWorkspaceRoute } from "@resolay/schema";
+import {
+  listProjectsRoute,
+  logoutRoute,
+  problemCatalog,
+  problemMediaType,
+  problemType,
+  updateWorkspaceRoute,
+} from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, type Mock, test, vi } from "vitest";
+import { savedAnswerHeader } from "./offline.ts";
 
 const NodeBroadcastChannel = BroadcastChannel;
 const roots: { unmount: Mock; client: QueryClient }[] = [];
@@ -48,25 +56,42 @@ const grace = {
   displayName: "Grace",
   email: "grace@example.test",
 };
+const hopper = {
+  ...ada,
+  id: "01890000-0000-7000-8000-000000000003",
+  handle: "hopper",
+  displayName: "Hopper",
+  email: "hopper@example.test",
+};
 const teams = ["projects"];
 const aborted = { name: "AbortError" };
 
+const expectedUser = "Resolay-Expected-User";
+const anotherPerson = {
+  type: problemType("session-user-changed"),
+  ...problemCatalog["session-user-changed"],
+};
+
 let requested: string[];
+let pagesOf: (string | null)[];
 let reported: unknown[];
 let openChannels: (BroadcastChannel & { heard: unknown[] })[];
 let signedIn: typeof ada;
 let reload: Mock;
 let replace: Mock;
 let answersMayArrive: Promise<void>;
+let answerOfMe: (session: typeof ada) => Response;
 
 beforeEach(() => {
   requested = [];
+  pagesOf = [];
   reported = [];
   openChannels = [];
   signedIn = grace;
   reload = vi.fn();
   replace = vi.fn();
   answersMayArrive = Promise.resolve();
+  answerOfMe = (session) => Response.json(session);
   roots.length = 0;
   vi.stubGlobal("navigator", { onLine: true });
   vi.stubGlobal("document", { getElementById: () => ({}) });
@@ -102,14 +127,23 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal("fetch", async ({ method, url }: Request) => {
+  vi.stubGlobal("fetch", async ({ method, url, headers }: Request) => {
     const { pathname } = new URL(url);
+    const session = signedIn;
+    const page = headers.get(expectedUser);
     requested.push(`${method} ${pathname}`);
+    pagesOf.push(page);
     await answersMayArrive;
+    if (page !== null && page !== session.id) {
+      return Response.json(anotherPerson, {
+        status: 409,
+        headers: { "content-type": problemMediaType },
+      });
+    }
     if (method !== "GET") return new Response(null, { status: 204 });
-    return Response.json(
-      pathname === "/api/v1/me" ? signedIn : { data: [], nextCursor: null },
-    );
+    return pathname === "/api/v1/me"
+      ? answerOfMe(session)
+      : Response.json({ data: [], nextCursor: null });
   });
 });
 
@@ -308,9 +342,135 @@ for (const [query, read] of [
     expect(draftTitle(tab)).toBe("");
     expect(staysOpen(tab)).toBe(false);
     await expect(write(tab)).rejects.toMatchObject(aborted);
-    expect(requested).toEqual(Array(3).fill("GET /api/v1/me"));
+    expect(requested).toEqual(Array(4).fill("GET /api/v1/me"));
+    expect(pagesOf).toEqual([null, grace.id, grace.id, null]);
   });
 }
+
+test("a request names the person once /me has named one", async () => {
+  const tab = await openTab();
+  await readTeams(tab);
+  await readMe(tab);
+  await readTeams(tab);
+  await write(tab);
+  expect(pagesOf).toEqual([null, null, grace.id, grace.id]);
+});
+
+test("a write and a read refused for another person start the page over once without its page, data and compose draft", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  const release = holdAnswers();
+  const dropped = Promise.all([
+    expect(write(tab)).rejects.toMatchObject(aborted),
+    expect(readTeams(tab)).rejects.toMatchObject(aborted),
+  ]);
+  await vi.waitFor(() => expect(requested).toHaveLength(3));
+  release();
+  await dropped;
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(replace).not.toHaveBeenCalled();
+  expect(tab.unmount).toHaveBeenCalledTimes(1);
+  expect(tab.client.getQueryCache().getAll()).toEqual([]);
+  expect(draftTitle(tab)).toBe("");
+  expect(staysOpen(tab)).toBe(false);
+  await expect(write(tab)).rejects.toMatchObject(aborted);
+  expect(requested).toEqual([
+    "GET /api/v1/me",
+    "PATCH /api/v1/workspace",
+    "GET /api/v1/projects",
+    "GET /api/v1/me",
+    "GET /api/v1/me",
+  ]);
+  expect(pagesOf).toEqual([null, grace.id, grace.id, null, null]);
+});
+
+test("a refusal that arrives when the session is the shown person's again fails the request and leaves the page, its data and its compose draft", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  const release = holdAnswers();
+  const refused = expect(write(tab)).rejects.toMatchObject({
+    slug: "session-user-changed",
+  });
+  await vi.waitFor(() => expect(requested).toHaveLength(2));
+  signedIn = grace;
+  release();
+  await refused;
+  expect(requested.at(-1)).toBe("GET /api/v1/me");
+  expect(reload).not.toHaveBeenCalled();
+  expect(tab.unmount).not.toHaveBeenCalled();
+  expect(tab.client.getQueryData(teams)).toEqual(["Ada's team"]);
+  expect(draftTitle(tab)).toBe("Unsaved");
+  expect(staysOpen(tab)).toBe(true);
+  await write(tab);
+  expect(requested.at(-1)).toBe("PATCH /api/v1/workspace");
+});
+
+test("two refusals whose questions to /me name different people start the page over once", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  const refuseTheWrite = holdAnswers();
+  const written = expect(write(tab)).rejects.toMatchObject(aborted);
+  await vi.waitFor(() => expect(requested).toHaveLength(2));
+  const refuseTheRead = holdAnswers();
+  const read = expect(readTeams(tab)).rejects.toMatchObject(aborted);
+  await vi.waitFor(() => expect(requested).toHaveLength(3));
+  const answerBothQuestions = holdAnswers();
+  refuseTheWrite();
+  await vi.waitFor(() => expect(requested).toHaveLength(4));
+  signedIn = hopper;
+  refuseTheRead();
+  await vi.waitFor(() => expect(requested).toHaveLength(5));
+  answerBothQuestions();
+  await Promise.all([written, read]);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(tab.unmount).toHaveBeenCalledTimes(1);
+});
+
+test.each<[string, (session: typeof ada) => Response]>([
+  [
+    "is a saved answer",
+    (session) =>
+      Response.json(session, { headers: { [savedAnswerHeader]: "network" } }),
+  ],
+  ["is 401", () => new Response(null, { status: 401 })],
+  ["cannot be read", () => new Response("<html>")],
+  ["names nobody", () => Response.json({ kind: "human" })],
+  ["is null", () => Response.json(null)],
+  [
+    "fails at the network",
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
+])(
+  "a refusal fails the request and leaves the page when the answer of /me %s",
+  async (_, answer) => {
+    const tab = await openTab();
+    await readMe(tab);
+    signedIn = ada;
+    answerOfMe = answer;
+    await expect(write(tab)).rejects.toMatchObject({
+      slug: "session-user-changed",
+    });
+    expect(requested.at(-1)).toBe("GET /api/v1/me");
+    expect(reload).not.toHaveBeenCalled();
+    expect(tab.unmount).not.toHaveBeenCalled();
+    expect(draftTitle(tab)).toBe("Unsaved");
+  },
+);
+
+test("signing out names no person, so it ends the session that the browser holds", async () => {
+  const tab = await openTab();
+  await readMe(tab);
+  signedIn = ada;
+  await tab.api.request(logoutRoute);
+  expect(requested.at(-1)).toBe("POST /api/v1/auth/logout");
+  expect(pagesOf).toEqual([null, null]);
+  expect(reload).not.toHaveBeenCalled();
+});
 
 test("a tab whose cleanup throws still reloads and does not ask to stay open", async () => {
   const other = await openTab();

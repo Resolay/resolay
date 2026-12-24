@@ -28,7 +28,7 @@ import { findAgent } from "../db/agents.ts";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
 import { holdCallerRole } from "../db/locks.ts";
 import type { EventConnection } from "../db/schema.ts";
-import { findUser } from "../db/users.ts";
+import { findUserRow, toUser } from "../db/users.ts";
 import { requestConnection } from "../events/log.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
@@ -42,6 +42,7 @@ import {
 
 export type Caller = {
   actor: Actor;
+  owner: boolean;
   authority: WorkspaceAuthority;
   scopes: ReadonlySet<Scope>;
   credential:
@@ -178,6 +179,19 @@ export const refuseUnknownCredentials: MiddlewareHandler<AppEnv> = async (
   next,
 ) => (c.get("credentialsRefused") ? problem(c, "unauthenticated") : next());
 
+export const refuseAnotherPerson: MiddlewareHandler<AppEnv> = async (
+  c,
+  next,
+) => {
+  const caller = c.get("caller");
+  const expected = c.req.header("Resolay-Expected-User");
+  return caller?.credential.kind === "session" &&
+    expected !== undefined &&
+    expected !== caller.actor.id
+    ? problem(c, "session-user-changed")
+    : next();
+};
+
 export function renewSession(
   db: Database,
   publicUrl: URL,
@@ -194,6 +208,19 @@ export function renewSession(
   };
 }
 
+async function identityOf(
+  db: Queryable,
+  kind: TokenBearer["actorKind"],
+  id: string,
+): Promise<Pick<Caller, "actor" | "owner"> | null> {
+  if (kind === "agent") {
+    const agent = await findAgent(db, id);
+    return agent && { actor: agent, owner: false };
+  }
+  const row = await findUserRow(db, id);
+  return row && { actor: toUser(row), owner: row.owner };
+}
+
 export async function callerOfBearer(
   db: Database,
   authorization: string,
@@ -207,13 +234,16 @@ export async function callerOfBearer(
     const bearer = await bearerOfToken(connection, presented, via);
     if (!bearer) return null;
     await markBearerUsed(connection, bearer);
-    const find = bearer.actorKind === "agent" ? findAgent : findUser;
-    const actor: Actor | null = await find(connection, bearer.actorId);
-    if (!actor) return null;
-    const held = scopesHeldBy(holderOf(actor));
+    const identity = await identityOf(
+      connection,
+      bearer.actorKind,
+      bearer.actorId,
+    );
+    if (!identity) return null;
+    const held = scopesHeldBy(holderOf(identity.actor));
     const scopes = bearer.scopes.filter((scope) => held.has(scope));
     return {
-      actor,
+      ...identity,
       authority: scopes.includes("admin") ? authority : "member",
       scopes: scopesForAuthority(new Set(scopes), authority),
       credential: credentialOf(bearer),
@@ -230,12 +260,17 @@ async function callerOfSession(
   authority: WorkspaceAuthority,
 ): Promise<Caller | null> {
   const session = await userOfSession(db, sessionId);
-  const user = session ? await findUser(db, session.userId) : null;
-  if (!session || !user) return null;
+  const identity = session
+    ? await identityOf(db, "human", session.userId)
+    : null;
+  if (!session || !identity) return null;
   return {
-    actor: user,
+    ...identity,
     authority,
-    scopes: scopesForAuthority(scopesHeldBy(user.role), authority),
+    scopes: scopesForAuthority(
+      scopesHeldBy(holderOf(identity.actor)),
+      authority,
+    ),
     credential: { kind: "session", sessionId },
   };
 }
@@ -256,6 +291,14 @@ export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
     return { denied: problem(c, "humans-only") } as const;
   }
   return { caller: auth.caller, user: actor } as const;
+}
+
+export function authorizeOwner(c: Context<AppEnv>) {
+  const auth = authorizeHuman(c, "admin");
+  if (auth.caller && !auth.caller.owner) {
+    return { denied: problem(c, "workspace-owner-required") } as const;
+  }
+  return auth;
 }
 
 export async function holdScope(
