@@ -46,6 +46,7 @@ import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { tabLink } from "../ui/tab-link.ts";
 import { TaskList } from "../ui/task-views.tsx";
 import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { useOnline } from "../ui/use-online.ts";
@@ -101,7 +102,7 @@ export function MyTasksLayout() {
             ref={tab === "assigned" ? assignedTab : undefined}
             to={path}
             activeOptions={{ includeSearch: false }}
-            className="relative rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-2 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:bg-primary"
+            className={tabLink}
           >
             {label}
           </Link>

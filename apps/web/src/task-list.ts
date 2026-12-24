@@ -6,6 +6,7 @@ import type {
   StatusType,
   Task,
   TaskSort,
+  TeamViewType,
 } from "@resolay/schema";
 import type { Grouping } from "./display-options.ts";
 import { priorities } from "./ui/priority.tsx";
@@ -132,6 +133,35 @@ const statusTypeGroups: readonly { type: StatusType; label: string }[] = [
   { type: "completed", label: "Done" },
   { type: "canceled", label: "Canceled" },
 ];
+
+export const teamViews = {
+  allTasks: { label: "All", to: "/teams/$key", types: null },
+  activeTasks: {
+    label: "Active",
+    to: "/teams/$key/active",
+    types: ["unstarted", "started"],
+  },
+  backlog: {
+    label: "Backlog",
+    to: "/teams/$key/backlog",
+    types: ["triage", "backlog"],
+  },
+} as const;
+
+export function inTeamView(
+  viewType: TeamViewType,
+  tasks: readonly ListedTask[],
+  statuses: readonly Status[],
+) {
+  const types: readonly StatusType[] | null = teamViews[viewType].types;
+  if (types === null) return { tasks, statuses };
+  const shown = statuses.filter(({ type }) => types.includes(type));
+  const ids = new Set(shown.map(({ id }) => id));
+  return {
+    tasks: tasks.filter((task) => ids.has(task.statusId)),
+    statuses: shown,
+  };
+}
 
 type GroupedRow = Pick<TaskRowData, "task" | "status">;
 

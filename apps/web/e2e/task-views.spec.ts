@@ -9,6 +9,7 @@ import {
   type Project,
   setProjectMemberRoute,
   type Task,
+  updateProjectRoute,
   updateTaskRoute,
   type ViewType,
 } from "@resolay/schema";
@@ -681,6 +682,208 @@ test("Set as default gives another member without options of their own the same 
   await other.reload();
   await expect(board(other)).toBeVisible();
   await elsewhere.close();
+});
+
+function teamTab(page: Page, name: string): Locator {
+  return page
+    .getByRole("navigation", { name: "Team views" })
+    .getByRole("link", { name, exact: true });
+}
+
+for (const width of [1280, 390]) {
+  test(`at ${width} pixels Active and Backlog show only the tasks and statuses of their view, and each view keeps its own Display options and shared default after a reload and in another browser`, async ({
+    page,
+    browser,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Foundry");
+    const reader = await newReader(api, project);
+    const second = await newReader(api, project);
+    const status = await statusesOf(api, project);
+    const [idea, mold, pour] = [
+      await newTask(api, project, `Sketch a bell ${suffix()}`),
+      await newTask(api, project, `Build the mold ${suffix()}`, {
+        statusId: status("Todo"),
+      }),
+      await newTask(api, project, `Pour the metal ${suffix()}`, {
+        statusId: status("In Progress"),
+      }),
+    ];
+    await newTask(api, project, `Buy sand ${suffix()}`, {
+      statusId: status("Done"),
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, reader.credentials);
+    await page.goto(`/teams/${project.key}`);
+    const count = page
+      .getByRole("heading", { name: project.name, level: 1 })
+      .locator("..");
+    await expect(rows(main(page))).toHaveCount(4);
+    await expect(teamTab(page, "All")).toHaveAttribute("aria-current", "page");
+    const tops = await Promise.all(
+      ["All", "Active", "Backlog"].map(
+        async (name) => (await teamTab(page, name).boundingBox())?.y,
+      ),
+    );
+    expect(new Set(tops).size).toBe(1);
+
+    await teamTab(page, "Active").click();
+    await expect(page).toHaveURL(`/teams/${project.key}/active`);
+    await expect(teamTab(page, "Active")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(teamTab(page, "All")).not.toHaveAttribute("aria-current");
+    expect(await identifiersOf(main(page))).toEqual([
+      mold.identifier,
+      pour.identifier,
+    ]);
+    await expect(count).toContainText("2");
+    const menu = await openDisplay(page);
+    await option(menu, "Layout", "Board").click();
+    await expect(board(page).locator("h2")).toHaveText([
+      /^Todo\s*1$/,
+      /^In Progress\s*1$/,
+    ]);
+    await menu.getByRole("menuitem", { name: "Set as default" }).click();
+    await expect(menu).toHaveCount(0);
+    await expect
+      .poll(() => personalOptions(reader, "activeTasks", project))
+      .toEqual({ layout: "board" });
+    const faults = await page.evaluate(reflowFaults);
+    expect(
+      faults["sideways overflow stays inside a region that scrolls"],
+    ).toEqual([]);
+
+    await teamTab(page, "Backlog").click();
+    await expect(page).toHaveURL(`/teams/${project.key}/backlog`);
+    await expect(board(page)).toHaveCount(0);
+    await expect
+      .poll(() => identifiersOf(main(page)))
+      .toEqual([idea.identifier]);
+    await teamTab(page, "All").click();
+    await expect(rows(main(page))).toHaveCount(4);
+    await expect(board(page)).toHaveCount(0);
+
+    await page.goto(`/teams/${project.key}/active`);
+    await page.reload();
+    await expect(board(page).locator("h2")).toHaveCount(2);
+    for (const person of [reader, second]) {
+      const elsewhere = await browser.newContext({
+        baseURL: serverUrl.origin,
+      });
+      const other = await elsewhere.newPage();
+      await signIn(other, person.credentials);
+      await other.goto(`/teams/${project.key}/active`);
+      await expect(board(other).locator("h2")).toHaveCount(2);
+      await teamTab(other, "All").click();
+      await expect(rows(main(other))).toHaveCount(4);
+      await expect(board(other)).toHaveCount(0);
+      await elsewhere.close();
+    }
+    expect(await personalOptions(reader, "allTasks", project)).toBeNull();
+    expect(await personalOptions(reader, "backlog", project)).toBeNull();
+  });
+}
+
+test("a tab opened from the keyboard keeps the focus and loads no tasks again, J moves to the first row, and a task whose status leaves the view disappears while the focus stays in the list", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Dairy");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  const churn = await newTask(api, project, `Churn the butter ${suffix()}`, {
+    statusId: status("Todo"),
+  });
+  const press = await newTask(api, project, `Press the cheese ${suffix()}`, {
+    statusId: status("Todo"),
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await expect(rows(main(page))).toHaveCount(2);
+  const loads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/tasks") {
+      loads.push(request.url());
+    }
+  });
+  await teamTab(page, "All").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/teams/${project.key}/active`);
+  await expect(teamTab(page, "Active")).toBeFocused();
+  await expect(rows(main(page))).toHaveCount(2);
+  expect(loads).toEqual([]);
+
+  await page.keyboard.press("j");
+  await expect(
+    page.getByRole("link", { name: churn.identifier }),
+  ).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  const statusMenu = page.getByRole("menu", { name: "Status" });
+  await expect(statusMenu.getByRole("menuitem")).toHaveText([
+    "Backlog",
+    "Todo",
+    "In Progress",
+    "Done",
+    "Canceled",
+  ]);
+  await page.keyboard.type("Done");
+  await expect(
+    statusMenu.getByRole("menuitem", { name: "Done" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("link", { name: churn.identifier })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("link", { name: press.identifier }),
+  ).toBeFocused();
+});
+
+test("an empty Active or Backlog view says so, New task in Active starts with the first status to do, and a link with an earlier key keeps the view", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Smithy");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}/backlog`);
+  await expect(page.getByText("No backlog tasks")).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "New task", exact: true });
+  const chosen = dialog.getByLabel("Status", { exact: true });
+  await page.getByRole("button", { name: "Create task", exact: true }).click();
+  await expect(chosen).not.toHaveValue(status("Todo"));
+  await page.keyboard.press("Escape");
+
+  await teamTab(page, "Active").click();
+  await expect(page.getByText("No active tasks")).toBeVisible();
+  for (const name of ["Create task", "New task"]) {
+    await main(page).getByRole("button", { name, exact: true }).click();
+    await expect(chosen).toHaveValue(status("Todo"));
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  }
+
+  const key = `W${suffix().toUpperCase()}`;
+  await api.request(updateProjectRoute, {
+    params: { key: project.key },
+    body: { key },
+  });
+  for (const view of ["active", "backlog"]) {
+    await page.goto(`/teams/${project.key}/${view}?view=board`);
+    await expect(page).toHaveURL(`/teams/${key}/${view}?view=board`);
+    await expect(board(page)).toBeVisible();
+  }
+  await option(await openDisplay(page), "Layout", "List").click();
+  await expect(page).toHaveURL(`/teams/${key}/backlog`);
+  await expect(page.getByText("No backlog tasks")).toBeVisible();
+  await page.goto(`/teams/${key}/other`);
+  await expect(page.getByText("No backlog tasks")).toHaveCount(0);
+  await expect(teamTab(page, "All")).toHaveCount(0);
 });
 
 test("view=board and view=list in the address override the layout for that visit and are never saved", async ({

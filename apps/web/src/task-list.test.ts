@@ -11,6 +11,7 @@ import {
   groupRows,
   holdingRole,
   identifierWidth,
+  inTeamView,
   mergeInSortOrder,
   type TaskGroup,
   taskRows,
@@ -317,4 +318,22 @@ test("a task listed twice across pages is kept once, where it first appeared", (
   expect(
     uniqueById([first, task(2, todo, mine), { ...first, title: "again" }]),
   ).toEqual([first, task(2, todo, mine)]);
+});
+
+test("the active view holds the statuses to do and in progress, the backlog view triage and backlog, and the view of all tasks every status", () => {
+  const triage = status(5, "triage", "Triage");
+  const canceled = status(6, "canceled", "Canceled");
+  const every = [...statuses, triage, canceled];
+  const unheld = { assigneeId: null, delegateId: null };
+  const tasks = every.map((on, index) => task(index, on, unheld));
+  const namesIn = (viewType: Parameters<typeof inTeamView>[0]) => {
+    const shown = inTeamView(viewType, tasks, every);
+    expect(shown.tasks.map(({ statusId }) => statusId)).toEqual(
+      shown.statuses.map(({ id }) => id),
+    );
+    return shown.statuses.map(({ name }) => name);
+  };
+  expect(namesIn("activeTasks")).toEqual(["In Review", "Todo", "In Progress"]);
+  expect(namesIn("backlog")).toEqual(["Backlog", "Triage"]);
+  expect(namesIn("allTasks")).toEqual(every.map(({ name }) => name));
 });
