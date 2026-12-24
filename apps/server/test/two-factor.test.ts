@@ -565,6 +565,12 @@ describe("signing in with two-factor authentication", () => {
     const signedIn = await signIn(workspace.app, { ...root, code });
     expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
     expect(signedIn.sessionId).not.toBeNull();
+    expect(
+      await workspace.pool.query(
+        "SELECT opened_with FROM web_session WHERE id_hash = sha256(convert_to($1, 'UTF8'))",
+        [signedIn.sessionId],
+      ),
+    ).toMatchObject({ rows: [{ opened_with: "password" }] });
     expect(await lastLoginRow(workspace, root.email)).toEqual({
       outcome: "success",
       user_id: rootId,

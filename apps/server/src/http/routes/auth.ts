@@ -37,7 +37,6 @@ import {
   accountFailureTime,
   enforceAccountFailureLimit,
   enforceFailureLimits,
-  lockAccountFailureLimit,
 } from "../../auth/throttle.ts";
 import {
   anySecondFactor,
@@ -124,9 +123,6 @@ async function withSecondFactor(
   const passwordSignIn = await holdPasswordSignIn(tx);
   await lockUserAccount(tx, userId, "share");
   const enrolled = await lockEnrolledTotp(tx, userId);
-  if (enrolled && code !== undefined) {
-    await lockAccountFailureLimit(tx, userId);
-  }
   const [account] = await loginAccounts(tx).where(eq(appUser.actorId, userId));
   const verdict = loginVerdict(
     account,
