@@ -351,7 +351,7 @@ describe("each audit entry type is written by its action", () => {
   );
 
   test(
-    "an admin's change to a person's role, to the password sign-in switch, to audit log retention, and to an identity provider names the admin as actor, and saving the same retention records nothing",
+    "an admin's change to a person's role, to the password sign-in switch, to audit log retention, and to an identity provider names the admin as actor, and saving the same retention or only event retention records nothing",
     slow,
     async () => {
       const workspace = await setUpWorkspace();
@@ -385,16 +385,22 @@ describe("each audit entry type is written by its action", () => {
           metadata: { passwordSignIn: true, outcome: "success" },
         },
       ]);
-      const saveRetention = () =>
-        recorded(workspace, () => keepAuditLogFor(workspace, 30));
-      expect((await saveRetention()).entries).toEqual([
-        {
+      const retentions = await recorded(workspace, async () => {
+        for (const auditRetentionDays of [30, 30, undefined, 60]) {
+          const body = { eventRetentionDays: 7, auditRetentionDays };
+          await changed("PATCH", "/api/v1/workspace", body);
+        }
+      });
+      expect(retentions.entries).toEqual(
+        [
+          { from: 90, to: 30 },
+          { from: 30, to: 60 },
+        ].map((days) => ({
           type: "auditRetentionChange",
           actor: rootId,
-          metadata: { from: 90, to: 30, outcome: "success" },
-        },
-      ]);
-      expect((await saveRetention()).entries).toEqual([]);
+          metadata: { ...days, outcome: "success" },
+        })),
+      );
       const created = await recorded(workspace, () =>
         addIdentityProvider(workspace, "corp"),
       );
@@ -1300,7 +1306,7 @@ describe("who reads the audit log", () => {
   });
 });
 
-test("an entry older than the audit log retention, 90 days unless an admin sets another, is not listed before pruning deletes it", async () => {
+test("an entry older than the audit log retention, 90 days unless an admin sets another, is not listed before pruning deletes it, and an invalid stored setting deletes nothing", async () => {
   const workspace = await setUpWorkspace();
   const stored = async (query: string) =>
     (await workspace.pool.query<{ id: string }>(query)).rows.map(
@@ -1316,6 +1322,11 @@ test("an entry older than the audit log retention, 90 days unless an admin sets 
   expect(await listed(workspace, "?type=logout")).toEqual(inserted.slice(0, 1));
   expect(await stored(logouts)).toEqual(inserted);
   await pruneExpired(database(workspace.pool));
+  expect(await stored(logouts)).toEqual(inserted.slice(0, 1));
+  await workspace.pool.query(
+    `UPDATE workspace SET settings = '{"auditRetentionDays": 0}'`,
+  );
+  await expect(pruneExpired(database(workspace.pool))).rejects.toThrow();
   expect(await stored(logouts)).toEqual(inserted.slice(0, 1));
 });
 

@@ -1,4 +1,8 @@
-import { getWorkspaceRoute, updateWorkspaceRoute } from "@resolay/schema";
+import {
+  createTaskRoute,
+  getWorkspaceRoute,
+  updateWorkspaceRoute,
+} from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { answered } from "./api.ts";
 import { admin, workspaceName } from "./instance.ts";
@@ -116,41 +120,81 @@ test("event retention of 0 days is refused with a visible error and nothing chan
   });
 });
 
-test("only a shorter audit log retention asks for confirmation, which Cancel leaves without saving, and the audit log names the saved days", async ({
+test("only a valid audit log retention shorter than the stored one asks for confirmation, a cancelled, unchecked or repeated save sends nothing, and the audit log and app connections load again after the change", async ({
   page,
 }) => {
   await withDefaultsRestored(async (api) => {
-    const nav = await openWorkspaceSettings(page);
+    const { project } = await workspace();
+    const body = { projectId: project.id, title: "Parse the fixtures" };
+    const { task } = await api.request(createTaskRoute, { body });
+    await signIn(page, admin);
+    await page.goto(`/tasks/${task.identifier}`);
+    const loadAppConnections = async () => {
+      const loaded = answered(page, "GET", /\/connection-events$/);
+      await page.getByText("App connections", { exact: true }).click();
+      await loaded;
+    };
+    await loadAppConnections();
+    const nav = await openSettings(page);
+    await nav.getByRole("link", { name: "Audit log" }).click();
+    await expect(page.getByText("Entries are kept for 90 days.")).toBeVisible();
+    await nav.getByRole("link", { name: "Workspace", exact: true }).click();
     const section = page.getByRole("region", { name: "Audit log retention" });
     const days = section.getByLabel("Days");
     const dialog = page.getByRole("dialog", {
       name: "Shorten audit log retention?",
     });
-    const stored = async () =>
-      (await api.request(getWorkspaceRoute)).auditRetentionDays;
+    const path = "**/api/v1/workspace";
+    const sent: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PATCH")
+        sent.push(request.postDataJSON().auditRetentionDays);
+    });
     await expect(section).toContainText(
-      "A shorter time hides older entries at once. They are deleted within an hour, and this cannot be undone.",
+      "A shorter time hides older entries at once. The next hourly cleanup deletes them, and this cannot be undone.",
     );
 
-    await days.fill("120");
-    expect((await save(page, section)).status()).toBe(200);
-    expect(await stored()).toBe(120);
+    await days.fill("0");
+    expect((await save(page, section)).status()).toBe(400);
 
-    await days.fill("30");
+    const raised = { auditRetentionDays: 365 };
+    await api.request(updateWorkspaceRoute, { body: raised });
+    await days.fill("200");
     await section.getByRole("button", { name: "Save" }).click();
-    await expect(dialog).toContainText("older than 30 days");
+    await expect(dialog).toContainText("older than 200 days");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(days).toBeFocused();
-    expect(await stored()).toBe(120);
 
+    await page.route(path, (route) => route.fulfill({ status: 500 }));
+    await days.press("Enter");
+    await expect(section.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+    await page.unroute(path);
+    await days.fill("400");
+    expect((await save(page, section)).status()).toBe(200);
+
+    const held = Promise.withResolvers<void>();
+    await page.route(path, async (route) => {
+      if (route.request().method() === "PATCH") await held.promise;
+      await route.continue();
+    });
     await days.fill("1");
     await days.press("Enter");
-    expect((await save(page, dialog, "Shorten retention")).status()).toBe(200);
-    await expect(dialog).toHaveCount(0);
-    expect(await stored()).toBe(1);
+    await dialog.getByRole("button", { name: "Shorten retention" }).click();
+    await expect(days).toBeFocused();
+    await days.press("Enter");
+    const saved = answered(page, "PATCH", /\/workspace$/);
+    held.resolve();
+    expect((await saved).status()).toBe(200);
+    expect(sent).toEqual([0, 400, 1]);
 
     await nav.getByRole("link", { name: "Audit log" }).click();
     await expect(page.getByText("Entries are kept for 1 day.")).toBeVisible();
+    await expect(page.getByText("auditRetentionChange").first()).toBeVisible();
+    await nav.getByRole("link", { name: "Back to app" }).click();
+    await loadAppConnections();
+    await page.route(path, (route) => route.fulfill({ status: 500 }));
+    await page.goto("/settings/admin/audit-log");
+    await expect(page.getByRole("table", { name: "Audit log" })).toBeVisible();
   });
 });
 

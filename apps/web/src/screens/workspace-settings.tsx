@@ -63,7 +63,7 @@ function WorkspaceSettings() {
       />
       <Retention
         title="Audit log retention"
-        description="Resolay keeps audit entries and the records of changes made through an app connection for this long, from 1 to 3650 days. A shorter time hides older entries at once. They are deleted within an hour, and this cannot be undone."
+        description="Resolay keeps audit entries and the records of changes made through an app connection for this long, from 1 to 3650 days. A shorter time hides older entries at once. The next hourly cleanup deletes them, and this cannot be undone."
         name="auditRetentionDays"
         saved={workspace.auditRetentionDays}
         confirmsShorter
@@ -77,7 +77,14 @@ function useWorkspaceWrite() {
   return useMutation({
     mutationFn: (body: UpdateWorkspace) =>
       api.request(updateWorkspaceRoute, { body }),
-    onSuccess: (updated) => {
+    onSuccess: (updated, { auditRetentionDays }) => {
+      if (auditRetentionDays !== undefined) {
+        void queryClient.resetQueries({
+          predicate: ({ queryKey }) =>
+            queryKey[1] === "audit-entries" ||
+            queryKey[2] === "connection-events",
+        });
+      }
       queryClient.setQueryData(workspaceQuery.queryKey, updated);
       queryClient.setQueryData(
         instanceQuery.queryKey,
@@ -179,11 +186,25 @@ function Retention({
   saved: number;
   confirmsShorter?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const update = useWorkspaceWrite();
-  const error = fieldErrors(update.error).get(`/${name}`);
   const input = useRef<HTMLInputElement>(null);
   const [shorter, setShorter] = useState<number | null>(null);
-  const save = (days: number) => update.mutate({ [name]: days });
+  const submit = useMutation({
+    mutationFn: async (days: number) => {
+      if (confirmsShorter && AuditRetentionDays.safeParse(days).success) {
+        const stored = await queryClient.fetchQuery({
+          ...workspaceQuery,
+          staleTime: 0,
+        });
+        if (days < stored[name]) return setShorter(days);
+      }
+      await update.mutateAsync({ [name]: days });
+    },
+  });
+  const pending = submit.isPending || update.isPending;
+  const failure = submit.error ?? update.error;
+  const error = fieldErrors(failure).get(`/${name}`);
   return (
     <Section title={title}>
       <p className="-mt-2 text-[13px] text-ink-muted">{description}</p>
@@ -192,10 +213,9 @@ function Retention({
         className="grid max-w-xs gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          const days = Number(textOf(new FormData(event.currentTarget), name));
-          const valid = AuditRetentionDays.safeParse(days).success;
-          if (confirmsShorter && valid && days < saved) setShorter(days);
-          else save(days);
+          submit.mutate(
+            Number(textOf(new FormData(event.currentTarget), name)),
+          );
         }}
       >
         <TextField
@@ -211,9 +231,9 @@ function Retention({
           defaultValue={saved}
           error={error}
         />
-        {error === undefined ? <ErrorAlert error={update.error} /> : null}
+        {error === undefined ? <ErrorAlert error={failure} /> : null}
         <div>
-          <Button type="submit" variant="primary" disabled={update.isPending}>
+          <Button type="submit" variant="primary" disabled={pending}>
             Save
           </Button>
         </div>
@@ -222,7 +242,7 @@ function Retention({
         {shorter === null ? null : (
           <DialogContent
             title="Shorten audit log retention?"
-            description={`Audit entries and records of changes made through an app connection that are older than ${dayCount(shorter)} are hidden at once and deleted within an hour. This cannot be undone.`}
+            description={`Audit entries and records of changes made through an app connection that are older than ${dayCount(shorter)} are hidden at once, and the next hourly cleanup deletes them. This cannot be undone.`}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               input.current?.focus();
@@ -233,7 +253,10 @@ function Retention({
                 <Button variant="ghost">Cancel</Button>
               </DialogClose>
               <DialogClose asChild>
-                <Button variant="primary" onClick={() => save(shorter)}>
+                <Button
+                  variant="primary"
+                  onClick={() => update.mutate({ [name]: shorter })}
+                >
                   Shorten retention
                 </Button>
               </DialogClose>

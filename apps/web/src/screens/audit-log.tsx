@@ -93,7 +93,6 @@ export async function loadAuditLog(
       queryClient.ensureQueryData(usersQuery),
       queryClient.ensureQueryData(actorsQuery),
       queryClient.ensureQueryData(identityProvidersQuery),
-      queryClient.ensureQueryData(workspaceQuery),
     ]);
   } catch (error) {
     if (isProblem(error) && error.status === 403)
@@ -189,7 +188,6 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
           queryClient.fetchQuery({ ...usersQuery, staleTime: 0 }),
           queryClient.fetchQuery({ ...actorsQuery, staleTime: 0 }),
           queryClient.fetchQuery({ ...identityProvidersQuery, staleTime: 0 }),
-          queryClient.fetchQuery({ ...workspaceQuery, staleTime: 0 }),
         ]);
         if (
           active &&
@@ -233,7 +231,7 @@ function AuditLog({
   entries: ReturnType<typeof useAuditEntries>;
 }) {
   const navigate = useNavigate({ from: "/settings/admin/audit-log" });
-  const { data: workspace } = useSuspenseQuery(workspaceQuery);
+  const { data: workspace } = useQuery(workspaceQuery);
   const change: ChangeFilter = (changeOf) => {
     void navigate({
       search: (latest) => auditLogSearchOf({ ...latest, ...changeOf(latest) }),
@@ -245,8 +243,9 @@ function AuditLog({
       <header className="grid gap-1">
         <h1 className="text-xl font-semibold tracking-tight">Audit log</h1>
         <p className="text-[13px] text-ink-muted">
-          Sign-ins and security changes in this workspace, newest first. Entries
-          are kept for {dayCount(workspace.auditRetentionDays)}.
+          Sign-ins and security changes in this workspace, newest first.
+          {workspace &&
+            ` Entries are kept for ${dayCount(workspace.auditRetentionDays)}.`}
         </p>
       </header>
       <fieldset aria-label="Filters" className="flex flex-wrap items-end gap-3">

@@ -82,6 +82,6 @@ Events that members, webhooks, chat channels, notifications, and MCP clients rec
 
 **Audit log retention** under **Settings > Administration > Workspace**, or `auditRetentionDays` in `PATCH /api/v1/workspace`, sets how many days audit entries and changes made through an app connection are kept, from 1 to 3650. The default is 90, and a day counts as 24 hours. Only a workspace admin can change it.
 
-The API never lists entries or changes older than that, so a shorter time hides them at once. A server running the `all` or `worker` role deletes them every hour, which cannot be undone. If every server runs the `api` role, expired entries remain in the database.
+The API never lists entries or changes older than that, so a shorter time hides them at once. The next hourly cleanup of a server running the `all` or `worker` role deletes them, which cannot be undone. If every server runs the `api` role, expired entries remain in the database.
 
 Each change of the setting records an `auditRetentionChange` entry. Its `metadata` has the days before and after as `from` and `to`, and the admin is the actor.

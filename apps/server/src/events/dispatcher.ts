@@ -1172,11 +1172,11 @@ async function record(
 }
 
 export async function pruneExpired(db: Database): Promise<void> {
+  const workspace = await readWorkspace(db);
   await db.delete(authAudit).where(lt(authAudit.at, auditCutoff));
   await db
     .delete(connectionEvent)
     .where(lt(connectionEvent.occurredAt, auditCutoff));
-  const workspace = await readWorkspace(db);
   if (!workspace) return;
   await db.delete(event).where(
     sql`${event.seq} <= (SELECT max(${event.seq}) FROM ${event}
