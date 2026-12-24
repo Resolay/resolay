@@ -44,6 +44,7 @@ import {
   type Trigger,
   triggerAt,
 } from "../markdown/suggest.ts";
+import { sessionEnded } from "../session-tabs.ts";
 import type { MarkdownEditorProps } from "./markdown.tsx";
 
 type SelectionBar = { top: number; left: number; active: string[] };
@@ -227,7 +228,10 @@ export function MarkdownEditor({
     const scope = editorScope.current;
     if (element === null || positioned === null || scope === null) return;
     const dismissPopupsOnFocusOut = (event: FocusEvent) => {
-      if (!scope.contains(event.relatedTarget as globalThis.Node | null)) {
+      if (
+        !sessionEnded() &&
+        !scope.contains(event.relatedTarget as globalThis.Node | null)
+      ) {
         setBar(null);
         setLink(null);
       }

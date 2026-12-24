@@ -6,6 +6,7 @@ const startSession = (): Session => ({
 });
 
 const channel = new BroadcastChannel("resolay-session");
+const changed = "changed";
 const signedInAgain = "signed-in-again";
 const subscribers = new Set<() => void>();
 export const startingOver = new AbortController();
@@ -20,7 +21,7 @@ function startOver(load: () => void): void {
 }
 
 export function startOverInEveryTab(path?: string): void {
-  channel.postMessage("changed");
+  channel.postMessage(changed);
   startOver(() =>
     path === undefined ? location.reload() : location.replace(path),
   );
@@ -62,7 +63,7 @@ export function signedInAgainInEveryTab(): void {
 
 export function startOverWhenTold(
   forget: () => void,
-  checkTheSession: () => void,
+  checkTheSession: () => Promise<boolean>,
 ): void {
   forgetThePerson = forget;
   window.addEventListener(
@@ -74,10 +75,12 @@ export function startOverWhenTold(
   );
   channel.addEventListener(
     "message",
-    ({ data }) =>
-      data === signedInAgain
-        ? checkTheSession()
-        : startOver(() => location.reload()),
+    async ({ data }) => {
+      if (person !== undefined && (await checkTheSession().catch(() => false)))
+        return;
+      if (data === changed && !startingOver.signal.aborted)
+        startOver(() => location.reload());
+    },
     { signal: startingOver.signal },
   );
 }

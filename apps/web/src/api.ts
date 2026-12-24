@@ -126,8 +126,8 @@ function controllingWorker(): ServiceWorker | null {
 }
 
 export async function checkTheSession(
-  signal: AbortSignal = startingOver.signal,
-): Promise<void> {
+  signal: AbortSignal = AbortSignal.timeout(10_000),
+): Promise<boolean> {
   const me: { id?: unknown } | null = await fetch(
     requestAsSent(meRoute.path, { signal }),
   )
@@ -136,9 +136,10 @@ export async function checkTheSession(
     )
     .catch(() => null);
   startingOver.signal.throwIfAborted();
-  if (typeof me?.id !== "string") return;
+  if (typeof me?.id !== "string") return false;
   confirmThePerson(me.id);
   replaceSession();
+  return true;
 }
 
 function firstAborted(signals: AbortSignal[]): Promise<void> {
@@ -189,6 +190,8 @@ export const apiFetch: typeof fetch = async (input, init) => {
     await checkTheSession(request.signal);
   if (person === undefined || type !== problemType("unauthenticated"))
     return response;
+  if (session === currentSession() && !session.ended)
+    void checkTheSession().catch(() => {});
   endSession(session);
   if (isWrite) return response;
   await firstAborted([

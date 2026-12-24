@@ -52,14 +52,11 @@ const queryClient: QueryClient = new QueryClient({
   }),
 });
 
-startOverWhenTold(
-  () => {
-    app.unmount();
-    queryClient.clear();
-    forgetComposeDraft();
-  },
-  () => void checkTheSession().catch(() => {}),
-);
+startOverWhenTold(() => {
+  app.unmount();
+  queryClient.clear();
+  forgetComposeDraft();
+}, checkTheSession);
 
 const router = createAppRouter(queryClient);
 
