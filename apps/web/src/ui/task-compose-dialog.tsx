@@ -130,6 +130,8 @@ export function TaskComposeDialog({
   const [statuses] = useQueries({
     queries: selectedTeams.map(({ key }) => statusesQuery(key)),
   });
+  const statusId =
+    statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
   const checkingAssignee =
     draft.assigneeId !== null && (members?.isPending || members?.isFetching);
   const assigneeId =
@@ -271,12 +273,12 @@ export function TaskComposeDialog({
     create.isPending ||
     checkingOutcomes ||
     checkingAssignee ||
-    (project !== null && (!statuses?.isSuccess || members?.isError));
+    (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
     !create.isPending &&
     (checkingOutcomes ||
-      checkingAssignee ||
+      members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
 
@@ -291,7 +293,7 @@ export function TaskComposeDialog({
     setProblems({});
     create.mutate(
       createBody(
-        { ...draft, projectId: draft.projectId, assigneeId },
+        { ...draft, projectId: draft.projectId, statusId, assigneeId },
         eligibleOutcomes ?? [],
       ),
     );
@@ -405,7 +407,7 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               members={members?.data ?? []}
-              draft={draft}
+              draft={{ ...draft, statusId }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}

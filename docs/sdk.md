@@ -48,6 +48,17 @@ if (
 }
 ```
 
+- **Events of a later server.** `verifyWebhook` and `request(listEventsRoute)` throw on an event type that the installed SDK does not know. `readWebhook(rawBody, headers, secret)` and `readEvents(client, query)` return such an event with `known: false`, its original `type`, and its `data` as `unknown`. Pass `lastSeq` as the next `after`. Ignore the types you do not know.
+
+```ts
+import { readEvents, readWebhook } from "@resolay/sdk";
+
+const received = readWebhook(rawBody, request.headers, secret);
+if (received.known) await handle(received.event);
+const { data, lastSeq } = await readEvents(resolay, { after });
+for (const { known, event } of data) if (known) await handle(event);
+```
+
 ## Teams
 
 Use the Team route exports from `@resolay/schema` with the same `request` and `requestAll` methods. `Team`, `TeamId`, and `TeamKey` are aliases of `Project`, `ProjectId`, and `ProjectKey`. The existing route exports continue to work.
