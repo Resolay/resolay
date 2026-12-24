@@ -243,10 +243,11 @@ const webhookQueue: EventFedQueue = {
   prevSeqColumn: sql`${webhookDelivery.prevSeq}`,
   sendable: sql`EXISTS (
       SELECT 1 FROM ${webhookSubscription} s
-      JOIN ${actor} owner ON owner.id = s.owner_id
       WHERE s.id = ${webhookDelivery.subscriptionId}
         AND s.disabled_reason IS NULL
-        AND (s.resource <> 'legacy' OR owner.deactivated_at IS NULL))`,
+        AND (s.resource <> 'legacy' OR EXISTS (
+          SELECT 1 FROM ${actor} owner
+          WHERE owner.id = s.owner_id AND owner.deactivated_at IS NULL)))`,
   prunable: finishedWithPrunedEvent(webhookDelivery),
   retryDelays: retryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
