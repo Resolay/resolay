@@ -43,7 +43,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$results"
 
-docker build --tag "$image" --file docker/e2e.Dockerfile . &
+docker build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile . &
 wait $!
 docker run --name "$container" --init --shm-size 1g \
   --cpus "${E2E_CPUS:-4}" --memory "${E2E_MEMORY:-6g}" --env CI --env E2E_SHARDS \
