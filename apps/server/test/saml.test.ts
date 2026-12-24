@@ -947,6 +947,22 @@ describe("every check on a SAML response refuses before account resolution", () 
     expect(Array.from(error).length).toBeLessThanOrEqual(300);
   });
 
+  test("a response whose check fails on a query stores the statement, code and constraint without the values or a stack", async () => {
+    const workspace = await workspaceWithSaml();
+    await workspace.pool.query(
+      "ALTER TABLE saml_assertion ADD CONSTRAINT refuse_assertions CHECK (false)",
+    );
+    const { posted } = await signInThroughStart(workspace, {
+      assertionId: "_recognizable-value",
+    });
+    expectDenied(posted, "response-refused");
+    const { error } = (await lastAttempt(workspace)).detail;
+    expect(error).toMatch(
+      /^Failed query: insert into "saml_assertion" .*\$1.*\ncode: 23514\nconstraint: refuse_assertions$/,
+    );
+    expect(error).not.toContain("recognizable-value");
+  });
+
   test("the stored refusal text is capped at 300 characters and echoes at most 80 of an unverified value", async () => {
     const workspace = await workspaceWithSaml();
     const longAlgorithm = `urn:example:${"a".repeat(150_000)}`;

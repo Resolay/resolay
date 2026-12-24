@@ -970,7 +970,7 @@ async function sendDueOf(
           await record(pass, queue, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
-            error: `dispatcher: ${String(error)}`,
+            error: `dispatcher: ${queryFailure(error, { frames: false }) ?? error}`,
             retryAfterSeconds: null,
           });
         }),
