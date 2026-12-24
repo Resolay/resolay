@@ -76,6 +76,10 @@ test.each([
   ["https://example.test/?a=1&copy;=2", "end\\"],
   ["/a(b)?q=one&foo;", 'a "quote" and \\ slash'],
   ["https://example.test/path%20with%20spaces", "parentheses (and) spaces"],
+  ["/a b", null],
+  ["https://example.test/a <b> (c) \\d &copy; ü", "title"],
+  ["/x", ""],
+  ["/a b", ""],
 ])("link destination %s and title %s round-trip", (href, title) => {
   const doc = paragraph(
     schema.text("label", [marks.link.create({ href, title })]),
@@ -87,6 +91,22 @@ test.each([
   });
 });
 
+test.each([
+  ["[label](</a b>)", "[label](</a b>)"],
+  ["[label](/a%20b)", "[label](/a%20b)"],
+  ['[label](/x "")', '[label](/x "")'],
+  ["[label](/x '')", '[label](/x "")'],
+  ["[label](/x ())", '[label](/x "")'],
+  ["[label](/x)", "[label](/x)"],
+  ['![photo](</a b> "")', '![photo](</a b> "")'],
+  [
+    '[https://example.test/x](https://example.test/x "")',
+    '[https://example.test/x](https://example.test/x "")',
+  ],
+])("%s saves as %s", (markdown, expected) => {
+  expect(loadAndSave(markdown)).toBe(expected);
+});
+
 test("an autolink with an entity-shaped query round-trips", () => {
   const href = "https://example.test/?a=1&copy;=2";
   const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
@@ -94,6 +114,53 @@ test("an autolink with an entity-shaped query round-trips", () => {
 });
 
 const serverMentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
+
+const mentionsOf = (doc: Node) => {
+  const handles: string[] = [];
+  doc.descendants((node) => {
+    if (node.type === nodes.mention) handles.push(node.attrs.handle);
+  });
+  return handles;
+};
+
+test.each([
+  ["@ada_x", "@ada_x", ["ada_x"]],
+  ["@ada_", "@ada_", ["ada_"]],
+  ["@ada_-x, look", "@ada_-x, look", ["ada_-x"]],
+  ["@ada-_x and @bob_", "@ada-_x and @bob_", ["ada-_x", "bob_"]],
+  ["@ada-__x and @bob__", "@ada-__x and @bob__", ["ada-__x", "bob__"]],
+  ["_see @ada_ now_", "\\_see @ada_ now\\_", ["ada_"]],
+  ["a@ada_ and _b_", "a@ada\\_ and \\_b\\_", []],
+  [
+    "https://example.test/@ada_ @bob_",
+    "<https://example.test/@ada_> @bob_",
+    ["bob_"],
+  ],
+])("typed text %s saves as %s", (text, saved, handles) => {
+  const source = paragraph(schema.text(text));
+  expect(serializeMarkdown(source)).toBe(saved);
+  const loaded = parseMarkdown(saved);
+  expect(mentionsOf(loaded)).toEqual(handles);
+  expect(
+    loaded.textBetween(0, loaded.content.size, "", (node) =>
+      node.type === nodes.mention ? `@${node.attrs.handle}` : "",
+    ),
+  ).toBe(text);
+  expect(serializeMarkdown(loaded)).toBe(saved);
+});
+
+test("a link label keeps the underscore of a handle", () => {
+  const source = paragraph(
+    schema.text("@ada_ _x_", [marks.link.create({ href: "/x" })]),
+  );
+  const saved = serializeMarkdown(source);
+  expect(saved).toBe("[@ada_ \\_x\\_](/x)");
+  expect(parseMarkdown(saved).toJSON()).toEqual(source.toJSON());
+});
+
+test("an underscore after a hyphen still opens emphasis outside a mention", () => {
+  expect(loadAndSave("a-_b_")).toBe("a-*b*");
+});
 
 const linkedLabel = (text: string) =>
   schema.text(text, [marks.link.create({ href: "/x" })]);
@@ -171,12 +238,29 @@ test.each([
   expect(serializeMarkdown(source)).toBe(saved);
   const loaded = parseMarkdown(saved);
   expect(loaded.toJSON()).toEqual(expected.toJSON());
-  const reloadedMentions: string[] = [];
-  loaded.descendants((node) => {
-    if (node.type === nodes.mention) reloadedMentions.push(node.attrs.handle);
-  });
-  expect(reloadedMentions).toEqual([]);
+  expect(mentionsOf(loaded)).toEqual([]);
   expect(
     [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
   ).not.toContain("ada");
+});
+
+test.each([
+  [[linkedLabel("foo")], "[foo](/x)\\\n@ada"],
+  [[], "\\\n@ada"],
+])("a mention after a linked hard break stays a mention", (before, saved) => {
+  const linkedBreak = nodes.hardBreak.create(null, null, [
+    marks.link.create({ href: "/x" }),
+  ]);
+  const source = paragraph(...before, linkedBreak, schema.text("@ada"));
+  expect(serializeMarkdown(source)).toBe(saved);
+  expect(parseMarkdown(saved).toJSON()).toEqual(
+    paragraph(
+      ...before,
+      nodes.hardBreak.create(),
+      nodes.mention.create({ handle: "ada" }),
+    ).toJSON(),
+  );
+  expect(
+    [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
+  ).toEqual(["ada"]);
 });
