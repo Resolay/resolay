@@ -1,5 +1,9 @@
 import { type KeyObject, randomBytes } from "node:crypto";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { jwtVerify } from "jose";
 import { onTestFinished } from "vitest";
@@ -17,6 +21,7 @@ export type FakeGitHubAnswer = {
   status: number;
   headers?: Record<string, string>;
   body?: unknown;
+  write?: (response: ServerResponse) => void;
 };
 
 type Answering = (
@@ -119,11 +124,12 @@ export async function startFakeGitHub({
         grant: null,
       };
       github.requests.push(request);
-      const { status, headers, body } = await answerTo(request);
+      const { status, headers, body, write } = await answerTo(request);
       response.writeHead(status, {
         "content-type": "application/json",
         ...headers,
       });
+      if (write) return write(response);
       response.end(
         body === undefined || typeof body === "string"
           ? body

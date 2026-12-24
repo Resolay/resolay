@@ -14,39 +14,61 @@ import {
 const githubApiUrl = "https://api.github.com";
 const limits = { timeoutMs: 10_000, maxResponseBytes: 4 * 1024 * 1024 };
 const minuteMs = 60_000;
+const secondaryLimit = /secondary rate limit/i;
 
 export type GitHubAuth = { kind: "app" } | TokenScope;
 
-export type GitHubRequest = {
-  method?: string;
-  path: string;
-  body?: unknown;
-  etag?: string | null;
-};
+export type GitHubRequest = { path: string; etag?: string | null };
 
 export type GitHubAnswer =
   | { kind: "answered"; status: number; etag: string | null; body: unknown }
   | { kind: "unchanged" }
   | { kind: "redirected" }
   | { kind: "limited"; until: Date }
+  | { kind: "token-refused"; status: number }
   | { kind: "failed"; error: string };
 
-export type GitHubClient = (
-  auth: GitHubAuth,
-  request: GitHubRequest,
-) => Promise<GitHubAnswer>;
+export type GitHubClient = {
+  (auth: GitHubAuth, request: GitHubRequest): Promise<GitHubAnswer>;
+  kept: () => number;
+};
 
-function limitOf(status: number, headers: IncomingHttpHeaders, now: number) {
+type Issued = InstallationToken | GitHubAnswer;
+type Held = { issuing: Promise<Issued>; renewAt: number };
+
+function numberOf(header: string | string[] | undefined): number | null {
+  const text = typeof header === "string" ? header.trim() : "";
+  return text !== "" && Number.isFinite(Number(text)) ? Number(text) : null;
+}
+
+function timeOf(ms: number | null): number {
+  return ms !== null && Number.isFinite(new Date(ms).getTime()) ? ms : 0;
+}
+
+function limitOf(
+  status: number,
+  headers: IncomingHttpHeaders,
+  body: unknown,
+  now: number,
+) {
   const retryAfter = retryAfterSeconds(headers["retry-after"], new Date(now));
-  const remaining = Number(headers["x-ratelimit-remaining"]);
-  const halfUsed = remaining <= Number(headers["x-ratelimit-limit"]) / 2;
-  const reset = Number(headers["x-ratelimit-reset"]) * 1000 || 0;
+  const retryAt = timeOf(retryAfter === null ? null : now + retryAfter * 1000);
+  const limit = numberOf(headers["x-ratelimit-limit"]);
+  const remaining = numberOf(headers["x-ratelimit-remaining"]);
+  const reset = numberOf(headers["x-ratelimit-reset"]);
+  const halfUsed =
+    remaining !== null && limit !== null && remaining <= limit / 2;
+  const spent = remaining === 0 || halfUsed;
   const refused =
     status === 429 ||
-    (status === 403 && (retryAfter !== null || remaining === 0));
-  if (retryAfter !== null) return { refused, until: now + retryAfter * 1000 };
-  if (halfUsed) return { refused, until: Math.max(reset, now + minuteMs) };
-  return { refused, until: refused ? now + minuteMs : null };
+    (status === 403 &&
+      (retryAt > 0 ||
+        remaining === 0 ||
+        secondaryLimit.test(String(Object(body).message))));
+  const resetAt = timeOf(spent && reset !== null ? reset * 1000 : null);
+  const latest = Math.max(retryAt, resetAt);
+  if (latest > now) return { refused, until: latest };
+  return { refused, until: refused || spent ? now + minuteMs : null };
 }
 
 function jsonOf(body: Buffer): unknown {
@@ -64,7 +86,7 @@ export function githubClient(
 ): GitHubClient {
   const api = new URL(apiUrl);
   const waits = new Map<string, number>();
-  const tokens = new Map<string, Promise<InstallationToken | GitHubAnswer>>();
+  const tokens = new Map<string, Held>();
 
   function limited(budget: string): GitHubAnswer | null {
     const until = waits.get(budget) ?? 0;
@@ -74,30 +96,32 @@ export function githubClient(
   async function send(
     budget: string,
     credential: string,
-    { method = "GET", path, body, etag }: GitHubRequest,
+    path: string,
+    { etag, post }: { etag?: string | null | undefined; post?: unknown },
   ): Promise<GitHubAnswer> {
     const waiting = limited(budget);
     if (waiting) return waiting;
     const result = await checkedRequest(
       new URL(path, api),
       {
-        method,
+        method: post === undefined ? "GET" : "POST",
         headers: {
           accept: "application/vnd.github+json",
           "x-github-api-version": "2026-03-10",
           "user-agent": "resolay",
           authorization: `Bearer ${credential}`,
           ...(etag ? { "if-none-match": etag } : {}),
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(post === undefined ? {} : { "content-type": "application/json" }),
         },
-        body: body === undefined ? "" : JSON.stringify(body),
+        body: post === undefined ? "" : JSON.stringify(post),
       },
       allow,
       { ...limits, responseBody: "complete" },
     );
     if (result.kind === "failed") return result;
     const { status, headers } = result;
-    const { refused, until } = limitOf(status, headers, now());
+    const body = jsonOf(result.body);
+    const { refused, until } = limitOf(status, headers, body, now());
     if (until !== null) {
       const wait = Math.max(until, waits.get(budget) ?? 0);
       waits.set(budget, wait);
@@ -108,49 +132,63 @@ export function githubClient(
     if (!result.readToEnd) {
       return { kind: "failed", error: "response-too-large" };
     }
-    return {
-      kind: "answered",
-      status,
-      etag: headers.etag ?? null,
-      body: jsonOf(result.body),
+    return { kind: "answered", status, etag: headers.etag ?? null, body };
+  }
+
+  async function issue(scope: TokenScope): Promise<Issued> {
+    const path = `/app/installations/${scope.installationId}/access_tokens`;
+    const post = tokenRequest(scope);
+    const answer = await send("app", appToken(app, now()), path, { post });
+    const invalid = { kind: "failed", error: "token-answer-invalid" } as const;
+    if (answer.kind === "limited" || answer.kind === "failed") return answer;
+    if (answer.kind !== "answered") return invalid;
+    if (answer.status >= 300) {
+      return { kind: "token-refused", status: answer.status };
+    }
+    return installationToken(answer.body) ?? invalid;
+  }
+
+  function renew(key: string, scope: TokenScope): Held {
+    for (const [other, { renewAt }] of tokens)
+      if (renewAt <= now()) tokens.delete(other);
+    for (const [budget, until] of waits)
+      if (until <= now()) waits.delete(budget);
+    const held: Held = {
+      renewAt: Number.POSITIVE_INFINITY,
+      issuing: issue(scope).then((issued) => {
+        if ("token" in issued) held.renewAt = issued.renewAt;
+        else if (tokens.get(key) === held) tokens.delete(key);
+        return issued;
+      }),
     };
+    tokens.set(key, held);
+    return held;
   }
 
-  async function issue(
-    scope: TokenScope,
-  ): Promise<InstallationToken | GitHubAnswer> {
-    const answer = await send("app", appToken(app, now()), {
-      method: "POST",
-      path: `/app/installations/${scope.installationId}/access_tokens`,
-      body: tokenRequest(scope),
-    });
-    if (answer.kind !== "answered" || answer.status >= 300) return answer;
-    const token = installationToken(answer.body);
-    return token ?? { kind: "failed", error: "token-answer-invalid" };
-  }
-
-  return async (auth, request) => {
-    if (new URL(request.path, api).origin !== api.origin) {
+  async function request(
+    auth: GitHubAuth,
+    { path, etag }: GitHubRequest,
+  ): Promise<GitHubAnswer> {
+    if (URL.parse(path, api)?.href !== api.origin + path) {
       return { kind: "failed", error: "address-refused" };
     }
-    if (auth.kind === "app") return send("app", appToken(app, now()), request);
+    if (auth.kind === "app") {
+      return send("app", appToken(app, now()), path, { etag });
+    }
     const budget = `installation/${auth.installationId}`;
     const waiting = limited(budget);
     if (waiting) return waiting;
     const key = `${budget}/${auth.kind === "list" ? "" : auth.repositoryId}`;
-    const earlier = tokens.get(key);
-    const held = await earlier;
-    const usable = held && "token" in held && held.renewAt > now();
-    let issuing = tokens.get(key);
-    if (!issuing || (issuing === earlier && !usable)) {
-      issuing = issue(auth);
-      tokens.set(key, issuing);
-    }
-    const issued = await issuing;
+    const current = tokens.get(key);
+    const held =
+      current && current.renewAt > now() ? current : renew(key, auth);
+    const issued = await held.issuing;
     if (!("token" in issued)) return issued;
-    const answer = await send(budget, issued.token, request);
+    const answer = await send(budget, issued.token, path, { etag });
     const refused = answer.kind === "answered" && answer.status === 401;
-    if (refused) tokens.delete(key);
+    if (refused && tokens.get(key) === held) tokens.delete(key);
     return answer;
-  };
+  }
+
+  return Object.assign(request, { kept: () => tokens.size + waits.size });
 }

@@ -1,8 +1,19 @@
 import { generateKeyPairSync } from "node:crypto";
 import { inspect } from "node:util";
-import { describe, expect, onTestFinished, test, vi } from "vitest";
+import {
+  describe,
+  expect,
+  expectTypeOf,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { parseEgressAllow } from "../src/events/egress.ts";
-import { type GitHubAnswer, githubClient } from "../src/github/client.ts";
+import {
+  type GitHubAnswer,
+  type GitHubRequest,
+  githubClient,
+} from "../src/github/client.ts";
 import { startFakeGitHub } from "./fake-github.ts";
 
 const clientId = "Iv23liFakeClientId";
@@ -34,6 +45,10 @@ async function connected(key = privateKey) {
     now,
   });
   return { clock, github, client };
+}
+
+function turn() {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 function rate(remaining: number, reset: number) {
@@ -129,22 +144,107 @@ describe("the GitHub client", () => {
     expect(github.tokenRequests()).toHaveLength(2);
   });
 
-  test("a refusal to issue a token is the answer, and the next request asks again", async () => {
-    const { github, client } = await connected();
-    const issuing = github.tokenAnswer;
-    github.tokenAnswer = () => ({
-      status: 404,
-      body: { message: "Not Found" },
-    });
+  test.each([401, 403, 404, 422])(
+    "a token request that GitHub refuses with %i is reported as such with its status, and the next request asks again",
+    async (status) => {
+      const { github, client } = await connected();
+      const issuing = github.tokenAnswer;
+      github.tokenAnswer = () => ({ status, body: { message: "Not Found" } });
 
-    expect(await client(repository, pull)).toEqual({
-      kind: "answered",
-      status: 404,
-      etag: null,
-      body: { message: "Not Found" },
-    });
-    github.tokenAnswer = issuing;
+      expect(await client(repository, pull)).toEqual({
+        kind: "token-refused",
+        status,
+      });
+      github.tokenAnswer = issuing;
+      expect(await client(repository, pull)).toMatchObject(ok);
+      expect(github.tokenRequests()).toHaveLength(2);
+    },
+  );
+
+  test("each repository has a token of its own", async () => {
+    const { github, client } = await connected();
+    const api = { ...repository, repositoryId: 43 };
+
     expect(await client(repository, pull)).toMatchObject(ok);
+    expect(
+      await client(api, { path: "/repos/acme/api/pulls/9" }),
+    ).toMatchObject(ok);
+
+    expect(
+      github.requests
+        .filter(({ method }) => method === "GET")
+        .map(({ path, grant }) => ({ path, grant })),
+    ).toMatchObject([
+      { path: pull.path, grant: { repository_ids: [42] } },
+      { path: "/repos/acme/api/pulls/9", grant: { repository_ids: [43] } },
+    ]);
+  });
+
+  test("a late refusal of an earlier token does not remove the token that replaced it", async () => {
+    const { clock, github, client } = await connected();
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    github.answer = async ({ path }) => {
+      if (path === pull.path) return { status: 200, body: {} };
+      arrived.resolve();
+      await release.promise;
+      return { status: 401, body: { message: "Bad credentials" } };
+    };
+
+    const slow = client(repository, { path: "/repos/acme/web/pulls/1" });
+    await arrived.promise;
+    clock.now = start + 55 * minute;
+    expect(await client(repository, pull)).toMatchObject(ok);
+    release.resolve();
+    expect(await slow).toMatchObject({ kind: "answered", status: 401 });
+
+    expect(await client(repository, pull)).toMatchObject(ok);
+    expect(github.tokenRequests()).toHaveLength(2);
+  });
+
+  test("ended tokens, passed waits and refused token requests are not kept", async () => {
+    const { clock, github, client } = await connected();
+    for (const repositoryId of [1, 2, 3]) {
+      expect(await client({ ...repository, repositoryId }, pull)).toMatchObject(
+        ok,
+      );
+    }
+    github.answer = () => ({ status: 403, headers: { "retry-after": "30" } });
+    await client({ ...repository, installationId: 8 }, pull);
+    expect(client.kept()).toBe(5);
+
+    github.answer = () => ({ status: 200, body: {} });
+    clock.now = start + 55 * minute;
+    expect(
+      await client({ ...repository, repositoryId: 4 }, pull),
+    ).toMatchObject(ok);
+    expect(client.kept()).toBe(1);
+
+    github.tokenAnswer = () => ({ status: 404 });
+    expect(
+      await client({ ...repository, repositoryId: 5 }, pull),
+    ).toMatchObject({ kind: "token-refused" });
+    expect(client.kept()).toBe(1);
+  });
+
+  test("a caller names a path and an ETag, and can neither choose the method nor send a body", async () => {
+    const { github, client } = await connected();
+    const more = { ...pull, method: "DELETE", body: { title: "" }, post: {} };
+    expectTypeOf<GitHubRequest>().toEqualTypeOf<{
+      path: string;
+      etag?: string | null;
+    }>();
+
+    expect(await client(repository, more)).toMatchObject(ok);
+    expect(await client(asApp, { ...more, path: "/app" })).toMatchObject(ok);
+    expect(
+      github.requests
+        .filter(({ path }) => path === pull.path || path === "/app")
+        .map(({ method, body }) => ({ method, body })),
+    ).toEqual([
+      { method: "GET", body: null },
+      { method: "GET", body: null },
+    ]);
   });
 
   test("a redirect is reported and not followed", async () => {
@@ -159,20 +259,41 @@ describe("the GitHub client", () => {
     expect(elsewhere.github.requests).toEqual([]);
   });
 
-  test("a path that names another address is refused before anything is sent", async () => {
+  test.each([
+    { form: "two slashes and a host", path: "//OTHER/repos/acme/web" },
+    { form: "a backslash and a host", path: "/\\OTHER/repos/acme/web" },
+    { form: "two backslashes and a host", path: "\\\\OTHER/repos/acme/web" },
+    { form: "a full URL", path: "http://OTHER/repos/acme/web" },
+    { form: "the API's address before an @", path: "//API@OTHER/repos/acme" },
+    { form: "a name before the API's address", path: "//name@API/repos/acme" },
+    { form: "the API's own full URL", path: "http://API/repos/acme/web" },
+    { form: "a step up", path: "/repos/acme/web/../../../app" },
+    { form: "no slash at its start", path: "repos/acme/web" },
+  ])(
+    "a path with $form is refused before anything is sent",
+    async ({ path }) => {
+      const { github, client } = await connected();
+      const elsewhere = await connected();
+      const written = path
+        .replace("OTHER", new URL(elsewhere.github.url).host)
+        .replace("API", new URL(github.url).host);
+      const refused = { kind: "failed", error: "address-refused" };
+
+      expect(await client(repository, { path: written })).toEqual(refused);
+      expect(await client(asApp, { path: written })).toEqual(refused);
+      expect(github.requests).toEqual([]);
+      expect(elsewhere.github.requests).toEqual([]);
+    },
+  );
+
+  test("an encoded slash stays in the path as written and reaches no other address", async () => {
     const { github, client } = await connected();
     const elsewhere = await connected();
-    const path = `//${new URL(elsewhere.github.url).host}/repos/acme/web`;
+    const other = new URL(elsewhere.github.url).host;
+    const path = `/%2F${other}/repos/acme%2Fweb/pulls/128`;
 
-    expect(await client(repository, { path })).toEqual({
-      kind: "failed",
-      error: "address-refused",
-    });
-    expect(await client(asApp, { path })).toEqual({
-      kind: "failed",
-      error: "address-refused",
-    });
-    expect(github.requests).toEqual([]);
+    expect(await client(repository, { path })).toMatchObject(ok);
+    expect(github.requests.at(-1)?.path).toBe(path);
     expect(elsewhere.github.requests).toEqual([]);
   });
 
@@ -248,12 +369,33 @@ describe("the GitHub client", () => {
     const reading = client(repository, pull);
     await arrived.promise;
     vi.advanceTimersByTime(10_000 - 1);
-    await new Promise((resolve) => setImmediate(resolve));
+    await turn();
     expect(await Promise.race([reading, "still waiting"])).toBe(
       "still waiting",
     );
 
     vi.advanceTimersByTime(1);
+    expect(await reading).toEqual({ kind: "failed", error: "timeout" });
+  });
+
+  test("an answer that stops while its body is read fails after ten seconds", async () => {
+    const { github, client } = await connected();
+    const begun = Promise.withResolvers<void>();
+    github.answer = () => ({
+      status: 200,
+      write: (response) => response.write('{"title":', () => begun.resolve()),
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const reading = client(repository, pull);
+    await begun.promise;
+    await turn();
+    await turn();
+    vi.advanceTimersByTime(10_000);
+
     expect(await reading).toEqual({ kind: "failed", error: "timeout" });
   });
 
@@ -310,46 +452,164 @@ describe("the GitHub client", () => {
       wait: minute,
     },
     {
+      rule: "a refusal whose message names a secondary rate limit holds requests back for one minute, with requests left and no wait named",
+      status: 403,
+      headers: rate(4000, start + 10 * minute),
+      message: "You have exceeded a secondary rate limit. Please wait.",
+      wait: minute,
+    },
+    {
+      rule: "a reset later than the named wait counts",
+      status: 403,
+      headers: { "retry-after": "30", ...rate(0, start + 10 * minute) },
+      wait: 10 * minute,
+    },
+    {
+      rule: "a named wait later than the reset counts",
+      status: 429,
+      headers: { "retry-after": "600", ...rate(0, start + minute) },
+      wait: 10 * minute,
+    },
+    {
+      rule: "no request left counts without a limit header",
+      status: 403,
+      headers: {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": String((start + 10 * minute) / 1000),
+      },
+      wait: 10 * minute,
+    },
+    {
+      rule: "a named wait that is no finite number counts as missing, and the reset counts",
+      status: 403,
+      headers: {
+        "retry-after": "9".repeat(400),
+        ...rate(0, start + 3 * minute),
+      },
+      wait: 3 * minute,
+    },
+    {
+      rule: "a named wait beyond the last date counts as missing, and the reset counts",
+      status: 403,
+      headers: {
+        "retry-after": "9".repeat(15),
+        ...rate(0, start + 5 * minute),
+      },
+      wait: 5 * minute,
+    },
+    {
+      rule: "a reset that is no finite number counts as missing, and half of the limit used waits one minute",
+      status: 200,
+      headers: { ...rate(2500, start), "x-ratelimit-reset": "Infinity" },
+      wait: minute,
+      passedOn: true,
+    },
+    {
       rule: "an answer that names a wait is passed on, and later requests are held back for that long",
       status: 503,
       headers: { "retry-after": "120" },
       wait: 2 * minute,
       passedOn: true,
     },
-  ])("$rule", async ({ status, headers, wait, passedOn = false }) => {
-    const { clock, github, client } = await connected();
-    const waiting = { kind: "limited", until: new Date(start + wait) };
-    github.answer = () => ({ status, headers, body: { message: "Wait." } });
+  ])(
+    "$rule",
+    async ({ status, headers, wait, message = "Wait.", passedOn = false }) => {
+      const { clock, github, client } = await connected();
+      const waiting = { kind: "limited", until: new Date(start + wait) };
+      github.answer = () => ({ status, headers, body: { message } });
 
-    expect(await client(repository, pull)).toMatchObject(
-      passedOn ? { kind: "answered", status } : waiting,
-    );
-    github.answer = () => ({ status: 200, body: {} });
-    const sent = github.requests.length;
-    clock.now = start + wait - 1;
-    expect(await client(repository, pull)).toEqual(waiting);
-    expect(github.requests).toHaveLength(sent);
+      expect(await client(repository, pull)).toMatchObject(
+        passedOn ? { kind: "answered", status } : waiting,
+      );
+      github.answer = () => ({ status: 200, body: {} });
+      const sent = github.requests.length;
+      clock.now = start + wait - 1;
+      expect(await client(repository, pull)).toEqual(waiting);
+      expect(github.requests).toHaveLength(sent);
 
-    clock.now = start + wait;
-    expect(await client(repository, pull)).toMatchObject(ok);
-  });
+      clock.now = start + wait;
+      expect(await client(repository, pull)).toMatchObject(ok);
+    },
+  );
 
-  test("a refusal that is no rate limit is passed on and holds nothing back", async () => {
-    const { github, client } = await connected();
-    const refusal = {
+  test.each([
+    {
+      rule: "a refusal that is no rate limit",
       status: 403,
       headers: rate(4000, start + 10 * minute),
-      body: { message: "Resource not accessible by integration" },
-    };
-    github.answer = () => refusal;
-
-    expect(await client(repository, pull)).toMatchObject({
-      kind: "answered",
+    },
+    {
+      rule: "a refusal with a named wait that is no finite number",
       status: 403,
-      body: refusal.body,
-    });
-    github.answer = () => ({ status: 200, body: {} });
+      headers: { "retry-after": "9".repeat(400) },
+    },
+    {
+      rule: "an answer with an empty number of requests left",
+      status: 200,
+      headers: { ...rate(0, start + 10 * minute), "x-ratelimit-remaining": "" },
+    },
+    {
+      rule: "an answer with a number of requests left that is no number",
+      status: 200,
+      headers: {
+        ...rate(0, start + 10 * minute),
+        "x-ratelimit-remaining": "none",
+      },
+    },
+    {
+      rule: "an answer with a limit that is no finite number",
+      status: 200,
+      headers: {
+        ...rate(100, start + 10 * minute),
+        "x-ratelimit-limit": "Infinity",
+      },
+    },
+  ])(
+    "$rule is passed on and holds nothing back",
+    async ({ status, headers }) => {
+      const { github, client } = await connected();
+      const body = { message: "Resource not accessible by integration" };
+      github.answer = () => ({ status, headers, body });
+
+      expect(await client(repository, pull)).toMatchObject({
+        kind: "answered",
+        status,
+        body,
+      });
+      github.answer = () => ({ status: 200, body: {} });
+      expect(await client(repository, pull)).toMatchObject(ok);
+    },
+  );
+
+  test("a wait of the app holds back its own requests and its token requests, and no request that has a token", async () => {
+    const { clock, github, client } = await connected();
     expect(await client(repository, pull)).toMatchObject(ok);
+    github.answer = ({ path }) =>
+      path === "/app"
+        ? { status: 403, headers: { "retry-after": "30" } }
+        : { status: 200, body: {} };
+    const waiting = { kind: "limited", until: new Date(start + 30_000) };
+
+    expect(await client(asApp, { path: "/app" })).toEqual(waiting);
+    const sent = github.requests.length;
+    expect(await client(asApp, { path: "/app" })).toEqual(waiting);
+    expect(await client(list, repositories)).toEqual(waiting);
+    expect(github.requests).toHaveLength(sent);
+    expect(await client(repository, pull)).toMatchObject(ok);
+
+    clock.now = start + 30_000;
+    expect(await client(list, repositories)).toMatchObject(ok);
+  });
+
+  test("a wait of one installation holds back no other installation", async () => {
+    const { github, client } = await connected();
+    const elsewhere = { ...repository, installationId: 8 };
+    github.answer = () => ({ status: 403, headers: { "retry-after": "600" } });
+    expect(await client(repository, pull)).toMatchObject({ kind: "limited" });
+    github.answer = () => ({ status: 200, body: {} });
+
+    expect(await client(elsewhere, pull)).toMatchObject(ok);
+    expect(await client(repository, pull)).toMatchObject({ kind: "limited" });
   });
 
   test("an answer that arrives late does not shorten a longer wait", async () => {
