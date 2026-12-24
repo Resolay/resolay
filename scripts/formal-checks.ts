@@ -44,6 +44,7 @@ export const inventory = {
       "rollbackWrite",
       "beginPoll",
       "finishPoll",
+      "skipPastHead",
       "beginFanOut",
       "commitFanOut",
       "rollbackFanOut",
@@ -577,6 +578,20 @@ export const checks = {
     valueIs("expectedAfter", 2),
     valueIs("after", 1),
   ),
+  "formal/mutants/event-log-poll-empty-page-uses-head.tla.ts": mutant(
+    "event-log",
+    "pollingReadsEachEligibleEventOnce",
+    "commitWrite(*) finishPoll skipPastHead beginPoll(*) finishPoll",
+    valueIs("lastPoll", [], "page"),
+    describes(
+      "the cursor moved back from one past the head to the head",
+      (last) =>
+        numberAt(field(last, "lastPoll"), "after") ===
+          numberAt(field(last, "expectedAfter")) &&
+        numberAt(field(last, "after")) ===
+          numberAt(field(last, "expectedAfter")) - 1,
+    ),
+  ),
   "formal/mutants/event-log-fanout-unmatched-tail.tla.ts": mutant(
     "event-log",
     "fanOutCursorsMatchBatch",
@@ -669,6 +684,15 @@ export const checks = {
     `startDeliverySearch(*) replayDelivery claimDelivery(0) beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
     valueIs("claims", null, 0, "prevSeq"),
     lastWire("prevSeq", "0"),
+  ),
+  "formal/mutants/event-log-replay-keeps-lease.tla.ts": mutant(
+    "event-log",
+    "failedRenewalPreventsSend",
+    `commitFanOut claimDelivery(0) replayDelivery beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
+    valueIs("replay", "reset"),
+    valueIs("expired", false, 0),
+    valueIs("renewed", false, 0),
+    lastWire("worker", 0),
   ),
   "formal/mutants/event-log-failed-stays-claimed.tla.ts": recordingMutant(
     "failedDeliveryReturnsToRetry",
