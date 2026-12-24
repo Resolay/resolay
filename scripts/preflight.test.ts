@@ -301,9 +301,6 @@ test("a file that a check runs or reads selects that check", () => {
   ]) {
     expect(selectedBy(path), path).toContain("authentik-checklist");
   }
-  expect(selectedBy("scripts/install-browsers.sh")).toEqual(
-    expect.arrayContaining(["e2e", "e2e-browsers"]),
-  );
   expect(selectedBy("scripts/formal-checks.ts")).toContain("formal");
   expect(selectedBy("scripts/compose-smoke.sh")).toContain("compose-smoke");
   expect(selectedBy("scripts/upgrade-seed.ts")).toContain("image");

@@ -61,7 +61,7 @@ const browserRun = (browser: string) => [
 
 const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
-const browserSetup = "scripts/install-browsers*.sh";
+const browserSetup = "scripts/install-browsers-without-root.sh";
 const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
 const checklistSpec = "apps/web/e2e/authentik-checklist.spec.ts";
 const agentRuns = [
@@ -257,10 +257,10 @@ const runnerSetup = [
 ];
 
 const browserInstalls = [
+  String.raw`sudo sed -i '/azure\.archive/s/priority:1$/priority:9/' /etc/apt/apt-mirrors.txt || true`,
   "pnpm --filter @resolay/web exec playwright install --with-deps chromium",
   'scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium',
-  "scripts/install-browsers.sh chromium",
-  `scripts/install-browsers.sh chromium \${{ matrix.browser }}`,
+  `pnpm --filter @resolay/web exec playwright install --with-deps chromium \${{ matrix.browser }}`,
   `scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium \${{ matrix.browser }}`,
 ];
 
