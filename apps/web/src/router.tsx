@@ -4,6 +4,7 @@ import {
   oauthConsentPagePath,
   SsoDenyReason,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -18,6 +19,7 @@ import {
   findProject,
   inboxQuery,
   instanceQuery,
+  meQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
   projectsQuery,
@@ -182,6 +184,13 @@ const emailUnsubscribeRoute = createRoute({
   },
 });
 
+function signInRedirect(location: ParsedLocation) {
+  return redirect({
+    to: "/sign-in",
+    search: location.href === "/" ? {} : { redirect: location.href },
+  });
+}
+
 async function signInFirst({
   context: { queryClient },
   location,
@@ -191,12 +200,7 @@ async function signInFirst({
 }) {
   const instance = await queryClient.ensureQueryData(instanceQuery);
   if (!instance.setupComplete) throw redirect({ to: "/setup" });
-  if (!(await signedInUser(queryClient))) {
-    throw redirect({
-      to: "/sign-in",
-      search: location.href === "/" ? {} : { redirect: location.href },
-    });
-  }
+  if (!(await signedInUser(queryClient))) throw signInRedirect(location);
 }
 
 const oauthConsentRoute = createRoute({
@@ -423,9 +427,31 @@ const apiKeysRoute = createRoute({
   component: ApiKeysScreen,
 });
 
+async function readCurrentRole({
+  cause,
+  context: { queryClient },
+  location,
+}: {
+  cause: "preload" | "enter" | "stay";
+  context: RouterContext;
+  location: ParsedLocation;
+}) {
+  if (cause === "preload") return;
+  try {
+    await queryClient.fetchQuery({ ...meQuery, staleTime: 0, retry: false });
+  } catch (error) {
+    if (!isProblem(error, "unauthenticated")) return;
+    queryClient.removeQueries({ queryKey: meQuery.queryKey });
+    throw signInRedirect(location);
+  }
+}
+
+const adminScreen = { beforeLoad: readCurrentRole, preload: false } as const;
+
 const workspaceSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/workspace",
+  ...adminScreen,
   loader: ({ context: { queryClient } }) => loadWorkspaceSettings(queryClient),
   component: WorkspaceSettingsScreen,
 });
@@ -433,6 +459,7 @@ const workspaceSettingsRoute = createRoute({
 const membersRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/members",
+  ...adminScreen,
   loader: ({ context: { queryClient } }) => loadMembers(queryClient),
   component: MembersScreen,
 });
@@ -440,6 +467,7 @@ const membersRoute = createRoute({
 const workspaceSecurityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/security",
+  ...adminScreen,
   loader: ({ context: { queryClient } }) => loadWorkspaceSecurity(queryClient),
   component: WorkspaceSecurityScreen,
 });
@@ -453,6 +481,7 @@ const oauthClientSettingsLayout = createRoute({
 const oauthClientsRoute = createRoute({
   getParentRoute: () => oauthClientSettingsLayout,
   path: "/settings/admin/oauth-clients",
+  ...adminScreen,
   loader: ({ context: { queryClient } }) => loadOAuthClients(queryClient),
   component: OAuthClientsScreen,
 });
@@ -460,6 +489,7 @@ const oauthClientsRoute = createRoute({
 const agentsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/agents",
+  ...adminScreen,
   loader: ({ context: { queryClient } }) => loadAgents(queryClient),
   component: AgentsScreen,
 });
@@ -467,6 +497,7 @@ const agentsRoute = createRoute({
 const agentRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/agents/$id",
+  ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadAgent(queryClient, params.id),
   component: function AgentRoute() {
@@ -477,6 +508,9 @@ const agentRoute = createRoute({
 const auditLogRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/audit-log",
+  ...adminScreen,
+  beforeLoad: (options) =>
+    options.cause === "enter" ? readCurrentRole(options) : undefined,
   validateSearch: auditLogSearchOf,
   loaderDeps: ({ search }) => ({ search }),
   loader: ({ context: { queryClient }, deps }) =>
@@ -489,6 +523,7 @@ const auditLogRoute = createRoute({
 const oauthClientRoute = createRoute({
   getParentRoute: () => oauthClientSettingsLayout,
   path: "/settings/admin/oauth-clients/$id",
+  ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClient(queryClient, params.id),
   component: function OAuthClientRoute() {
@@ -499,6 +534,7 @@ const oauthClientRoute = createRoute({
 const oauthClientApprovalRoute = createRoute({
   getParentRoute: () => oauthClientSettingsLayout,
   path: "/settings/admin/oauth-clients/approvals/$id",
+  ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClientApproval(queryClient, params.id),
   component: function OAuthClientApprovalRoute() {
@@ -511,6 +547,7 @@ const oauthClientApprovalRoute = createRoute({
 const webhooksRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/webhooks",
+  ...adminScreen,
   loader: ({ context: { queryClient } }) => loadWebhooks(queryClient),
   component: WebhooksScreen,
 });
@@ -518,6 +555,7 @@ const webhooksRoute = createRoute({
 const webhookRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/webhooks/$id",
+  ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadWebhook(queryClient, params.id),
   component: function WebhookRoute() {
