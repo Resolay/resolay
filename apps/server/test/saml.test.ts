@@ -389,6 +389,40 @@ describe("SAML sign-in started from Resolay", () => {
     expect(await accountRows(workspace)).toEqual(before);
   });
 
+  test("with emailTrust always, an account that JIT created under emailTrust never is not linked by email", async () => {
+    const workspace = await workspaceWithSaml();
+    const created = await me(
+      workspace.app,
+      expectSignedIn((await signInThroughStart(workspace)).posted),
+    );
+    const second = "corp-two";
+    const path = acsPathOf(second);
+    const idp = fakeSamlIdp({
+      acsUrl: `${publicUrl.origin}${path}`,
+      entityId: spEntityIdOf(second),
+    });
+    await addSamlProvider(workspace, idp, {
+      slug: second,
+      emailTrust: "always",
+    });
+    const before = await accountRows(workspace);
+    const flow = await startSignIn(workspace.app, "", second);
+    const posted = await postResponse(
+      workspace.app,
+      idp.response({ ...nora, inResponseTo: flow.requestId }),
+      [flow.flowCookie],
+      path,
+    );
+    expectDenied(posted, "email-in-use");
+    expect(await accountRows(workspace)).toEqual(before);
+    expect(await lastAttempt(workspace)).toMatchObject({
+      action: "ssoLogin",
+      outcome: "denied",
+      user_id: created.id,
+      detail: { reason: "email-in-use" },
+    });
+  });
+
   test("an admin is refused linking by email even with emailTrust always", async () => {
     const workspace = await workspaceWithSaml({ emailTrust: "always" });
     await addUser(workspace, "nora", "admin", nora.nameId);

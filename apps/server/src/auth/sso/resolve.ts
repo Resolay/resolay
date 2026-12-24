@@ -22,6 +22,7 @@ export type Account = {
   role: WorkspaceRole;
   breakGlass: boolean;
   active: boolean;
+  emailTrusted: boolean;
 };
 
 export type SsoIntent = { kind: "sign-in" } | { kind: "link"; caller: Account };
@@ -44,7 +45,7 @@ export type Resolution =
       role: WorkspaceRole;
       email: Email;
     }
-  | { kind: "provision"; email: Email }
+  | { kind: "provision"; email: Email; emailTrusted: boolean }
   | { kind: "link-to-caller"; userId: ActorId }
   | { kind: "deny"; reason: SsoDenyReason; userId: ActorId | null };
 
@@ -103,6 +104,7 @@ export function resolveAccount(input: ResolutionInput): Resolution {
     if (emailOwner.role === "admin") {
       return deny("link-from-settings", emailOwner);
     }
+    if (!emailOwner.emailTrusted) return deny("email-in-use", emailOwner);
     return { kind: "link-by-email", userId: emailOwner.id };
   }
 
@@ -114,7 +116,7 @@ export function resolveAccount(input: ResolutionInput): Resolution {
 
   if (jitAdmits(provider.jit, email, trusted)) {
     if (emailOwner) return deny("email-in-use", emailOwner);
-    return { kind: "provision", email };
+    return { kind: "provision", email, emailTrusted: trusted };
   }
 
   return deny("invite-required", null);
