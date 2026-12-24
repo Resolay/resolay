@@ -6,11 +6,12 @@ import {
   type SsoDenyReason,
   ssoDenyDetail,
   ssoStartPath,
+  type User,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { api, instanceQuery } from "../api.ts";
 import { fieldErrors, localPath, returnAfterSignIn, textOf } from "../forms.ts";
 import { startOverInEveryTab } from "../session-tabs.ts";
@@ -34,10 +35,35 @@ export function SignInScreen({
   denied: SsoDenyReason | undefined;
 }) {
   const { data: instance } = useSuspenseQuery(instanceQuery);
-  const [shown, setShown] = useState<SignInStep>({
-    step: "password",
-    email: "",
-  });
+  return (
+    <AuthCard title={`Sign in to ${instance.workspaceName ?? "Resolay"}`}>
+      <SignInForms
+        instance={instance}
+        notice={
+          denied === undefined ? null : <SingleSignOnDenied reason={denied} />
+        }
+        returnTo={localPath(redirect)}
+        onSignedIn={() => startOverInEveryTab(returnAfterSignIn(redirect).href)}
+      />
+    </AuthCard>
+  );
+}
+
+export function SignInForms({
+  instance,
+  email = "",
+  notice = null,
+  onSignedIn,
+  ...providerLinks
+}: {
+  instance: Instance;
+  email?: string | undefined;
+  notice?: ReactNode;
+  returnTo?: string | null;
+  inNewTab?: boolean;
+  onSignedIn: (user: User) => void;
+}) {
+  const [shown, setShown] = useState<SignInStep>({ step: "password", email });
   const attemptOnItsWay = useRef(false);
   const signIn = useMutation({
     gcTime: 0,
@@ -45,7 +71,7 @@ export function SignInScreen({
     onSettled: () => {
       attemptOnItsWay.current = false;
     },
-    onSuccess: () => startOverInEveryTab(returnAfterSignIn(redirect).href),
+    onSuccess: onSignedIn,
     onError: (error, { email, password }) => {
       if (isProblem(error, "totp-required")) {
         setShown({ step: "code", email, password });
@@ -59,46 +85,40 @@ export function SignInScreen({
   };
   const error = isProblem(signIn.error, "totp-required") ? null : signIn.error;
   const errors = fieldErrors(error);
-  const title = `Sign in to ${instance.workspaceName ?? "Resolay"}`;
 
   if (shown.step === "code") {
     return (
-      <AuthCard title={title}>
-        <CodeForm
-          accepts="totp-or-recovery-code"
-          refusal={error && { kind: "error", error }}
-          pending={signIn.isPending}
-          submit="Sign in"
-          onCode={(code) =>
-            attempt({
-              email: shown.email,
-              password: shown.password,
-              code,
-            })
-          }
+      <CodeForm
+        accepts="totp-or-recovery-code"
+        refusal={error && { kind: "error", error }}
+        pending={signIn.isPending}
+        submit="Sign in"
+        onCode={(code) =>
+          attempt({
+            email: shown.email,
+            password: shown.password,
+            code,
+          })
+        }
+      >
+        <Button
+          variant="ghost"
+          disabled={signIn.isPending}
+          onClick={() => {
+            signIn.reset();
+            setShown({ step: "password", email: shown.email });
+          }}
         >
-          <Button
-            variant="ghost"
-            disabled={signIn.isPending}
-            onClick={() => {
-              signIn.reset();
-              setShown({ step: "password", email: shown.email });
-            }}
-          >
-            Back
-          </Button>
-        </CodeForm>
-      </AuthCard>
+          Back
+        </Button>
+      </CodeForm>
     );
   }
 
   return (
-    <AuthCard title={title}>
-      {denied === undefined ? null : <SingleSignOnDenied reason={denied} />}
-      <SingleSignOnLinks
-        providers={instance.ssoProviders}
-        returnTo={localPath(redirect)}
-      />
+    <>
+      {notice}
+      <SingleSignOnLinks providers={instance.ssoProviders} {...providerLinks} />
       {instance.passwordSignIn ? (
         <form
           className="grid gap-4"
@@ -135,7 +155,7 @@ export function SignInScreen({
           </Button>
         </form>
       ) : null}
-    </AuthCard>
+    </>
   );
 }
 
@@ -155,9 +175,11 @@ function SingleSignOnDenied({ reason }: { reason: SsoDenyReason }) {
 export function SingleSignOnLinks({
   providers,
   returnTo = null,
+  inNewTab = false,
 }: {
   providers: Instance["ssoProviders"];
   returnTo?: string | null;
+  inNewTab?: boolean;
 }) {
   if (providers.length === 0) return null;
   return (
@@ -166,6 +188,7 @@ export function SingleSignOnLinks({
         <a
           key={provider.slug}
           href={ssoStartPath(provider, returnTo)}
+          target={inNewTab ? "_blank" : undefined}
           className={buttonStyles("secondary")}
         >
           Continue with {provider.displayName}

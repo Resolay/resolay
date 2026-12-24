@@ -80,6 +80,7 @@ describe.each(["pullRequest", "q"])("tasks found by %s", (parameter) => {
       url,
       url.replace("acme/web", "Acme/WEB"),
       `${url}/files?diff=split#r1`,
+      `${url}/files?w=1&-x`,
     ]) {
       expect([given, await found(parameter, given)]).toEqual([
         given,
@@ -149,5 +150,24 @@ describe("other forms of an address", () => {
       "validation",
     );
     expect(await found("q", given)).toEqual(all());
+  });
+
+  test("an address in q finds the linked tasks and the tasks whose text has it, in one piece or as separate words", async () => {
+    const url = address();
+    const target = await linked(url);
+    const [inOnePiece, asWords] = [
+      await newTask(workspace, alice.credentials, {
+        projectId: shared,
+        title: "Import",
+        description: `Continues ${url} for imports.`,
+      }),
+      await newTask(workspace, alice.credentials, {
+        projectId: shared,
+        title: "Mirror",
+        description: `Fetch ${url.replace("https:/", "")} over https`,
+      }),
+    ];
+    expect(await found("q", url)).toEqual(all(target, inOnePiece, asWords));
+    expect(await found("pullRequest", url)).toEqual(all(target));
   });
 });

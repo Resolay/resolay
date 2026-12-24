@@ -598,7 +598,7 @@ export const TaskListQuery = PageQuery.extend({
   }),
   q: z.string().trim().min(1).max(200).optional().openapi({
     description:
-      "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request finds the tasks linked to it.",
+      "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it.",
   }),
   archived: BooleanQuery.default(false).openapi({
     type: "string",

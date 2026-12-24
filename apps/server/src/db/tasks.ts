@@ -83,7 +83,7 @@ import {
   type Transaction,
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
-import { lockActor, lockTaskGraph } from "./locks.ts";
+import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
 import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
@@ -988,6 +988,7 @@ export async function createTask(
   { projectId, blocks, blockedBy, pullRequests, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const by = caller.actor;
+  await holdCallerRole(tx, caller);
   const lookup = await projectFor(
     tx,
     caller,
@@ -1052,6 +1053,7 @@ export async function updateTask(
   >
 > {
   const by = caller.actor;
+  await holdCallerRole(tx, caller);
   const located = await locateTask(tx, caller, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   const {
@@ -1208,6 +1210,7 @@ export async function setTaskArchived(
   archived: boolean,
 ): Promise<Refusable<Task, { problem: "not-found" }>> {
   const by = caller.actor;
+  await holdCallerRole(tx, caller);
   const located = await locateTask(tx, caller, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   await lockTaskGraph(tx);
@@ -1436,13 +1439,27 @@ function linksTo(url: string): SQL {
   );
 }
 
-function searchCondition(q: string): SQL {
-  if (PullRequestUrl.safeParse(q).success) return linksTo(q);
-  const words = sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${q})`;
+function searchCondition(q: string): SQL | undefined {
+  const text = sql`${task.title} || ' ' || ${task.description}`;
+  const lowered = (value: SQL | string) =>
+    sql`lower((${value}) collate pg_c_utf8)`;
+  const terms = q.split(/\s+/);
+  const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+  const patterns = terms
+    .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
+    .join(" ");
+  const words = sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`;
   const identifier = TaskIdentifier.safeParse(q);
-  return identifier.success
-    ? sql`(${words} or ${refCondition(identifier.data)})`
-    : words;
+  return or(
+    wholeWords
+      ? undefined
+      : sql`${lowered(text)} like all (string_to_array(${lowered(patterns)}, ' '))`,
+    wholeWords
+      ? words
+      : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
+    identifier.success ? refCondition(identifier.data) : undefined,
+    PullRequestUrl.safeParse(q).success ? linksTo(q) : undefined,
+  );
 }
 
 function descendantsOf(ancestorId: TaskId): SQL {

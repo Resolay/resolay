@@ -1,1 +1,0 @@
-CREATE INDEX "task_pull_request_pull_request" ON "task_pull_request" USING btree ("pull_request_id");
