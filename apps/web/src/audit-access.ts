@@ -32,6 +32,19 @@ export function handleAuditQueryError(
     void client.invalidateQueries({ queryKey: meQuery.queryKey });
 }
 
+export function refreshRoleWhenForbidden(
+  client: QueryClient,
+  error: unknown,
+): void {
+  if (
+    !isProblem(error, "forbidden") ||
+    client.getQueryData(meQuery.queryKey)?.role !== "admin" ||
+    client.getQueryData(auditAccessDeniedKey)
+  )
+    return;
+  void client.invalidateQueries({ queryKey: meQuery.queryKey, exact: true });
+}
+
 export function forgetAuditDenialForOtherUser(
   client: QueryClient,
   userId: string,

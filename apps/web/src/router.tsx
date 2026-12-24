@@ -18,6 +18,7 @@ import {
   findProject,
   inboxQuery,
   instanceQuery,
+  meQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
   projectsQuery,
@@ -423,9 +424,23 @@ const apiKeysRoute = createRoute({
   component: ApiKeysScreen,
 });
 
+async function readCurrentRole({
+  cause,
+  context: { queryClient },
+}: {
+  cause: "preload" | "enter" | "stay";
+  context: RouterContext;
+}) {
+  if (cause !== "enter") return;
+  await queryClient
+    .fetchQuery({ ...meQuery, staleTime: 0, retry: false })
+    .catch(() => undefined);
+}
+
 const workspaceSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/workspace",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient } }) => loadWorkspaceSettings(queryClient),
   component: WorkspaceSettingsScreen,
 });
@@ -433,6 +448,7 @@ const workspaceSettingsRoute = createRoute({
 const membersRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/members",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient } }) => loadMembers(queryClient),
   component: MembersScreen,
 });
@@ -440,6 +456,7 @@ const membersRoute = createRoute({
 const workspaceSecurityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/security",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient } }) => loadWorkspaceSecurity(queryClient),
   component: WorkspaceSecurityScreen,
 });
@@ -453,6 +470,7 @@ const oauthClientSettingsLayout = createRoute({
 const oauthClientsRoute = createRoute({
   getParentRoute: () => oauthClientSettingsLayout,
   path: "/settings/admin/oauth-clients",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient } }) => loadOAuthClients(queryClient),
   component: OAuthClientsScreen,
 });
@@ -460,6 +478,7 @@ const oauthClientsRoute = createRoute({
 const agentsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/agents",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient } }) => loadAgents(queryClient),
   component: AgentsScreen,
 });
@@ -467,6 +486,7 @@ const agentsRoute = createRoute({
 const agentRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/agents/$id",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient }, params }) =>
     loadAgent(queryClient, params.id),
   component: function AgentRoute() {
@@ -477,6 +497,7 @@ const agentRoute = createRoute({
 const auditLogRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/audit-log",
+  beforeLoad: readCurrentRole,
   validateSearch: auditLogSearchOf,
   loaderDeps: ({ search }) => ({ search }),
   loader: ({ context: { queryClient }, deps }) =>
@@ -489,6 +510,7 @@ const auditLogRoute = createRoute({
 const oauthClientRoute = createRoute({
   getParentRoute: () => oauthClientSettingsLayout,
   path: "/settings/admin/oauth-clients/$id",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClient(queryClient, params.id),
   component: function OAuthClientRoute() {
@@ -499,6 +521,7 @@ const oauthClientRoute = createRoute({
 const oauthClientApprovalRoute = createRoute({
   getParentRoute: () => oauthClientSettingsLayout,
   path: "/settings/admin/oauth-clients/approvals/$id",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClientApproval(queryClient, params.id),
   component: function OAuthClientApprovalRoute() {
@@ -511,6 +534,7 @@ const oauthClientApprovalRoute = createRoute({
 const webhooksRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/webhooks",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient } }) => loadWebhooks(queryClient),
   component: WebhooksScreen,
 });
@@ -518,6 +542,7 @@ const webhooksRoute = createRoute({
 const webhookRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/webhooks/$id",
+  beforeLoad: readCurrentRole,
   loader: ({ context: { queryClient }, params }) =>
     loadWebhook(queryClient, params.id),
   component: function WebhookRoute() {

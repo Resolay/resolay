@@ -14,6 +14,7 @@ import {
   auditAccessDeniedKey,
   forgetAuditDenialForOtherUser,
   handleAuditQueryError,
+  refreshRoleWhenForbidden,
 } from "./audit-access.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
 import { connectivity } from "./connectivity.ts";
@@ -35,6 +36,7 @@ const queryClient: QueryClient = new QueryClient({
       if (isProblem(error, "unauthenticated"))
         queryClient.setQueryData(auditAccessDeniedKey, null);
       handleAuditQueryError(queryClient, error, query.queryKey);
+      refreshRoleWhenForbidden(queryClient, error);
       if (
         isProblem(error, "unauthenticated") &&
         query.queryHash !== hashKey(meQuery.queryKey)
@@ -50,6 +52,7 @@ const queryClient: QueryClient = new QueryClient({
         queryKey: myTasksQueryKey,
         refetchType: "none",
       }),
+    onError: (error) => refreshRoleWhenForbidden(queryClient, error),
   }),
 });
 
