@@ -41,11 +41,14 @@ export async function startSession(
 ): Promise<StartedSession> {
   await lockUserAccount(tx, userId, "share");
   const [active] = await tx
-    .select({ id: actor.id })
+    .select({ passwordHash: appUser.passwordHash })
     .from(actor)
+    .leftJoin(appUser, eq(appUser.actorId, actor.id))
     .where(and(eq(actor.id, userId), isNull(actor.deactivatedAt)));
   if (!active) throw new Error("A session requires an active account");
-  const browserToken = await issueKnownBrowser(tx, userId, passwordSignIn);
+  const browserToken = active.passwordHash
+    ? await issueKnownBrowser(tx, userId, passwordSignIn)
+    : null;
   const sessionId = randomUrlToken();
   await tx.insert(webSession).values({
     idHash: sha256(sessionId),

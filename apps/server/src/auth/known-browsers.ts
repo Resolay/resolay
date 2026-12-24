@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
-import { appUser, knownBrowser } from "../db/schema.ts";
+import { knownBrowser } from "../db/schema.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 import { lockAccountFailureLimit } from "./throttle.ts";
 
@@ -35,11 +35,6 @@ export async function issueKnownBrowser(
   userId: string,
   passwordSignIn: { sentCookie: string | undefined } | undefined,
 ): Promise<string | null> {
-  const [account] = await tx
-    .select({ passwordHash: appUser.passwordHash })
-    .from(appUser)
-    .where(eq(appUser.actorId, userId));
-  if (!account?.passwordHash) return null;
   await lockAccountFailureLimit(tx, userId);
   const ofAccount = eq(knownBrowser.userId, userId);
   if (passwordSignIn?.sentCookie !== undefined) {
