@@ -10,6 +10,7 @@ import { type Credentials, send } from "./client.ts";
 import {
   addUser,
   createProject,
+  personalToken,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -90,6 +91,36 @@ describe("labels and label groups", () => {
       name: "Shared",
     });
     expect(shared).toMatchObject({ groupId: null, projectId: null });
+  });
+
+  test("a workspace admin's token manages workspace-wide labels and groups only with the admin scope", async () => {
+    const workspace = await setUpWorkspace();
+    const { app, admin } = workspace;
+    const limited = await personalToken(workspace, admin, [
+      "read",
+      "tasks:write",
+    ]);
+    const full = await personalToken(workspace, admin, [
+      "tasks:write",
+      "admin",
+    ]);
+    for (const path of ["/api/v1/labels", "/api/v1/label-groups"]) {
+      const create = (as: Credentials, name: string) =>
+        send(app, "POST", path, { as, body: { name, color: "#eb5757" } });
+      expect((await create(limited, "Refused")).status).toBe(403);
+      const created = await create(full, "Token");
+      expect(created.status).toBe(201);
+      expect((await create(admin, "Session")).status).toBe(201);
+      const entry = `${path}/${(created.body as { id: string }).id}`;
+      const rename = (as: Credentials) =>
+        send(app, "PATCH", entry, { as, body: { name: "Renamed" } });
+      expect((await rename(limited)).status).toBe(403);
+      expect((await rename(full)).status).toBe(200);
+    }
+    expect(await names(workspace, limited, "/api/v1/labels")).toEqual([
+      "Renamed",
+      "Session",
+    ]);
   });
 
   test("a list holds the workspace-wide entries, plus a visible project's when it is named", async () => {

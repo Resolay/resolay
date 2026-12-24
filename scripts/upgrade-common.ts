@@ -98,8 +98,9 @@ export const identityFixtureRows = {
 export type Manifest = {
   sections: SectionName[];
   callers: Partial<Record<CallerName, Credential>>;
+  signedIn: { [name: string]: { id: string; headers: Record<string, string> } };
   snapshots: Snapshot[];
-  webhooks: WebhookEndpoint[];
+  webhooks: (WebhookEndpoint & { lastSeq: number })[];
   chats: ChatEndpoint[];
   handOff: HandOffTarget | null;
   identityFixture: IdentityFixture | null;
@@ -129,6 +130,7 @@ function webhookGaps(manifest: Manifest, section: SectionName): string[] {
   const complete = manifest.webhooks.some(
     (webhook) =>
       webhook.section === section &&
+      webhook.lastSeq > 0 &&
       webhook.webhookId !== "" &&
       webhook.receiverPath !== "" &&
       webhook.secret !== "",
@@ -222,6 +224,9 @@ export function manifestGaps(
     startPoint === undefined ? "a current server" : `start point ${startPoint}`;
   return [
     ...credentialGaps(manifest, "admin", "password", "the admin's password"),
+    ...Object.keys(manifest.callers)
+      .filter((name) => !manifest.signedIn?.[name])
+      .map((name) => `the session or token that the ${name} already holds`),
     ...(manifest.events.length > 0 ? [] : ["an event history"]),
     ...required
       .filter((section) => !manifest.sections.includes(section))
@@ -485,6 +490,7 @@ const secretKeys = new Set([
   "password",
 ]);
 const tokenInUrl = /([#?&]token=)[^&#]*/g;
+const tokenInPath = /(\/invite-tokens\/)[^/?]+/;
 const redaction = "[redacted]";
 
 export function redacted(json: Json): Json {
@@ -707,6 +713,7 @@ export function pathOf(route: RouteKey, options?: unknown): string {
 
 export type ApiCaller = {
   readonly name: CallerName;
+  heldHeaders(): Record<string, string>;
   send(method: string, path: string, body?: unknown): Promise<Json>;
   call<R extends ContractRoute>(
     route: R,
@@ -739,13 +746,18 @@ function apiCaller(
     const text = await response.text();
     if (!response.ok) {
       throw new Error(
-        `${method} ${path} as ${name} answered ${response.status}: ${excerptOf(text, 500)}`,
+        `${method} ${path.replace(tokenInPath, `$1${redaction}`)} as ${name} answered ${response.status}: ${excerptOf(text, 500)}`,
       );
     }
     return text === "" ? null : (JSON.parse(text) as Json);
   }
   return {
     name,
+    heldHeaders: () => {
+      const headers = new Headers();
+      authorization.apply(headers);
+      return Object.fromEntries(headers);
+    },
     send,
     call: (route, ...[options]) =>
       send(
@@ -769,13 +781,15 @@ export function sessionCaller(baseUrl: string, name: CallerName): ApiCaller {
   });
 }
 
-function bearerCaller(
+export function headerCaller(
   baseUrl: string,
   name: CallerName,
-  token: string,
+  held: Record<string, string>,
 ): ApiCaller {
   return apiCaller(baseUrl, name, {
-    apply: (headers) => headers.set("authorization", `Bearer ${token}`),
+    apply: (headers) => {
+      for (const [key, value] of Object.entries(held)) headers.set(key, value);
+    },
     remember: () => {},
   });
 }
@@ -827,13 +841,13 @@ async function authenticated(
       return caller;
     }
     case "clientCredentials":
-      return bearerCaller(
-        baseUrl,
-        name,
-        await agentAccessToken(baseUrl, credential),
-      );
+      return headerCaller(baseUrl, name, {
+        authorization: `Bearer ${await agentAccessToken(baseUrl, credential)}`,
+      });
     case "personalAccessToken":
-      return bearerCaller(baseUrl, name, credential.token);
+      return headerCaller(baseUrl, name, {
+        authorization: `Bearer ${credential.token}`,
+      });
   }
 }
 

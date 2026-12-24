@@ -115,12 +115,30 @@ export function useFocusAfterRevoke<List extends HTMLElement>(
   const revoked = useRef<{ id: string; index: number } | null>(null);
   useLayoutEffect(() => {
     const gone = revoked.current;
-    if (gone === null || grants.some((grant) => grant.id === gone.id)) return;
+    if (gone === null) return;
+    const at = grants.findIndex((grant) => grant.id === gone.id);
+    if (at !== -1) {
+      gone.index = at;
+      return;
+    }
     revoked.current = null;
     if (document.activeElement !== document.body) return;
-    const remaining = list.current?.children;
-    const next = remaining?.[gone.index] ?? remaining?.[gone.index - 1];
-    (next?.querySelector("button") ?? heading.current)?.focus();
+    const index = Math.min(gone.index, grants.length - 1);
+    const button = list.current?.children[index]?.querySelector("button");
+    const next = grants[index];
+    if (!button || !next) {
+      heading.current?.focus();
+      return;
+    }
+    const followed = { id: next.id, index };
+    revoked.current = followed;
+    button.focus();
+    button.addEventListener("blur", () =>
+      queueMicrotask(() => {
+        if (!button.isConnected || document.activeElement === button) return;
+        if (revoked.current === followed) revoked.current = null;
+      }),
+    );
   }, [grants]);
   return { heading, list, revoked };
 }

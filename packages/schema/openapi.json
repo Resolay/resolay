@@ -26239,7 +26239,23 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/RateLimited"
+            "description": "`rate-limited`: the caller sent 3 test messages in a row. One more is allowed every 20 seconds. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }

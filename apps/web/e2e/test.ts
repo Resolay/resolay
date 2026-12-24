@@ -39,14 +39,15 @@ export function fetchFromItsOwnAddress(
   return route.fetch(address === undefined ? {} : fromAddress(route, address));
 }
 
-export const webkitPushManagerNeverAnswers =
-  "Playwright's WebKit has PushManager but no push service: a page that calls PushManager.getSubscription(), as the signed-in app does at start, stops answering script evaluation and navigation. Every WebKit context therefore runs without PushManager, and only there can this state be tested";
+export const withoutPushManager = "delete window.PushManager";
 
 export const test = base.extend({
-  context: async ({ context, browserName }, use) => {
+  context: async ({ context, browserName, serviceWorkers }, use) => {
     await fromItsOwnAddress(context);
-    if (browserName === "webkit") {
-      await context.addInitScript("delete window.PushManager");
+    const pushLookupsNeverAnswer =
+      browserName === "webkit" && serviceWorkers === "allow";
+    if (pushLookupsNeverAnswer) {
+      await context.addInitScript(withoutPushManager);
     }
     await use(context);
   },

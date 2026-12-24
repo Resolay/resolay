@@ -24,10 +24,10 @@ import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
 
-function skipWhereOfflineBypassesTheWorker(browserName: string) {
+function skipWhereTheWorkerCannotGoOffline(browserName: string) {
   test.skip(
     browserName === "firefox",
-    "Under context.setOffline(true), Playwright's Firefox fails the page's requests itself, with NetworkError or NS_ERROR_OFFLINE, even when the service worker holds a saved answer for them, so the worker never gets to answer",
+    "Playwright's Firefox cannot take the service worker offline. While the context has a route, as every test context does, context.setOffline(true) fails the page's requests before the worker sees them. Without a route it only turns navigator.onLine to false, and requests still reach the server",
   );
 }
 
@@ -313,7 +313,7 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
   context,
   browserName,
 }) => {
-  skipWhereOfflineBypassesTheWorker(browserName);
+  skipWhereTheWorkerCannotGoOffline(browserName);
   const title = `Pack the tent ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -343,7 +343,7 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
   context,
   browserName,
 }) => {
-  skipWhereOfflineBypassesTheWorker(browserName);
+  skipWhereTheWorkerCannotGoOffline(browserName);
   const title = `Stake the tomatoes ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -375,7 +375,7 @@ test("a recently opened task page opens offline with its comments", async ({
   context,
   browserName,
 }) => {
-  skipWhereOfflineBypassesTheWorker(browserName);
+  skipWhereTheWorkerCannotGoOffline(browserName);
   const title = `Fold the map ${randomBytes(4).toString("hex")}`;
   const task = await newTask(title);
   await (await signedInApi(admin)).request(createCommentRoute, {
@@ -450,7 +450,7 @@ test("after signing out, the next visit offline shows none of the person's tasks
   context,
   browserName,
 }) => {
-  skipWhereOfflineBypassesTheWorker(browserName);
+  skipWhereTheWorkerCannotGoOffline(browserName);
   const title = await signOutLeavingNothingOfThePersonSaved(page);
 
   await context.setOffline(true);
@@ -505,7 +505,7 @@ test("after a second person's session replaced the first person's, the first per
   context,
   browserName,
 }) => {
-  skipWhereOfflineBypassesTheWorker(browserName);
+  skipWhereTheWorkerCannotGoOffline(browserName);
   const { firstTitle, firstTaskPath, secondTitle } =
     await replaceTheFirstPersonsSession(page);
 
@@ -535,12 +535,19 @@ test("the worker keeps saving after a sign-in while the browser's push subscript
   const worker =
     context.serviceWorkers()[0] ??
     (await context.waitForEvent("serviceworker"));
-  await worker.evaluate(
-    "PushManager.prototype.getSubscription = () => new Promise(() => {})",
-  );
+  await worker.evaluate(`(() => {
+    self.unansweredPushLookups = 0;
+    PushManager.prototype.getSubscription = () => {
+      self.unansweredPushLookups += 1;
+      return new Promise(() => {});
+    };
+  })()`);
 
   await signIn(page, reader.credentials);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await expect
+    .poll(() => worker.evaluate("self.unansweredPushLookups"))
+    .toBeGreaterThan(0);
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));

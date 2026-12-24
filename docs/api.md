@@ -12,7 +12,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ### Administrative automation
 
-Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
+Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it, to manage Teams the admin has not joined, to manage workspace-wide labels, and to read every event, and `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
 
 These administrative actions require a signed-in browser session and answer `403 session-required` to a personal key holding `admin`:
 
@@ -56,6 +56,7 @@ Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly l
 - **Client address.** Behind a reverse proxy, set `RESOLAY_TRUSTED_PROXIES`, as [Put a reverse proxy with TLS in front](install/reverse-proxy.md) describes. Without it, every client shares the proxy's address and its 600 requests an hour.
 - **Cleanup.** Every process that serves the API deletes, once a minute, the counters of callers that sent nothing for an hour and five minutes. The five minutes allow for server clocks that differ. Each API process refills buckets by its own clock, so a process whose clock runs ahead refills them early; keep the clocks of several API processes in sync, for example with NTP. It needs no process with the role `worker`.
 - **Test push.** `POST /api/v1/me/push-subscriptions/test` allows three requests a minute. Its answers carry `X-RateLimit-Endpoint-Requests-Limit`, `X-RateLimit-Endpoint-Requests-Remaining`, `X-RateLimit-Endpoint-Requests-Reset` in UTC epoch milliseconds, and `X-RateLimit-Endpoint-Name: pushSubscriptionTest`.
+- **Chat test messages.** `POST /api/v1/chat-integrations/{id}/ping` allows each person or agent 3 test messages in a row, then one every 20 seconds, across all channels. Over the limit it answers `429 rate-limited` with `Retry-After`. The `X-RateLimit-Requests-*` headers do not describe this limit.
 
 The failed sign-in limits under [Authentication](#authentication) apply as well, and answer `429` with the problem type `urn:resolay:problem:too-many-attempts`.
 
