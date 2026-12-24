@@ -47,6 +47,7 @@ const migrationFiles = "apps/server/drizzle/**";
 const browserRun = [
   "scripts/e2e.sh",
   "docker/e2e.*",
+  "scripts/clean-run.ts",
   ".dockerignore",
   "apps/web/scripts/failure-artifacts.ts",
 ];
@@ -266,6 +267,8 @@ const documentationDeploy = [
 ];
 
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
+  'rm -r -- "$RESULTS"',
+  "rmdir test-results 2>/dev/null || true",
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,

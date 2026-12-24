@@ -1,11 +1,15 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,44 +17,88 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
 
-const script = fileURLToPath(new URL("e2e.sh", import.meta.url));
+const root = fileURLToPath(new URL("..", import.meta.url));
 
-const untilKilled = `echo ready; until [ -e "$STATE/killed" ]; do sleep 0.1; done; exit 137`;
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "e2e-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "scripts"));
+  return dir;
+}
 
-type Docker = { build?: string; run?: string; rm?: string };
+test("the browser image matches the Playwright test runner", () => {
+  const web = JSON.parse(
+    readFileSync(join(root, "apps/web/package.json"), "utf8"),
+  );
+  expect(readFileSync(join(root, "docker/e2e.Dockerfile"), "utf8")).toContain(
+    `FROM mcr.microsoft.com/playwright:v${web.devDependencies["@playwright/test"]}-noble\n`,
+  );
+});
 
-async function runWith(
-  { build = "", run = "", rm = `rm -f "$STATE/container"` }: Docker,
-  signal?: NodeJS.Signals,
-) {
-  const root = mkdtempSync(join(tmpdir(), "e2e-"));
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const state = join(root, "state");
-  for (const folder of ["scripts", "bin", "state"])
-    mkdirSync(join(root, folder));
-  copyFileSync(script, join(root, "scripts/e2e.sh"));
+type Docker = {
+  limits?: string;
+  build?: string;
+  run?: string;
+  copy?: string;
+  fail?: string;
+  signal?: NodeJS.Signals;
+  timeout?: string;
+  parent?: "existing" | "symlink";
+  ci?: boolean;
+};
+
+async function runWith({
+  limits = "true true true",
+  build = "touch image",
+  run = ":",
+  copy = ":",
+  fail = "",
+  signal,
+  timeout,
+  parent,
+  ci,
+}: Docker) {
+  const dir = fixture();
+  const results = join(dir, "test-results");
+  if (parent === "existing") mkdirSync(results);
+  if (parent === "symlink") symlinkSync("scripts", results);
+  copyFileSync(join(root, "scripts/e2e.sh"), join(dir, "scripts/e2e.sh"));
   writeFileSync(
-    join(root, "bin/docker"),
+    join(dir, "docker"),
     `#!/usr/bin/env bash
-case $1 in
-  build) touch "$STATE/image"; ${build} ;;
-  run) touch "$STATE/container"; ${run} ;;
-  container) [ -e "$STATE/container" ] ;;
-  kill) touch "$STATE/killed" ;;
-  cp) [ ! -e "$STATE/failed" ] || touch "$3/trace.zip" ;;
-  rm) ${rm} ;;
-  image) rm -f "$STATE/image" ;;
+set -e
+echo "$*" >> calls
+case "$1 $2" in
+  "info "*) if [[ $3 = *NCPU* ]]; then echo 2; else echo "${limits}"; fi ;;
+  "build "*) ${build} ;;
+  "network create") touch network ;;
+  "run "*) echo "\${5#resolay.e2e.run=}" > container; ${run} ;;
+  *" inspect")
+    if [ "${fail}" = "$1 inspect" ]; then echo "daemon error" >&2; exit 1; fi
+    if [ ! -e "$1" ]; then echo "No such $1: $5" >&2; exit 1; fi
+    if [ "$1" = container ]; then echo "abc $(cat container) $(test -e running && echo true || echo false)"; fi ;;
+  "kill abc") rm running ;;
+  "cp "*) ${copy} ;;
+  "rm "*) [ "${fail}" != container ] && rm container ;;
+  *" rm") [ "${fail}" != "$1" ] && rm "$1" ;;
+  *) exit 2 ;;
 esac
 `,
     { mode: 0o755 },
   );
-  const child = spawn("bash", [join(root, "scripts/e2e.sh")], {
+  const output = join(dir, "output");
+  const child = spawn("bash", ["scripts/e2e.sh"], {
+    cwd: dir,
     env: {
       ...process.env,
-      PATH: `${join(root, "bin")}:${process.env.PATH}`,
-      STATE: state,
+      PATH: `${dir}:${process.env.PATH}`,
+      CI: ci ? "true" : "",
+      GITHUB_OUTPUT: output,
+      E2E_TIMEOUT: timeout ?? "30m",
+      E2E_CPUS: "",
     },
   });
+  const closed = once(child, "close");
   let errors = "";
   child.stderr.on("data", (chunk) => {
     errors += chunk;
@@ -59,58 +107,243 @@ esac
     await once(child.stdout, "data");
     child.kill(signal);
   } else child.stdout.resume();
-  const [exitCode] = await once(child, "close");
-  const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+  const [exitCode] = await closed;
+  const read = (path: string) =>
+    existsSync(path) ? readFileSync(path, "utf8") : "";
+  const calls = read(join(dir, "calls"));
+  const id = calls.match(/name=resolay-e2e:([\w-]+)/)?.[1] ?? "";
+  const folder = join(results, id);
   return {
     exitCode,
     errors,
-    left: ["container", "image"].filter((name) =>
-      files.includes(`state/${name}`),
+    calls,
+    id,
+    output: read(output),
+    left: ["container", "image", "network"].filter((name) =>
+      existsSync(join(dir, name)),
     ),
-    results: files.filter((file) => /^test-results\/.+\//.test(file)).length,
-    folder: files.includes("test-results"),
+    files: existsSync(folder) ? readdirSync(folder) : [],
+    mode: existsSync(folder) ? statSync(folder).mode & 0o777 : undefined,
+    parent: existsSync(results),
   };
 }
 
-const nothingLeft = { left: [], results: 0, folder: false };
+const nothingLeft = { left: [], files: [], parent: false };
 
-test("a passing run exits with 0 and leaves no container, image or file", async () => {
-  expect(await runWith({})).toMatchObject({ exitCode: 0, ...nothingLeft });
+test("a run uses a private network, the available CPUs and its own container ID", async () => {
+  const { id, calls, ...result } = await runWith({});
+  expect(result).toMatchObject({ exitCode: 0, ...nothingLeft });
+  expect(id).toMatch(/^\d{8}-\d{6}-[a-f0-9]{24}$/);
+  expect(calls).toContain(`network create --internal resolay-e2e-${id}`);
+  expect(calls).toContain(
+    `run --name resolay-e2e-${id} --label resolay.e2e.run=${id} --network resolay-e2e-${id}`,
+  );
+  expect(calls).toContain("--cpus 2");
+  expect(calls).toContain('index .Config.Labels "resolay.e2e.run"');
+  expect(calls).toContain(`cp abc:/home/pwuser/results/. test-results/${id}`);
+  expect(calls).toContain("rm --force --volumes abc");
+  expect(calls).toContain(`network rm resolay-e2e-${id}`);
+  expect(calls).toContain(`image rm --force resolay-e2e:${id}`);
 });
 
-test("a failing run keeps the exit code of the tests and the files they left", async () => {
-  expect(
-    await runWith({ run: `touch "$STATE/failed"; exit 124` }),
-  ).toMatchObject({ exitCode: 124, left: [], results: 1 });
-});
+test.for(["false true true", "true false true", "true true false"])(
+  "missing resource limits (%s) prevent the build",
+  async (limits) => {
+    const result = await runWith({ limits });
+    expect(result).toMatchObject({ exitCode: 1, ...nothingLeft });
+    expect(result.errors).toContain("memory and CPU quota");
+    expect(result.calls).not.toMatch(/^build /m);
+  },
+);
 
-test("a failing build starts no container and leaves nothing", async () => {
-  expect(await runWith({ build: "exit 7" })).toMatchObject({
+test("a failed build starts no container and reports no spurious cleanup error", async () => {
+  const result = await runWith({ build: "exit 7", ci: true });
+  expect(result).toMatchObject({
     exitCode: 7,
+    errors: "",
+    output: "",
     ...nothingLeft,
+  });
+  expect(result.calls).not.toMatch(/^(run |rm |image rm |network rm )/m);
+});
+
+test("cleanup skips a container with another run's label", async () => {
+  const result = await runWith({
+    run: "echo other > container; touch running",
+  });
+  expect(result).toMatchObject({ exitCode: 1, left: ["container"] });
+  expect(result.calls).not.toMatch(/^(kill|cp|rm) /m);
+});
+
+test.for(["container", "image", "network"])(
+  "failure to remove the %s fails a passing run",
+  async (fail) => {
+    const result = await runWith({ fail });
+    expect(result).toMatchObject({ exitCode: 1, left: [fail] });
+    expect(result.errors).toContain(`remove ${fail} resolay-e2e`);
+  },
+);
+
+test("inspection and copy errors are reported without replacing a test failure", async () => {
+  const result = await runWith({ fail: "container inspect" });
+  expect(result).toMatchObject({ exitCode: 1, left: ["container"] });
+  expect(result.errors).toContain("daemon error");
+  expect(await runWith({ copy: "exit 1" })).toMatchObject({
+    exitCode: 1,
+    errors: expect.stringContaining("copy results"),
+  });
+  expect(await runWith({ run: "exit 7", copy: "exit 1" })).toMatchObject({
+    exitCode: 7,
+    errors: expect.stringContaining("copy results"),
   });
 });
 
-test("a passing run whose container cannot be removed fails and names it", async () => {
-  const run = await runWith({ rm: "exit 1" });
-  expect(run).toMatchObject({ exitCode: 1, left: ["container"] });
-  expect(run.errors).toMatch(/could not remove its container resolay-e2e-\d/);
+test("the results parent cannot be a symlink and an existing directory survives", async () => {
+  expect(await runWith({ parent: "symlink" })).toMatchObject({
+    exitCode: 1,
+    calls: "",
+    errors: expect.stringContaining("symlink"),
+  });
+  expect(await runWith({ parent: "existing" })).toMatchObject({
+    exitCode: 0,
+    parent: true,
+    files: [],
+  });
 });
+
+const block = "echo ready; exec sleep 30";
+test.for(["build", "run"])(
+  "the deadline interrupts a blocking %s",
+  { timeout: 15000 },
+  async (phase) => {
+    const result = await runWith({
+      [phase]: phase === "build" ? `trap '' TERM; ${block}` : block,
+      timeout: "2s",
+    });
+    expect(result.calls).toContain(`${phase} --`);
+    expect(result).toMatchObject({ exitCode: 124, ...nothingLeft });
+  },
+);
 
 test.for([
   ["SIGINT", 130],
   ["SIGTERM", 143],
 ] as const)(
-  "%s ends the build or the tests, and the run leaves nothing",
+  "%s stops the build and keeps interrupted test logs private",
   async ([signal, exitCode]) => {
-    for (const docker of [
-      { build: "echo ready; sleep 20" },
-      { run: untilKilled },
-    ]) {
-      expect(await runWith(docker, signal)).toMatchObject({
-        exitCode,
-        ...nothingLeft,
-      });
-    }
+    expect(await runWith({ build: block, signal })).toMatchObject({
+      exitCode,
+      ...nothingLeft,
+    });
+    const result = await runWith({
+      run: `touch running; ${block}`,
+      signal,
+      copy: 'touch "$3/shard-1.log"',
+    });
+    expect(result).toMatchObject({
+      exitCode,
+      left: [],
+      files: ["shard-1.log"],
+      mode: 0o700,
+    });
+    expect(result.calls).toContain("kill abc");
   },
 );
+
+test("only a complete copy of scanned failure files becomes a CI output", async () => {
+  const failed = {
+    ci: true,
+    run: "exit 7",
+    copy: 'touch "$3/.scanned" "$3/trace.zip"',
+  };
+  const result = await runWith(failed);
+  expect(result).toMatchObject({
+    exitCode: 7,
+    files: ["trace.zip"],
+    output: `results=test-results/${result.id}\n`,
+  });
+  for (const change of [
+    { copy: 'touch "$3/trace.zip"' },
+    { copy: 'touch "$3/.scanned"' },
+    { copy: `${failed.copy}; exit 1` },
+    { run: block, signal: "SIGINT" as const },
+    { run: ":" },
+    { ci: false },
+  ])
+    expect((await runWith({ ...failed, ...change })).output).toBe("");
+});
+
+function shards(count: string, scan = 0) {
+  const dir = fixture();
+  mkdirSync(join(dir, "kept"));
+  const script = readFileSync(join(root, "docker/e2e.sh"), "utf8").replace(
+    "/home/pwuser/results",
+    "kept",
+  );
+  writeFileSync(
+    join(dir, "node"),
+    `#!/usr/bin/env bash
+echo "$*" >> calls
+if [ "$1" = scripts/failure-artifacts.ts ]; then
+  [ -z "$(find test-results -name error-context.md -o -name '*.log')" ] || exit 1
+  exit ${scan}
+fi
+out=\${7#--output=}
+mkdir -p "$out"
+touch "$out/error-context.md" "$out/trace.zip"
+if [ "$6" = --shard=1/2 ]; then sleep 0.1; exit 7; fi
+exit 9
+`,
+    { mode: 0o755 },
+  );
+  const result = spawnSync("bash", ["-c", script], {
+    cwd: dir,
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      CI: "true",
+      E2E_SHARDS: count,
+    },
+    encoding: "utf8",
+  });
+  const calls = join(dir, "calls");
+  return {
+    ...result,
+    calls: existsSync(calls) ? readFileSync(calls, "utf8") : "",
+    files: readdirSync(join(dir, "kept"), {
+      recursive: true,
+      encoding: "utf8",
+    }),
+  };
+}
+
+test.for(["", "0", "-1", "01", "1x"])(
+  "rejects E2E_SHARDS=%s before starting tests",
+  (count) => {
+    expect(shards(count)).toMatchObject({
+      status: 2,
+      stderr: expect.stringContaining("E2E_SHARDS"),
+      calls: "",
+    });
+  },
+);
+
+test("shards run through clean-run, keep the first failure in launch order and mark only scanned files", () => {
+  const result = shards("2");
+  expect(result.status).toBe(7);
+  for (const i of [1, 2])
+    expect(result.calls).toContain(
+      `../../scripts/clean-run.ts pnpm exec playwright test --shard=${i}/2`,
+    );
+  expect(result.calls).toContain(
+    "scripts/failure-artifacts.ts --public dist test-results",
+  );
+  expect(result.files.sort()).toEqual([
+    ".scanned",
+    "shard-1",
+    "shard-1/trace.zip",
+    "shard-2",
+    "shard-2/trace.zip",
+  ]);
+  expect(shards("2", 1)).toMatchObject({ status: 7, files: [] });
+});

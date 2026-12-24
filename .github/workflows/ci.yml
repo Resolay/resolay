@@ -54,16 +54,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Run the Chromium tests as two shards at the same time
+        id: e2e
         timeout-minutes: 40
         env:
           E2E_SHARDS: "2"
         run: exec scripts/e2e.sh --project="first run" --project=workspace --project=acceptance
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && !cancelled() && steps.e2e.outputs.results != ''
         with:
           name: e2e-failures
-          path: test-results
+          path: ${{ steps.e2e.outputs.results }}
           retention-days: 14
+      - if: always() && steps.e2e.outputs.results != ''
+        env:
+          RESULTS: ${{ steps.e2e.outputs.results }}
+        run: |
+          rm -r -- "$RESULTS"
+          rmdir test-results 2>/dev/null || true
 
   e2e-browsers:
     name: e2e (${{ matrix.browser }})
@@ -75,13 +82,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: exec scripts/e2e.sh --project=${{ matrix.browser }}
+        id: e2e
         timeout-minutes: 40
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && !cancelled() && steps.e2e.outputs.results != ''
         with:
           name: e2e-failures-${{ matrix.browser }}
-          path: test-results
+          path: ${{ steps.e2e.outputs.results }}
           retention-days: 14
+      - if: always() && steps.e2e.outputs.results != ''
+        env:
+          RESULTS: ${{ steps.e2e.outputs.results }}
+        run: |
+          rm -r -- "$RESULTS"
+          rmdir test-results 2>/dev/null || true
 
   image:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}

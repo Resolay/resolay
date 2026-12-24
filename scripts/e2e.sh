@@ -1,55 +1,126 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+umask 077
 
-run=$(date +%Y%m%d-%H%M%S)-$$
+run=$(date +%Y%m%d-%H%M%S)-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
 image=resolay-e2e:$run
 container=resolay-e2e-$run
+network=resolay-e2e-$run
 results=test-results/$run
+created_parent=0
+active_pid= active_kind= timer= completed=0
 
-remove_what_the_run_made() {
-  local failed=0
-  if docker container inspect "$container" >/dev/null 2>&1; then
-    docker cp "$container:/home/pwuser/results/." "$results" || failed=1
+problem() {
+  echo "Could not $*." >&2
+  [ "$status" -ne 0 ] || status=1
+}
+
+inspect() {
+  local detail
+  if detail=$(docker "$1" inspect --format "$3" "$2" 2>&1); then
+    inspected=$detail
+    return 0
   fi
-  docker rm --force --volumes "$container" || failed=1
-  docker image rm --force "$image" || failed=1
-  return "$failed"
+  case "$detail" in
+    *"No such $1:"*|*"network $2 not found"*) [ "$status" -ne 0 ] || problem "find $1 $2" ;;
+    *) problem "inspect $1 $2: $detail" ;;
+  esac
+  return 1
+}
+
+owned_container() {
+  local label
+  inspect container "$container" '{{.Id}} {{index .Config.Labels "resolay.e2e.run"}} {{.State.Running}}' || return 1
+  read -r id label running <<< "$inspected"
+  if [ "$label" != "$run" ]; then
+    problem "verify ownership of $container"
+    return 1
+  fi
 }
 
 finish() {
-  local status=$?
-  trap '' HUP INT TERM
+  local status=$? inspected id running
+  trap '' HUP INT TERM USR1
   set +e
-  kill %?build 2>/dev/null
-  while [ -n "$(jobs -r)" ]; do
-    docker kill "$container" >/dev/null 2>&1
-    sleep 0.2
-  done
-  remove_what_the_run_made >/dev/null &
-  if ! wait $!; then
-    echo "The run could not remove its container $container or its image $image." >&2
-    [ "$status" -ne 0 ] || status=1
+  if [ -n "$timer" ]; then
+    kill "$timer" 2>/dev/null
+    wait "$timer" 2>/dev/null
   fi
-  rmdir "$results" test-results 2>/dev/null
+  if [ -n "$active_pid" ]; then
+    kill -TERM "$active_pid" 2>/dev/null
+    if [ "$active_kind" = run ] && owned_container && [ "$running" = true ]; then
+      docker kill "$id" >/dev/null || problem "stop $container"
+    fi
+    for ((i=0; i<50; i++)); do
+      kill -0 "$active_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$active_pid" 2>/dev/null
+    wait "$active_pid" 2>/dev/null
+  fi
+  if [ "$active_kind" = run ] && owned_container; then
+    [ "$running" != true ] || docker kill "$id" >/dev/null || problem "stop $container"
+    if ! docker cp "$id:/home/pwuser/results/." "$results"; then
+      problem "copy results from $container"
+    elif [[ $completed = 1 && $status != 0 && -n ${CI:-} && -n ${GITHUB_OUTPUT:-} && -f $results/.scanned ]]; then
+      rm "$results/.scanned" && [ -n "$(find "$results" -type f -print -quit)" ] &&
+        echo "results=$results" >> "$GITHUB_OUTPUT"
+    fi
+    docker rm --force --volumes "$id" >/dev/null || problem "remove container $container"
+  fi
+  if inspect network "$network" '{{.Id}}'; then
+    docker network rm "$network" >/dev/null || problem "remove network $network"
+  fi
+  if inspect image "$image" '{{.Id}}'; then
+    docker image rm --force "$image" >/dev/null || problem "remove image $image"
+  fi
+  rmdir "$results" 2>/dev/null
+  [ "$created_parent" = 0 ] || rmdir test-results 2>/dev/null
   [ ! -d "$results" ] || echo "The run left its files in $results."
   exit "$status"
 }
 
-{
-  set -m
-  trap finish EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  mkdir -p "$results"
-
-  docker build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile . &
-  wait $!
-  docker run --name "$container" --init --shm-size 1g \
-    --cpus "${E2E_CPUS:-4}" --memory "${E2E_MEMORY:-4g}" --env CI --env E2E_SHARDS \
-    --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
-    "$image" timeout --kill-after=10 "${E2E_TIMEOUT:-30m}" /home/pwuser/resolay/docker/e2e.sh "$@" &
-  wait $!
-  exit
+launch() {
+  active_kind=$1
+  docker "$@" &
+  active_pid=$!
+  local code=0
+  wait "$active_pid" || code=$?
+  active_pid=
+  [ "$active_kind" != run ] || completed=1
+  return "$code"
 }
+
+[ ! -L test-results ] || { echo "test-results must not be a symlink." >&2; exit 1; }
+if mkdir test-results 2>/dev/null; then created_parent=1; fi
+mkdir "$results"
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 124' USR1
+(
+  trap 'kill "$!" 2>/dev/null; wait; exit' TERM
+  sleep "${E2E_TIMEOUT:-30m}" &
+  wait "$!" || true
+  kill -USR1 "$$"
+) >/dev/null 2>&1 &
+timer=$!
+
+limits=$(docker info --format '{{.MemoryLimit}} {{.CPUCfsQuota}} {{.CPUCfsPeriod}}')
+if [ "$limits" != "true true true" ]; then
+  echo "Docker must support memory and CPU quota limits." >&2
+  exit 1
+fi
+cpus=${E2E_CPUS:-}
+if [ -z "$cpus" ]; then
+  cpus=$(docker info --format '{{.NCPU}}' || nproc)
+  [ "$cpus" -le 4 ] || cpus=4
+fi
+launch build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile .
+launch network create --internal "$network" >/dev/null
+launch run --name "$container" --label "resolay.e2e.run=$run" --network "$network" --init --shm-size 1g \
+  --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env E2E_SHARDS \
+  --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+  "$image" /home/pwuser/resolay/docker/e2e.sh "$@"

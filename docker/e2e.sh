@@ -4,27 +4,37 @@ set -uo pipefail
 kept=/home/pwuser/results
 output=${CI:+test-results}
 output=${output:-$kept}
-shards=${E2E_SHARDS:-1}
-mkdir -p "$output"
+shards=${E2E_SHARDS-1}
+if ! [[ $shards =~ ^[1-9][0-9]*$ ]]; then
+  echo "E2E_SHARDS must be a positive integer." >&2
+  exit 2
+fi
+mkdir -p "$output" || exit 1
 
 run_shard() {
   local shard=$1
   shift
-  RESOLAY_E2E_PORT=$((4318 + shard)) pnpm exec playwright test --shard="$shard/$shards" \
+  RESOLAY_E2E_PORT=$((4318 + shard)) node ../../scripts/clean-run.ts pnpm exec playwright test --shard="$shard/$shards" \
     --output="$output/shard-$shard" "$@" 2>&1 | sed -u "s|^|[shard $shard] |" | tee "$output/shard-$shard.log"
 }
 
+pids=()
 for ((shard = 1; shard <= shards; shard++)); do
   run_shard "$shard" "$@" &
+  pids+=("$!")
 done
 status=0
-for job in $(jobs -p); do wait "$job" || status=$?; done
+for pid in "${pids[@]}"; do
+  wait "$pid" || { code=$?; [ "$status" -ne 0 ] || status=$code; }
+done
 
 if [ "$status" -eq 0 ]; then
   rm -rf "$output"/shard-*
 elif [ -n "${CI:-}" ]; then
   find "$output" \( -name error-context.md -o -name 'shard-*.log' \) -delete \
     && node scripts/failure-artifacts.ts --public dist "$output" \
-    && mv "$output"/* "$kept"
+    && mv "$output"/* "$kept" \
+    && [ -n "$(find "$kept" -type f -print -quit)" ] \
+    && touch "$kept/.scanned"
 fi
 exit "$status"

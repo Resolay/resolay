@@ -17,26 +17,26 @@ pnpm build   # build the packages, the server, and the web app
 pnpm docs:build   # build the documentation site from docs/
 ```
 
-The browser tests need only Docker. This runs those of CI, in Chromium, Firefox and WebKit:
+The browser tests need Docker with CPU and memory limits. Rootless Docker requires cgroup v2 and systemd for these limits. This runs those of CI, in Chromium, Firefox and WebKit:
 
 ```sh
 scripts/e2e.sh
 ```
 
-The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-run` runs one file and `scripts/e2e.sh --project=firefox` one browser. It builds an image from your working tree, uncommitted changes included, with the browsers and the built app, and runs the tests in one container of it that publishes no port. It exits with the exit code of the tests. Whether they pass, fail or are interrupted, it removes the container and the image, and fails when it cannot. A failed run leaves its logs and traces in a new folder under `test-results`, which its last line names. Docker keeps the build cache.
+The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-run` runs one file and `scripts/e2e.sh --project=firefox` one browser. It builds an image from your working tree, uncommitted changes included, with the browsers and the built app, and runs the tests in one container on a private internal network with no outbound route. It exits with the exit code of the tests. Whether they pass, fail or are interrupted, it removes the container, network and image, and fails when it cannot. A failed local run leaves its logs and traces in a new folder under `test-results`, which its last line names. Docker keeps the build cache.
 
-| Variable      | Default | Sets                                                                |
-| ------------- | ------- | ------------------------------------------------------------------- |
-| `E2E_CPUS`    | `4`     | The CPUs that the container may use                                 |
-| `E2E_MEMORY`  | `4g`    | The memory that the container may use                               |
-| `E2E_TIMEOUT` | `30m`   | The time after which the tests are stopped and the exit code is 124 |
-| `E2E_SHARDS`  | `1`     | The parts the tests are split into, which run at the same time      |
+| Variable      | Default | Sets                                                           |
+| ------------- | ------- | -------------------------------------------------------------- |
+| `E2E_CPUS`    | `4`     | The CPU limit, capped by default at the number Docker reports  |
+| `E2E_MEMORY`  | `4g`    | The memory that the container may use                          |
+| `E2E_TIMEOUT` | `30m`   | The deadline for the build and tests together (exit code 124)  |
+| `E2E_SHARDS`  | `1`     | The parts the tests are split into, which run at the same time |
 
 The `first run` tests set up the workspace through its setup page, so they run first. Every other project except `authentik checklist` starts after the `workspace setup` project, which creates the workspace and its first admin through the API when `first run` did not, and turns the admin's two-factor authentication off when `first run` stopped with it on. A failing first-run test therefore skips nothing else.
 
-`pnpm test` runs through `scripts/clean-run.ts`, which gives each run its own temporary directory. After the run it ends the processes that are still in the runner's process group and removes the directory, and it fails a passing run when it had to end a process or cannot remove the directory. It does not look for processes that started a group of their own, as Postgres backends do, and it cannot clean up when it is itself stopped with `SIGKILL`.
+`pnpm test` and each browser shard run through `scripts/clean-run.ts`, which gives each run its own temporary directory. After the run it ends the processes that are still in the runner's process group and removes the directory, and it fails a passing run when it had to end a process or cannot remove the directory. It does not look for processes that started a group of their own, as Postgres backends do, and it cannot clean up when it is itself stopped with `SIGKILL`.
 
-A spec that creates or shows an API key or its prefix, an agent token or client secret, a webhook or single sign-on secret, an authenticator setup key or recovery codes, or an invite, sign-in or setup link calls `test.use(unrecorded)` from `apps/web/e2e/unrecorded.ts`, so it records no trace, screenshot or video. When an end-to-end job fails, CI deletes the `error-context.md` page snapshots, and takes the rest out of the container and uploads it only when `apps/web/scripts/failure-artifacts.ts` finds no such key material and no seeded test passphrase in it, inside trace archives too. A trace of a test that signs in through the form holds the passphrase it typed, so that failure uploads nothing. The job log names every failed test.
+A spec that creates or shows an API key or its prefix, an agent token or client secret, a webhook or single sign-on secret, an authenticator setup key or recovery codes, or an invite, sign-in or setup link calls `test.use(unrecorded)` from `apps/web/e2e/unrecorded.ts`, so it records no trace, screenshot or video. When an end-to-end job fails, CI deletes the `error-context.md` page snapshots and shard logs, and takes the rest out of the container and uploads it only when `apps/web/scripts/failure-artifacts.ts` finds no such key material and no seeded test passphrase in it, inside trace archives too. A trace of a test that signs in through the form holds the passphrase it typed, so that failure uploads nothing. The job log names every failed test.
 
 ### Web acceptance screens
 

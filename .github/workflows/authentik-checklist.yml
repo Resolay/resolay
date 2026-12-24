@@ -13,10 +13,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: exec scripts/e2e.sh --project="authentik checklist"
+        id: e2e
         timeout-minutes: 40
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && !cancelled() && steps.e2e.outputs.results != ''
         with:
           name: authentik-checklist-failures
-          path: test-results
+          path: ${{ steps.e2e.outputs.results }}
           retention-days: 14
+      - if: always() && steps.e2e.outputs.results != ''
+        env:
+          RESULTS: ${{ steps.e2e.outputs.results }}
+        run: |
+          rm -r -- "$RESULTS"
+          rmdir test-results 2>/dev/null || true

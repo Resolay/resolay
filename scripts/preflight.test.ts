@@ -296,6 +296,8 @@ test("a file that a check runs or reads selects that check", () => {
     "scripts/e2e.sh",
     "docker/e2e.sh",
     "docker/e2e.Dockerfile",
+    "docker/e2e.Dockerfile.dockerignore",
+    "scripts/clean-run.ts",
     ".dockerignore",
     "apps/web/scripts/failure-artifacts.ts",
   ]) {
@@ -521,6 +523,81 @@ const workflows: Workflow[] = [
   const file = `.github/workflows/${name}`;
   return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
 });
+
+test("local and CI browser commands select the intended projects and CI shards", () => {
+  expect(checks.e2e.local).toEqual([
+    [
+      "scripts/e2e.sh",
+      "--project=first run",
+      "--project=workspace",
+      "--project=acceptance",
+    ],
+  ]);
+  expect(checks["e2e-browsers"].local).toEqual([
+    ["scripts/e2e.sh", "--project=firefox", "--project=webkit"],
+  ]);
+  expect(checks["authentik-checklist"].local).toEqual([
+    ["scripts/e2e.sh", "--project=authentik checklist"],
+  ]);
+  const jobs = Object.assign({}, ...workflows.map((workflow) => workflow.jobs));
+  expect(jobs.e2e.steps).toContainEqual(
+    expect.objectContaining({ id: "e2e", env: { E2E_SHARDS: "2" } }),
+  );
+  expect(jobs["authentik-checklist"].steps).toContainEqual(
+    expect.objectContaining({
+      id: "e2e",
+      run: 'exec scripts/e2e.sh --project="authentik checklist"',
+    }),
+  );
+  for (const id of ["e2e", "e2e-browsers", "authentik-checklist"]) {
+    expect(jobs[id].steps).toContainEqual(
+      expect.objectContaining({
+        uses: "actions/upload-artifact@v7",
+        if: "failure() && !cancelled() && steps.e2e.outputs.results != ''",
+        with: expect.objectContaining({
+          path: `\${{ steps.e2e.outputs.results }}`,
+        }),
+      }),
+    );
+  }
+});
+
+test.for(["missing", "offline", "ready"])(
+  "browser checks distinguish Docker being %s from a failing run",
+  async (state) => {
+    const directory = temporaryDirectory("docker-probe-");
+    const context = {
+      ...checkContext(),
+      root: directory,
+      env: { PATH: directory },
+    };
+    writeFileSync(join(directory, "package.json"), "{}");
+    mkdirSync(join(directory, "scripts"));
+    writeFileSync(join(directory, "scripts/e2e.sh"), "#!/bin/sh\nexit 7\n", {
+      mode: 0o755,
+    });
+    if (state !== "missing")
+      writeFileSync(
+        join(directory, "docker"),
+        `#!/bin/sh\n[ "$1" = info ] || exit 1\nexit ${state === "ready" ? 0 : 1}\n`,
+        { mode: 0o755 },
+      );
+    const selection = plan(modified("scripts/e2e.sh"), formalPaths);
+    const ids = ["e2e", "e2e-browsers", "authentik-checklist"];
+    const results = await runChecks(
+      selection,
+      options("--only", ids.join(",")),
+      checkRunner(selection, context, () => true),
+      () => {},
+    );
+    expect(
+      results.filter(({ id }) => ids.includes(id)).map(({ status }) => status),
+    ).toEqual(
+      ids.map(() => (state === "ready" ? "failed" : "not run: unavailable")),
+    );
+    expect(exitCodeOf(results)).toBe(state === "ready" ? 1 : 3);
+  },
+);
 
 function runLinesOf({ jobs }: Workflow): string[] {
   return Object.values(jobs).flatMap(({ steps = [] }) =>
@@ -1634,6 +1711,32 @@ setInterval(() => {}, 1000);`,
   expect(gone(grandchild)).toBe(true);
   expect(existsSync(context.scratch)).toBe(false);
   await first;
+});
+
+test("a second interrupt lets the Docker wrapper finish cleanup after one second", async () => {
+  const directory = temporaryDirectory("docker-stop-");
+  mkdirSync(join(directory, "scripts"));
+  writeFileSync(
+    join(directory, "scripts/e2e.sh"),
+    `#!/bin/sh
+trap 'sleep 1.3; echo cleaned; exit 130' INT
+echo ready
+while true; do sleep 0.1; done
+`,
+    { mode: 0o755 },
+  );
+  const context = checkContext();
+  const child = spawn("scripts/e2e.sh", [], { cwd: directory, detached: true });
+  context.children.add(child);
+  const closed = once(child, "close");
+  await once(child.stdout, "data");
+  const cleaned = once(child.stdout, "data");
+  await Promise.all([
+    stopRun(context, "SIGINT", 5000),
+    stopRun(context, "SIGINT", 5000),
+  ]);
+  expect(await closed).toEqual([130, null]);
+  expect(String((await cleaned)[0])).toBe("cleaned\n");
 });
 
 function preflightTemporaryDirectories(): string[] {

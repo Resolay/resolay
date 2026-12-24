@@ -7,3 +7,4 @@
 **/*.dump
 **/resolay-[0-9]*T[0-9]*Z-*
 **/test-results
+apps/web/captures
