@@ -1,5 +1,5 @@
 import type { CreatePushSubscription } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   type BrowserPushManager,
   type BrowserSubscription,
@@ -519,5 +519,55 @@ describe("renewUnderTheCurrentKey, at app start", () => {
 
     expect(browser.log).toEqual([]);
     expect(attempts).toEqual([]);
+  });
+});
+
+describe("a push request that the server does not answer in time", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function deadline() {
+    const controller = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    return () => controller.abort(new Error("Too late"));
+  }
+
+  test.each([
+    { step: "turning push on", start: subscribeAndRegister },
+    { step: "the renewal at app start", start: renewUnderTheCurrentKey },
+  ])("$step fails and leaves the subscription as it is", async ({ start }) => {
+    const pass = deadline();
+    const browser = browserSubscribedUnder(firstKeyBytes);
+    const { registration } = server({ shown: secondKey, current: [secondKey] });
+
+    const started = start({
+      ...registration(browser.pushManager),
+      vapidPublicKey: () => new Promise(() => {}),
+    });
+    setTimeout(pass);
+
+    await expect(started).rejects.toThrow("Too late");
+    expect(browser.log).toEqual([]);
+  });
+
+  test("the registration request is aborted", async () => {
+    const pass = deadline();
+    const registered = registerSubscription(
+      (_, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason));
+        }),
+      {
+        endpoint: "https://push.example.test/1",
+        expirationTime: null,
+        keys: { p256dh: "p256dh-1", auth: "auth-1" },
+        vapidPublicKey: firstKey,
+        channel: "desktop",
+      },
+    );
+    pass();
+
+    await expect(registered).rejects.toThrow("Too late");
   });
 });
