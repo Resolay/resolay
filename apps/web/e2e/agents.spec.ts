@@ -605,10 +605,15 @@ test("an agent's page lists the app connections that act as the agent with their
     .getByRole("region", { name: "Authorized applications" })
     .getByRole("listitem");
   await expect(applications).toHaveCount(2);
-  const actsAs = `Acts as ${agent.displayName} (@${agent.handle})`;
-  await expect(applications.filter({ hasText: "Report writer" })).toContainText(
-    actsAs,
+  const asAgent = applications.filter({ hasText: "Report writer" });
+  await expect(asAgent).toContainText(
+    `Acts as ${agent.displayName} (@${agent.handle})`,
   );
+  await expect(
+    asAgent.getByRole("button", {
+      name: `Revoke access for Report writer on /mcp as @${agent.handle}, authorized`,
+    }),
+  ).toBeVisible();
   await expect(
     applications.filter({ hasText: "Own client" }),
   ).not.toContainText("Acts as");
