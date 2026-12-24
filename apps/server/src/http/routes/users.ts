@@ -263,18 +263,20 @@ export function registerUserRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
-    const changesOwnRoleOrSuspension =
-      id === auth.user.id &&
-      (change.role !== undefined || change.deactivated !== undefined);
-    if (changesOwnRoleOrSuspension) return problem(c, "forbidden");
     const { result } = await transactWithEvents<
-      | { outcome: "not-found" | "break-glass-protected" }
+      | { outcome: "not-found" | "forbidden" | "break-glass-protected" }
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
       await lockAccountForChange(tx, id, "human");
       const target = await findUser(tx, id);
       if (!target) return { result: { outcome: "not-found" }, events: [] };
+      const changesOwnRoleOrSuspension =
+        target.id === auth.user.id &&
+        (change.role !== undefined || change.deactivated !== undefined);
+      if (changesOwnRoleOrSuspension) {
+        return { result: { outcome: "forbidden" }, events: [] };
+      }
       if (target.breakGlass) {
         return { result: { outcome: "break-glass-protected" }, events: [] };
       }
