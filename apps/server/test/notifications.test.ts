@@ -1364,7 +1364,7 @@ describe("who may use the notification routes", () => {
   });
 });
 
-test("an inbox summary hides a Project linked after its task moved to a private team", async () => {
+test("the inbox leaves out a task that moved to a private team after it was found", async () => {
   const { workspace, project, ada, bob } = await team();
   const { admin } = workspace;
   const target = await createProject(workspace, admin, "PRIVATE");
@@ -1396,8 +1396,5 @@ test("an inbox summary hides a Project linked after its task moved to a private 
   gate.resume();
   const response = await read;
   expect(response.status).toBe(200);
-  expect(JSON.stringify(response.body)).not.toContain(outcome.id);
-  expect(response.body).toMatchObject({
-    data: [{ task: { id: task.id, outcomeId: null } }],
-  });
+  expect(response.body).toEqual({ data: [], nextCursor: null });
 }, 30000);
