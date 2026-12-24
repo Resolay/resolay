@@ -124,7 +124,7 @@ The search covers three tasks, two connections with at most one request each, op
 
 `requestUpdate` models a save with or without custom headers, and `commitUpdate` the single `UPDATE` that compares the new URL with the stored one. `readSubscription` reads the URL and the headers together for one attempt, and `sendRequest` sends what the attempt read. `recordFailure` compares the URL and the headers of a failed request with the stored ones under the row lock before it disables the webhook, and otherwise leaves the delivery to be sent again. [Update](../apps/server/src/http/routes/webhooks.ts), [delivery](../apps/server/src/events/dispatcher.ts)
 
-The search covers one subscription with headers for its first URL, two updates that each choose one of two URLs, and a delivery with one retry and with failures that are final or not, in every order. The comparison of the signing secret is outside the model. Integration tests cover it, the SQL, and the headers on the wire.
+The search covers one subscription with headers for its first URL, two updates that each choose one of two URLs, and a delivery with one retry and with failures that are final or not, in every order. The model tells custom headers apart only by the URL they were saved for, and it leaves out the signing secret. Integration tests cover a new header value or signing secret for the same URL, the SQL, and the headers on the wire.
 
 ## Inbox
 

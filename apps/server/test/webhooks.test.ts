@@ -101,6 +101,9 @@ async function makeDue(workspace: Workspace) {
   );
 }
 
+const internalError =
+  "An internal error stopped this attempt. The server log has the details.";
+
 async function setAttempts(workspace: Workspace, attempts: number) {
   await workspace.pool.query("UPDATE webhook_delivery SET attempt = $1", [
     attempts,
@@ -623,7 +626,7 @@ describe("webhook delivery", () => {
           state: "pending",
           attempt: failedBefore,
           lastStatus: null,
-          lastError: expect.stringContaining("dispatcher:"),
+          lastError: internalError,
         },
       ]);
       expect(
@@ -639,6 +642,53 @@ describe("webhook delivery", () => {
       ]);
     },
   );
+
+  test("a database failure while an answer is recorded shows no query and no stored secret", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
+      as: workspace.admin,
+      body: {
+        url: receiver.url,
+        customHeaders: [{ name: "Authorization", value: "Bearer gateway" }],
+      },
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT signing_secret, custom_headers FROM webhook_subscription",
+    );
+    await addUser(workspace, "mia");
+    const deps = dispatcherFor(workspace);
+    await fanOut(deps.db);
+    receiver.respondWith([
+      {
+        status: 410,
+        beforeReplying: async () => {
+          await workspace.pool.query(
+            "ALTER TABLE webhook_subscription RENAME TO webhook_subscription_offline",
+          );
+        },
+      },
+    ]);
+    expect(await sendDue(deps)).toBe(1);
+    await workspace.pool.query(
+      "ALTER TABLE webhook_subscription_offline RENAME TO webhook_subscription",
+    );
+    expect(receiver.received).toHaveLength(1);
+    const [delivery] = await deliveries(workspace, hook.id);
+    const shown = String(delivery?.lastError);
+    expect(shown).not.toMatch(/params:|select /i);
+    expect(shown).not.toContain(rows[0].custom_headers[0].sealedValue);
+    expect(shown).not.toContain(String(rows[0].signing_secret));
+    expect(delivery).toMatchObject({
+      state: "pending",
+      attempt: 0,
+      lastStatus: null,
+      lastError: internalError,
+    });
+    expect(await sendDue(deps)).toBe(0);
+    expect((await subscription(workspace, hook.id)).disabledReason).toBeNull();
+  });
 
   test("a paused subscription sends nothing, then resumes from where fan-out stopped", async () => {
     const workspace = await setUpWorkspace();

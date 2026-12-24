@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   ChatIntegrationId,
   ChatTarget,
@@ -8,6 +9,7 @@ import type {
 import {
   and,
   asc,
+  DrizzleQueryError,
   eq,
   gt,
   inArray,
@@ -126,6 +128,8 @@ const fanOutBatch = 500;
 const sendBatch = 100;
 const secretOverlapHours = 24;
 const chatUserAgent = "Resolay-Chat/1";
+const internalError =
+  "An internal error stopped this attempt. The server log has the details.";
 const unreadableSigningSecret =
   "The signing secret does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or rotate the signing secret.";
 const unreadableCustomHeader =
@@ -187,6 +191,7 @@ type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 type Receiver = {
   table: PgTable & { id: PgColumn };
   disabledColumn: PgColumn | null;
+  destination?: Record<string, PgColumn>;
   disable(
     tx: Transaction,
     ownerId: string,
@@ -249,6 +254,11 @@ const webhookQueue: EventFedQueue = {
   receiver: {
     table: webhookSubscription,
     disabledColumn: webhookSubscription.disabledReason,
+    destination: {
+      url: webhookSubscription.url,
+      signingSecret: webhookSubscription.signingSecret,
+      customHeaders: webhookSubscription.customHeaders,
+    },
     disable: async (tx, ownerId, reason) => {
       const [disabled] = await tx
         .update(webhookSubscription)
@@ -946,19 +956,21 @@ async function sendDueOf(
       batch
         .then((send) => send(delivery))
         .catch(async (error: unknown) => {
-          const lastError = `dispatcher: ${String(error)}`;
           if (queue === webhookQueue) {
+            process.stderr.write(
+              `dispatcher: webhook ${delivery.owner_id}, event ${delivery.key}: ${String(error instanceof DrizzleQueryError ? error.cause : error)}\n`,
+            );
             await setDelivery(pass.db, queue, delivery, {
               attempt: delivery.attempt,
               lastStatus: null,
-              lastError,
+              lastError: internalError,
             });
             return;
           }
           await record(pass, queue, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
-            error: lastError,
+            error: `dispatcher: ${String(error)}`,
             retryAfterSeconds: null,
           });
         }),
@@ -1009,11 +1021,11 @@ async function sendWebhook(
     });
     return;
   }
-  const receiverUnchanged = sql<boolean>`${and(
-    eq(webhookSubscription.url, subscription.url),
-    eq(webhookSubscription.signingSecret, subscription.signingSecret),
-    eq(webhookSubscription.customHeaders, subscription.customHeaders),
-  )}`;
+  const destination = {
+    url: subscription.url,
+    signingSecret: subscription.signingSecret,
+    customHeaders: subscription.customHeaders,
+  };
   const signingSecret = openedOrNull(
     deps.secretKey,
     subscription.signingSecret,
@@ -1037,7 +1049,7 @@ async function sendWebhook(
             : unreadableCustomHeader,
         retryAfterSeconds: null,
       },
-      receiverUnchanged,
+      destination,
     );
     return;
   }
@@ -1108,14 +1120,7 @@ async function sendWebhook(
                 ? result.retryAfterSeconds
                 : null,
             };
-  await record(
-    deps,
-    webhookQueue,
-    delivery,
-    attempt,
-    outcome,
-    receiverUnchanged,
-  );
+  await record(deps, webhookQueue, delivery, attempt, outcome, destination);
 }
 
 async function sendChatNotice(
@@ -1177,7 +1182,7 @@ async function record(
   delivery: ClaimedDelivery,
   attempt: number,
   outcome: Outcome,
-  receiverUnchanged: SQL<boolean> = sql`true`,
+  destination?: Record<string, unknown>,
 ): Promise<void> {
   if (outcome.kind === "succeeded") {
     await setDelivery(deps.db, queue, delivery, {
@@ -1223,11 +1228,11 @@ async function record(
     const receiver = queue.receiver;
     if (reason && receiver) {
       const [locked] = await tx
-        .select({ receiverUnchanged })
+        .select(receiver.destination ?? { id: receiver.table.id })
         .from(receiver.table)
         .where(eq(receiver.table.id, delivery.owner_id))
         .for("update");
-      if (locked && !locked.receiverUnchanged) {
+      if (locked && destination && !isDeepStrictEqual(locked, destination)) {
         await setDelivery(tx, queue, delivery, {
           attempt: delivery.attempt,
           ...last,
