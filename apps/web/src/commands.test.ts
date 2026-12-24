@@ -3,21 +3,22 @@ import {
   type CommandGroup,
   matchingCommands,
   mergedByLabel,
+  splitAtMatches,
 } from "./commands.ts";
 
-const run = () => {};
+const action = { icon: null, run: () => {} };
 
 const groups: CommandGroup[] = [
   {
     label: "Navigate",
     commands: [
-      { id: "inbox", label: "Go to Inbox", run },
-      { id: "my-tasks", label: "Go to My tasks", run },
+      { id: "inbox", label: "Go to Inbox", ...action },
+      { id: "my-tasks", label: "Go to My tasks", ...action },
     ],
   },
   {
     label: "Create",
-    commands: [{ id: "create", label: "Create new task", run }],
+    commands: [{ id: "create", label: "Create new task", ...action }],
   },
 ];
 
@@ -48,11 +49,11 @@ describe("mergedByLabel", () => {
     const merged = mergedByLabel([
       {
         label: "ENG-1",
-        commands: [{ id: "status", label: "Change status…", run }],
+        commands: [{ id: "status", label: "Change status…", ...action }],
       },
       {
         label: "ENG-1",
-        commands: [{ id: "subscribe", label: "Subscribe", run }],
+        commands: [{ id: "subscribe", label: "Subscribe", ...action }],
       },
     ]);
     expect(
@@ -62,4 +63,19 @@ describe("mergedByLabel", () => {
       ]),
     ).toEqual([["ENG-1", ["status", "subscribe"]]]);
   });
+});
+
+describe("splitAtMatches", () => {
+  test.each([
+    ["Go to Inbox", " ", ["Go to Inbox"]],
+    ["Go to Inbox", "INBOX go", ["", "Go", " to ", "Inbox", ""]],
+    ["Go to Inbox", "in inbox", ["Go to ", "Inbox", ""]],
+    ["Fix (a.b) and axb", "a.b) [", ["Fix (", "a.b)", " and axb"]],
+    ["Go to İzmir", "zmir", ["Go to İ", "zmir", ""]],
+  ])(
+    "%j typed with %j puts each typed word at an odd place",
+    (text, query, parts) => {
+      expect(splitAtMatches(text, query)).toEqual(parts);
+    },
+  );
 });

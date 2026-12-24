@@ -54,6 +54,7 @@ const allowedTags = new Set([
   "h6",
   "hr",
   "input",
+  "label",
   "li",
   "ol",
   "p",
@@ -122,6 +123,14 @@ describe("rendering", () => {
     expect(html("ask @nobody")).toBe("<div><p>ask @nobody</p></div>");
   });
 
+  test.each([
+    ["inline code", "`@ada`", "<p><code>@ada</code></p>"],
+    ["a fenced block", "```\n@ada\n```", "<pre><code>@ada</code></pre>"],
+    ["an indented block", "    @ada", "<pre><code>@ada</code></pre>"],
+  ])("a handle in %s renders as written", (_name, markdown, rendered) => {
+    expect(html(markdown)).toBe(`<div>${rendered}</div>`);
+  });
+
   test("a link to a task URL of this instance renders as the task", () => {
     expect(html(`[see](${origin}/tasks/ENG-7) and [rel](/tasks/ENG-8)`)).toBe(
       '<div><p><span><a href="/tasks/ENG-7">ENG-7 Title</a></span> and <span><a href="/tasks/ENG-8">ENG-8 Title</a></span></p></div>',
@@ -142,7 +151,7 @@ describe("rendering", () => {
 
   test("a checklist renders disabled checkboxes", () => {
     expect(html("- [x] done\n- [ ] open")).toBe(
-      '<div><ul><li data-checked="true"><input type="checkbox" disabled="" checked=""/><div><p>done</p></div></li><li data-checked="false"><input type="checkbox" disabled=""/><div><p>open</p></div></li></ul></div>',
+      '<div><ul><li data-checked="true"><label><input type="checkbox" disabled="" checked=""/></label><div><p>done</p></div></li><li data-checked="false"><label><input type="checkbox" disabled=""/></label><div><p>open</p></div></li></ul></div>',
     );
   });
 

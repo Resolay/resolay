@@ -449,6 +449,11 @@ describe("view preferences", () => {
       "allTasks",
       { showCompletedTasks: "none" },
     ],
+    [
+      "empty group visibility on a My tasks view",
+      "myTasks",
+      { showEmptyGroupsList: true },
+    ],
   ])(
     "%s answers 400 validation on create and on PATCH",
     async (_rule, viewType, preferences) => {
@@ -558,6 +563,30 @@ describe("view preferences", () => {
         })
       ).preferences,
     ).toEqual(project);
+  });
+
+  test("a project's task view stores whether empty groups show for the list and for the board, on create and on PATCH, and leaves out what was not sent", async () => {
+    const { workspace, ada } = await engWithMember();
+    const record = await created(workspace, ada.credentials, {
+      type: "user",
+      viewType: "allTasks",
+      project: "ENG",
+      preferences: { showEmptyGroupsList: true },
+    });
+    const stored = async () =>
+      (
+        await records(
+          workspace,
+          ada.credentials,
+          "viewType=allTasks&project=ENG",
+        )
+      ).map(({ preferences }) => preferences);
+    expect(await stored()).toEqual([{ showEmptyGroupsList: true }]);
+
+    const both = { showEmptyGroupsList: true, showEmptyGroupsBoard: false };
+    const patched = await patch(workspace, ada.credentials, record.id, both);
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect(await stored()).toEqual([both]);
   });
 
   test("a stored key or value the release no longer accepts is dropped on read, and the stored record is not rewritten", async () => {

@@ -1,25 +1,34 @@
+import {
+  type AdminOAuthClient,
+  CreatedAdminOAuthClient,
+  RotatedOAuthClientSecret,
+} from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
 import { audit } from "../src/auth/audit.ts";
+import { rotateAdminClientSecret } from "../src/auth/oauth/clients.ts";
+import { sha256 } from "../src/auth/secrets.ts";
 import {
   enforceFailureLimits,
   failureLimits,
   failureWindowMinutes,
 } from "../src/auth/throttle.ts";
-import { database, one } from "../src/db/client.ts";
+import { rotateAgentSecret } from "../src/db/agents.ts";
+import { database, one, type Transaction } from "../src/db/client.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
-import { appFor, type Sent, send, type TestApp } from "./client.ts";
+import { appFor, type Sent, send, sendForm, type TestApp } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   adminPassword,
-  type ClientCredentials,
   oauthRefused,
   requestToken,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { approvedCode, issued, redirectUri } from "./oauth-flow.ts";
 
-const secretChecks = vi.hoisted(() => ({ passwords: 0, clientSecrets: 0 }));
+const secretChecks = vi.hoisted(() => ({ passwords: 0 }));
 
 vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
   const actual =
@@ -30,10 +39,6 @@ vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
       secretChecks.passwords++;
       return actual.verifyPassword(...args);
     },
-    sameHash: (...args: Parameters<typeof actual.sameHash>) => {
-      secretChecks.clientSecrets++;
-      return actual.sameHash(...args);
-    },
   };
 });
 
@@ -42,6 +47,7 @@ const grant = { grant_type: "client_credentials", scope: "read" };
 const rootEmail = "root@example.com";
 const unknownEmail = "nobody@example.test";
 const unknownClientId = "f".repeat(32);
+const wrongSecret = "rss_wrong";
 
 const visitor = (n: number) => `2001:db8:${n.toString(16)}::1`;
 
@@ -78,7 +84,7 @@ async function failClientAuths(
     oauthRefused(
       await requestToken(
         workspace,
-        { clientId, clientSecret: "rss_wrong" },
+        { clientId, clientSecret: wrongSecret },
         grant,
         peer,
       ),
@@ -344,7 +350,7 @@ describe("password sign-in failure limits", () => {
 
 describe("token endpoint failure limits", () => {
   test(
-    `after ${failureLimits.account} failures for one client ID from any mix of addresses, the next attempt is refused with the same 429 whether or not the client exists, and the right secret is not checked`,
+    `after ${failureLimits.account} failures for one client ID from any mix of addresses, the next wrong secret is refused with the same 429 whether or not the client exists`,
     slow,
     async () => {
       const workspace = await workspaceAtOneInstant();
@@ -362,10 +368,9 @@ describe("token endpoint failure limits", () => {
         );
       }
       await ageFailures(workspace, 5);
-      const checksBefore = secretChecks.clientSecrets;
       const existing = await requestToken(
         workspace,
-        coder,
+        { clientId: coder.clientId, clientSecret: wrongSecret },
         grant,
         visitor(2000),
       );
@@ -375,7 +380,6 @@ describe("token endpoint failure limits", () => {
         grant,
         visitor(2001),
       );
-      expect(secretChecks.clientSecrets).toBe(checksBefore);
       expect([existing.status, existing.body]).toEqual([
         429,
         {
@@ -392,7 +396,7 @@ describe("token endpoint failure limits", () => {
   );
 
   test(
-    `after ${failureLimits.ip} failures across many client IDs from one address, that address is refused while another address gets a token`,
+    `after ${failureLimits.ip} failures across many client IDs from one address, a wrong secret from that address gets 429 while one from another address gets 401`,
     slow,
     async () => {
       const workspace = await setUpWorkspace();
@@ -405,12 +409,13 @@ describe("token endpoint failure limits", () => {
           peer: spraying,
         })),
       );
+      const wrong = { clientId: coder.clientId, clientSecret: wrongSecret };
       expect(
-        (await requestToken(workspace, coder, grant, spraying)).status,
+        (await requestToken(workspace, wrong, grant, spraying)).status,
       ).toBe(429);
       expect(
-        (await requestToken(workspace, coder, grant, visitor(2))).status,
-      ).toBe(200);
+        (await requestToken(workspace, wrong, grant, visitor(2))).status,
+      ).toBe(401);
     },
   );
 
@@ -420,6 +425,7 @@ describe("token endpoint failure limits", () => {
     async () => {
       const workspace = await setUpWorkspace();
       const coder = await addAgent(workspace, "coder");
+      const wrong = { clientId: coder.clientId, clientSecret: wrongSecret };
       await failClientAuths(
         workspace,
         spread(failureLimits.account, (n) => ({
@@ -428,7 +434,7 @@ describe("token endpoint failure limits", () => {
         })),
       );
       for (let refused = 0; refused < 100; refused++) {
-        const sent = await requestToken(workspace, coder, grant, visitor(500));
+        const sent = await requestToken(workspace, wrong, grant, visitor(500));
         expect(sent.status).toBe(429);
       }
       expect(await blockRows(workspace)).toEqual([
@@ -445,11 +451,243 @@ describe("token endpoint failure limits", () => {
       ]);
       await ageFailures(workspace, failureWindowMinutes + 1);
       expect(
-        (await requestToken(workspace, coder, grant, visitor(500))).status,
-      ).toBe(200);
+        (await requestToken(workspace, wrong, grant, visitor(500))).status,
+      ).toBe(401);
     },
   );
 });
+
+type TokenEndpointClient = {
+  clientId: string;
+  clientSecret: string | null;
+  requestToken: (secret: string | null, peer?: string) => Promise<Sent>;
+  revoke: (
+    token: string,
+    secret: string | null,
+    peer?: string,
+  ) => Promise<Sent>;
+  tokenWorks: (token: string) => Promise<boolean>;
+  rotateSecret: (tx: Transaction) => Promise<{ clientSecret: string }>;
+};
+
+function tokenEndpointClient(
+  { app }: Workspace,
+  tokenFields: Record<string, string>,
+  client: Omit<TokenEndpointClient, "requestToken" | "revoke">,
+): TokenEndpointClient {
+  const sendAs = (
+    path: string,
+    fields: Record<string, string>,
+    secret: string | null,
+    peer?: string,
+  ) =>
+    sendForm(
+      app,
+      path,
+      {
+        ...fields,
+        client_id: client.clientId,
+        ...(secret === null ? {} : { client_secret: secret }),
+      },
+      {},
+      peer,
+    );
+  return {
+    ...client,
+    requestToken: (secret, peer) =>
+      sendAs("/oauth/token", tokenFields, secret, peer),
+    revoke: (token, secret, peer) =>
+      sendAs("/oauth/revoke", { token }, secret, peer),
+  };
+}
+
+async function agentClient(workspace: Workspace) {
+  const { id, clientId, clientSecret } = await addAgent(workspace, "coder");
+  return tokenEndpointClient(workspace, grant, {
+    clientId,
+    clientSecret,
+    tokenWorks: async (secret) =>
+      (
+        await send(workspace.app, "GET", "/api/v1/me", {
+          as: { kind: "token", secret },
+        })
+      ).status === 200,
+    rotateSecret: (tx) => rotateAgentSecret(tx, id),
+  });
+}
+
+const mcpClient =
+  (tokenEndpointAuthMethod: AdminOAuthClient["tokenEndpointAuthMethod"]) =>
+  async (workspace: Workspace) => {
+    const { app, admin, pool } = workspace;
+    const { id, createdBy, clientSecret } = CreatedAdminOAuthClient.parse(
+      (
+        await send(app, "POST", "/api/v1/admin/oauth-clients", {
+          as: admin,
+          body: {
+            name: "Test client",
+            redirectUris: [redirectUri],
+            tokenEndpointAuthMethod,
+          },
+        })
+      ).body,
+    );
+    const { code, verifier } = await approvedCode(app, admin, id);
+    return tokenEndpointClient(
+      workspace,
+      {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      },
+      {
+        clientId: id,
+        clientSecret,
+        tokenWorks: async (token) => {
+          const { rowCount } = await pool.query(
+            "SELECT 1 FROM api_token WHERE hash = $1",
+            [sha256(token)],
+          );
+          return rowCount === 1;
+        },
+        rotateSecret: async (tx) =>
+          RotatedOAuthClientSecret.parse(
+            await rotateAdminClientSecret(tx, id, {
+              userId: createdBy.id,
+              client: { ip: null, userAgent: null },
+            }),
+          ),
+      },
+    );
+  };
+
+const clientsWithASecret = [
+  { kind: "an agent", connect: agentClient, rotationKeepsTokens: false },
+  {
+    kind: "an MCP client with a secret",
+    connect: mcpClient("client_secret_post"),
+    rotationKeepsTokens: true,
+  },
+];
+
+async function recordedClientAuths({ pool }: Workspace) {
+  const { rows } = await pool.query(
+    "SELECT outcome, detail FROM auth_audit WHERE action = 'clientAuth' ORDER BY id",
+  );
+  return rows;
+}
+
+describe.each([
+  ...clientsWithASecret,
+  { kind: "an MCP client without a secret", connect: mcpClient("none") },
+])(
+  "the failure limits and the right identification of $kind",
+  ({ connect }) => {
+    test.each([
+      { limit: "account-ip", failedAs: "own", failedFrom: "own" },
+      { limit: "account", failedAs: "own", failedFrom: "another" },
+      { limit: "ip", failedAs: "another", failedFrom: "own" },
+    ] as const)(
+      "past the $limit limit, /oauth/token and /oauth/revoke still serve it, and a wrong secret gets 429 and one audit entry",
+      slow,
+      async ({ limit, failedAs, failedFrom }) => {
+        const workspace = await setUpWorkspace();
+        const client = await connect(workspace);
+        const peer = visitor(1);
+        await workspace.pool.query(
+          `INSERT INTO auth_audit (action, outcome, ip, detail)
+         SELECT 'clientAuth', 'failure', $1, jsonb_build_object('clientId', $2::text)
+         FROM generate_series(1, $3::int)`,
+          [
+            failedFrom === "own" ? peer : visitor(2),
+            failedAs === "own" ? client.clientId : unknownClientId,
+            failureLimits[limit],
+          ],
+        );
+        oauthRefused(
+          await client.requestToken(wrongSecret, peer),
+          429,
+          "invalid_client",
+        );
+        const { access_token: token } = issued(
+          await client.requestToken(client.clientSecret, peer),
+        );
+        expect(await client.tokenWorks(token)).toBe(true);
+        oauthRefused(
+          await client.revoke(token, wrongSecret, peer),
+          429,
+          "invalid_client",
+        );
+        expect(await client.tokenWorks(token)).toBe(true);
+        expect(
+          (await client.revoke(token, client.clientSecret, peer)).status,
+        ).toBe(200);
+        expect(await client.tokenWorks(token)).toBe(false);
+        expect(
+          (await recordedClientAuths(workspace)).slice(failureLimits[limit]),
+        ).toEqual([
+          {
+            outcome: "denied",
+            detail: {
+              clientId: client.clientId,
+              reason: "too-many-attempts",
+              limit,
+            },
+          },
+        ]);
+      },
+    );
+  },
+);
+
+describe.each(clientsWithASecret)(
+  "a request that presents the secret of $kind while it is rotated",
+  ({ connect, rotationKeepsTokens }) => {
+    async function refusedDuringRotation(
+      workspace: Workspace,
+      client: TokenEndpointClient,
+      request: () => Promise<Sent>,
+    ): Promise<string> {
+      let rotated = "";
+      oauthRefused(
+        await requestDuringChange(workspace, {
+          lock: async (tx) => {
+            rotated = (await client.rotateSecret(tx)).clientSecret;
+          },
+          request,
+        }),
+        401,
+        "invalid_client",
+      );
+      expect(await recordedClientAuths(workspace)).toEqual([
+        { outcome: "failure", detail: { clientId: client.clientId } },
+      ]);
+      return rotated;
+    }
+
+    test("/oauth/token answers 401, counts one failure and leaves the grant to the new secret", async () => {
+      const workspace = await setUpWorkspace();
+      const client = await connect(workspace);
+      const rotated = await refusedDuringRotation(workspace, client, () =>
+        client.requestToken(client.clientSecret),
+      );
+      issued(await client.requestToken(rotated));
+    });
+
+    test("/oauth/revoke answers 401, counts one failure and revokes nothing itself", async () => {
+      const workspace = await setUpWorkspace();
+      const client = await connect(workspace);
+      const { access_token: token } = issued(
+        await client.requestToken(client.clientSecret),
+      );
+      await refusedDuringRotation(workspace, client, () =>
+        client.revoke(token, client.clientSecret),
+      );
+      expect(await client.tokenWorks(token)).toBe(rotationKeepsTokens);
+    });
+  },
+);
 
 describe("failure limits and the client address", () => {
   const proxy = "192.0.2.1";
@@ -539,27 +777,24 @@ describe("failure limits and the client address", () => {
   );
 
   test(
-    `client authentication failures from ${failureLimits["account-ip"]} different addresses in one IPv6 /64 reach the account-ip limit: another address in that /64 gets 429, and an address in a different /64 still gets a token`,
+    `client authentication failures from ${failureLimits["account-ip"]} different addresses in one IPv6 /64 reach the account-ip limit: a wrong secret from another address in that /64 gets 429, and one from a different /64 gets 401`,
     slow,
     async () => {
       const { workspace, app } = await behindProxy();
       const coder = await addAgent(workspace, "coder");
-      const tokenVia = (client: ClientCredentials, address: string) =>
-        requestToken({ app }, client, grant, proxy, {
-          "x-forwarded-for": address,
-        });
-      for (let n = 0; n < failureLimits["account-ip"]; n++) {
-        oauthRefused(
-          await tokenVia(
-            { clientId: coder.clientId, clientSecret: "rss_wrong" },
-            inOne64(n),
-          ),
-          401,
-          "invalid_client",
+      const wrongSecretVia = (address: string) =>
+        requestToken(
+          { app },
+          { clientId: coder.clientId, clientSecret: wrongSecret },
+          grant,
+          proxy,
+          { "x-forwarded-for": address },
         );
+      for (let n = 0; n < failureLimits["account-ip"]; n++) {
+        oauthRefused(await wrongSecretVia(inOne64(n)), 401, "invalid_client");
       }
-      expect((await tokenVia(coder, inOne64(500))).status).toBe(429);
-      expect((await tokenVia(coder, inAnother64)).status).toBe(200);
+      expect((await wrongSecretVia(inOne64(500))).status).toBe(429);
+      expect((await wrongSecretVia(inAnother64)).status).toBe(401);
     },
   );
 
@@ -609,6 +844,7 @@ test(
   async () => {
     const workspace = await setUpWorkspace();
     const coder = await addAgent(workspace, "coder");
+    const wrong = { clientId: coder.clientId, clientSecret: wrongSecret };
     const shared = visitor(1);
     await failClientAuths(
       workspace,
@@ -617,7 +853,7 @@ test(
         peer: shared,
       })),
     );
-    expect((await requestToken(workspace, coder, grant, shared)).status).toBe(
+    expect((await requestToken(workspace, wrong, grant, shared)).status).toBe(
       429,
     );
     expect(
@@ -639,8 +875,8 @@ test(
       ).status,
     ).toBe(429);
     expect(
-      (await requestToken(workspace, coder, grant, visitor(2))).status,
-    ).toBe(200);
+      (await requestToken(workspace, wrong, grant, visitor(2))).status,
+    ).toBe(401);
   },
 );
 
@@ -690,7 +926,12 @@ describe("failure limits beside the request rate limit", () => {
           peer,
         })),
       );
-      const blocked = await requestToken(workspace, coder, grant, peer);
+      const blocked = await requestToken(
+        workspace,
+        { clientId: coder.clientId, clientSecret: wrongSecret },
+        grant,
+        peer,
+      );
       expect([blocked.status, blocked.body]).toEqual([
         429,
         {

@@ -36,7 +36,6 @@ import {
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
-import type { OutcomeReader } from "./outcome-visibility.ts";
 import {
   comment,
   notification,
@@ -134,11 +133,13 @@ export type InboxFilter = {
   limit: number;
 };
 
+export type InboxGroup = { id: NotificationId; shown: Notification | null };
+
 export async function inboxGroups(
   db: Queryable,
   caller: Reader,
   filter: InboxFilter,
-): Promise<Notification[]> {
+): Promise<InboxGroup[]> {
   const reader = caller.actor;
   const { rows } = await db.execute(sql`
     WITH active AS (
@@ -181,8 +182,8 @@ export async function inboxGroups(
 async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
-  reader: OutcomeReader,
-): Promise<Notification[]> {
+  reader: Reader,
+): Promise<InboxGroup[]> {
   const commentIds = rows.flatMap((row) =>
     row.comment_id ? [row.comment_id] : [],
   );
@@ -214,6 +215,8 @@ async function shownNotifications(
     ]),
   );
   return rows.map((row) => {
+    const task = tasks.get(row.task_id);
+    if (!task) return { id: row.id, shown: null };
     const notice = Notification.parse({
       id: row.id,
       type: row.type,
@@ -224,12 +227,12 @@ async function shownNotifications(
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,
       actor: (row.actor_id && actors.get(row.actor_id)) ?? null,
-      task: tasks.get(row.task_id),
+      task,
       comment: row.comment_id
         ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
         : null,
     });
-    return { ...notice, task: withTeamId(notice.task) };
+    return { id: row.id, shown: { ...notice, task: withTeamId(notice.task) } };
   });
 }
 
