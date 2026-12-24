@@ -312,7 +312,7 @@ describe("the context of a hand-off", () => {
     const context = contextOf(await lastOfType(from, "task.delegated"));
     expect(context.task).toMatchObject({ id: task.id, delegateId: null });
     expect(context.relayTrail.at(-1)?.handoff?.body).toBe(
-      "@leaver left the project, so the task returns to its assignee.",
+      "@leaver left the team, so the task returns to its assignee.",
     );
   });
 });

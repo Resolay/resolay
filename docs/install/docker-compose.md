@@ -40,6 +40,7 @@ The compose file sets `DATABASE_URL` from `POSTGRES_PASSWORD`. It passes these v
 - `RESOLAY_ROLE`
 - `RESOLAY_SMTP_URL`
 - `RESOLAY_EMAIL_FROM`
+- `RESOLAY_OAUTH_CLIENT_REGISTRATION`
 
 To set any other variable of the [configuration](configuration.md), such as `RESOLAY_MIGRATE`, add it to the `environment` of the `resolay` service. A `compose.override.yaml` file beside `compose.yaml` does so without changes to `compose.yaml`:
 
