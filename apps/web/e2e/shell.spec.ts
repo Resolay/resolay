@@ -3,12 +3,11 @@ import {
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
-  loginRoute,
 } from "@resolay/schema";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { signIn, signInElsewhere } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -294,19 +293,8 @@ async function signInOnThePage(page: Page, { credentials }: Reader) {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
-async function signInElsewhere(page: Page, { credentials }: Reader) {
-  const status = await page.evaluate(
-    `fetch(${JSON.stringify(loginRoute.path)}, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: ${JSON.stringify(JSON.stringify(credentials))},
-    }).then((answer) => answer.status)`,
-  );
-  expect(status).toBe(200);
-}
-
-async function signInElsewhereAndGoBack(page: Page, reader: Reader) {
-  await signInElsewhere(page, reader);
+async function signInElsewhereAndGoBack(page: Page, { credentials }: Reader) {
+  await signInElsewhere(page, credentials);
   await page.goBack();
 }
 
@@ -383,7 +371,7 @@ test("a description typed on a page that shows one person after another person s
   await signIn(page, first.credentials);
   await page.goto(path);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await signInElsewhere(page, second);
+  await signInElsewhere(page, second.credentials);
 
   const asked = questionsBeforeLeaving(page);
   const loadedAgain = page.waitForEvent("load");
