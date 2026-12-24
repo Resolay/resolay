@@ -1,0 +1,1 @@
+export default { readChecksVisibility: false };
