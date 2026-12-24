@@ -22,6 +22,8 @@ The root `package.json` holds the version. Every workspace package carries the s
    node scripts/set-version.ts X.Y.Z
    ```
 
+   Title the pull request and its first commit `Release X.Y.Z`, because GitHub titles the merge commit after a pull request's only commit. A newer push to `main` replaces a **CI** run on `main` that has not started, unless the title of its commit starts with `Release `.
+
 3. Merge it once CI is green. Until the tag exists, merge no pull request that changes a file under `.github/workflows`, because GitHub can then [refuse the tag](#when-a-release-run-fails).
 4. Watch the **CI**, **Release tag**, and **Release** workflow runs in the Actions tab, or with `gh run watch`. CI runs on the merge commit, **Release tag** creates `vX.Y.Z` on that commit, and **Release** publishes it. **Release** checks that the tag is a `0.x` version that equals `package.json`, is on the commit on `main` that changes the version to it, and is the highest release tag, runs the CI jobs and the [Authentik checklist tests](TESTING.md#the-tests-of-the-script), then publishes. It pushes the image for both platforms without a tag and saves the digest in a workflow-run artifact. It checks the SBOMs and that both platforms' provenance names the tagged commit, then signs the image and verifies the signature. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
 5. Check the result:
@@ -39,8 +41,8 @@ Publishing runs one job at a time, with room for up to 100 pending publish jobs.
 | `ghcr.io/resolay/resolay:X.Y.Z`         | a release tag      | that release                      |
 | `ghcr.io/resolay/resolay:X.Y`           | a release tag      | the newest patch of `X.Y`         |
 | `ghcr.io/resolay/resolay:latest`        | a release tag      | the newest release                |
-| `ghcr.io/resolay/resolay:main`          | every push to main | the head of `main`, not a release |
-| `ghcr.io/resolay/resolay:sha-<7 chars>` | every push to main | that commit on `main`             |
+| `ghcr.io/resolay/resolay:main`          | a CI run on `main` | the commit of the run, no release |
+| `ghcr.io/resolay/resolay:sha-<7 chars>` | a CI run on `main` | that commit on `main`             |
 
 Images are built for `linux/amd64` and `linux/arm64`. Release images are signed with cosign and carry an SBOM and a provenance attestation for each platform. The `main` and `sha-<7 chars>` images are not signed. [Verifying images](https://docs.resolay.com/verifying-images) has the commands and names the early releases that are `linux/amd64` only and unsigned.
 
@@ -53,6 +55,7 @@ Never move, delete, or re-push a tag once it is pushed. Someone may already have
 When there is no tag or no **Release** run after the version pull request is merged:
 
 - **CI failed on the merge commit**: re-run its failed jobs. The tag is created once that run succeeds.
+- **CI was replaced by the run of a newer push**: start it again with `gh run rerun <run-id>`. The tag is created once that run succeeds.
 - **Release tag failed because GitHub refused the tag**: the workflow's token cannot tag a commit when `main` has since changed a workflow file. Push the tag to the commit that the error names, then re-run the failed job, which keeps the tag and starts the release:
 
   ```sh

@@ -160,6 +160,10 @@ export const NotificationsUpTo = z
       description:
         "The newest notification the client shows. Notifications that arrived after it stay as they are.",
     }),
+    inboxTab: InboxTab.optional().openapi({
+      description:
+        "Limits the action to the groups of this tab. A group that a notification after `upToId` moved from `other` to `priority` stays as it is. Without this field, the action applies to both tabs.",
+    }),
   })
   .openapi("NotificationsUpTo");
 export type NotificationsUpTo = z.infer<typeof NotificationsUpTo>;
@@ -297,7 +301,7 @@ export const readAllNotificationsRoute = createRoute({
   responses: {
     204: {
       description:
-        "Every notification up to `upToId` that the inbox shows is read.",
+        "Every notification up to `upToId` that the inbox shows is read. With `inboxTab`, only the notifications of the groups in that tab.",
     },
     400: validationResponse,
     401: unauthenticatedResponse,
@@ -315,7 +319,7 @@ export const archiveReadNotificationsRoute = createRoute({
   responses: {
     204: {
       description:
-        "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived.",
+        "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived. With `inboxTab`, only the groups in that tab.",
     },
     400: validationResponse,
     401: unauthenticatedResponse,
