@@ -75,6 +75,9 @@ test("a notification shows in the Inbox when someone else assigns a task, and th
   await expect(item).toContainText(task.identifier);
   await expect(item).toContainText("Ada Admin assigned you");
   await expect(item).toContainText("Unread");
+  const icon = item.locator("svg path");
+  await expect(icon).toBeVisible();
+  const assignedShape = (await icon.getAttribute("d")) ?? "";
 
   await api.request(createCommentRoute, {
     params: { ref: task.identifier },
@@ -85,6 +88,8 @@ test("a notification shows in the Inbox when someone else assigns a task, and th
   ]);
   await page.reload();
   await expect(item).toContainText("Ada Admin commented");
+  await expect(icon).toBeVisible();
+  await expect(icon).not.toHaveAttribute("d", assignedShape);
   await expect(item).toContainText("Please add the laptop setup step.");
   await expect(item).toContainText("Unread");
 });
@@ -117,6 +122,16 @@ test("U marks the selected notification read, and U again marks it unread", asyn
   await expect(item).toContainText("Unread");
 });
 
+async function toggleShowSnoozed(page: Page, on: boolean) {
+  await page.getByRole("button", { name: "Display options" }).click();
+  const choice = page.getByRole("menuitemcheckbox", { name: "Show snoozed" });
+  await expect(choice).toHaveAttribute("aria-checked", String(!on));
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-checked", String(on));
+  await page.keyboard.press("Escape");
+  await expect(choice).toHaveCount(0);
+}
+
 test("H then 1 hour hides the notification, Show snoozed shows it with its wake time, and Unsnooze brings it back", async ({
   page,
 }) => {
@@ -139,14 +154,14 @@ test("H then 1 hour hides the notification, Show snoozed shows it with its wake 
   await expect(badges).toHaveCount(0);
   await expect(row("Book the venue")).toBeFocused();
 
-  await page.getByLabel("Show snoozed").check();
+  await toggleShowSnoozed(page, true);
   await expect(badges).toContainText("Snoozed until");
 
   await badges.focus();
   await page.keyboard.press("h");
   await dialog.getByRole("button", { name: "Unsnooze" }).click();
   await expect(badges).not.toContainText("Snoozed until");
-  await page.getByLabel("Show snoozed").uncheck();
+  await toggleShowSnoozed(page, false);
   await expect(badges).toBeVisible();
 });
 

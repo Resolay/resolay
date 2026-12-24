@@ -9,13 +9,14 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { endSession, sessionHashOf } from "../src/auth/sessions.ts";
+import { issueSignInLink } from "../src/auth/sign-in-link.ts";
 import { completeSso, type SsoRequest } from "../src/auth/sso/sign-in.ts";
 import { database, one, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
 import { lockIdentitySubject, lockUserAccount } from "../src/db/locks.ts";
 import { appUser, identityProvider, userIdentity } from "../src/db/schema.ts";
 import { createUser } from "../src/db/users.ts";
-import { type Credentials, type Sent, send } from "./client.ts";
+import { type Credentials, type Sent, send, session } from "./client.ts";
 import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   type FakeOidcProvider,
@@ -24,6 +25,8 @@ import {
 } from "./fake-oidc-provider.ts";
 import {
   addUser,
+  adminId,
+  adminPassword,
   invite,
   memberPassword,
   setUpWorkspace,
@@ -155,6 +158,99 @@ const changeIssuer = (workspace: OidcWorkspace) => (tx: Transaction) =>
       config: sql`jsonb_set(${identityProvider.config}, '{issuer}', '"https://other-issuer.example.test/"')`,
     })
     .where(eq(identityProvider.id, workspace.providerId));
+
+describe("a session stores how it was opened", () => {
+  const ways: {
+    way: string;
+    openedWith: string;
+    jit?: boolean;
+    open: (workspace: OidcWorkspace) => Promise<Credentials | null>;
+  }[] = [
+    {
+      way: "workspace setup",
+      openedWith: "password",
+      open: async (workspace) => workspace.admin,
+    },
+    {
+      way: "a password sign-in",
+      openedWith: "password",
+      open: (workspace) =>
+        passwordSession(workspace, "root@example.com", adminPassword),
+    },
+    {
+      way: "an invite accepted with a password",
+      openedWith: "password",
+      open: async (workspace) => {
+        const token = await invite(workspace, "ada@example.com");
+        return session(
+          await send(
+            workspace.app,
+            "POST",
+            `/api/v1/invite-tokens/${token}/accept`,
+            {
+              body: {
+                handle: "ada",
+                displayName: "Ada",
+                password: memberPassword,
+              },
+            },
+          ),
+        );
+      },
+    },
+    {
+      way: "single sign-on that creates an account",
+      openedWith: "sso",
+      jit: true,
+      open: async (workspace) =>
+        (await ssoRoundTrip(workspace.app)).credentials,
+    },
+    {
+      way: "single sign-on that accepts an invite",
+      openedWith: "sso",
+      open: async (workspace) => {
+        await invite(workspace, nora.email);
+        return (await ssoRoundTrip(workspace.app)).credentials;
+      },
+    },
+    {
+      way: "single sign-on with a linked identity",
+      openedWith: "sso",
+      open: async (workspace) => {
+        await invite(workspace, nora.email);
+        await ssoRoundTrip(workspace.app);
+        return (await ssoRoundTrip(workspace.app)).credentials;
+      },
+    },
+    {
+      way: "a sign-in link",
+      openedWith: "link",
+      open: async (workspace) => {
+        const token = await issueSignInLink(
+          database(workspace.pool),
+          await adminId(workspace),
+        );
+        return session(
+          await send(workspace.app, "POST", `/api/v1/sign-in-links/${token}`),
+        );
+      },
+    },
+  ];
+
+  test.each(ways)(
+    "$way stores $openedWith",
+    async ({ openedWith, jit = false, open }) => {
+      const workspace = await workspaceWithOidc(jit);
+      const opened = await open(workspace);
+      if (!opened) throw new Error("No session was opened");
+      const { rows } = await workspace.pool.query(
+        "SELECT opened_with FROM web_session WHERE id_hash = $1",
+        [Buffer.from(sessionHashOf(sessionIdOf(opened)), "base64url")],
+      );
+      expect(rows).toEqual([{ opened_with: openedWith }]);
+    },
+  );
+});
 
 describe("an OIDC completion is bound to the provider's issuer when the code was exchanged", () => {
   test("a sign-in whose provider issuer changes before the account is written is refused, and nothing is stored", async () => {
