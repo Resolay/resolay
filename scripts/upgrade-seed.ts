@@ -978,7 +978,7 @@ const sections: Section[] = [
       return {
         inboxes: [memberInbox, adminInbox],
         snapshots: [
-          ...[tasks.csvExport, tasks.exportApi, tasks.exportButton].map((ref) =>
+          ...Object.values(tasks).map((ref) =>
             read("admin", listTaskSubscribersRoute, {
               params: { ref },
               query: whole,
@@ -1288,8 +1288,21 @@ try {
     callers: Object.fromEntries(
       [...world.signedIn].map(([name, { credential }]) => [name, credential]),
     ),
+    signedIn: Object.fromEntries(
+      [...world.signedIn].map(([name, { caller, id }]) => [
+        name,
+        { id, headers: caller.heldHeaders() },
+      ]),
+    ),
     snapshots,
-    webhooks,
+    webhooks: webhooks.map((webhook) => ({
+      ...webhook,
+      lastSeq: Math.max(
+        ...receiver
+          .at(webhook.receiverPath)
+          .map(({ headers }) => Number(headers["resolay-event-seq"])),
+      ),
+    })),
     chats,
     handOff: parts.find((part) => part.handOff)?.handOff ?? null,
     identityFixture:
