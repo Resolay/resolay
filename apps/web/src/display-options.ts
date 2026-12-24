@@ -31,7 +31,17 @@ export type DisplayChoices = {
   showCompletedTasks: Choices<Display["showCompletedTasks"]> | null;
 };
 
-const shownFields = { fieldPriority: true, fieldAssignee: true } as const;
+const commonDefaults = {
+  fieldPriority: true,
+  fieldAssignee: true,
+  showEmptyGroupsList: false,
+  showEmptyGroupsBoard: true,
+} as const;
+
+export const emptyGroupsKey = {
+  list: "showEmptyGroupsList",
+  board: "showEmptyGroupsBoard",
+} as const satisfies Record<Layout, keyof Display>;
 
 const statusTypeGrouping = { value: "statusType", label: "Status" } as const;
 const priorityGrouping = { value: "priority", label: "Priority" } as const;
@@ -41,6 +51,11 @@ const orderings = [
   { value: "priority", label: "Priority" },
   { value: "dateUpdated", label: "Recently updated" },
   { value: "dateCreated", label: "Newest created" },
+] as const;
+
+export const layoutChoices = [
+  { value: "list", label: "List" },
+  { value: "board", label: "Board" },
 ] as const;
 
 const myTasksChoices: DisplayChoices = {
@@ -58,7 +73,7 @@ const openByStatusType: Display = {
   taskGrouping: "statusType",
   viewOrdering: "priority",
   showCompletedTasks: "none",
-  ...shownFields,
+  ...commonDefaults,
 };
 
 export const displayViews: Record<
@@ -71,13 +86,10 @@ export const displayViews: Record<
       taskGrouping: "status",
       viewOrdering: "priority",
       showCompletedTasks: "all",
-      ...shownFields,
+      ...commonDefaults,
     },
     choices: {
-      layout: [
-        { value: "list", label: "List" },
-        { value: "board", label: "Board" },
-      ],
+      layout: layoutChoices,
       taskGrouping: [
         { value: "status", label: "Status" },
         priorityGrouping,
@@ -97,7 +109,7 @@ export const displayViews: Record<
       taskGrouping: "none",
       viewOrdering: "dateCreated",
       showCompletedTasks: "all",
-      ...shownFields,
+      ...commonDefaults,
     },
     choices: myTasksChoices,
   },
@@ -111,7 +123,7 @@ export const displayViews: Record<
       taskGrouping: "activityDate",
       viewOrdering: "dateMyActivity",
       showCompletedTasks: "all",
-      ...shownFields,
+      ...commonDefaults,
     },
     choices: {
       ...myTasksChoices,

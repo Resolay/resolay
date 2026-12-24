@@ -1,5 +1,10 @@
 import { DropdownMenu } from "radix-ui";
-import { boardGrouping, displayViews } from "../display-options.ts";
+import {
+  boardGrouping,
+  displayViews,
+  emptyGroupsKey,
+  layoutChoices,
+} from "../display-options.ts";
 import { buttonStyles } from "./button.tsx";
 import {
   keepMenuOpen,
@@ -51,6 +56,28 @@ function ChoiceGroup<Value extends string>({
   );
 }
 
+export function CheckChoice({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <DropdownMenu.CheckboxItem
+      checked={checked}
+      onCheckedChange={onChange}
+      onSelect={keepMenuOpen}
+      className={menuItem}
+    >
+      <MenuItemCheck />
+      {label}
+    </DropdownMenu.CheckboxItem>
+  );
+}
+
 const fields: readonly {
   key: "fieldPriority" | "fieldAssignee";
   label: string;
@@ -58,6 +85,52 @@ const fields: readonly {
   { key: "fieldPriority", label: "Priority" },
   { key: "fieldAssignee", label: "Assignee" },
 ];
+
+export function LayoutSwitch({
+  options: { display, change },
+}: {
+  options: DisplayOptions;
+}) {
+  return (
+    <fieldset
+      aria-label="Layout"
+      className="flex h-8 rounded-md border border-line bg-surface p-0.5"
+    >
+      {layoutChoices.map(({ value, label }) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={display.layout === value}
+          onClick={() => change("layout", value)}
+          className="rounded px-2 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
+        >
+          {label}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+export function DisplayTrigger() {
+  return (
+    <MenuTrigger
+      aria-label="Display options"
+      title="Display options"
+      className={buttonStyles("secondary")}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+        <path
+          d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="max-lg:hidden">Display</span>
+    </MenuTrigger>
+  );
+}
 
 export function DisplayMenu({
   options,
@@ -77,26 +150,17 @@ export function DisplayMenu({
       }
     : displayViews[options.view.viewType].choices;
   const onBoard = choices.layout !== null && display.layout === "board";
+  const emptyGroups = emptyGroupsKey[display.layout];
+  const offersEmptyGroups =
+    !localOnly &&
+    choices.layout !== null &&
+    (onBoard || display.taskGrouping !== "none");
   const groupings = onBoard
     ? choices.taskGrouping.filter((choice) => choice.value !== "none")
     : choices.taskGrouping;
   return (
     <Menu modal={false}>
-      <MenuTrigger
-        aria-label="Display options"
-        className={buttonStyles("secondary")}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
-          <path
-            d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-        Display
-      </MenuTrigger>
+      <DisplayTrigger />
       <MenuContent align="end" className="w-60">
         {choices.layout === null ? null : (
           <ChoiceGroup
@@ -128,19 +192,22 @@ export function DisplayMenu({
             onChoose={(completed) => change("showCompletedTasks", completed)}
           />
         )}
+        {offersEmptyGroups ? (
+          <CheckChoice
+            label="Show empty groups"
+            checked={display[emptyGroups]}
+            onChange={(shown) => change(emptyGroups, shown)}
+          />
+        ) : null}
         <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
           <MenuLabel>Display properties</MenuLabel>
           {fields.map(({ key, label }) => (
-            <DropdownMenu.CheckboxItem
+            <CheckChoice
               key={key}
+              label={label}
               checked={display[key]}
-              onCheckedChange={(shown) => change(key, shown)}
-              onSelect={keepMenuOpen}
-              className={menuItem}
-            >
-              <MenuItemCheck />
-              {label}
-            </DropdownMenu.CheckboxItem>
+              onChange={(shown) => change(key, shown)}
+            />
           ))}
         </DropdownMenu.Group>
         {localOnly ? null : (

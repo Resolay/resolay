@@ -5214,6 +5214,9 @@
           "category": {
             "$ref": "#/components/schemas/NotificationCategory"
           },
+          "inboxTab": {
+            "$ref": "#/components/schemas/InboxTab"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -5351,6 +5354,14 @@
           "commentsAndReplies",
           "statusChanges"
         ]
+      },
+      "InboxTab": {
+        "type": "string",
+        "enum": [
+          "priority",
+          "other"
+        ],
+        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, or a mention, read or not. Every other group is `other`."
       },
       "UpdateNotification": {
         "type": "object",
@@ -5745,6 +5756,12 @@
           },
           "fieldAssignee": {
             "type": "boolean"
+          },
+          "showEmptyGroupsList": {
+            "type": "boolean"
+          },
+          "showEmptyGroupsBoard": {
+            "type": "boolean"
           }
         },
         "description": "The keys and values the record's view type takes. A stored key or value the view type no longer takes is left out."
@@ -5800,6 +5817,12 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
                     "type": "boolean"
                   }
                 },
@@ -6127,6 +6150,12 @@
                 "type": "boolean"
               },
               "fieldAssignee": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
                 "type": "boolean"
               }
             },

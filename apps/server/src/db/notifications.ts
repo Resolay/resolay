@@ -3,6 +3,8 @@ import {
   ActorId,
   CommentId,
   commentExcerptLength,
+  InboxTab,
+  inboxTabOf,
   Notification,
   NotificationId,
   type NotificationSettings,
@@ -36,7 +38,6 @@ import {
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
-import type { OutcomeReader } from "./outcome-visibility.ts";
 import {
   comment,
   notification,
@@ -49,6 +50,7 @@ import { actorRefs, readableBy, visibleTo } from "./tasks.ts";
 const InboxRow = z.object({
   id: NotificationId,
   type: NotificationType,
+  inbox_tab: InboxTab,
   task_id: TaskId,
   comment_id: CommentId.nullable(),
   actor_id: ActorId.nullable(),
@@ -60,6 +62,10 @@ const InboxRow = z.object({
   wakes_at: z.coerce.date().nullable(),
 });
 type InboxRow = z.infer<typeof InboxRow>;
+
+const priorityTypes = NotificationType.options.filter(
+  (type) => inboxTabOf[type] === "priority",
+);
 
 export const awake = (snoozedUntilAt: SQL | AnyPgColumn) =>
   sql`(${snoozedUntilAt} IS NULL OR ${snoozedUntilAt} <= statement_timestamp())`;
@@ -134,11 +140,13 @@ export type InboxFilter = {
   limit: number;
 };
 
+export type InboxGroup = { id: NotificationId; shown: Notification | null };
+
 export async function inboxGroups(
   db: Queryable,
   caller: Reader,
   filter: InboxFilter,
-): Promise<Notification[]> {
+): Promise<InboxGroup[]> {
   const reader = caller.actor;
   const { rows } = await db.execute(sql`
     WITH active AS (
@@ -152,13 +160,14 @@ export async function inboxGroups(
         min(a.snoozed_until_at) AS wakes_at,
         bool_or(a.read_at IS NULL AND ${awake(sql.raw("a.snoozed_until_at"))}) AS unread_awake,
         bool_or(a.read_at IS NULL) AS unread_any,
-        max(a.read_at) AS last_read_at
+        max(a.read_at) AS last_read_at,
+        CASE WHEN bool_or(${inArray(sql.raw("a.type"), priorityTypes)}) THEN 'priority' ELSE 'other' END AS inbox_tab
       FROM active a GROUP BY a.task_id
     ), shown AS (
       SELECT g.*, CASE WHEN g.snoozed THEN g.unread_any ELSE g.unread_awake END AS unread
       FROM grouped g
     )
-    SELECT a.id, a.type, a.task_id, a.comment_id, a.actor_id, a.created_at,
+    SELECT a.id, a.type, s.inbox_tab, a.task_id, a.comment_id, a.actor_id, a.created_at,
       a.archived_at, a.emailed_at, s.unread, s.last_read_at,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
@@ -181,8 +190,8 @@ export async function inboxGroups(
 async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
-  reader: OutcomeReader,
-): Promise<Notification[]> {
+  reader: Reader,
+): Promise<InboxGroup[]> {
   const commentIds = rows.flatMap((row) =>
     row.comment_id ? [row.comment_id] : [],
   );
@@ -214,22 +223,25 @@ async function shownNotifications(
     ]),
   );
   return rows.map((row) => {
+    const task = tasks.get(row.task_id);
+    if (!task) return { id: row.id, shown: null };
     const notice = Notification.parse({
       id: row.id,
       type: row.type,
       category: notificationCategoryOf[row.type],
+      inboxTab: row.inbox_tab,
       createdAt: row.created_at.toISOString(),
       readAt: row.unread ? null : (row.last_read_at?.toISOString() ?? null),
       snoozedUntilAt: row.wakes_at?.toISOString() ?? null,
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,
       actor: (row.actor_id && actors.get(row.actor_id)) ?? null,
-      task: tasks.get(row.task_id),
+      task,
       comment: row.comment_id
         ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
         : null,
     });
-    return { ...notice, task: withTeamId(notice.task) };
+    return { id: row.id, shown: { ...notice, task: withTeamId(notice.task) } };
   });
 }
 

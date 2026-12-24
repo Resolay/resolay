@@ -1240,6 +1240,89 @@ describe("a request schema, compared beyond what oasdiff reports", () => {
     },
   );
 
+  const viewSaving = (viewType: Schema, required = ["viewType"]) => ({
+    ...object({ viewType, layout: { type: "string" } }, required),
+    additionalProperties: false,
+  });
+  const allTasks = viewSaving({ type: "string", const: "allTasks" });
+  const myTasks = viewSaving({ type: "string", const: "myTasks" });
+  const activeTasks = viewSaving({ type: "string", const: "activeTasks" });
+  const idsAfterJoining = (released: Schema[], alternative: Schema) =>
+    ids(
+      creatingProjectFrom({ oneOf: released }),
+      creatingProjectFrom({ oneOf: [...released, alternative] }),
+    );
+
+  test(
+    "passes when a oneOf of objects gains an alternative, or one gains an optional property, and a property that all require accepts no common value",
+    startingOasdiff,
+    () => {
+      const base = creatingProjectFrom({ oneOf: [allTasks, myTasks] });
+      for (const alternatives of [
+        [allTasks, myTasks, activeTasks],
+        [
+          allTasks,
+          myTasks,
+          viewSaving({ type: "string", enum: ["activeTasks", "backlog"] }),
+        ],
+        [allTasks, myTasks, viewSaving({ type: "integer" })],
+        [
+          {
+            ...allTasks,
+            properties: {
+              ...allTasks.properties,
+              showEmptyGroupsList: { type: "boolean" },
+            },
+          },
+          myTasks,
+        ],
+      ]) {
+        expect(ids(base, creatingProjectFrom({ oneOf: alternatives }))).toEqual(
+          [],
+        );
+      }
+    },
+  );
+
+  test.each<[string, Schema]>([
+    ["has the same constant", viewSaving({ type: "string", const: "myTasks" })],
+    [
+      "accepts one of the released values",
+      viewSaving({ type: "string", enum: ["activeTasks", "myTasks"] }),
+    ],
+    ["accepts any value", viewSaving({ type: "string" })],
+    [
+      "does not require the property",
+      viewSaving({ type: "string", const: "activeTasks" }, []),
+    ],
+    [
+      "requires only another property",
+      viewSaving({ type: "string", const: "activeTasks" }, ["layout"]),
+    ],
+  ])(
+    "fails when a oneOf of objects gains an alternative that %s",
+    startingOasdiff,
+    (_, alternative) => {
+      expect(idsAfterJoining([allTasks, myTasks], alternative)).toEqual([
+        "request-input-one-of-alternative-added",
+      ]);
+    },
+  );
+
+  test(
+    "fails when a oneOf gains an object that also accepts null beside another that does",
+    startingOasdiff,
+    () => {
+      const orNull = (schema: Schema) => ({
+        ...schema,
+        type: ["object", "null"],
+      });
+      expect(
+        idsAfterJoining([allTasks, orNull(myTasks)], orNull(activeTasks)),
+      ).toContain("request-input-one-of-alternative-added");
+    },
+  );
+
   test(
     "fails when a body property becomes a oneOf of itself and an alternative that overlaps it",
     startingOasdiff,

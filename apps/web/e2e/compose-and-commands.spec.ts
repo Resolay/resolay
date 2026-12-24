@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
+  createOutcomeRoute,
   createProjectRoute,
+  createStatusRoute,
   createTaskRoute,
   listStatusesRoute,
   listTaskSubscribersRoute,
@@ -12,7 +14,11 @@ import {
   updateProjectRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { newReader, type Reader, workspace } from "./people.ts";
+import { answered } from "./api.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
+import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -82,7 +88,7 @@ async function blur(page: Page) {
 
 async function pressInTheMenu(page: Page, query: string, option: string) {
   await commandMenu(page).getByRole("combobox").fill(query);
-  await expect(activeOption(page)).toHaveText(option);
+  await expect(activeOption(page)).toHaveAccessibleName(option);
   await page.keyboard.press("Enter");
 }
 
@@ -97,7 +103,9 @@ test("enter on project opens the matching team before the Projects commands", as
   await signIn(page, reader.credentials);
   await page.keyboard.press("Control+k");
   await commandMenu(page).getByRole("combobox").pressSequentially("project");
-  await expect(activeOption(page)).toHaveText("Go to Project Operations");
+  await expect(activeOption(page)).toHaveAccessibleName(
+    "Go to Project Operations",
+  );
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/teams/${team.key}`);
 });
@@ -313,7 +321,9 @@ test("C opens New task in the project the page shows with the title focused, a b
     garden.id,
   );
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
-  await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue("");
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: Default (Backlog)",
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.type("Water the ferns");
   const description = dialog.getByRole("textbox", { name: "Description" });
@@ -361,10 +371,9 @@ test("C opens New task in the project the page shows with the title focused, a b
 
   await visit(page, `/teams/${garden.key}?view=board`);
   await page.getByRole("button", { name: "New task in In Progress" }).click();
-  await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue(/.+/);
-  await expect(
-    dialog.getByLabel("Status", { exact: true }).locator("option:checked"),
-  ).toHaveText("In Progress");
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: In Progress",
+  );
   await page.keyboard.type("Prune the roses");
   await expect(
     dialog.getByRole("button", { name: "Create task" }),
@@ -420,9 +429,9 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await dialog.getByRole("textbox", { name: "Title" }).fill("Fix the gate");
   await dialog.getByRole("textbox", { name: "Description" }).click();
   await page.keyboard.type("The latch sticks.");
-  await dialog.getByLabel("Priority").selectOption({ label: "High" });
-  const assignee = dialog.getByLabel("Assignee");
-  await assignee.selectOption({ label: helper.user.displayName });
+  await chooseFromChip(propertyChip(dialog, "Priority"), "High");
+  const assignee = propertyChip(dialog, "Assignee");
+  await chooseFromChip(assignee, helper.user.displayName);
   await api.request(removeProjectMemberRoute, {
     params: { key: garden.key, actorId: helper.user.id },
   });
@@ -438,9 +447,11 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await expect(dialog.getByRole("textbox", { name: "Description" })).toHaveText(
     "The latch sticks.",
   );
-  await expect(dialog.getByLabel("Priority")).toHaveValue("2");
+  await expect(propertyChip(dialog, "Priority")).toHaveAccessibleName(
+    "Priority: High",
+  );
 
-  await assignee.selectOption({ label: "No assignee" });
+  await chooseFromChip(assignee, "No assignee");
   await expect(
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
@@ -536,29 +547,172 @@ test("changing the project clears a status and an assignee the new project does 
   expect(projectNames).toContain(garden.name);
   expect(projectNames).toContain(orchard.name);
   expect(projectNames).not.toContain(hidden.name);
-  const assignee = dialog.getByLabel("Assignee");
-  await expect(assignee.locator("option")).toContainText([
+  const assignee = propertyChip(dialog, "Assignee");
+  const offered = await openChip(assignee);
+  await expect(offered.getByRole("menuitem")).toContainText([
     "No assignee",
     gardener.user.displayName,
   ]);
+  await page.keyboard.press("Escape");
   await dialog.getByRole("textbox", { name: "Title" }).fill("Pick apples");
-  await assignee.selectOption({ label: gardener.user.displayName });
+  await chooseFromChip(assignee, gardener.user.displayName);
 
   await projectField.selectOption({ label: orchard.name });
-  await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue("");
-  await expect(assignee).toHaveValue("");
-  await expect(assignee.locator("option")).not.toContainText([
-    gardener.user.displayName,
-  ]);
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: Default (Backlog)",
+  );
+  await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+  await openChip(assignee);
+  await expect(
+    offered.getByRole("menuitem", { name: reader.user.displayName }),
+  ).toBeVisible();
+  await expect(
+    offered.getByRole("menuitem", { name: gardener.user.displayName }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Pick apples",
   );
 
-  await assignee.selectOption({ label: reader.user.displayName });
+  await chooseFromChip(assignee, reader.user.displayName);
   await projectField.selectOption({ label: garden.name });
-  await expect(assignee.locator("option:checked")).toHaveText(
-    reader.user.displayName,
+  await expect(assignee).toHaveAccessibleName(
+    `Assignee: ${reader.user.displayName}`,
   );
+});
+
+test("the property chips of New task open their menus by keyboard, Escape gives focus back to the chip and keeps the dialog open, and the chosen values are sent", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: garden.key },
+  });
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}`);
+  await page.keyboard.press("c");
+  const dialog = composer(page);
+  await page.keyboard.type("Rake the leaves");
+  const menu = page.getByRole("menu");
+  for (const [property, current, choice] of [
+    ["Status", "Default (Backlog)", "Todo"],
+    ["Priority", "No priority", "High"],
+    ["Assignee", "No assignee", reader.user.displayName],
+  ] as const) {
+    const chip = propertyChip(dialog, property);
+    await expect(chip).toBeEnabled();
+    await expect(chip).toHaveAccessibleName(`${property}: ${current}`);
+    await expect(chip).toHaveText(current);
+    await expect(chip.locator("svg")).toBeVisible();
+    await chip.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(chip).toBeFocused();
+    await expect(chip).toHaveAccessibleName(`${property}: ${current}`);
+
+    await page.keyboard.press("Enter");
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await page.keyboard.type(choice);
+    await expect(
+      menu.getByRole("menuitem", { name: choice, exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(chip).toBeFocused();
+    await expect(chip).toHaveAccessibleName(`${property}: ${choice}`);
+  }
+  const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  expect((await created).request().postDataJSON()).toEqual({
+    projectId: garden.id,
+    title: "Rake the leaves",
+    description: "",
+    priority: 2,
+    statusId: statuses.find(({ name }) => name === "Todo")?.id,
+    assigneeId: reader.user.id,
+  });
+});
+
+test("at 390 pixels the properties of New task wrap and stay inside the dialog with long values, and a chip has the full value as its title", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const status = await api.request(createStatusRoute, {
+    params: { key: garden.key },
+    body: { name: "S".repeat(50), type: "started", color: "#5e6ad2" },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: "P".repeat(255), leadTeamId: garden.id },
+  });
+  const handle = `long-${suffix()}`;
+  const member = await joinByInvite(api, {
+    email: `${handle}@example.test`,
+    handle,
+    displayName: "M".repeat(100),
+    password: passphrases.reader,
+    role: "member",
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: garden.key, actorId: member.id },
+    body: { role: "member" },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  const dialog = composer(page);
+  const project = dialog.getByRole("combobox", { name: "Project" });
+  await project.selectOption(outcome.id);
+  for (const [property, choice] of [
+    ["Status", status.name],
+    ["Assignee", member.displayName],
+  ] as const) {
+    const chip = propertyChip(dialog, property);
+    const menu = await openChip(chip);
+    await expect
+      .poll(() =>
+        menu.evaluate((element) => {
+          const { left, right } = element.getBoundingClientRect();
+          return (
+            left >= 0 &&
+            right <= window.innerWidth &&
+            element.scrollWidth <= element.clientWidth
+          );
+        }),
+      )
+      .toBe(true);
+    await menu.getByRole("menuitem", { name: choice, exact: true }).click();
+    await expect(chip).toHaveAccessibleName(`${property}: ${choice}`);
+    await expect(chip).toHaveAttribute("title", choice);
+  }
+  await expectNoHorizontalScroll(page);
+  const row = dialog.locator("form > div").first();
+  expect(
+    await row.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0);
+  const bounds = await dialog.boundingBox();
+  if (bounds === null) throw new Error("Dialog has no bounds");
+  const tops = new Set<number>();
+  for (const control of [
+    propertyChip(dialog, "Status"),
+    propertyChip(dialog, "Priority"),
+    propertyChip(dialog, "Assignee"),
+    project,
+  ]) {
+    const box = await control.boundingBox();
+    if (box === null) throw new Error("Control has no bounds");
+    expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    tops.add(box.y);
+  }
+  expect(tops.size).toBeGreaterThan(1);
 });
 
 test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
@@ -634,6 +788,62 @@ test("the command menu finds tasks by title and by current or earlier identifier
   await menu.getByRole("combobox").fill(word);
   await expect(found).toHaveCount(1);
   await expect(found).toContainText(secret.identifier);
+});
+
+test("each result starts with an icon outside its name, a command with a key describes it while single-key shortcuts are on, and the typed words are marked in commands and task titles without changing their names", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const word = `aster${suffix()}`;
+  const todo = await newTask(api, garden, `Water (${word}) today`, "Todo");
+  const done = await newTask(api, garden, `Cut ${word}`, "Done");
+  await signIn(page, reader.credentials);
+  await visit(page, `/tasks/${todo.identifier}`);
+
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  const option = (name: string) =>
+    menu.getByRole("option", { name, exact: true });
+  const names = [
+    "Change status…",
+    "Create new task",
+    "Go to Inbox",
+    "Turn off single-key shortcuts",
+  ];
+  const icons = await Promise.all(
+    names.map((name) => option(name).locator("svg[aria-hidden]").innerHTML()),
+  );
+  expect(new Set(icons.slice(0, 3)).size).toBe(3);
+  expect(icons[3]).toBe(icons[0]);
+  await expect(
+    option(`Go to ${garden.name}`).locator("[aria-hidden]"),
+  ).toHaveText("G");
+
+  const create = option("Create new task");
+  await expect(create).toHaveAccessibleDescription("C");
+  await expect(create.locator("kbd")).toBeVisible();
+  await expect(menu.locator("kbd")).toHaveCount(1);
+
+  await menu.getByRole("combobox").fill("TASK new");
+  await expect(create.locator("mark")).toHaveText(["new", "task"]);
+
+  await menu.getByRole("combobox").fill(`${word}) `);
+  const found = option(`${todo.identifier} ${todo.title}`);
+  await expect(found.locator("mark")).toHaveText([`${word})`]);
+  await expect(found.locator("[data-status-type=unstarted]")).toBeVisible();
+  await expect(
+    option(`${done.identifier} ${done.title}`).locator(
+      "[data-status-type=completed]",
+    ),
+  ).toBeVisible();
+
+  await pressInTheMenu(page, "single-key", "Turn off single-key shortcuts");
+  await page.keyboard.press("Control+k");
+  await expect(create).toBeVisible();
+  await expect(create).toHaveAccessibleDescription("");
+  await expect(menu.locator("kbd")).toHaveCount(0);
 });
 
 test("on a task, the command menu opens the status and priority pickers, subscribes and unsubscribes, and starts a task in the same project; each picker and dialog gives focus back when closed", async ({

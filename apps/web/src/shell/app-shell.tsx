@@ -40,6 +40,13 @@ import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
+import {
+  ComposeIcon,
+  InboxIcon,
+  MenuIcon,
+  MyTasksIcon,
+  TeamTile,
+} from "../ui/icons.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
 import {
   Menu,
@@ -321,6 +328,7 @@ function MyTasksLink() {
       aria-current={onAnyTab ? "page" : undefined}
       className={sidebarItem}
     >
+      <MyTasksIcon />
       My tasks
     </Link>
   );
@@ -336,6 +344,7 @@ function InboxLink() {
   const { data: badge = null } = useQuery(unreadInboxBadgeQuery);
   return (
     <Link to="/inbox" className={sidebarItem}>
+      <InboxIcon />
       Inbox{" "}
       {badge === null ? null : (
         <span className="ml-auto min-w-5 rounded-full bg-focus px-1.5 text-center text-[11px] font-semibold text-primary-ink tabular-nums">
@@ -402,12 +411,7 @@ function ProjectNav() {
 function ProjectName({ project }: { project: Project }) {
   return (
     <>
-      <span
-        aria-hidden
-        className="grid size-4.5 shrink-0 place-items-center rounded border border-line text-[10px] font-semibold"
-      >
-        {Array.from(project.name)[0]?.toUpperCase()}
-      </span>
+      <TeamTile name={project.name} />
       <span className="truncate">{project.name}</span>
     </>
   );
@@ -573,35 +577,6 @@ function SearchIcon() {
       />
       <path
         d="m10.25 10.25 3 3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function ComposeIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden className="size-4">
-      <path
-        d="M8.5 2.75H4.25a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V7.5M11.75 2.25l2 2L8.5 9.5l-2.5.5.5-2.5z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function MenuIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden className="size-4">
-      <path
-        d="M2.5 4h11M2.5 8h11M2.5 12h11"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.5"

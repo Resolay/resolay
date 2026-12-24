@@ -1,0 +1,87 @@
+import type { NotificationType } from "@resolay/schema";
+
+function LineIcon({ d, className = "" }: { d: string; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      aria-hidden
+      className={`size-4 shrink-0 ${className}`}
+    >
+      <path
+        d={d}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ComposeIcon() {
+  return (
+    <LineIcon d="M8.5 2.75H4.25a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V7.5M11.75 2.25l2 2L8.5 9.5l-2.5.5.5-2.5z" />
+  );
+}
+
+export function MenuIcon() {
+  return <LineIcon d="M2.5 4h11M2.5 8h11M2.5 12h11" />;
+}
+
+export function InboxIcon() {
+  return (
+    <LineIcon
+      className="mx-px"
+      d="M2.5 9.25 4.25 3.5h7.5l1.75 5.75v2.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM2.5 9.25h3l1 1.5h3l1-1.5h3"
+    />
+  );
+}
+
+export function MyTasksIcon() {
+  return (
+    <LineIcon
+      className="mx-px"
+      d="M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M5.5 8.25l1.75 1.75 3.25-3.75"
+    />
+  );
+}
+
+const person =
+  "M6.5 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M2 13.5a4.5 4.5 0 0 1 9 0";
+const bubble =
+  "M3.5 2.75h9a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5l-3 2.5v-2.5h-1a1.5 1.5 0 0 1-1.5-1.5v-5a1.5 1.5 0 0 1 1.5-1.5";
+
+const notificationShapes: Record<NotificationType, string> = {
+  taskAssignedToYou: `${person}M13 5v4M11 7h4`,
+  taskDelegatedToYou: "M2.5 8h8M7.25 4.75 10.5 8l-3.25 3.25M13.5 3.5v9",
+  taskReturnedToYou: "M5.5 3 2.5 6l3 3M2.5 6h7.25a3.5 3.5 0 0 1 0 7H6",
+  taskUnassignedFromYou: `${person}M11 7h4`,
+  taskMention:
+    "M10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0v.75a1.5 1.5 0 0 0 3 0V8a5.5 5.5 0 1 0-2.25 4.4",
+  taskCommentMention: `${bubble}M8 4.75v2M8 8.75v.01`,
+  taskNewComment: bubble,
+  taskStatusChanged:
+    "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5.5a2.5 2.5 0 0 1 0 5z",
+  taskPriorityUrgent:
+    "M4 2.5h8A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5M8 5v3.5M8 11v.01",
+  taskUnblocked:
+    "M4 7.5h8a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1M5.5 7.5V5a2.5 2.5 0 0 1 4.9-.7",
+};
+
+export function NotificationIcon({ type }: { type: NotificationType }) {
+  return (
+    <LineIcon className="mt-0.5 text-ink-muted" d={notificationShapes[type]} />
+  );
+}
+
+export function TeamTile({ name }: { name: string }) {
+  return (
+    <span
+      aria-hidden
+      className="grid size-4.5 shrink-0 place-items-center rounded border border-line text-[10px] font-semibold"
+    >
+      {Array.from(name)[0]?.toUpperCase()}
+    </span>
+  );
+}

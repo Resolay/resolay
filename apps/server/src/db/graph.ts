@@ -13,9 +13,9 @@ import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
-import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
+import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { dependency, project, status, task } from "./schema.ts";
-import { isBlockedColumn, readableBy } from "./tasks.ts";
+import { isBlockedColumn, readableBy, visibleTo } from "./tasks.ts";
 
 type Way = "up" | "down";
 
@@ -75,16 +75,13 @@ async function neighbors(
     .orderBy(asc(task.id));
 }
 
-type Reached = { ids: TaskId[]; hidden: ReadonlySet<TaskId> };
-
 async function walk(
   db: Queryable,
   reader: Reader,
   rootId: TaskId,
   { direction, depth, edges }: TaskGraphQuery,
-): Promise<{ reached: Reached; truncated: boolean }> {
+): Promise<{ ids: TaskId[]; truncated: boolean }> {
   const reached = new Set<TaskId>([rootId]);
-  const hidden = new Set<TaskId>();
   const seen = { up: new Set<TaskId>(), down: new Set<TaskId>() };
   const frontier: Record<Way, TaskId[]> = {
     up: direction === "down" ? [] : [rootId],
@@ -107,18 +104,17 @@ async function walk(
           return [];
         }
         reached.add(id);
-        if (!readable) hidden.add(id);
         return readable ? [id] : [];
       });
     }
   }
-  return { reached: { ids: [...reached], hidden }, truncated };
+  return { ids: [...reached], truncated };
 }
 
 export async function summaries(
   db: Queryable,
   ids: readonly TaskId[],
-  reader?: OutcomeReader,
+  reader?: Reader,
 ): Promise<Map<TaskId, TaskSummary>> {
   if (ids.length === 0) return new Map();
   const rows = await db
@@ -139,7 +135,7 @@ export async function summaries(
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .innerJoin(status, eq(status.id, task.statusId))
-    .where(inArray(task.id, [...ids]));
+    .where(and(inArray(task.id, [...ids]), reader && visibleTo(reader)));
   return new Map(
     rows.map(({ key, number, ...row }) => [
       row.id,
@@ -188,33 +184,26 @@ export async function graphAround(
   rootId: TaskId,
   options: TaskGraphQuery,
 ): Promise<TaskGraph> {
-  const { reached, truncated } = await walk(db, caller, rootId, options);
-  const { hidden } = reached;
-  const nodes = await summaries(
-    db,
-    reached.ids.filter((id) => !hidden.has(id)),
-    caller,
-  );
-  const edges = (await edgesAmong(db, reached.ids, options.edges)).filter(
-    (edge) => !(hidden.has(edge.from) && hidden.has(edge.to)),
+  const { ids, truncated } = await walk(db, caller, rootId, options);
+  const nodes = await summaries(db, ids, caller);
+  const edges = (await edgesAmong(db, ids, options.edges)).filter(
+    (edge) => nodes.has(edge.from) || nodes.has(edge.to),
   );
   const ordered =
     options.order === "topological"
       ? topologicalOrder(
-          reached.ids,
+          ids,
           edges.flatMap((edge) =>
             edge.kind === "blocks"
               ? [{ blockerId: edge.from, blockedId: edge.to }]
               : [],
           ),
         )
-      : reached.ids;
+      : ids;
   return {
-    nodes: ordered.flatMap((id): GraphNode[] => {
-      if (hidden.has(id)) return [{ id, hidden: true }];
-      const node = nodes.get(id);
-      return node ? [node] : [];
-    }),
+    nodes: ordered.map(
+      (id): GraphNode => nodes.get(id) ?? { id, hidden: true },
+    ),
     edges,
     truncated,
   };
