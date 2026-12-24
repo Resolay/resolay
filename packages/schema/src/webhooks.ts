@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { deprecationPrefix } from "./deprecation.ts";
 import {
   DisabledReason,
   EventSeq,
@@ -245,10 +246,15 @@ export const egressBlockedResponse = problemResponse(
   "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
 );
 
+const teamOwnerKeys =
+  "A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.";
+const deprecatedKeys = `${deprecationPrefix} access with a key that lacks \`read\`, or with a key that lacks \`admin\` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. ${teamOwnerKeys}`;
+
 export const listWebhooksRoute = createRoute({
   method: "get",
   path: "/api/v1/webhooks",
   operationId: "listWebhooks",
+  description: `${deprecationPrefix} access with a key that lacks \`read\`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks \`admin\`, which a later release leaves out. The operation stays. ${teamOwnerKeys}`,
   security: authenticated,
   request: { query: PageQuery },
   responses: {
@@ -258,7 +264,9 @@ export const listWebhooksRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: missingScopeResponse,
+    403: problemResponse(
+      `${deprecationPrefix} this answer to a member. A later release answers \`200\` with the webhooks of the Teams the member owns, or an empty list. The \`403\` stays for a key that lacks a scope this needs, for an agent, and for an MCP client.`,
+    ),
   },
 });
 
@@ -266,6 +274,7 @@ export const createWebhookRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks",
   operationId: "createWebhook",
+  description: deprecatedKeys,
   security: authenticated,
   request: { body: { required: true, ...json(CreateWebhook) } },
   responses: {
@@ -284,6 +293,7 @@ export const getWebhookRoute = createRoute({
   method: "get",
   path: "/api/v1/webhooks/{id}",
   operationId: "getWebhook",
+  description: deprecatedKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {
@@ -299,6 +309,7 @@ export const updateWebhookRoute = createRoute({
   method: "patch",
   path: "/api/v1/webhooks/{id}",
   operationId: "updateWebhook",
+  description: deprecatedKeys,
   security: authenticated,
   request: {
     params: webhookParams,
@@ -321,6 +332,7 @@ export const deleteWebhookRoute = createRoute({
   method: "delete",
   path: "/api/v1/webhooks/{id}",
   operationId: "deleteWebhook",
+  description: deprecatedKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {
@@ -336,6 +348,7 @@ export const rotateWebhookSecretRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks/{id}/rotate-secret",
   operationId: "rotateWebhookSecret",
+  description: deprecatedKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {
@@ -355,6 +368,7 @@ export const listDeliveriesRoute = createRoute({
   method: "get",
   path: "/api/v1/webhooks/{id}/deliveries",
   operationId: "listWebhookDeliveries",
+  description: deprecatedKeys,
   security: authenticated,
   request: {
     params: webhookParams,
@@ -379,6 +393,7 @@ export const replayWebhookRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks/{id}/replay",
   operationId: "replayWebhook",
+  description: deprecatedKeys,
   security: authenticated,
   request: {
     params: webhookParams,
@@ -404,6 +419,7 @@ export const pingWebhookRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks/{id}/ping",
   operationId: "pingWebhook",
+  description: deprecatedKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {

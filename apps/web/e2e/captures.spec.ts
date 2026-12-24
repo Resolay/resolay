@@ -1,5 +1,5 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { claimCapturesFolder, claimedPath } from "../scripts/capture-folder.ts";
 import {
   capturePath,
@@ -68,8 +68,7 @@ for (const { screen, variant, path } of captures) {
   test(`${screen.id} at ${variant.id}: ${screen.title}`, async ({
     browser,
   }) => {
-    const file = claimedPath(capturesDir, path, thisRun());
-    rmSync(file, { force: true });
+    rmSync(claimedPath(capturesDir, path, thisRun()), { force: true });
     await showScreen(browser, variant, screen, world, async (page) => {
       await expect(
         page.getByText("You will not see it again"),
@@ -84,13 +83,15 @@ for (const { screen, variant, path } of captures) {
         for (const each of await masked.all()) await expect(each).toBeVisible();
         mask.push(masked);
       }
-      await page.screenshot({
-        path: file,
+      const image = await page.screenshot({
         animations: "disabled",
         caret: "hide",
         mask,
         maskColor: "#808080",
       });
+      const file = claimedPath(capturesDir, path, thisRun());
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, image);
     });
   });
 }
