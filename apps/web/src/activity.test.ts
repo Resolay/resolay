@@ -86,6 +86,23 @@ describe("activity sentences", () => {
     ]);
   });
 
+  test("a linked or unlinked pull request is named by its repository and number", () => {
+    const change = { ...base, kind: "change" as const, handoff: null };
+    const url = "https://github.com/acme/web/pull/128";
+    expect(
+      activitySentence({
+        ...change,
+        changes: { pullRequest: { from: null, to: url } },
+      }),
+    ).toEqual(["linked acme/web#128", " on"]);
+    expect(
+      activitySentence({
+        ...change,
+        changes: { pullRequest: { from: url, to: null } },
+      }),
+    ).toEqual(["unlinked acme/web#128", " on"]);
+  });
+
   test("assignment, delegation, title and priority each contribute once to a multi-field change", () => {
     expect(
       activitySentence({

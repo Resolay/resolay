@@ -24,6 +24,7 @@ import {
   GraphNode,
   HandoffComment,
   latestCommentsShown,
+  PullRequestLink,
   ResolvedOrHiddenTask,
   Task,
   TaskChange,
@@ -253,11 +254,23 @@ const descriptionMentions = z.array(ActorId).optional().openapi({
     "Actors the description mentions as `@handle` that the description before this write did not mention. Present on `task.created`, and on a `task.updated` that changes the description.",
 });
 
+const linkedPullRequests = z
+  .array(PullRequestLink.pick({ url: true, title: true }))
+  .optional()
+  .openapi({
+    description:
+      "The task's linked pull requests after the write. Present when the write linked or unlinked one, or replaced a title.",
+  });
+
 export const TaskCreatedEvent = z
   .object({
     ...envelopeFields,
     type: z.literal("task.created"),
-    data: z.object({ object: Task, mentions: descriptionMentions }),
+    data: z.object({
+      object: Task,
+      mentions: descriptionMentions,
+      pullRequests: linkedPullRequests,
+    }),
   })
   .openapi("TaskCreatedEvent");
 
@@ -267,10 +280,16 @@ export const TaskUpdatedEvent = z
     type: z.literal("task.updated"),
     data: z.object({
       object: Task,
-      previous: Task.omit({ outcomeId: true }).partial().extend({
-        outcomeId: Task.shape.outcomeId.removeDefault().optional(),
-      }),
+      previous: Task.omit({ outcomeId: true, pullRequestCount: true })
+        .partial()
+        .extend({
+          outcomeId: Task.shape.outcomeId.removeDefault().optional(),
+          pullRequestCount: Task.shape.pullRequestCount
+            .removeDefault()
+            .optional(),
+        }),
       mentions: descriptionMentions,
+      pullRequests: linkedPullRequests,
     }),
   })
   .openapi("TaskUpdatedEvent");

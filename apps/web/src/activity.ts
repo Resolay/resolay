@@ -5,6 +5,7 @@ import {
   ActorId,
   type TaskChanges,
 } from "@resolay/schema";
+import { pullRequestSentence } from "./changes.ts";
 
 export const kindLabels: Record<ActivityKind, string> = {
   created: "Created",
@@ -86,6 +87,9 @@ export function activitySentence(entry: ActivityEntry): SentencePart[] {
   }
   for (const [field, text] of Object.entries(changedField)) {
     if (changes[field as keyof TaskChanges]) actions.push([text]);
+  }
+  if (changes.pullRequest) {
+    actions.push([pullRequestSentence(changes.pullRequest)]);
   }
   if (changes.archivedAt) {
     actions.push([
