@@ -10,6 +10,7 @@ import {
   isIosOutsideTheApp,
   type PushRegistration,
   pushChannelOf,
+  pushLocksAvailable,
   pushRequestDeadline,
   registerSubscription,
   renewUnderTheCurrentKey,
@@ -24,7 +25,7 @@ export const pushManagerOn =
   serviceWorkerOn &&
   "PushManager" in window &&
   "Notification" in window &&
-  "locks" in navigator;
+  pushLocksAvailable();
 
 export function iosOutsideTheApp(): boolean {
   return isIosOutsideTheApp(navigator, {

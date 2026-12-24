@@ -14,6 +14,7 @@ import {
 import {
   inPushOrder,
   pushChannelOf,
+  pushLocksAvailable,
   registerSubscription,
   subscribeAndRegister,
   unsubscribe,
@@ -156,14 +157,12 @@ function endSession(event: FetchEvent): void {
 }
 
 async function endPushIf(sessionEnded: Promise<boolean>): Promise<void> {
-  let started = false;
   const endPush = async () => {
-    started = true;
     if (await sessionEnded) await unsubscribe(self.registration.pushManager);
   };
-  await inPushOrder(endPush)
-    .catch(() => (started ? undefined : endPush()))
-    .catch(() => {});
+  await (pushLocksAvailable() ? inPushOrder(endPush) : endPush()).catch(
+    () => {},
+  );
 }
 
 async function fromPrecache(request: Request | string): Promise<Response> {

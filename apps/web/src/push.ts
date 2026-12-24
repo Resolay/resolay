@@ -84,6 +84,10 @@ export type BrowserPushManager = {
   }): Promise<BrowserSubscription>;
 };
 
+export function pushLocksAvailable(): boolean {
+  return typeof navigator.locks?.request === "function";
+}
+
 export async function inPushOrder(work: () => Promise<void>): Promise<void> {
   await navigator.locks.request("resolay-push", work);
 }

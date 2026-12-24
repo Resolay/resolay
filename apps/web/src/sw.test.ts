@@ -272,6 +272,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const release of held.splice(0)) release();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -613,38 +614,54 @@ describe("saved answers when the push cleanup stalls or fails", () => {
   });
 });
 
-describe.each(["missing", "throwing", "rejecting"] as const)(
-  "with %s Web Locks",
-  (locks) => {
-    test("signing in and opening the app answer, delete the saved answers, and end the outgoing person's push", async () => {
-      const device = await adaSignedIn(locks);
-      await device.push.pushManager.subscribe({
-        applicationServerKey: new Uint8Array([1, 1, 1]),
-      });
-
-      expect((await device.signIn("grace")).status).toBe(200);
-      expect(await device.failures()).toEqual([]);
-      expect(device.push.endpoint()).toBeNull();
-      expect(device.cache.savedOfThePerson()).toEqual([]);
-
-      expect((await device.openTheApp()).status).toBe(200);
-      expect(await device.failures()).toEqual([]);
-      expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+describe.each([
+  { locks: "missing", outgoingPush: null },
+  { locks: "throwing", outgoingPush: "https://push.example.test/1" },
+  { locks: "rejecting", outgoingPush: "https://push.example.test/1" },
+] as const)("with $locks Web Locks", ({ locks, outgoingPush }) => {
+  test(`signing in and opening the app answer, delete the saved answers, and ${outgoingPush === null ? "end" : "keep"} the outgoing person's push`, async () => {
+    const device = await adaSignedIn(locks);
+    await device.push.pushManager.subscribe({
+      applicationServerKey: new Uint8Array([1, 1, 1]),
     });
 
-    test("nothing is subscribed or registered", async () => {
-      const device = await adaSignedIn(locks);
+    expect((await device.signIn("grace")).status).toBe(200);
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBe(outgoingPush);
+    expect(device.cache.savedOfThePerson()).toEqual([]);
 
-      await expect(device.turnOnPush()).rejects.toThrow();
-      await device.renewPushAtStart();
-      device.theBrowserReplacesTheSubscription();
+    expect((await device.openTheApp()).status).toBe(200);
+    expect(await device.failures()).toEqual([]);
+    expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+  });
 
-      expect(await device.failures()).toEqual([]);
-      expect(device.push.endpoint()).toBeNull();
-      expect(device.server.registered.size).toBe(0);
-    });
-  },
-);
+  test("nothing is subscribed or registered", async () => {
+    const device = await adaSignedIn(locks);
+
+    await expect(device.turnOnPush()).rejects.toThrow();
+    await device.renewPushAtStart();
+    device.theBrowserReplacesTheSubscription();
+
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBeNull();
+    expect(device.server.registered.size).toBe(0);
+  });
+});
+
+test("a cleanup whose lock request is refused once keeps the subscription that the next person inherits", async () => {
+  const device = await adaWithPush();
+  const unsubscription = holdNext(device.push.unsubscribe);
+  vi.spyOn(navigator.locks, "request").mockRejectedValueOnce(
+    new Error("Locks are refused"),
+  );
+
+  await device.signIn("grace");
+  await device.turnOnPush();
+  unsubscription.release();
+
+  expect(device.push.endpoint()).toBe("https://push.example.test/1");
+  await expectPushToReach(device, "grace");
+});
 
 test("push is available only with Web Locks", async () => {
   expect((await browser("working")).pushManagerOn).toBe(true);
