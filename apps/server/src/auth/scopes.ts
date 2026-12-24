@@ -16,18 +16,6 @@ export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {
   return authority === "full" && isWorkspaceAdmin(actor);
 }
 
-function canManageEveryWebhook({
-  actor,
-  scopes,
-}: {
-  actor: Actor;
-  scopes: ReadonlySet<Scope>;
-}): boolean {
-  return isWorkspaceAdmin(actor) && scopes.has("webhooks:manage");
-}
-
-export { canManageEveryWebhook as canManageWorkspace };
-
 export type ScopeGrant =
   | { granted: true; scopes: Scope[] }
   | { granted: false; missing: Scope[] };

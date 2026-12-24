@@ -19,7 +19,7 @@ import {
   validationResponse,
 } from "./problem.ts";
 import { Project } from "./projects.ts";
-import { adminOnlyResponse } from "./users.ts";
+import { ownerOnlyResponse } from "./users.ts";
 
 export const oauthFormMaxFields = 32;
 export const oauthFormFieldNameMaxLength = 128;
@@ -833,7 +833,7 @@ const adminOAuthClientParams = z.object({ id: z.string() });
 
 const oauthAdminResponses = {
   401: unauthenticatedResponse,
-  403: adminOnlyResponse,
+  403: ownerOnlyResponse,
 };
 
 const policyResponse = {
