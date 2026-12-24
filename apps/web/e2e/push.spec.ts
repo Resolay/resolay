@@ -235,7 +235,9 @@ test.describe("with notifications allowed", () => {
       "The test injects a push message with ServiceWorker.deliverPushMessage, and Playwright opens Chrome DevTools Protocol sessions only on Chromium",
     );
     await openPushSettings(page);
-    await page.waitForFunction("navigator.serviceWorker.controller !== null");
+    await expect
+      .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
+      .toBe(true);
     const chromium = await page.context().newCDPSession(page);
     const registrationId = new Promise<string>((resolve) =>
       chromium.on(
