@@ -229,6 +229,43 @@ test("the 200% zoom check names text below the bottom edge of a page that cannot
   ).toEqual([]);
 });
 
+async function cutTextOn(page: Page, content: string) {
+  await page.setViewportSize({ width: 400, height: 600 });
+  await page.setContent(
+    `<!doctype html><body style="margin: 0; font: 14px sans-serif">${content}</body>`,
+  );
+  return (await page.evaluate(reflowFaults))[
+    "no text is cut off by its own box, a clipping ancestor or the viewport"
+  ];
+}
+
+test("the 200% zoom check names text in a scroll area that no scrolling brings above the bottom edge, and passes the text above it", async ({
+  page,
+}) => {
+  expect(
+    await cutTextOn(
+      page,
+      `<div style="position: fixed; top: 400px; height: 300px; overflow-y: auto">
+        <p style="margin: 0 0 500px">Scrolls into view</p><p>Ends below the edge</p>
+      </div>`,
+    ),
+  ).toEqual([expect.stringContaining('"Ends below the edge"')]);
+});
+
+test("the 200% zoom check names text below the bottom edge that sticks there however far the page scrolls, and passes sticky text that the end of the page brings into view", async ({
+  page,
+}) => {
+  const stuck = (height: number) => `<div style="height: 2000px">
+    <div style="position: sticky; top: 0; height: ${height}px">
+      <p style="margin: 0 0 650px">Top of the panel</p><p>End of the panel</p>
+    </div>
+  </div>`;
+  expect(await cutTextOn(page, stuck(600))).toEqual([
+    expect.stringContaining('"End of the panel"'),
+  ]);
+  expect(await cutTextOn(page, stuck(900))).toEqual([]);
+});
+
 test("axe as wired here reports contrast, target size and page title violations on a page built with them, and only target size when asked for that rule alone", async ({
   page,
 }) => {

@@ -37,6 +37,7 @@ const oasdiffArchives: Record<string, { name: string; sha256: string }> = {
 
 const breakingChangesOasdiffRanksAsInformation = [
   "optional-response-header-removed",
+  "response-header-type-compatible",
   "response-media-type-name-specialized",
   "response-optional-property-removed",
   "response-optional-property-became-write-only",
@@ -181,6 +182,10 @@ const annotationKeywords = new Set([
   "deprecated",
 ]);
 
+function isAnnotation(keyword: string): boolean {
+  return annotationKeywords.has(keyword) || keyword.startsWith("x-");
+}
+
 const componentSchemaReference = /^#\/components\/schemas\/([^/]+)$/;
 
 function componentSchemasOf(document: Json): JsonObject {
@@ -205,7 +210,7 @@ function referenceWrapperInline(
   );
   if (reference === undefined || wrapper === undefined) return undefined;
   const keywords = Object.keys(wrapper);
-  if (keywords.every((key) => annotationKeywords.has(key))) {
+  if (keywords.every(isAnnotation)) {
     return { ...reference, ...wrapper };
   }
   const [, name] = componentSchemaReference.exec(String(reference.$ref)) ?? [];
@@ -214,7 +219,7 @@ function referenceWrapperInline(
       ? componentSchemas[name]
       : undefined;
   return isObject(named) &&
-    keywords.every((key) => key === "type" || annotationKeywords.has(key))
+    keywords.every((key) => key === "type" || isAnnotation(key))
     ? { ...named, ...wrapper }
     : undefined;
 }
@@ -258,7 +263,7 @@ function isOpenObjectWithProperties(
         key === "type" ||
         key === "properties" ||
         key === "required" ||
-        annotationKeywords.has(key),
+        isAnnotation(key),
     )
   );
 }
@@ -272,7 +277,7 @@ function withObjectExtensionsInline(document: Json): Json {
     if (
       !Array.isArray(allOf) ||
       allOf.length !== 2 ||
-      !Object.keys(annotations).every((key) => annotationKeywords.has(key))
+      !Object.keys(annotations).every(isAnnotation)
     ) {
       return schema;
     }
@@ -298,13 +303,14 @@ function withObjectExtensionsInline(document: Json): Json {
       return schema;
     }
     const parent = inline(parentSchema, [...ancestors, name]);
-    if (
-      !isOpenObjectWithProperties(parent) ||
-      Object.keys(extension.properties).some((key) =>
-        Object.hasOwn(parent.properties, key),
-      )
-    ) {
-      return schema;
+    if (!isOpenObjectWithProperties(parent)) return schema;
+    const properties = { ...parent.properties, ...extension.properties };
+    for (const [key, property] of Object.entries(extension.properties)) {
+      if (!Object.hasOwn(parent.properties, key)) continue;
+      const inherited = parent.properties[key] ?? null;
+      const merged = withIntersectionMerged({ allOf: [inherited, property] });
+      if (merged.allOf !== undefined) return schema;
+      properties[key] = merged;
     }
     const required = [
       ...new Set([...(parent.required ?? []), ...(extension.required ?? [])]),
@@ -313,7 +319,7 @@ function withObjectExtensionsInline(document: Json): Json {
       ...parent,
       ...extension,
       ...annotations,
-      properties: { ...parent.properties, ...extension.properties },
+      properties,
       ...(required.length > 0 ? { required } : {}),
     };
   }
@@ -330,6 +336,12 @@ function withObjectExtensionsInline(document: Json): Json {
       ),
     },
   };
+}
+
+function withOmittedItemsExplicit(_key: string, value: Json): Json {
+  return isObject(value) && typesOf(value)?.includes("array")
+    ? { items: {}, ...value }
+    : value;
 }
 
 const keywordsHoldingAlternatives = new Set(["oneOf", "anyOf", "allOf"]);
@@ -861,11 +873,17 @@ export function openApiBreakingChanges(
     );
     writeFileSync(
       basePath,
-      JSON.stringify(withObjectExtensionsInline(rewrittenBase)),
+      JSON.stringify(
+        withObjectExtensionsInline(rewrittenBase),
+        withOmittedItemsExplicit,
+      ),
     );
     writeFileSync(
       headPath,
-      JSON.stringify(withObjectExtensionsInline(comparedHead)),
+      JSON.stringify(
+        withObjectExtensionsInline(comparedHead),
+        withOmittedItemsExplicit,
+      ),
     );
     const findings = oasdiffBreakingFindings(
       oasdiff,
@@ -959,6 +977,43 @@ const responseValueKeywords = [
   ...constraintsThatMustStayAsTheyWere,
 ];
 
+type Meets = (schema: JsonObject, guarantee: JsonObject) => boolean;
+
+function meetsKeyword(keyword: string): Meets {
+  const only = (schema: JsonObject, kept: string[]) =>
+    Object.fromEntries(
+      Object.entries(schema).filter(([name]) => kept.includes(name)),
+    );
+  return (schema, guarantee) =>
+    inputNarrowings(
+      only(schema, responseValueKeywords),
+      only(guarantee, [keyword]),
+      "",
+    ).length === 0;
+}
+
+function meetsBound(inclusive: string, exclusive: string, sign: number): Meets {
+  const bound = (schema: JsonObject, keyword: string) =>
+    schema[keyword] === undefined
+      ? Number.NEGATIVE_INFINITY
+      : sign * Number(schema[keyword]);
+  return (schema, guarantee) => {
+    const from = bound(schema, inclusive);
+    const above = bound(schema, exclusive);
+    return (
+      Math.max(from, above) >= bound(guarantee, inclusive) &&
+      (from > bound(guarantee, exclusive) ||
+        above >= bound(guarantee, exclusive))
+    );
+  };
+}
+
+const responseGuarantees = [
+  ...responseValueKeywords.map(meetsKeyword),
+  meetsBound("minimum", "exclusiveMinimum", 1),
+  meetsBound("maximum", "exclusiveMaximum", -1),
+];
+
 function hasUnresolvedReference(value: Json): boolean {
   if (Array.isArray(value)) return value.some(hasUnresolvedReference);
   return (
@@ -983,7 +1038,7 @@ function preservesCommonResponseSchema(released: Json[], added: Json): boolean {
     [...schemas, headSchema].some((schema) =>
       Object.keys(schema).some(
         (keyword) =>
-          !annotationKeywords.has(keyword) &&
+          !isAnnotation(keyword) &&
           keyword !== "readOnly" &&
           !responseValueKeywords.includes(keyword) &&
           !["properties", "required", "items"].includes(keyword),
@@ -993,23 +1048,14 @@ function preservesCommonResponseSchema(released: Json[], added: Json): boolean {
     return false;
   }
 
-  const sharedValues: JsonObject = {};
-  const addedValues: JsonObject = {};
-  for (const keyword of responseValueKeywords) {
-    const values = schemas.map((schema) => schema[keyword]);
-    const [first] = values;
-    if (first !== undefined && values.every((value) => same(first, value))) {
-      sharedValues[keyword] = first;
-    } else if (values.every((value) => typeof value === "number")) {
-      if (lowerBounds.includes(keyword))
-        sharedValues[keyword] = Math.min(...values);
-      if (upperBounds.includes(keyword))
-        sharedValues[keyword] = Math.max(...values);
-    }
-    const addedValue = headSchema[keyword];
-    if (addedValue !== undefined) addedValues[keyword] = addedValue;
-  }
-  if (inputNarrowings(addedValues, sharedValues, "").length > 0) return false;
+  const losesSharedGuarantee = responseGuarantees.some((meets) =>
+    schemas.some(
+      (guarantee) =>
+        schemas.every((schema) => meets(schema, guarantee)) &&
+        !meets(headSchema, guarantee),
+    ),
+  );
+  if (losesSharedGuarantee) return false;
   if (
     schemas.every((schema) => schema.items !== undefined) &&
     !preservesCommonResponseSchema(
@@ -1043,7 +1089,7 @@ type Union = { keyword: "anyOf" | "oneOf"; alternatives: Json[] };
 
 function unionOf(schema: JsonObject): Union | undefined {
   const keywords = Object.keys(schema).filter(
-    (key) => !annotationKeywords.has(key) && key !== "discriminator",
+    (key) => !isAnnotation(key) && key !== "discriminator",
   );
   const [keyword] = keywords;
   if (keywords.length !== 1 || (keyword !== "anyOf" && keyword !== "oneOf")) {
@@ -1132,7 +1178,7 @@ function withIntersectionMerged(schema: JsonObject): JsonObject {
       withIntersectionMerged(member),
     )) {
       const held = merged[keyword];
-      if (annotationKeywords.has(keyword)) {
+      if (isAnnotation(keyword)) {
         merged[keyword] = value;
       } else if (!keywordsThatConstrainWhateverStandsBesideThem.has(keyword)) {
         return schema;
@@ -1357,6 +1403,16 @@ export function inputNarrowings(
 
   const baseAdditional = baseSchema.additionalProperties ?? true;
   const headAdditional = head.additionalProperties ?? true;
+  if (
+    isObject(baseAdditional) &&
+    !Object.keys(baseAdditional).every(isAnnotation)
+  ) {
+    for (const [name, property] of Object.entries(headProperties)) {
+      if (Object.hasOwn(baseProperties, name)) continue;
+      const place = `${at}/properties/${name}`;
+      changes.push(...inputNarrowings(baseAdditional, property, place));
+    }
+  }
   if (headAdditional !== true && baseAdditional !== false) {
     changes.push(
       ...(isObject(baseAdditional) && isObject(headAdditional)
@@ -1386,8 +1442,7 @@ export function inputNarrowings(
   const otherKeywords = new Set(
     [...Object.keys(baseSchema), ...Object.keys(head)].filter(
       (keyword) =>
-        !annotationKeywords.has(keyword) &&
-        !keywordsComparedByRule.has(keyword),
+        !isAnnotation(keyword) && !keywordsComparedByRule.has(keyword),
     ),
   );
   for (const keyword of otherKeywords) {
