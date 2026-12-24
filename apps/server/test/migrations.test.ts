@@ -61,6 +61,9 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
   );
+  await previous.pool.query(
+    "ALTER TABLE web_session ADD COLUMN opened_with text",
+  );
   return previous;
 }
 
@@ -72,6 +75,7 @@ async function migrateToThisRelease({
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
+  await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
   await migrate(drizzle({ client: pool }), { migrationsFolder });
 }
 
@@ -1347,6 +1351,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
+  await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1358,6 +1363,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
     task: `'{"outcome_id":null}'::jsonb`,
+    web_session: `'{"opened_with":null}'::jsonb`,
   };
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
@@ -1669,4 +1675,40 @@ test("after the workspace owner migration, the statements with which the previou
     { handle: "fay", role: "admin", owner: true },
     { handle: "gus", role: "admin", owner: true },
   ]);
+});
+
+test("the session origin migration keeps every existing session with no stored origin, stores a session written without the column the same way, and refuses an origin it does not know", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0042_workspace_owner"),
+  });
+  const { rows } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  const userId = one(rows).id;
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [userId],
+  );
+  const startSession = (id: string) =>
+    pool.query(
+      "INSERT INTO web_session (id_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '30 days')",
+      [sha256(id), userId],
+    );
+  await startSession("before the migration");
+  const stored = async () =>
+    (await pool.query("SELECT * FROM web_session ORDER BY created_at")).rows;
+  const [before] = await stored();
+
+  await migrate(db, { migrationsFolder });
+
+  await startSession("by the previous release");
+  expect(await stored()).toEqual([
+    { ...before, opened_with: null },
+    expect.objectContaining({ opened_with: null }),
+  ]);
+  await expect(
+    pool.query("UPDATE web_session SET opened_with = 'token'"),
+  ).rejects.toThrow(/web_session_opened_with/);
 });

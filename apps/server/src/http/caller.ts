@@ -177,6 +177,19 @@ export const refuseUnknownCredentials: MiddlewareHandler<AppEnv> = async (
   next,
 ) => (c.get("credentialsRefused") ? problem(c, "unauthenticated") : next());
 
+export const refuseAnotherPerson: MiddlewareHandler<AppEnv> = async (
+  c,
+  next,
+) => {
+  const caller = c.get("caller");
+  const expected = c.req.header("Resolay-Expected-User");
+  return caller?.credential.kind === "session" &&
+    expected !== undefined &&
+    expected !== caller.actor.id
+    ? problem(c, "session-user-changed")
+    : next();
+};
+
 export function renewSession(
   db: Database,
   publicUrl: URL,
