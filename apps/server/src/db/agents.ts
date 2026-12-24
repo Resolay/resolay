@@ -5,7 +5,7 @@ import {
   type CreateAgent,
   OAuthConsentAgent,
 } from "@resolay/schema";
-import { asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import {
   type ClientSecret,
   newClientSecret,
@@ -21,6 +21,7 @@ import { lockAccountForChange } from "./locks.ts";
 import {
   actor,
   agent,
+  appUser,
   project,
   projectMember,
   uniqueConstraint,
@@ -77,7 +78,8 @@ export async function findAgent(
 
 export async function connectableAgents(
   db: Queryable,
-): Promise<OAuthConsentAgent[]> {
+  approverId: string,
+): Promise<OAuthConsentAgent[] | undefined> {
   const rows = await db
     .select({
       agent: {
@@ -92,9 +94,12 @@ export async function connectableAgents(
     .innerJoin(actor, eq(actor.id, agent.actorId))
     .leftJoin(projectMember, eq(projectMember.actorId, agent.actorId))
     .leftJoin(project, eq(project.id, projectMember.projectId))
-    .where(isNull(actor.deactivatedAt))
+    .rightJoin(appUser, isNull(actor.deactivatedAt))
+    .where(and(eq(appUser.actorId, approverId), eq(appUser.role, "admin")))
     .orderBy(asc(actor.handle), asc(project.key));
-  return [...Map.groupBy(rows, (row) => row.agent.id).values()].map((held) =>
+  if (rows.length === 0) return undefined;
+  const listed = rows.filter((row) => row.agent.id !== null);
+  return [...Map.groupBy(listed, (row) => row.agent.id).values()].map((held) =>
     OAuthConsentAgent.parse({
       ...held[0]?.agent,
       teams: held.flatMap(({ team }) => team ?? []),
