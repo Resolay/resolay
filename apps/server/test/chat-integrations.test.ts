@@ -982,15 +982,15 @@ describe("chat delivery", () => {
     });
     const deps = dispatcherFor(workspace);
     const inFlight: InFlight = new Map();
+    const sends: Promise<void>[] = [];
+    const start = () => startDue(deps, inFlight, (sent) => sends.push(sent));
     await fanOut(deps.db);
-    const first = await startDue(deps, inFlight);
-    expect(first).toHaveLength(maxInFlightPerReceiver);
-    expect(await startDue(deps, inFlight)).toHaveLength(0);
+    expect(await start()).toBe(maxInFlightPerReceiver);
+    expect(await start()).toBe(0);
     gate.resolve();
-    await Promise.all(first);
-    const rest = await startDue(deps, inFlight);
-    expect(rest).toHaveLength(1);
-    await Promise.all(rest);
+    await Promise.all(sends);
+    expect(await start()).toBe(1);
+    await Promise.all(sends);
     expect(receiver.received).toHaveLength(channels);
   });
 

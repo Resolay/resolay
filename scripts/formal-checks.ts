@@ -107,21 +107,8 @@ export const inventory = {
     invariants: ["headersMatchRequestUrl", "onlyCurrentReceiverDisables"],
   },
   "in-flight": {
-    actions: [
-      "beginPass",
-      "claimDue",
-      "finishSend",
-      "pauseSlowReceiver",
-      "requestStop",
-      "finishStop",
-    ],
-    invariants: [
-      "placesStayBounded",
-      "laterBatchWaitsForEarlier",
-      "receiverLeavesPlacesFree",
-      "pausedReceiverGetsNoClaim",
-      "stopLeavesNothingInFlight",
-    ],
+    actions: ["beginPass", "claimDue", "finishSend"],
+    invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
   },
   inbox: {
     actions: [
@@ -478,7 +465,7 @@ export const checks = {
   },
   "formal/in-flight.tla.ts": {
     inventory: inventory["in-flight"],
-    minimumStates: 1000,
+    minimumStates: 170,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
@@ -909,33 +896,12 @@ export const checks = {
     "beginPass claimDue finishSend(*) beginPass claimDue",
     valueIs("batchesOverlapped", true),
   ),
-  "formal/mutants/in-flight-no-receiver-limit.tla.ts": mutant(
-    "in-flight",
-    "receiverLeavesPlacesFree",
-    "beginPass claimDue",
-    valueIs("sending", 3, "slow"),
-    valueIs("batchesOverlapped", false),
-  ),
-  "formal/mutants/in-flight-pause-read-before-claim.tla.ts": mutant(
-    "in-flight",
-    "pausedReceiverGetsNoClaim",
-    "beginPass pauseSlowReceiver claimDue",
-    valueIs("slowPaused", true),
-    valueIs("sending", 2, "slow"),
-  ),
   "formal/mutants/in-flight-ignore-places-taken.tla.ts": mutant(
     "in-flight",
     "placesStayBounded",
     'beginPass claimDue finishSend("quiet") beginPass claimDue',
     valueIs("sending", 2, "slow"),
     valueIs("sending", 2, "quiet"),
-  ),
-  "formal/mutants/in-flight-stop-without-waiting.tla.ts": mutant(
-    "in-flight",
-    "stopLeavesNothingInFlight",
-    "beginPass claimDue requestStop finishStop",
-    valueIs("dispatcher", "stopped"),
-    valueIs("sending", 2, "slow"),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",

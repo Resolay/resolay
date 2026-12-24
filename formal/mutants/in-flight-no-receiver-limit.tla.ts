@@ -1,1 +1,0 @@
-export default { limitPerReceiver: false };

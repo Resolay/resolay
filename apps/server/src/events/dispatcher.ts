@@ -184,6 +184,8 @@ type SendOne = (delivery: ClaimedDelivery) => Promise<void>;
 
 export type InFlight = Map<Promise<void>, { queue: Queue; limitKey: string }>;
 
+type Started = (sent: Promise<void>) => void;
+
 type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 
 type Receiver = {
@@ -919,7 +921,7 @@ async function claimDue(
       FROM ${queue.deliveries}
       JOIN ranked r ON r.owner_id = ${owner} AND r.key = ${key}
       WHERE r.rank <= ${maxInFlightPerReceiver}
-      ORDER BY r.next_attempt_at, r.key
+      ORDER BY r.rank, r.next_attempt_at, r.key
       LIMIT ${limit}
       FOR UPDATE OF ${queue.deliveries} SKIP LOCKED
     )
@@ -942,45 +944,57 @@ async function claimDue(
 }
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
-  const started = await startDue(deps, new Map());
-  await Promise.all(started);
-  return started.length;
+  const sends: Promise<void>[] = [];
+  try {
+    return await startDue(deps, new Map(), (sent) => sends.push(sent));
+  } finally {
+    await Promise.all(sends);
+  }
 }
 
 export async function startDue(
   deps: DispatcherDependencies,
   inFlight: InFlight,
-): Promise<Promise<void>[]> {
+  started: Started,
+  mayClaim: () => boolean = () => true,
+): Promise<number> {
   const prepared = await Promise.all(
     queues.map(async (queue) => ({ queue, pass: await queue.prepare(deps) })),
   );
-  const started = await Promise.all(
+  if (!mayClaim()) return 0;
+  const claims = await Promise.allSettled(
     prepared.map(({ queue, pass }) =>
-      pass === null ? [] : startDueOf(pass, queue, inFlight),
+      pass === null ? 0 : startDueOf(pass, queue, inFlight, started),
     ),
   );
-  return started.flat();
+  let total = 0;
+  for (const claim of claims) {
+    if (claim.status === "rejected") throw claim.reason;
+    total += claim.value;
+  }
+  return total;
 }
 
 async function startDueOf(
   pass: DispatcherDependencies,
   queue: Queue,
   inFlight: InFlight,
-): Promise<Promise<void>[]> {
+  started: Started,
+): Promise<number> {
   const busy = [...inFlight.values()]
     .filter((sending) => sending.queue === queue)
     .map(({ limitKey }) => limitKey);
   const places = queue === emailQueue ? 1 : maxInFlightPerQueue;
-  if (busy.length >= places) return [];
+  if (busy.length >= places) return 0;
   const claimed = await claimDue(
     pass.db,
     queue,
     maxInFlightPerQueue - busy.length,
     busy,
   );
-  if (claimed.length === 0) return [];
+  if (claimed.length === 0) return 0;
   const batch = queue.readBatch(pass, claimed);
-  return claimed.map((delivery) => {
+  for (const delivery of claimed) {
     const sent = batch
       .then((send) => send(delivery))
       .catch(async (error: unknown) => {
@@ -1005,8 +1019,9 @@ async function startDueOf(
     inFlight.set(sent, { queue, limitKey: delivery.limit_key });
     const finished = () => inFlight.delete(sent);
     sent.then(finished, finished);
-    return sent;
-  });
+    started(sent);
+  }
+  return claimed.length;
 }
 
 function openedHeadersOrNull(
@@ -1361,11 +1376,13 @@ export async function startDispatcher(
   let running = true;
   let lastPrune = 0;
   const inFlight: InFlight = new Map();
-  const startDueNow = async () => {
-    const started = await startDue(deps, inFlight);
-    for (const sent of started) void sent.catch(logFailure).then(() => wake());
-    return started.length;
-  };
+  const startDueNow = () =>
+    startDue(
+      deps,
+      inFlight,
+      (sent) => void sent.catch(logFailure).then(() => wake()),
+      () => running,
+    );
   const loop = (async () => {
     while (running) {
       notified = false;
