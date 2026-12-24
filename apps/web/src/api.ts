@@ -89,7 +89,11 @@ import {
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import { confirmThePerson, startingOver } from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
-import { keepingANewerShownTask } from "./task-writes.ts";
+import {
+  keepingANewerShownTask,
+  keepingNewerShownTasks,
+  withNewerVersions,
+} from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
@@ -177,23 +181,28 @@ export const meQuery = queryOptions({
   },
 });
 
+function clientNotingSavedAnswers() {
+  const answers = { saved: false };
+  const client = createClient({
+    fetch: async (input, init) => {
+      const response = await apiFetch(input, init);
+      if (savedAnswerReasonOf(response) !== null) answers.saved = true;
+      return response;
+    },
+  });
+  return { answers, client };
+}
+
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
   queryFn: async ({ signal, client }) => {
     const pending = pendingTeams(client);
-    let saved = false;
-    const listClient = createClient({
-      fetch: async (input, init) => {
-        const response = await apiFetch(input, init);
-        if (savedAnswerReasonOf(response) !== null) saved = true;
-        return response;
-      },
-    });
+    const { answers, client: listClient } = clientNotingSavedAnswers();
     const teams = await listClient.requestAll(listProjectsRoute, {
       query: { limit: 200 },
       signal,
     });
-    if (!saved) {
+    if (!answers.saved) {
       retirePendingTeams(client, pending);
       return teams;
     }
@@ -225,7 +234,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   const sort = sortOf[display.viewOrdering];
   return queryOptions({
     queryKey: [...myTasksQueryKey, view, sort, display.showCompletedTasks],
-    queryFn: async ({ signal }) => {
+    queryFn: keepingNewerShownTasks(async ({ signal }) => {
       const lists = await Promise.all(
         requests.map((query) =>
           api.requestAll(listTasksRoute, {
@@ -238,20 +247,21 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
       return lists.length === 1 && only !== undefined
         ? uniqueById(only)
         : mergeInSortOrder(lists, sort);
-    },
+    }),
   });
 }
 
 export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   return queryOptions({
     queryKey: ["tasks", "project", key, sort],
-    queryFn: async ({ signal }) =>
+    queryFn: keepingNewerShownTasks(async ({ signal }) =>
       uniqueById(
         await api.requestAll(listTasksRoute, {
           query: { project: key, sort, limit: 200 },
           signal,
         }),
       ),
+    ),
   });
 }
 
@@ -262,9 +272,17 @@ export function viewPreferencesQuery(view: DisplayView) {
       view.viewType,
       "project" in view ? view.project : null,
     ],
-    queryFn: async ({ signal }) =>
-      (await api.request(listViewPreferencesRoute, { query: view, signal }))
-        .data,
+    queryFn: async ({ signal, client, queryKey }) => {
+      const { answers, client: listClient } = clientNotingSavedAnswers();
+      const { data } = await listClient.request(listViewPreferencesRoute, {
+        query: view,
+        signal,
+      });
+      const shown = client.getQueryData<typeof data>(queryKey) ?? data;
+      return answers.saved
+        ? withNewerVersions(shown, data, "type", "updatedAt")
+        : withNewerVersions(data, shown, "type", "updatedAt");
+    },
   });
 }
 
@@ -303,6 +321,15 @@ export function showSavedTask(
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
     shown === undefined ? shown : { ...shown, ...saved },
   );
+  const cache = queryClient.getQueryCache();
+  for (const query of cache.findAll({ queryKey: ["tasks"] })) {
+    const { data, dataUpdatedAt: updatedAt, isInvalidated } = query.state;
+    if (!Array.isArray(data) || !data.some(({ id }) => id === saved.id))
+      continue;
+    const rows = withNewerVersions<Task>(data, [saved], "id", "version");
+    queryClient.setQueryData(query.queryKey, rows, { updatedAt });
+    if (isInvalidated) query.invalidate();
+  }
 }
 
 export function taskTitleQuery(identifier: string) {
@@ -890,7 +917,7 @@ export function outcomeTasksQuery(
       archived,
     ] as const,
     staleTime: 0,
-    queryFn: ({ signal }) =>
+    queryFn: keepingNewerShownTasks(({ signal }) =>
       api.requestAll(listTasksRoute, {
         query: {
           outcome: id,
@@ -900,5 +927,6 @@ export function outcomeTasksQuery(
         },
         signal,
       }),
+    ),
   });
 }

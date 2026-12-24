@@ -4,6 +4,7 @@ import {
   createTaskRoute,
   createViewPreferencesRoute,
   listStatusesRoute,
+  listTasksRoute,
   listViewPreferencesRoute,
   type Priority,
   type Project,
@@ -736,6 +737,62 @@ test("view=board and view=list in the address override the layout for that visit
     .toMatchObject({ layout: "list" });
 });
 
+test("List and Board next to Display show and change the layout of the Display menu, save it the same way, and drop view= from the address", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Attic");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Sort the boxes ${suffix()}`);
+  await signIn(page, reader.credentials);
+  const layout = page.getByRole("group", { name: "Layout" });
+  const list = layout.getByRole("button", { name: "List", exact: true });
+  const onBoard = layout.getByRole("button", { name: "Board", exact: true });
+  async function expectLayout(on: Locator, off: Locator) {
+    await expect(on).toHaveAttribute("aria-pressed", "true");
+    await expect(on).toHaveCSS("text-decoration-line", "underline");
+    await expect(off).toHaveAttribute("aria-pressed", "false");
+    await expect(off).toHaveCSS("text-decoration-line", "none");
+  }
+
+  await page.goto(`/teams/${project.key}`);
+  await expect(page.getByRole("link", { name: task.identifier })).toBeVisible();
+  await expectLayout(list, onBoard);
+
+  await onBoard.click();
+  await expect(board(page)).toBeVisible();
+  await expectLayout(onBoard, list);
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "board" });
+  const menu = await openDisplay(page);
+  await expect(option(menu, "Layout", "Board")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await option(menu, "Layout", "List").click();
+  await page.keyboard.press("Escape");
+  await expectLayout(list, onBoard);
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "list" });
+
+  await page.goto(`/teams/${project.key}?view=board`);
+  await expect(board(page)).toBeVisible();
+  await expectLayout(onBoard, list);
+  expect(await personalOptions(reader, "allTasks", project)).toEqual({
+    layout: "list",
+  });
+  await onBoard.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/teams/${project.key}`);
+  await expect(board(page)).toBeVisible();
+  await expect(onBoard).toBeFocused();
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "board" });
+});
+
 test("a project whose tasks span two pages lists each task once in priority order with ties by ID, a superseded ordering never replaces the current one, Back returns to the opened row and its scroll position, and each project keeps its own options", async ({
   page,
 }) => {
@@ -901,6 +958,48 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
     taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
   ).toBeDisabled();
   await context.setOffline(false);
+});
+
+test("a changed status moves its task and the focus before the list is read again", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Smithy");
+  const reader = await newReader(api, project);
+  const nail = await newTask(api, project, `Forge the nail ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const statusPicker = taskItem(page, nail).getByRole("button", {
+    name: "Status: Backlog",
+  });
+  await expect(statusPicker).toBeVisible();
+
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === listTasksRoute.path,
+    async (route) => {
+      await released;
+      await route.fallback();
+    },
+  );
+  await statusPicker.press("Enter");
+  await page
+    .getByRole("menu", { name: "Status" })
+    .getByRole("menuitem", { name: "In Progress" })
+    .press("Enter");
+  const moved = page
+    .getByRole("region", { name: "In Progress" })
+    .getByRole("link", { name: nail.identifier });
+  await expect(moved).toBeFocused();
+  const read = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === listTasksRoute.path,
+  );
+  release();
+  await (await read).finished();
+  await expect(moved).toBeFocused();
 });
 
 test("a Display change made offline applies to the open page only, and the menu says it was not saved", async ({
