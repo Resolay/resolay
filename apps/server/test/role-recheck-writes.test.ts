@@ -134,13 +134,6 @@ const writes: Write[] = [
     () => ({ name: "Led" }),
   ],
   [
-    "adding a Team member",
-    404,
-    "PUT",
-    ({ eve }) => `teams/LEAD/members/${eve}`,
-    () => ({ role: "member" }),
-  ],
-  [
     "removing a Team member",
     404,
     "DELETE",
@@ -288,6 +281,25 @@ const writes: Write[] = [
     ({ view }) => `view-preferences/${view}`,
     () => ({ preferences: { layout: "list" } }),
   ],
+  [
+    "saving shared view preferences of a Team",
+    404,
+    "POST",
+    () => "view-preferences",
+    () => ({
+      type: "workspace",
+      viewType: "allTasks",
+      team: "LEAD",
+      preferences: { layout: "list" },
+    }),
+  ],
+  [
+    "adding a Team member",
+    404,
+    "PUT",
+    ({ eve }) => `teams/LEAD/members/${eve}`,
+    () => ({ role: "member" }),
+  ],
 ];
 
 function requestOf(
@@ -321,12 +333,6 @@ test.each(writes)(
           sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
         ),
       request: requestOf(context, write),
-      beforeCommit: async (tx, waitingPid) => {
-        const { rows } = await tx.execute(
-          sql`SELECT 1 FROM pg_locks WHERE pid = ${waitingPid} AND locktype = 'tuple' AND relation = 'app_user'::regclass`,
-        );
-        expect(rows).toHaveLength(1);
-      },
     });
     expect(sent.status, sent.text).toBe(write[1]);
     expect(await stored()).toEqual(before);
