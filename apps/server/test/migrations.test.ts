@@ -52,7 +52,7 @@ const rateLimitBucketTable = readFileSync(
 );
 
 const pullRequestTables = readFileSync(
-  join(migrationsFolder, "0042_pull_request_links.sql"),
+  join(migrationsFolder, "0043_pull_request_links.sql"),
   "utf8",
 );
 
