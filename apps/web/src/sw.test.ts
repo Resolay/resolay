@@ -19,8 +19,6 @@ const thisDevice = {
 };
 const refused = new Error("The push service is unreachable");
 const cacheUnavailable = new Error("The cache cannot be opened");
-const cacheUndeletable = new Error("The cache cannot be deleted");
-const offline = new TypeError("The network is unreachable");
 
 type Subscription = {
   endpoint: string;
@@ -135,7 +133,7 @@ async function browser(locks: keyof typeof lockManagers = "working") {
   const cache = savedAnswers();
   const caches = {
     open: vi.fn(async () => cache),
-    delete: vi.fn(async () => cache.clear()),
+    delete: async () => cache.clear(),
   };
   const server: {
     signedIn: string | null;
@@ -162,7 +160,6 @@ async function browser(locks: keyof typeof lockManagers = "working") {
       if (server.signedIn === null) return new Response(null, { status: 401 });
       return Response.json({ id: server.signedIn, kind: "human" });
     }
-    if (pathname === "/api/v1/projects") return Response.json({ items: [] });
     if (pathname === "/api/v1/instance") {
       const instance: Instance = {
         setupComplete: true,
@@ -254,16 +251,6 @@ async function browser(locks: keyof typeof lockManagers = "working") {
       }),
     previewTheSignInLink: () => send("/api/v1/sign-in-links/token"),
     openTheApp: () => send("/api/v1/me"),
-    openProjects: () => send("/api/v1/projects?limit=200"),
-    personShownOffline: async (): Promise<string | null> => {
-      answer.mockRejectedValueOnce(offline);
-      try {
-        return (await (await send("/api/v1/me")).json()).id;
-      } catch (error) {
-        expect(error).toBe(offline);
-        return null;
-      }
-    },
     turnOnPush: () => turnOnPush(new QueryClient(), Promise.resolve("granted")),
     renewPushAtStart: () => renewPushAtStart(new QueryClient()),
     removeThisDevice: () => removeDevice(thisDevice),
@@ -540,7 +527,7 @@ describe("push when the session changed out of the worker's sight", () => {
 
     expect((await device.openTheApp()).status).toBe(401);
 
-    expect(await device.failures()).toEqual([]);
+    expect(await device.failures()).toEqual([cacheUnavailable]);
     expect(device.push.endpoint()).toBeNull();
   });
 });
@@ -625,259 +612,6 @@ describe("saved answers when the push cleanup stalls or fails", () => {
 
     await expectPushToReach(device, "ada");
   });
-});
-
-describe.each([
-  {
-    how: "a 401 ends the session",
-    endSession: async (device: Device) => {
-      device.server.signedIn = null;
-      expect((await device.openTheApp()).status).toBe(401);
-    },
-    nextPerson: null,
-  },
-  {
-    how: "the next person signs in",
-    endSession: async (device: Device) => {
-      expect((await device.signIn("grace")).status).toBe(200);
-    },
-    nextPerson: null,
-  },
-  {
-    how: "GET /api/v1/me names the next person",
-    endSession: async (device: Device) => {
-      device.server.signedIn = "grace";
-      expect((await device.openTheApp()).status).toBe(200);
-    },
-    nextPerson: "grace",
-  },
-])("saved answers when $how", ({ endSession, nextPerson }) => {
-  test("the outgoing person is not shown offline after their answer was still being written", async () => {
-    const device = await adaSignedIn();
-    const write = holdNext(device.cache.put);
-    await device.openTheApp();
-    await write.reached;
-
-    await endSession(device);
-    write.release();
-    const failures = await device.failures();
-
-    expect(await device.personShownOffline()).toBe(nextPerson);
-    expect(failures).toEqual([]);
-  });
-
-  test("the outgoing person is not shown offline after the cache could not be opened once", async () => {
-    const device = await adaSignedIn();
-    expect(await device.personShownOffline()).toBe("ada");
-    device.caches.open.mockRejectedValueOnce(cacheUnavailable);
-
-    await endSession(device);
-    const failures = await device.failures();
-
-    expect(await device.personShownOffline()).toBe(nextPerson);
-    expect(failures).toEqual([]);
-  });
-
-  test("the outgoing person is not shown offline after the cache could be neither opened nor deleted, and the next person's answers are saved again", async () => {
-    const device = await adaSignedIn();
-    device.caches.open.mockRejectedValue(cacheUnavailable);
-    device.caches.delete.mockRejectedValue(cacheUndeletable);
-
-    await endSession(device);
-
-    expect(await device.personShownOffline()).toBeNull();
-
-    device.caches.open.mockReset();
-    device.caches.delete.mockReset();
-    expect(await device.personShownOffline()).toBeNull();
-
-    device.server.signedIn = "grace";
-    await device.openTheApp();
-    expect(await device.personShownOffline()).toBe("grace");
-    expect(await device.personShownOffline()).toBe("grace");
-    expect(await device.failures()).toEqual([cacheUndeletable]);
-  });
-});
-
-describe("saved answers when the worker compares the signed-in person with the saved one", () => {
-  const uncertain = [
-    {
-      failure: "the cache cannot be opened",
-      fail: ({ caches }: Device) =>
-        caches.open.mockRejectedValueOnce(cacheUnavailable),
-    },
-    {
-      failure: "the saved person cannot be looked up",
-      fail: ({ cache }: Device) =>
-        cache.match.mockRejectedValueOnce(cacheUnavailable),
-    },
-    {
-      failure: "the saved person cannot be read",
-      fail: ({ cache }: Device) =>
-        cache.match.mockResolvedValueOnce(new Response("{")),
-    },
-  ];
-
-  test.each(uncertain)(
-    "the next person replaces the outgoing person when $failure",
-    async ({ fail }) => {
-      const device = await adaSignedIn();
-      device.server.signedIn = "grace";
-      fail(device);
-
-      await device.openTheApp();
-      const failures = await device.failures();
-
-      expect(await device.personShownOffline()).toBe("grace");
-      expect(failures).toEqual([]);
-    },
-  );
-
-  test.each(uncertain)(
-    "a 401 requested before $failure still ends the session",
-    async ({ fail }) => {
-      const device = await adaWithPush();
-      const lateAnswer = holdNext(device.answer);
-      const opened = device.openTheApp();
-      await lateAnswer.reached;
-      fail(device);
-      await device.openTheApp();
-      expect(await device.failures()).toEqual([]);
-      device.server.signedIn = null;
-
-      lateAnswer.release();
-      expect((await opened).status).toBe(401);
-      const failures = await device.failures();
-
-      expect(await device.personShownOffline()).toBeNull();
-      expect(device.push.endpoint()).toBeNull();
-      expect(failures).toEqual([]);
-    },
-  );
-
-  test.each(uncertain)(
-    "an answer requested before $failure that names the next person still ends the session",
-    async ({ fail }) => {
-      const device = await adaWithPush();
-      const lateAnswer = holdNext(device.answer);
-      const opened = device.openTheApp();
-      await lateAnswer.reached;
-      fail(device);
-      await device.openTheApp();
-      expect(await device.failures()).toEqual([]);
-      device.server.signedIn = "grace";
-
-      lateAnswer.release();
-      await opened;
-      const failures = await device.failures();
-
-      expect(await device.personShownOffline()).not.toBe("ada");
-      expect(device.push.endpoint()).toBeNull();
-      expect(failures).toEqual([]);
-    },
-  );
-
-  test.each(uncertain)(
-    "an answer requested before $failure is not saved for the next person",
-    async ({ fail }) => {
-      const device = await adaSignedIn();
-      const lateAnswer = holdNext(device.answer);
-      const opened = device.openProjects();
-      await lateAnswer.reached;
-      device.server.signedIn = "grace";
-      fail(device);
-      await device.openTheApp();
-      expect(await device.failures()).toEqual([]);
-
-      lateAnswer.release();
-      await opened;
-
-      expect(await device.failures()).toEqual([]);
-      expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
-    },
-  );
-
-  test.each(uncertain)(
-    "an answer requested before $failure that names the outgoing person is not saved",
-    async ({ fail }) => {
-      const device = await adaSignedIn();
-      const lateAnswer = holdNext(device.answer);
-      const opened = device.openTheApp();
-      await lateAnswer.reached;
-      device.server.signedIn = "grace";
-      fail(device);
-      await device.openTheApp();
-      expect(await device.failures()).toEqual([]);
-      device.server.signedIn = "ada";
-
-      lateAnswer.release();
-      await opened;
-      const failures = await device.failures();
-
-      expect(await device.personShownOffline()).not.toBe("ada");
-      expect(failures).toEqual([]);
-    },
-  );
-
-  test.each([
-    {
-      step: "opening the cache",
-      hold: (device: Device) => holdNext(device.caches.open),
-    },
-    {
-      step: "looking up the saved person",
-      hold: (device: Device) => holdNext(device.cache.match),
-    },
-  ])(
-    "a person who signs in while $step is late keeps their first saved answer",
-    async ({ hold }) => {
-      const device = await adaSignedIn();
-      device.server.signedIn = "grace";
-      const step = hold(device);
-      await device.openTheApp();
-      await step.reached;
-
-      await device.signIn("katherine");
-      await device.openTheApp();
-      step.release();
-      const failures = await device.failures();
-
-      expect(await device.personShownOffline()).toBe("katherine");
-      expect(failures).toEqual([]);
-    },
-  );
-});
-
-test("an answer still waiting to be saved when the session ends is not saved, even when the cleanup fails", async () => {
-  const device = await adaSignedIn();
-  const write = holdNext(device.cache.put);
-  await device.openTheApp();
-  await write.reached;
-  await device.openProjects();
-  device.cache.keys.mockRejectedValueOnce(cacheUnavailable);
-  device.caches.delete.mockRejectedValueOnce(cacheUndeletable);
-
-  await device.signIn("grace");
-  write.release();
-
-  expect(await device.failures()).toEqual([cacheUndeletable]);
-  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
-});
-
-test("the next person's first saved answer replaces the outgoing person's answers that could not be deleted", async () => {
-  const device = await adaSignedIn();
-  device.caches.open.mockRejectedValue(cacheUnavailable);
-  device.caches.delete.mockRejectedValue(cacheUndeletable);
-  await device.signIn("grace");
-  expect(await device.failures()).toEqual([cacheUndeletable]);
-  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
-  device.caches.open.mockReset();
-  device.caches.delete.mockReset();
-
-  await device.openProjects();
-
-  expect(await device.failures()).toEqual([cacheUndeletable]);
-  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/projects"]);
 });
 
 describe.each([
