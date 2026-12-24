@@ -78,16 +78,6 @@ const openApiFile = "packages/schema/openapi.json";
 const mcpToolsFile = "packages/mcp/tools.json";
 const acknowledgedFile = "packages/schema/api-breaking-acknowledged.json";
 
-const mcpToolsOfReleasesBeforeTheToolList: Record<
-  string,
-  { file: string; sha256: string }
-> = {
-  "v0.4.0": {
-    file: "packages/mcp/tools.v0.4.0.json",
-    sha256: "0feec817f11bd5b82d2218a349fb349e58cc5c62f7f5ea188a9f92b456cb872b",
-  },
-};
-
 export type Finding = { file: string; id: string; at: string; text: string };
 
 export type Acknowledgement = Finding & { baseTag: string; reason: string };
@@ -1870,31 +1860,14 @@ function main(): void {
   }
 
   const taggedTools = fileAt(baseTag, mcpToolsFile);
-  const generatedLater = mcpToolsOfReleasesBeforeTheToolList[baseTag];
-  if (taggedTools === undefined && generatedLater === undefined) {
+  if (taggedTools === undefined) {
     failures.push(
       `${baseTag} has no ${mcpToolsFile}, so the MCP tools cannot be compared.`,
-    );
-  } else if (
-    taggedTools === undefined &&
-    generatedLater !== undefined &&
-    !(
-      existsSync(join(repository, generatedLater.file)) &&
-      sha256Of(join(repository, generatedLater.file)) === generatedLater.sha256
-    )
-  ) {
-    failures.push(
-      `${generatedLater.file} is not the tool list generated from ${baseTag}: its SHA-256 must be ${generatedLater.sha256}. Restore the file.`,
     );
   } else {
     findings.push(
       ...mcpToolBreakingChanges(
-        taggedTools === undefined
-          ? mcpToolListIn(
-              workingTreeFile(generatedLater?.file ?? mcpToolsFile),
-              generatedLater?.file ?? mcpToolsFile,
-            )
-          : mcpToolListIn(taggedTools, `${baseTag}:${mcpToolsFile}`),
+        mcpToolListIn(taggedTools, `${baseTag}:${mcpToolsFile}`),
         mcpToolListIn(workingTreeFile(mcpToolsFile), mcpToolsFile),
       ),
     );

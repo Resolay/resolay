@@ -3,7 +3,6 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -2097,50 +2096,6 @@ describe("the command in a repository", () => {
         status: 0,
         output: "No breaking API change since v0.3.0.\n",
       });
-    },
-  );
-
-  test(
-    "the tool list kept for v0.4.0 is the base while it has the pinned digest, and an altered one exits 1",
-    startingOasdiff,
-    () => {
-      const keptFile = "packages/mcp/tools.v0.4.0.json";
-      const kept = JSON.parse(
-        readFileSync(new URL(`../${keptFile}`, import.meta.url), "utf8"),
-      );
-      const repository = temporaryDirectory();
-      git(repository, "init", "--quiet", "--initial-branch", "main");
-      mkdirSync(join(repository, "scripts"));
-      copyFileSync(script, join(repository, "scripts/api-check.ts"));
-      commit(repository, { [openApiFile]: documentOf(released) });
-      git(repository, "tag", "v0.4.0");
-      mkdirSync(join(repository, "packages/mcp"), { recursive: true });
-      copyFileSync(
-        fileURLToPath(new URL(`../${keptFile}`, import.meta.url)),
-        join(repository, keptFile),
-      );
-      commit(repository, { [toolsFile]: kept });
-      expect(check(repository)).toEqual({
-        status: 0,
-        output: "No breaking API change since v0.4.0.\n",
-      });
-
-      const withoutWhoami = {
-        tools: kept.tools.filter(
-          ({ name }: { name: string }) => name !== "whoami",
-        ),
-      };
-      commit(repository, { [toolsFile]: withoutWhoami });
-      const removed = check(repository);
-      expect(removed.status).toBe(1);
-      expect(removed.output).toContain("(mcp-tool-removed)");
-
-      commit(repository, { [keptFile]: withoutWhoami });
-      const altered = check(repository);
-      expect(altered.status).toBe(1);
-      expect(altered.output).toContain(
-        "packages/mcp/tools.v0.4.0.json is not the tool list generated from v0.4.0",
-      );
     },
   );
 
