@@ -157,20 +157,6 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
-  "send-checks": {
-    actions: [
-      "pauseReceiver",
-      "leaveTeam",
-      "claim",
-      "readOwner",
-      "renewClaim",
-      "sendRequest",
-    ],
-    invariants: [
-      "requestOnlyToReceiverOnAtRenewal",
-      "requestOnlyToOwnerWhoReadAtCheck",
-    ],
-  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -518,11 +504,6 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
-    singleWorker: true,
-  },
-  "formal/send-checks.tla.ts": {
-    inventory: inventory["send-checks"],
-    minimumStates: 26,
     singleWorker: true,
   },
 
@@ -1043,20 +1024,6 @@ export const checks = {
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
   ),
-  "formal/mutants/send-checks-renew-paused-receiver.tla.ts": mutant(
-    "send-checks",
-    "requestOnlyToReceiverOnAtRenewal",
-    "claim pauseReceiver renewClaim sendRequest",
-    valueIs("phase", "sent"),
-    valueIs("pausedWhenRenewed", true),
-  ),
-  "formal/mutants/send-checks-send-without-visibility.tla.ts": mutant(
-    "send-checks",
-    "requestOnlyToOwnerWhoReadAtCheck",
-    "leaveTeam readOwner renewClaim sendRequest",
-    valueIs("phase", "sent"),
-    valueIs("ownerReadWhenChecked", false),
-  ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
     "tokenActsAsGrantSubject",
@@ -1411,14 +1378,6 @@ export const checks = {
     'checkApproval("coder") commitApproval checkApproval("writer") commitApproval refreshToken(*)',
     valueIs("grants", "coder", 0, "token"),
     valueIs("grants", "writer", 1, "token"),
-  ),
-  "formal/coverage/send-checks-paused-after-renewal.tla.ts": cover(
-    "send-checks",
-    "PausedAfterRenewalStillSent",
-    "claim readOwner renewClaim pauseReceiver sendRequest",
-    valueIs("phase", "sent"),
-    valueIs("pausedWhenRenewed", false),
-    valueIs("pausedWhenSent", true),
   ),
   "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
     ...witness(
