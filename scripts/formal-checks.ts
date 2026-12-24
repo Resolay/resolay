@@ -106,6 +106,10 @@ export const inventory = {
     ],
     invariants: ["headersMatchRequestUrl", "onlyCurrentReceiverDisables"],
   },
+  "in-flight": {
+    actions: ["beginPass", "claimDue", "finishSend"],
+    invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
+  },
   inbox: {
     actions: [
       "appendEvent",
@@ -468,6 +472,11 @@ export const checks = {
   "formal/headers.tla.ts": {
     inventory: inventory.headers,
     minimumStates: 1500,
+    singleWorker: true,
+  },
+  "formal/in-flight.tla.ts": {
+    inventory: inventory["in-flight"],
+    minimumStates: 170,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
@@ -901,6 +910,19 @@ export const checks = {
     "readSubscription commitUpdate(*) commitUpdate(*) recordFailure(true)",
     valueIs("disabled", "old", "failed", "headersFor"),
     valueIs("disabled", null, "current", "headersFor"),
+  ),
+  "formal/mutants/in-flight-claim-busy-receiver.tla.ts": mutant(
+    "in-flight",
+    "laterBatchWaitsForEarlier",
+    "beginPass claimDue finishSend(*) beginPass claimDue",
+    valueIs("batchesOverlapped", true),
+  ),
+  "formal/mutants/in-flight-ignore-places-taken.tla.ts": mutant(
+    "in-flight",
+    "placesStayBounded",
+    'beginPass claimDue finishSend("quiet") beginPass claimDue',
+    valueIs("sending", 2, "slow"),
+    valueIs("sending", 2, "quiet"),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
@@ -1346,6 +1368,13 @@ export const checks = {
     valueIs("sent", "old", 0, "headersFor"),
     valueIs("sent", "new", 1, "url"),
     valueIs("sent", null, 1, "headersFor"),
+  ),
+  "formal/coverage/in-flight-later-claim-during-earlier.tla.ts": cover(
+    "in-flight",
+    "LaterClaimDuringEarlier",
+    'beginPass claimDue finishSend("quiet") beginPass claimDue',
+    valueIs("sending", 2, "slow"),
+    valueIs("batchesOverlapped", false),
   ),
   "formal/coverage/inbox-stale-snooze.tla.ts": cover(
     "inbox",

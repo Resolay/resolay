@@ -1,0 +1,18 @@
+export const shortcuts: [typed: string, markdown: string][] = [
+  ["**bold** text", "**bold** text"],
+  ["*italic* text", "*italic* text"],
+  ["_italic_ text", "*italic* text"],
+  ["~struck~ text", "~~struck~~ text"],
+  ["# Heading", "# Heading"],
+  ["## Heading", "## Heading"],
+  ["### Heading", "### Heading"],
+  ["#### Heading", "#### Heading"],
+  ["* item", "* item"],
+  ["- item", "- item"],
+  ["+ item", "+ item"],
+  ["1. item", "1. item"],
+  ["[] task", "- [ ] task"],
+  ["> quote", "> quote"],
+  ["___", "---"],
+  ["|--Name", "| Name |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |"],
+];
