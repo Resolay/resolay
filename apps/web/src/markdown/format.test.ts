@@ -80,16 +80,30 @@ test.each([
   ["https://example.test/a <b> (c) \\d &copy; ü", "title"],
   ["/x", ""],
   ["/a b", ""],
-])("link destination %s and title %s round-trip", (href, title) => {
+  ["/a b\nc", null],
+  ["/a b\rc", null],
+  ["/a\nb", "title"],
+  ["/a\tb", null],
+  ["", null],
+  ["", ""],
+  ["", "title"],
+])("link and image destination %j and title %j round-trip", (href, title) => {
   const doc = paragraph(
     schema.text("label", [marks.link.create({ href, title })]),
+    nodes.image.create({ src: href, title, alt: "photo" }),
   );
-  const loaded = parseMarkdown(serializeMarkdown(doc));
-  expect(loaded.firstChild?.firstChild?.marks[0]?.attrs).toEqual({
-    href,
-    title,
-  });
+  expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(doc.toJSON());
 });
+
+test.each(["https://example.test/a b", "https://example.test/<a> b"])(
+  "a link labeled with its own address %j round-trips",
+  (href) => {
+    const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
+    expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(
+      doc.toJSON(),
+    );
+  },
+);
 
 test.each([
   ["[label](</a b>)", "[label](</a b>)"],
@@ -98,6 +112,11 @@ test.each([
   ["[label](/x '')", '[label](/x "")'],
   ["[label](/x ())", '[label](/x "")'],
   ["[label](/x)", "[label](/x)"],
+  ["[label]()", "[label]()"],
+  ['[label](<> "")', '[label](<> "")'],
+  ['![photo](<> "")', '![photo](<> "")'],
+  ["[label](</a b&#10;c>)", "[label](</a b&#10;c>)"],
+  ["![photo](</a b&#13;c>)", "![photo](</a b&#13;c>)"],
   ['![photo](</a b> "")', '![photo](</a b> "")'],
   [
     '[https://example.test/x](https://example.test/x "")',

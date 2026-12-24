@@ -99,6 +99,8 @@ function keepMentionUnderscores(state: StateInline, silent: boolean): boolean {
 
 const emptyTitle = "\0";
 
+const addressWhitespace = /[ \t\r\n]/;
+
 const tokenizer = new MarkdownIt("commonmark", { html: false, linkify: true })
   .enable(["table", "strikethrough", "linkify"])
   .use((md) => {
@@ -110,7 +112,8 @@ const tokenizer = new MarkdownIt("commonmark", { html: false, linkify: true })
       keepMentionUnderscores,
     );
     const { normalizeLink } = md;
-    md.normalizeLink = (url) => (url.includes(" ") ? url : normalizeLink(url));
+    md.normalizeLink = (url) =>
+      addressWhitespace.test(url) ? url : normalizeLink(url);
     const { parseLinkTitle } = md.helpers;
     md.helpers = {
       ...md.helpers,
@@ -281,11 +284,15 @@ const writeText = (
 };
 
 function linkTarget(destination: string, title: string | null): string {
-  const target = destination.includes(" ")
-    ? `<${destination.replace(/&(?=#?[0-9A-Za-z]+;)|[<>\\]/g, "\\$&")}>`
-    : destination.replace(/&(?=#?[0-9A-Za-z]+;)|[()<>\\]/g, (char) =>
-        "()&".includes(char) ? `\\${char}` : encodeURIComponent(char),
-      );
+  const target =
+    addressWhitespace.test(destination) ||
+    (destination === "" && title !== null)
+      ? `<${destination
+          .replace(/&(?=#?[0-9A-Za-z]+;)|[<>\\]/g, "\\$&")
+          .replace(/[\r\n]/g, (char) => `&#${char.charCodeAt(0)};`)}>`
+      : destination.replace(/&(?=#?[0-9A-Za-z]+;)|[()<>\\]/g, (char) =>
+          "()&".includes(char) ? `\\${char}` : encodeURIComponent(char),
+        );
   return title === null
     ? target
     : `${target} "${title.replace(/&(?=#?[0-9A-Za-z]+;)|[\\"]/g, "\\$&")}"`;
@@ -369,7 +376,9 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
     ...defaultMarkdownSerializer.marks,
     link: {
       open(state, mark, parent, index) {
-        if (mark.attrs.title === "") return "[";
+        if (mark.attrs.title === "" || /[\p{Cc}\s<>]/u.test(mark.attrs.href)) {
+          return "[";
+        }
         const open = defaultLink.open;
         return typeof open === "function"
           ? open(state, mark, parent, index)
