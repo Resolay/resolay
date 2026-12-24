@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
-import { dispatchOnce } from "../src/events/dispatcher.ts";
+import { dispatchOnce, pruneExpired } from "../src/events/dispatcher.ts";
 import {
   newEvent,
   systemActor,
@@ -260,7 +260,7 @@ function taskOf({ structuredContent }: { structuredContent: unknown }) {
 
 async function storedConnections({ pool }: Workspace, after: number) {
   const { rows } = await pool.query<{ type: string; connection: unknown }>(
-    "SELECT type, connection FROM event WHERE seq > $1 ORDER BY seq",
+    "SELECT event.type, connection FROM event LEFT JOIN connection_event ON event_id = id WHERE event.seq > $1 ORDER BY event.seq",
     [after],
   );
   return rows;
@@ -348,7 +348,7 @@ describe("the app connection stored with an event", () => {
     );
     expect(answers.map(({ status }) => status)).toEqual(Array(8).fill(201));
     const { rows } = await workspace.pool.query(
-      "SELECT data->'object'->>'title' AS title, connection FROM event WHERE seq > $1 ORDER BY title",
+      "SELECT data->'object'->>'title' AS title, connection FROM event LEFT JOIN connection_event ON event_id = id WHERE event.seq > $1 ORDER BY title",
       [start],
     );
     expect(rows).toEqual(
@@ -404,7 +404,7 @@ describe("the app connection stored with an event", () => {
 });
 
 describe("GET /connection-events", () => {
-  test("an admin pages through the events of one task, newest first, and still reads the approver and the app after the connection expires and after its app is deleted, and a cursor whose event is gone is refused", async () => {
+  test("an admin pages through the events of one task, newest first, after the events themselves are deleted, and still reads the approver and the app after the connection expires and after its app is deleted, and a cursor whose record is gone is refused", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const create = async (title: string) =>
       taskOf(
@@ -420,6 +420,10 @@ describe("GET /connection-events", () => {
       body: "Done",
     });
     await commentOn(workspace, mia.credentials, task.id, "By hand");
+    const { rows } = await workspace.pool.query<{ id: string; at: Date }>(
+      "SELECT id, occurred_at AS at FROM event WHERE type = 'comment.created' ORDER BY seq",
+    );
+    await workspace.pool.query("DELETE FROM event");
     await workspace.pool.query(
       "INSERT INTO oauth_refresh_token (hash, grant_id, expires_at) VALUES ('\\x01', $1, now() + interval '1 day')",
       [grant.grantId],
@@ -437,7 +441,9 @@ describe("GET /connection-events", () => {
     expect(newest).toMatchObject({
       data: [
         {
+          id: rows[0]?.id,
           type: "comment.created",
+          occurredAt: rows[0]?.at.toISOString(),
           actor: { id: mia.id, kind: "human" },
           subject: { type: "comment" },
           taskId: task.id,
@@ -462,12 +468,51 @@ describe("GET /connection-events", () => {
         [ended, ended, ended],
       );
     }
-    await workspace.pool.query("DELETE FROM event WHERE id = $1", [
-      newest.data[0]?.id,
-    ]);
+    await workspace.pool.query(
+      "DELETE FROM connection_event WHERE event_id = $1",
+      [newest.data[0]?.id],
+    );
     expect(refused(await read(next), "validation").errors).toEqual([
       unknownCursor,
     ]);
+  });
+
+  test("a change older than 90 days is not listed before it is deleted, and pruning deletes its record while a longer event retention keeps its event", async () => {
+    const { workspace, project, grant } = await connectedTeam();
+    const { app, admin, pool } = workspace;
+    await send(app, "PATCH", "/api/v1/workspace", {
+      as: admin,
+      body: { eventRetentionDays: 365 },
+    });
+    const start = await lastSeq(workspace);
+    for (const title of ["Old", "Recent"]) {
+      await callTool(workspace, grant, "save_task", {
+        projectId: project.id,
+        title,
+      });
+    }
+    for (const table of ["event", "connection_event"]) {
+      await pool.query(
+        `UPDATE ${table} SET occurred_at = now() - interval '2160 hours 1 minute' WHERE seq = $1`,
+        [start + 1],
+      );
+    }
+    const kept = async (table: string) =>
+      (
+        await pool.query(
+          `SELECT seq::int FROM ${table} WHERE seq > $1 ORDER BY seq`,
+          [start],
+        )
+      ).rows.map(({ seq }) => seq);
+    const both = [start + 1, start + 2];
+    const { body } = await send(app, "GET", "/api/v1/connection-events", {
+      as: admin,
+    });
+    expect(page(ConnectionEvent).parse(body).data).toHaveLength(1);
+    expect(await kept("connection_event")).toEqual(both);
+    await pruneExpired(database(pool));
+    expect(await kept("connection_event")).toEqual([start + 2]);
+    expect(await kept("event")).toEqual(both);
   });
 
   test("the connection stays out of the tool answer, the events, the webhook, the task's history and the notification", async () => {

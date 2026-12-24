@@ -722,16 +722,33 @@ export const event = pgTable(
       .notNull()
       .default([])
       .$type<NotificationRecipient[]>(),
-    connection: jsonb().$type<EventConnection>(),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
     index("event_task")
       .on(table.taskId, table.seq)
       .where(sql`${table.taskId} IS NOT NULL`),
-    index("event_connection")
-      .on(table.seq)
-      .where(sql`${table.connection} IS NOT NULL`),
+  ],
+);
+
+export const connectionEvent = pgTable(
+  "connection_event",
+  {
+    seq: seq().primaryKey(),
+    eventId: uuid().notNull().unique("connection_event_event_id_unique"),
+    type: text().notNull(),
+    occurredAt: instant().notNull(),
+    actorId: uuid().notNull(),
+    actorKind: actorKind().notNull(),
+    subjectType: text().notNull().$type<SubjectType>(),
+    subjectId: uuid().notNull(),
+    taskId: uuid(),
+    connection: jsonb().notNull().$type<EventConnection>(),
+  },
+  (table) => [
+    index("connection_event_task")
+      .on(table.taskId, table.seq)
+      .where(sql`${table.taskId} IS NOT NULL`),
   ],
 );
 

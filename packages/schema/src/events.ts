@@ -598,7 +598,7 @@ export const listConnectionEventsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The kept events written through app connections, newest first.",
+        "The events written through app connections in the last 90 days, newest first. Older events are left out.",
       content: { "application/json": { schema: page(ConnectionEvent) } },
     },
     400: validationResponse,

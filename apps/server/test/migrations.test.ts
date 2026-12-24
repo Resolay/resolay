@@ -57,7 +57,6 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   });
   await previous.pool.query(rateLimitBucketTable);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
-  await previous.pool.query("ALTER TABLE event ADD COLUMN connection jsonb");
   return previous;
 }
 
@@ -66,7 +65,6 @@ async function migrateToThisRelease({
 }: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE event DROP COLUMN connection");
   await migrate(drizzle({ client: pool }), { migrationsFolder });
 }
 
@@ -1340,7 +1338,6 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   });
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
-  await pool.query("ALTER TABLE event DROP COLUMN connection");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1348,15 +1345,11 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const tables = await pool.query<{ name: string }>(
     "SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
   );
-  const added = new Map([
-    ["task", '{"outcome_id":null}'],
-    ["event", '{"connection":null}'],
-  ]);
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
     for (const { name } of tables.rows) {
       const addition =
-        before && added.has(name) ? ` || '${added.get(name)}'::jsonb` : "";
+        before && name === "task" ? ` || '{"outcome_id":null}'::jsonb` : "";
       const { rows } = await pool.query<{ value: string }>(
         `SELECT (to_jsonb(t)${addition})::text AS value FROM ${name} t ORDER BY value`,
       );

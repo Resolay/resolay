@@ -68,7 +68,7 @@ The admin is the actor in each entry. A maximum access change counts the grants 
 
 ## Changes made through an app connection
 
-When someone approves an MCP client in the browser, every event written through that connection stores a copy of the connection's ID, the person who approved it, the app's client ID, and the app's name. The copy stays readable after the connection ends or the app is deleted, for as long as the workspace keeps its events. See **Event retention** in [Events and webhooks](../webhooks.md).
+When someone approves an MCP client in the browser, every event written through that connection stores a copy of the connection's ID, the person who approved it, the app's client ID, and the app's name. The copy stays readable after the connection ends or the app is deleted, for as long as an audit entry. See [Retention](#retention). **Event retention** doesn't apply to the copy, so the list can include an event that the event API no longer returns.
 
 `GET /api/v1/connection-events` lists these events newest first, for the same callers as the audit log and with the same `limit` and `cursor`. `taskId` keeps the events of one task. In each item, `connection` has `grantId`, `approvedBy`, `clientId`, `clientName`, and `active`, which is `false` once the connection has ended. Workspace admins see the same list on the task page under **App connections**.
 
@@ -80,4 +80,4 @@ Events that members, webhooks, chat channels, notifications, and MCP clients rec
 
 ## Retention
 
-The audit entry API never lists entries older than 90 days (2,160 hours). A server running the `all` or `worker` role periodically deletes them. If every server runs the `api` role, expired entries remain in the database.
+The API never lists audit entries, or changes made through an app connection, that are older than 90 days (2,160 hours). A server running the `all` or `worker` role periodically deletes them. If every server runs the `api` role, expired entries remain in the database.

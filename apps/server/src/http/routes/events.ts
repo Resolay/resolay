@@ -4,10 +4,27 @@ import {
   listConnectionEventsRoute,
   listEventsRoute,
 } from "@resolay/schema";
-import { and, asc, desc, eq, gt, isNotNull, lt, min, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  isNotNull,
+  lt,
+  min,
+  sql,
+} from "drizzle-orm";
+import { auditCutoff } from "../../auth/audit.ts";
 import { liveGrant } from "../../auth/oauth/grant-access.ts";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
-import { event, eventLogHead, oauthGrant } from "../../db/schema.ts";
+import {
+  connectionEvent,
+  event,
+  eventLogHead,
+  oauthGrant,
+} from "../../db/schema.ts";
 import { toEvent } from "../../events/log.ts";
 import {
   shownTo,
@@ -97,39 +114,42 @@ export function registerEventRoutes(
       after === null
         ? []
         : await db
-            .select({ seq: event.seq })
-            .from(event)
-            .where(eq(event.id, after));
+            .select({ seq: connectionEvent.seq })
+            .from(connectionEvent)
+            .where(eq(connectionEvent.eventId, after));
     if (after !== null && !last) {
       return problem(c, "validation", { errors: [unknownCursor] });
     }
     const rows = await db
       .select({
-        id: event.id,
-        type: event.type,
-        occurredAt: event.occurredAt,
-        actor: { id: event.actorId, kind: event.actorKind },
-        subject: { type: event.subjectType, id: event.subjectId },
-        taskId: event.taskId,
-        connection: event.connection,
+        id: connectionEvent.eventId,
+        type: connectionEvent.type,
+        occurredAt: connectionEvent.occurredAt,
+        actor: { id: connectionEvent.actorId, kind: connectionEvent.actorKind },
+        subject: {
+          type: connectionEvent.subjectType,
+          id: connectionEvent.subjectId,
+        },
+        taskId: connectionEvent.taskId,
+        connection: connectionEvent.connection,
         active: isNotNull(oauthGrant.id),
       })
-      .from(event)
+      .from(connectionEvent)
       .leftJoin(
         oauthGrant,
         and(
-          sql`${oauthGrant.id} = (${event.connection}->>'grantId')::uuid`,
+          sql`${oauthGrant.id} = (${connectionEvent.connection}->>'grantId')::uuid`,
           liveGrant,
         ),
       )
       .where(
         and(
-          isNotNull(event.connection),
-          taskId === undefined ? undefined : eq(event.taskId, taskId),
-          last && lt(event.seq, last.seq),
+          gte(connectionEvent.occurredAt, auditCutoff),
+          taskId === undefined ? undefined : eq(connectionEvent.taskId, taskId),
+          last && lt(connectionEvent.seq, last.seq),
         ),
       )
-      .orderBy(desc(event.seq))
+      .orderBy(desc(connectionEvent.seq))
       .limit(limit + 1);
     return c.json(
       pageOf(rows, limit, ({ active, ...row }) =>

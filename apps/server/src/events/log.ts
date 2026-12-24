@@ -24,6 +24,7 @@ import {
 import { withContexts } from "../db/context.ts";
 import {
   actor,
+  connectionEvent,
   type EventConnection,
   event,
   eventLogHead,
@@ -200,27 +201,45 @@ async function appendEvents(
   const seqs = events.map((_, index) => firstSeq + index);
   const notified = notifiedActorIdsPerEvent(events);
   const notifications = await inboxRecipientsPerEvent(tx, events);
-  await tx.insert(event).values(
-    events.map((newEvent, index) => ({
-      seq: firstSeq + index,
-      type: newEvent.type,
-      actorId: newEvent.actor.id,
-      actorKind: newEvent.actor.kind,
-      subjectType: newEvent.subject.type,
-      subjectId: newEvent.subject.id,
-      taskId: newEvent.taskId,
-      projectId: newEvent.projectId,
-      data: newEvent.data,
-      involvedActorIds: involvedActorIds(
-        newEvent,
-        holders.get(newEvent.taskId) ?? null,
-      ),
-      notifiesChannel: notifiesChannel(newEvent),
-      notifiedActorIds: notified[index],
-      notifications: notifications[index],
-      connection: requestConnection.getStore(),
-    })),
-  );
+  const inserted = await tx
+    .insert(event)
+    .values(
+      events.map((newEvent, index) => ({
+        seq: firstSeq + index,
+        type: newEvent.type,
+        actorId: newEvent.actor.id,
+        actorKind: newEvent.actor.kind,
+        subjectType: newEvent.subject.type,
+        subjectId: newEvent.subject.id,
+        taskId: newEvent.taskId,
+        projectId: newEvent.projectId,
+        data: newEvent.data,
+        involvedActorIds: involvedActorIds(
+          newEvent,
+          holders.get(newEvent.taskId) ?? null,
+        ),
+        notifiesChannel: notifiesChannel(newEvent),
+        notifiedActorIds: notified[index],
+        notifications: notifications[index],
+      })),
+    )
+    .returning({
+      seq: event.seq,
+      eventId: event.id,
+      type: event.type,
+      occurredAt: event.occurredAt,
+      actorId: event.actorId,
+      actorKind: event.actorKind,
+      subjectType: event.subjectType,
+      subjectId: event.subjectId,
+      taskId: event.taskId,
+    });
+  const connection = requestConnection.getStore();
+  if (connection) {
+    await tx
+      .insert(connectionEvent)
+      .values(inserted.map((row) => ({ ...row, connection })));
+  }
   await notifyEvents(tx);
   return seqs;
 }
