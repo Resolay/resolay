@@ -13,7 +13,7 @@ import {
   fetchFromItsOwnAddress,
   type Page,
   test,
-  webkitPushManagerNeverAnswers,
+  withoutPushManager,
 } from "./test.ts";
 
 test.use({
@@ -126,6 +126,10 @@ async function expectPushNotAvailable(page: Page) {
   await expect(push).toContainText("Push notifications are not available.");
   await expect(push.getByRole("button")).toHaveCount(0);
   await expect(push.getByRole("list")).toHaveCount(0);
+}
+
+function hasPushManager(page: Page): Promise<boolean> {
+  return page.evaluate<boolean>("'PushManager' in window");
 }
 
 async function turnOnPush(page: Page) {
@@ -356,12 +360,12 @@ test("when notifications are already blocked in the browser's settings, the page
 
 test("in a browser without PushManager, Settings > Notifications says push is not available and shows no push controls", async ({
   page,
-  browserName,
 }) => {
-  test.skip(browserName !== "webkit", webkitPushManagerNeverAnswers);
+  await page.addInitScript(withoutPushManager);
   await openPushSettings(page);
 
   await expectPushNotAvailable(page);
+  expect(await hasPushManager(page)).toBe(false);
 });
 
 test.describe("in iPhone Safari outside the installed app", () => {
@@ -401,5 +405,6 @@ test.describe("while the server has push off", () => {
     await openPushSettings(page);
 
     await expectPushNotAvailable(page);
+    expect(await hasPushManager(page)).toBe(true);
   });
 });
