@@ -46,7 +46,7 @@ const Conversion = z.object({
   slug: z.string(),
   client_id: z.string(),
   pem: z.string(),
-  webhook_secret: z.string().nullable(),
+  webhook_secret: z.string().nullish(),
   owner: z.object({ login: z.string() }),
 });
 
@@ -227,11 +227,12 @@ export function registerGitHubRoutes(
     }
     const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     const replaced = await db.transaction(async (tx) => {
-      const stored = await replacePrivateKey(tx, appId, seal(secretKey, pem));
+      const written = await replacePrivateKey(tx, appId, seal(secretKey, pem));
       const detail = { appId, secret: "privateKey" };
-      if (stored)
+      if (written) {
         await record(tx, c, auth.user.id, "githubSecretChange", detail);
-      return stored;
+      }
+      return written;
     });
     return replaced ? c.body(null, 204) : problem(c, "not-found");
   });

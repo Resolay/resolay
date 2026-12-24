@@ -439,6 +439,39 @@ test("disconnecting deletes the key, the secrets and the repositories, and a lis
   );
 });
 
+test("a list and a key that were under way for a disconnected app are not stored for the app connected after it", async () => {
+  const { app, owner, hosted, stored } = await serverWithGitHub();
+  await connect(app, owner);
+  const list = holdFirstAnswer(hosted, "/installation/repositories");
+  const reading = send(app, "GET", connectionPath, { as: owner });
+  await list.arrived;
+  const check = holdFirstAnswer(hosted, "/app");
+  const replacing = send(app, "PUT", keyPath, {
+    as: owner,
+    body: { privateKey: hosted.pem },
+  });
+  await check.arrived;
+
+  await send(app, "DELETE", connectionPath, { as: owner });
+  hosted.appId = 4712;
+  hosted.codes.add("second-code");
+  expect((await connect(app, owner, "second-code")).status).toBe(201);
+  list.release();
+  check.release();
+
+  expect((await reading).body).toEqual({
+    appId: 4712,
+    slug: "resolay-acme",
+    account: "Acme",
+    installed: false,
+    listedAt: null,
+    repositories: [],
+  });
+  expectProblem(await replacing, 404, "not-found");
+  expect((await stored()).repositories).toEqual([]);
+  expect((await auditOf(app, owner, "githubSecretChange")).entries).toEqual([]);
+});
+
 test("no key, secret or token is in an answer, an error, an audit entry or what the process writes, and the database holds the key and the secret sealed", async () => {
   const written: string[] = [];
   for (const stream of [process.stdout, process.stderr]) {
