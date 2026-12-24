@@ -37,7 +37,7 @@ async function setup(role: WorkspaceRole = "admin") {
     input: { name: "Private", leadTeamId: team.id },
     demote: (tx: Transaction) =>
       tx.execute(
-        sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${user.id}`,
+        sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${user.id}`,
       ),
   };
 }
@@ -114,7 +114,7 @@ test("a token without the admin scope keeps a member's view when its owner is pr
     request: () => api.list("?team=TEAM"),
     beforeCommit: (tx) =>
       tx.execute(
-        sql`UPDATE app_user SET role = 'admin' WHERE actor_id = ${user.id}`,
+        sql`UPDATE app_user SET role = 'admin', owner = true WHERE actor_id = ${user.id}`,
       ),
   });
   refused(read, "not-found");

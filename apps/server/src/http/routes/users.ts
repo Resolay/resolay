@@ -283,7 +283,7 @@ export function registerUserRoutes(
       if (change.role !== undefined) {
         await tx
           .update(appUser)
-          .set({ role: change.role })
+          .set({ role: change.role, owner: change.role === "admin" })
           .where(eq(appUser.actorId, id));
       }
       const ending = { by: auth.user.id, from: clientInfo(c) };

@@ -87,6 +87,7 @@ export async function createUser(
         actorId: id,
         email: newUser.email,
         role: newUser.role,
+        owner: newUser.role === "admin",
         passwordHash: newUser.passwordHash,
         breakGlass: newUser.breakGlass,
       });

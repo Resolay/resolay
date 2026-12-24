@@ -164,6 +164,7 @@ export const appUser = pgTable(
     role: text().notNull().$type<WorkspaceRole>(),
     passwordHash: text(),
     breakGlass: boolean().notNull().default(false),
+    owner: boolean().notNull().default(false),
   },
   (table) => [
     check("app_user_is_human", sql`${table.kind} = 'human'`),
@@ -179,6 +180,7 @@ export const appUser = pgTable(
       "app_user_break_glass_is_password_admin",
       sql`NOT ${table.breakGlass} OR (${table.role} = 'admin' AND ${table.passwordHash} IS NOT NULL)`,
     ),
+    check("app_user_owner", sql`${table.owner} = (${table.role} = 'admin')`),
     unique("app_user_actor_break_glass").on(table.actorId, table.breakGlass),
     foreignKey({
       name: "app_user_actor",

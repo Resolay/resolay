@@ -58,6 +58,9 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   });
   await previous.pool.query(rateLimitBucketTable);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
+  await previous.pool.query(
+    "ALTER TABLE app_user ADD COLUMN owner boolean NOT NULL DEFAULT false",
+  );
   return previous;
 }
 
@@ -66,6 +69,7 @@ async function migrateToThisRelease({
 }: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
+  await pool.query("ALTER TABLE app_user DROP COLUMN owner");
   await migrate(drizzle({ client: pool }), { migrationsFolder });
 }
 
@@ -1338,6 +1342,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   });
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
+  await pool.query("ALTER TABLE app_user DROP COLUMN owner");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1345,11 +1350,15 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const tables = await pool.query<{ name: string }>(
     "SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
   );
+  const columnsOfThisRelease: Record<string, string> = {
+    task: `'{"outcome_id":null}'::jsonb`,
+    app_user: "jsonb_build_object('owner', t.role = 'admin')",
+  };
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
     for (const { name } of tables.rows) {
-      const addition =
-        before && name === "task" ? ` || '{"outcome_id":null}'::jsonb` : "";
+      const added = before ? columnsOfThisRelease[name] : undefined;
+      const addition = added ? ` || ${added}` : "";
       const { rows } = await pool.query<{ value: string }>(
         `SELECT (to_jsonb(t)${addition})::text AS value FROM ${name} t ORDER BY value`,
       );
@@ -1536,4 +1545,64 @@ test("the grant subject migration keeps every grant of a person and its tokens a
       ])
     ).rows,
   ).toEqual([{ actor_id: coder }]);
+});
+
+test("the workspace owner migration makes every existing admin an owner, suspended ones included, and no member, and then refuses an admin who is not an owner and an owner who is not an admin", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0040_oauth_grant_subject"),
+  });
+  const personOf = async (
+    handle: string,
+    role: string,
+    suspended: boolean,
+    breakGlass = false,
+  ) => {
+    const { rows } = await pool.query<{ id: string }>(
+      "INSERT INTO actor (kind, handle, display_name, deactivated_at) VALUES ('human', $1, $1, CASE WHEN $2 THEN now() END) RETURNING id",
+      [handle, suspended],
+    );
+    await pool.query(
+      "INSERT INTO app_user (actor_id, email, role, password_hash, break_glass) VALUES ($1, $2, $3, 'hash', $4)",
+      [one(rows).id, `${handle}@example.test`, role, breakGlass],
+    );
+  };
+  await personOf("ada", "admin", false, true);
+  await personOf("bea", "admin", false);
+  await personOf("cy", "admin", true);
+  await personOf("dee", "member", false);
+  await personOf("eli", "member", true);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(
+    (
+      await pool.query(
+        "SELECT a.handle, u.role, u.owner FROM app_user u JOIN actor a ON a.id = u.actor_id ORDER BY a.handle",
+      )
+    ).rows,
+  ).toEqual([
+    { handle: "ada", role: "admin", owner: true },
+    { handle: "bea", role: "admin", owner: true },
+    { handle: "cy", role: "admin", owner: true },
+    { handle: "dee", role: "member", owner: false },
+    { handle: "eli", role: "member", owner: false },
+  ]);
+  const refused = { constraint: "app_user_owner" };
+  await expect(
+    pool.query("UPDATE app_user SET owner = false WHERE email = $1", [
+      "bea@example.test",
+    ]),
+  ).rejects.toMatchObject(refused);
+  await expect(
+    pool.query("UPDATE app_user SET role = 'admin' WHERE email = $1", [
+      "dee@example.test",
+    ]),
+  ).rejects.toMatchObject(refused);
+  await expect(
+    pool.query("UPDATE app_user SET owner = true WHERE email = $1", [
+      "dee@example.test",
+    ]),
+  ).rejects.toMatchObject(refused);
 });
