@@ -1,0 +1,670 @@
+import { type Instance, PushSubscriptionId } from "@resolay/schema";
+import { QueryClient } from "@tanstack/react-query";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  type Mock,
+  test,
+  vi,
+} from "vitest";
+
+const origin = "https://resolay.example.test";
+const firstKey = "AQEB";
+const rotatedKey = "AgIC";
+const thisDevice = {
+  id: PushSubscriptionId.parse("00000000-0000-4000-8000-000000000001"),
+  current: true,
+};
+const refused = new Error("The push service is unreachable");
+const cacheUnavailable = new Error("The cache cannot be opened");
+
+type Subscription = {
+  endpoint: string;
+  options: { applicationServerKey: ArrayBuffer };
+  toJSON: () => PushSubscriptionJSON;
+  unsubscribe: () => Promise<boolean>;
+};
+
+function browserPush() {
+  let made = 0;
+  let current: Subscription | null = null;
+  const unsubscribe = vi.fn(async (subscription: Subscription) => {
+    if (current === subscription) current = null;
+    return true;
+  });
+  const subscribe = async ({
+    applicationServerKey,
+  }: {
+    applicationServerKey: Uint8Array;
+  }): Promise<Subscription> => {
+    made += 1;
+    const endpoint = `https://push.example.test/${made}`;
+    const subscription: Subscription = {
+      endpoint,
+      options: {
+        applicationServerKey: Uint8Array.from(applicationServerKey).buffer,
+      },
+      toJSON: () => ({ endpoint, keys: { p256dh: "p256dh", auth: "auth" } }),
+      unsubscribe: () => unsubscribe(subscription),
+    };
+    current = subscription;
+    return subscription;
+  };
+  return {
+    pushManager: { getSubscription: vi.fn(async () => current), subscribe },
+    unsubscribe,
+    endpoint: () => current?.endpoint ?? null,
+  };
+}
+
+const held: (() => void)[] = [];
+
+function holdNext<Args extends unknown[], T>(
+  call: Mock<(...args: Args) => Promise<T>>,
+) {
+  const now = call.getMockImplementation();
+  let release = () => {};
+  let reach = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve;
+  });
+  held.push(release);
+  call.mockImplementationOnce(async (...args) => {
+    reach();
+    await released;
+    if (now === undefined) throw new Error("Nothing to hold");
+    return now(...args);
+  });
+  return { reached, release };
+}
+
+function savedAnswers() {
+  const answers = new Map<string, Response>();
+  const keyOf = (request: Request | string) =>
+    new URL(typeof request === "string" ? request : request.url, origin).href;
+  return {
+    match: vi.fn(async (request: Request | string) =>
+      answers.get(keyOf(request))?.clone(),
+    ),
+    put: vi.fn(async (request: Request | string, response: Response) => {
+      answers.set(keyOf(request), response);
+    }),
+    keys: vi.fn(async () => [...answers.keys()].map((url) => new Request(url))),
+    delete: async (request: Request) => answers.delete(request.url),
+    clear: () => answers.clear(),
+    savedOfThePerson: () =>
+      [...answers.keys()]
+        .map((url) => new URL(url).pathname)
+        .filter((path) => path !== "/api/v1/instance"),
+  };
+}
+
+const lockManagers = {
+  working: () => ({ locks: navigator.locks }),
+  missing: () => ({}),
+  throwing: () => ({
+    locks: {
+      request: () => {
+        throw new Error("Locks are unavailable");
+      },
+    },
+  }),
+  rejecting: () => ({
+    locks: { request: () => Promise.reject(new Error("Locks are refused")) },
+  }),
+};
+
+async function pushOrderHas(waiting: number) {
+  await vi.waitFor(async () => {
+    const { pending = [] } = await navigator.locks.query();
+    expect(pending).toHaveLength(waiting);
+  });
+}
+
+async function browser(locks: keyof typeof lockManagers = "working") {
+  const push = browserPush();
+  const registration = { pushManager: push.pushManager };
+  const getRegistration = vi.fn(async () => registration);
+  const cache = savedAnswers();
+  const caches = {
+    open: vi.fn(async () => cache),
+    delete: async () => cache.clear(),
+  };
+  const server: {
+    signedIn: string | null;
+    vapidPublicKey: string;
+    registered: Map<string | null, string>;
+  } = {
+    signedIn: "ada",
+    vapidPublicKey: firstKey,
+    registered: new Map(),
+  };
+  const answer = vi.fn(async (request: Request): Promise<Response> => {
+    const { pathname } = new URL(request.url);
+    if (request.method === "DELETE") return new Response(null, { status: 204 });
+    if (
+      pathname === "/api/v1/auth/login" ||
+      (pathname.startsWith("/api/v1/sign-in-links/") &&
+        request.method === "POST")
+    ) {
+      server.signedIn = (await request.json()).person;
+      return Response.json({});
+    }
+    if (pathname.startsWith("/api/v1/sign-in-links/")) return Response.json({});
+    if (pathname === "/api/v1/me") {
+      if (server.signedIn === null) return new Response(null, { status: 401 });
+      return Response.json({ id: server.signedIn, kind: "human" });
+    }
+    if (pathname === "/api/v1/instance") {
+      const instance: Instance = {
+        setupComplete: true,
+        workspaceName: "Acme",
+        ssoProviders: [],
+        passwordSignIn: true,
+        emailConfigured: false,
+        vapidPublicKey: server.vapidPublicKey,
+      };
+      return Response.json(instance);
+    }
+    const { endpoint } = await request.json();
+    server.registered.set(server.signedIn, endpoint);
+    return Response.json({}, { status: 201 });
+  });
+  const listeners = new Map<string, (event: unknown) => void>();
+  const work: Promise<unknown>[] = [];
+  const waitUntil = (kept: Promise<unknown>) => {
+    kept.catch(() => {});
+    work.push(kept);
+  };
+  const handled = new WeakSet<Request>();
+  const send = async (
+    input: Request | string,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    if (input instanceof Request && handled.has(input)) return answer(input);
+    const request = new Request(
+      typeof input === "string" ? new URL(input, origin) : input,
+      init,
+    );
+    handled.add(request);
+    let response: Promise<Response> | undefined;
+    listeners.get("fetch")?.({
+      request,
+      respondWith: (answered: Promise<Response>) => {
+        response = answered;
+      },
+      waitUntil,
+    });
+    return response ?? answer(request);
+  };
+
+  vi.stubGlobal("self", {
+    addEventListener: (type: string, listener: (event: unknown) => void) =>
+      listeners.set(type, listener),
+    location: { origin },
+    registration,
+  });
+  vi.stubGlobal("__PRECACHE__", { name: "precache", urls: [] });
+  vi.stubGlobal("caches", caches);
+  const worker = "./sw.ts";
+  await import(worker);
+
+  vi.stubGlobal("navigator", {
+    onLine: true,
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+    ...lockManagers[locks](),
+    serviceWorker: {
+      controller: {},
+      ready: Promise.resolve(registration),
+      getRegistration,
+    },
+  });
+  vi.stubGlobal("location", { href: `${origin}/`, origin });
+  vi.stubGlobal("window", { PushManager: {}, Notification: {} });
+  vi.stubGlobal("fetch", send);
+  vi.stubEnv("PROD", true);
+  const { pushManagerOn, removeDevice, renewPushAtStart, turnOnPush } =
+    await import("./browser-push.ts");
+
+  return {
+    push,
+    cache,
+    caches,
+    server,
+    answer,
+    getRegistration,
+    pushManagerOn,
+    signIn: (person: string) =>
+      send("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ person }),
+      }),
+    signInByLink: (person: string) =>
+      send("/api/v1/sign-in-links/token", {
+        method: "POST",
+        body: JSON.stringify({ person }),
+      }),
+    previewTheSignInLink: () => send("/api/v1/sign-in-links/token"),
+    openTheApp: () => send("/api/v1/me"),
+    turnOnPush: () => turnOnPush(new QueryClient(), Promise.resolve("granted")),
+    renewPushAtStart: () => renewPushAtStart(new QueryClient()),
+    removeThisDevice: () => removeDevice(thisDevice),
+    theBrowserReplacesTheSubscription: () =>
+      listeners.get("pushsubscriptionchange")?.({ waitUntil }),
+    failures: async () => {
+      const failed: unknown[] = [];
+      for (const kept of work) {
+        await kept.catch((error: unknown) => failed.push(error));
+      }
+      return failed;
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.resetModules();
+});
+
+afterEach(() => {
+  for (const release of held.splice(0)) release();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+type Device = Awaited<ReturnType<typeof browser>>;
+
+async function adaSignedIn(
+  locks: keyof typeof lockManagers = "working",
+): Promise<Device> {
+  const device = await browser(locks);
+  await device.signIn("ada");
+  await device.openTheApp();
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+  return device;
+}
+
+async function adaWithPush(): Promise<Device> {
+  const device = await adaSignedIn();
+  await device.turnOnPush();
+  expect(device.push.endpoint()).toBe("https://push.example.test/1");
+  return device;
+}
+
+async function expectPushToReach(device: Device, person: string) {
+  expect(await device.failures()).toEqual([]);
+  expect(device.push.endpoint()).not.toBeNull();
+  expect(device.server.registered.get(person)).toBe(device.push.endpoint());
+}
+
+describe("push when one person's session replaces another's", () => {
+  test.each([
+    { how: "signs in", signIn: (device: Device) => device.signIn("grace") },
+    {
+      how: "opens a sign-in link",
+      signIn: (device: Device) => device.signInByLink("grace"),
+    },
+  ])(
+    "the outgoing person's subscription ends before the next person, who $how, can turn push on",
+    async ({ signIn }) => {
+      const device = await adaWithPush();
+      const lookup = holdNext(device.push.pushManager.getSubscription);
+
+      await signIn(device);
+      await lookup.reached;
+      const turnedOn = device.turnOnPush();
+      await pushOrderHas(1);
+      lookup.release();
+      await turnedOn;
+
+      expect(device.push.endpoint()).toBe("https://push.example.test/2");
+      await expectPushToReach(device, "grace");
+    },
+  );
+
+  test("the preview of a sign-in link keeps the person's push and saved answers", async () => {
+    const device = await adaWithPush();
+    const saved = device.cache.savedOfThePerson();
+
+    await device.previewTheSignInLink();
+
+    await expectPushToReach(device, "ada");
+    expect(device.cache.savedOfThePerson()).toEqual(saved);
+  });
+
+  test("a cleanup lookup that answers late keeps the subscription of the next person, when the outgoing person had push off", async () => {
+    const device = await adaSignedIn();
+    const lookup = holdNext(device.push.pushManager.getSubscription);
+
+    await device.signIn("grace");
+    await lookup.reached;
+    const turnedOn = device.turnOnPush();
+    await pushOrderHas(1);
+    lookup.release();
+    await turnedOn;
+
+    await expectPushToReach(device, "grace");
+  });
+
+  test("a cleanup lookup that answers late keeps the subscription that the worker registers after the browser replaced it", async () => {
+    const device = await adaWithPush();
+    const lookup = holdNext(device.push.pushManager.getSubscription);
+
+    await device.signIn("grace");
+    await lookup.reached;
+    device.theBrowserReplacesTheSubscription();
+    await pushOrderHas(1);
+    lookup.release();
+
+    await expectPushToReach(device, "grace");
+  });
+
+  test("the renewal at app start does not register the outgoing person's subscription for the next person", async () => {
+    const device = await adaWithPush();
+    const lookup = holdNext(device.push.pushManager.getSubscription);
+
+    await device.signIn("grace");
+    await lookup.reached;
+    device.server.vapidPublicKey = rotatedKey;
+    const renewed = device.renewPushAtStart();
+    await pushOrderHas(1);
+    lookup.release();
+    await renewed;
+
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBeNull();
+    expect(device.server.registered.has("grace")).toBe(false);
+  });
+
+  test.each([
+    {
+      step: "the server's answer",
+      hold: (device: Device) => holdNext(device.answer),
+    },
+    {
+      step: "the worker registration",
+      hold: (device: Device) => holdNext(device.getRegistration),
+    },
+    {
+      step: "the subscription lookup",
+      hold: (device: Device) =>
+        holdNext(device.push.pushManager.getSubscription),
+    },
+  ])(
+    "removing this device while $step is late keeps the subscription of the next person",
+    async ({ hold }) => {
+      const device = await adaWithPush();
+      const step = hold(device);
+
+      const removed = device.removeThisDevice();
+      await step.reached;
+      await device.signIn("grace");
+      const turnedOn = device.turnOnPush();
+      await pushOrderHas(2);
+      step.release();
+      await removed;
+      await turnedOn;
+
+      await expectPushToReach(device, "grace");
+    },
+  );
+
+  test("a saved answer still being written when the session changes does not move the cleanup behind the next person's registration", async () => {
+    const device = await adaWithPush();
+    const write = holdNext(device.cache.put);
+
+    await device.openTheApp();
+    await write.reached;
+    await device.signIn("grace");
+    const turnedOn = device.turnOnPush();
+    await pushOrderHas(2);
+    write.release();
+    await turnedOn;
+
+    await expectPushToReach(device, "grace");
+  });
+
+  test("a next person who inherits the browser's subscription after a refused lookup keeps it", async () => {
+    const device = await adaWithPush();
+    device.push.pushManager.getSubscription.mockRejectedValueOnce(refused);
+
+    await device.signIn("grace");
+    await device.turnOnPush();
+
+    expect(device.push.endpoint()).toBe("https://push.example.test/1");
+    await expectPushToReach(device, "grace");
+  });
+});
+
+describe("push when the session changed out of the worker's sight", () => {
+  test("the outgoing person's subscription ends before the next person's registration", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = "grace";
+    const comparison = holdNext(device.cache.match);
+
+    await device.openTheApp();
+    await comparison.reached;
+    const turnedOn = device.turnOnPush();
+    await pushOrderHas(1);
+    comparison.release();
+    await turnedOn;
+
+    expect(device.push.endpoint()).toBe("https://push.example.test/2");
+    await expectPushToReach(device, "grace");
+  });
+
+  test("a second answer that overlaps the first keeps the next person's subscription", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = "grace";
+    const comparison = holdNext(device.cache.match);
+
+    await device.openTheApp();
+    await comparison.reached;
+    const turnedOn = device.turnOnPush();
+    await pushOrderHas(1);
+    await device.openTheApp();
+    await pushOrderHas(2);
+    comparison.release();
+    await turnedOn;
+
+    await expectPushToReach(device, "grace");
+  });
+
+  test("the outgoing person's subscription ends when the next person's answer cannot be saved", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = "grace";
+    device.cache.put.mockRejectedValueOnce(cacheUnavailable);
+
+    await device.openTheApp();
+
+    expect(await device.failures()).toEqual([cacheUnavailable]);
+    expect(device.push.endpoint()).toBeNull();
+  });
+
+  test("an answer from before the session changed keeps the next person's subscription", async () => {
+    const device = await adaSignedIn();
+    const lateAnswer = holdNext(device.answer);
+
+    const opened = device.openTheApp();
+    await lateAnswer.reached;
+    await device.signIn("grace");
+    await device.turnOnPush();
+    lateAnswer.release();
+    await opened;
+
+    await expectPushToReach(device, "grace");
+  });
+
+  test("the same person opening the app again keeps push on", async () => {
+    const device = await adaWithPush();
+
+    await device.openTheApp();
+
+    await expectPushToReach(device, "ada");
+  });
+
+  test("a 401 ends the subscription and deletes the saved answers", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = null;
+
+    expect((await device.openTheApp()).status).toBe(401);
+
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBeNull();
+    expect(device.cache.savedOfThePerson()).toEqual([]);
+  });
+
+  test("a 401 ends the subscription when the cache cannot be opened", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = null;
+    device.caches.open.mockRejectedValueOnce(cacheUnavailable);
+
+    expect((await device.openTheApp()).status).toBe(401);
+
+    expect(await device.failures()).toEqual([cacheUnavailable]);
+    expect(device.push.endpoint()).toBeNull();
+  });
+});
+
+describe("saved answers when the push cleanup stalls or fails", () => {
+  test.each([
+    {
+      step: "lookup",
+      hold: (device: Device) =>
+        holdNext(device.push.pushManager.getSubscription),
+    },
+    {
+      step: "unsubscription",
+      hold: (device: Device) => holdNext(device.push.unsubscribe),
+    },
+  ])(
+    "the worker deletes and saves answers while the $step is not answered",
+    async ({ hold }) => {
+      const device = await adaWithPush();
+      const step = hold(device);
+
+      await device.signIn("grace");
+      await step.reached;
+      await vi.waitFor(() =>
+        expect(device.cache.savedOfThePerson()).toEqual([]),
+      );
+      await device.openTheApp();
+      await vi.waitFor(() =>
+        expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]),
+      );
+      step.release();
+
+      expect(await device.failures()).toEqual([]);
+      expect(device.push.endpoint()).toBeNull();
+    },
+  );
+
+  test("the worker deletes the whole cache when it cannot list the answers, while the unsubscription is not answered", async () => {
+    const device = await adaWithPush();
+    const step = holdNext(device.push.unsubscribe);
+    device.cache.keys.mockRejectedValueOnce(cacheUnavailable);
+
+    await device.signIn("grace");
+    await step.reached;
+    await vi.waitFor(() => expect(device.cache.savedOfThePerson()).toEqual([]));
+    step.release();
+
+    expect(await device.failures()).toEqual([]);
+  });
+
+  test.each([
+    {
+      step: "lookup",
+      refuse: ({ push }: Device) =>
+        push.pushManager.getSubscription.mockRejectedValueOnce(refused),
+    },
+    {
+      step: "unsubscription",
+      refuse: ({ push }: Device) =>
+        push.unsubscribe.mockRejectedValueOnce(refused),
+    },
+  ])(
+    "a refused $step neither fails the event nor keeps the saved answers",
+    async ({ refuse }) => {
+      const device = await adaWithPush();
+      refuse(device);
+
+      await device.signIn("grace");
+
+      expect(await device.failures()).toEqual([]);
+      expect(device.cache.savedOfThePerson()).toEqual([]);
+    },
+  );
+
+  test("a refused lookup does not fail the renewal at app start or the browser's subscription change", async () => {
+    const device = await adaWithPush();
+
+    device.push.pushManager.getSubscription.mockRejectedValueOnce(refused);
+    await device.renewPushAtStart();
+    device.push.pushManager.getSubscription.mockRejectedValueOnce(refused);
+    device.theBrowserReplacesTheSubscription();
+
+    await expectPushToReach(device, "ada");
+  });
+});
+
+describe.each([
+  { locks: "missing", outgoingPush: null },
+  { locks: "throwing", outgoingPush: "https://push.example.test/1" },
+  { locks: "rejecting", outgoingPush: "https://push.example.test/1" },
+] as const)("with $locks Web Locks", ({ locks, outgoingPush }) => {
+  test(`signing in and opening the app answer, delete the saved answers, and ${outgoingPush === null ? "end" : "keep"} the outgoing person's push`, async () => {
+    const device = await adaSignedIn(locks);
+    await device.push.pushManager.subscribe({
+      applicationServerKey: new Uint8Array([1, 1, 1]),
+    });
+
+    expect((await device.signIn("grace")).status).toBe(200);
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBe(outgoingPush);
+    expect(device.cache.savedOfThePerson()).toEqual([]);
+
+    expect((await device.openTheApp()).status).toBe(200);
+    expect(await device.failures()).toEqual([]);
+    expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+  });
+
+  test("nothing is subscribed or registered", async () => {
+    const device = await adaSignedIn(locks);
+
+    await expect(device.turnOnPush()).rejects.toThrow();
+    await device.renewPushAtStart();
+    device.theBrowserReplacesTheSubscription();
+
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBeNull();
+    expect(device.server.registered.size).toBe(0);
+  });
+});
+
+test("a cleanup whose lock request is refused once keeps the subscription that the next person inherits", async () => {
+  const device = await adaWithPush();
+  const unsubscription = holdNext(device.push.unsubscribe);
+  vi.spyOn(navigator.locks, "request").mockRejectedValueOnce(
+    new Error("Locks are refused"),
+  );
+
+  await device.signIn("grace");
+  await device.turnOnPush();
+  unsubscription.release();
+
+  expect(device.push.endpoint()).toBe("https://push.example.test/1");
+  await expectPushToReach(device, "grace");
+});
+
+test("push is available only with Web Locks", async () => {
+  expect((await browser("working")).pushManagerOn).toBe(true);
+  vi.resetModules();
+  expect((await browser("missing")).pushManagerOn).toBe(false);
+});

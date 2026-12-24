@@ -1,9 +1,7 @@
 import {
   createMyChatIntegrationRoute,
-  deletePushSubscriptionRoute,
   type NotificationCategory,
   type NotificationChannel,
-  type PushSubscription,
   testPushSubscriptionsRoute,
   type UpdateNotificationSettings,
   updateNotificationSettingsRoute,
@@ -23,8 +21,8 @@ import {
 import {
   iosOutsideTheApp,
   pushManagerOn,
+  removeDevice,
   turnOnPush,
-  unsubscribeThisBrowser,
 } from "../browser-push.ts";
 import { type DevicePush, devicePushOf } from "../push.ts";
 import { Button } from "../ui/button.tsx";
@@ -193,10 +191,7 @@ function PushNotifications() {
     onSettled: refresh,
   });
   const remove = useMutation({
-    mutationFn: async ({ id, current }: PushSubscription) => {
-      await api.request(deletePushSubscriptionRoute, { params: { id } });
-      if (current) await unsubscribeThisBrowser();
-    },
+    mutationFn: removeDevice,
     onSettled: refresh,
   });
   const test = useMutation({

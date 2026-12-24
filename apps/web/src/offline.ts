@@ -61,8 +61,14 @@ export function offlineRuleFor(request: OfflineRequest): OfflineRule | null {
 const sessionRoutes =
   /^\/api\/v1\/(?:auth\/.+|setup|invite-tokens\/[^/]+\/accept)$/;
 
-export function changesSession(request: OfflineRequest): boolean {
-  return sessionRoutes.test(new URL(request.url).pathname);
+const signInLinkRoute = /^\/api\/v1\/sign-in-links\/[^/]+$/;
+
+export function changesSession({ method, url }: OfflineRequest): boolean {
+  const { pathname } = new URL(url);
+  return (
+    sessionRoutes.test(pathname) ||
+    (method === "POST" && signInLinkRoute.test(pathname))
+  );
 }
 
 export const savedAnswerHeader = "resolay-saved-answer";
@@ -143,23 +149,13 @@ export async function answerNetworkFirst(
 export async function forgetSavedAnswers<LiveCache>({
   forgetThePersonsAnswers,
   forgetEveryAnswer,
-  unsubscribeFromPush,
-  keepAlive,
   openTheLiveCache,
 }: {
   forgetThePersonsAnswers: () => Promise<void>;
   forgetEveryAnswer: () => Promise<unknown>;
-  unsubscribeFromPush: () => Promise<void>;
-  keepAlive: (unsubscription: Promise<void>) => void;
   openTheLiveCache: () => Promise<LiveCache>;
 }): Promise<LiveCache> {
-  const forgotten = forgetThePersonsAnswers().catch(() => forgetEveryAnswer());
-  keepAlive(
-    Promise.resolve()
-      .then(unsubscribeFromPush)
-      .catch(() => {}),
-  );
-  await forgotten;
+  await forgetThePersonsAnswers().catch(() => forgetEveryAnswer());
   return openTheLiveCache();
 }
 

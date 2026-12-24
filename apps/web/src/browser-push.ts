@@ -1,20 +1,31 @@
+import {
+  deletePushSubscriptionRoute,
+  type PushSubscription,
+} from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
-import { apiFetch, instanceQuery } from "./api.ts";
+import { api, apiFetch, instanceQuery } from "./api.ts";
 import {
   type BrowserPushManager,
+  inPushOrder,
   isIosOutsideTheApp,
   type PushRegistration,
   pushChannelOf,
+  pushLocksAvailable,
+  pushRequestDeadline,
   registerSubscription,
   renewUnderTheCurrentKey,
   subscribeAndRegister,
+  unsubscribe,
 } from "./push.ts";
 
 export const serviceWorkerOn =
   import.meta.env.PROD && "serviceWorker" in navigator;
 
 export const pushManagerOn =
-  serviceWorkerOn && "PushManager" in window && "Notification" in window;
+  serviceWorkerOn &&
+  "PushManager" in window &&
+  "Notification" in window &&
+  pushLocksAvailable();
 
 export function iosOutsideTheApp(): boolean {
   return isIosOutsideTheApp(navigator, {
@@ -48,22 +59,40 @@ export async function turnOnPush(
 ): Promise<void> {
   if ((await permission) !== "granted") return;
   const { pushManager } = await navigator.serviceWorker.ready;
-  await subscribeAndRegister(registrationThrough(queryClient, pushManager));
+  await inPushOrder(() =>
+    subscribeAndRegister(registrationThrough(queryClient, pushManager)),
+  );
 }
 
 export async function renewPushAtStart(
   queryClient: QueryClient,
 ): Promise<void> {
   if (!pushManagerOn) return;
-  const registration = await navigator.serviceWorker.getRegistration();
-  if (registration === undefined) return;
-  await renewUnderTheCurrentKey(
-    registrationThrough(queryClient, registration.pushManager),
-  );
+  await inPushOrder(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (registration === undefined) return;
+    await renewUnderTheCurrentKey(
+      registrationThrough(queryClient, registration.pushManager),
+    );
+  }).catch(() => {});
 }
 
-export async function unsubscribeThisBrowser(): Promise<void> {
-  const registration = await navigator.serviceWorker.getRegistration();
-  const subscription = await registration?.pushManager.getSubscription();
-  await subscription?.unsubscribe();
+export async function removeDevice({
+  id,
+  current,
+}: Pick<PushSubscription, "id" | "current">): Promise<void> {
+  const removeFromTheServer = () =>
+    api.request(deletePushSubscriptionRoute, {
+      params: { id },
+      signal: pushRequestDeadline(),
+    });
+  if (!current || !pushManagerOn) {
+    await removeFromTheServer();
+    return;
+  }
+  await inPushOrder(async () => {
+    await removeFromTheServer();
+    const registration = await navigator.serviceWorker.getRegistration();
+    await unsubscribe(registration?.pushManager);
+  });
 }
