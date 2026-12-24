@@ -38,7 +38,7 @@ import {
   projectMember,
   status,
 } from "./schema.ts";
-import { holdsAdminRole, isStoredOwner } from "./users.ts";
+import { holdsAdminRole, holdsOwnerFlag } from "./users.ts";
 
 export const defaultStatuses = [
   { name: "Backlog", type: "backlog", color: defaultStatusColors.backlog },
@@ -133,7 +133,7 @@ export function accountOf(reader: TeamReader): string | SQL {
 
 export function reachesEveryTeam(reader: TeamReader): SQL<boolean> | undefined {
   return "account" in reader || actsAsWorkspaceOwner(reader)
-    ? isStoredOwner(accountOf(reader))
+    ? holdsOwnerFlag(accountOf(reader))
     : undefined;
 }
 

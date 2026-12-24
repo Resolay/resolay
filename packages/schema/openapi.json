@@ -723,6 +723,19 @@
           "email"
         ]
       },
+      "LinkToken": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The token after `#token=` in the link."
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
       "Me": {
         "oneOf": [
           {
@@ -1579,6 +1592,26 @@
           "handle",
           "displayName",
           "password"
+        ]
+      },
+      "AcceptInviteWithToken": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AcceptInvite"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The token after `#token=` in the link."
+              }
+            },
+            "required": [
+              "token"
+            ]
+          }
         ]
       },
       "ListedUser": {
@@ -5389,6 +5422,16 @@
               },
               {
                 "description": "The newest notification the client shows. Notifications that arrived after it stay as they are."
+              }
+            ]
+          },
+          "inboxTab": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InboxTab"
+              },
+              {
+                "description": "Limits the action to the groups of this tab. A group that a notification after `upToId` moved from `other` to `priority` stays as it is. Without this field, the action applies to both tabs."
               }
             ]
           }
@@ -13289,6 +13332,8 @@
     },
     "/api/v1/sign-in-links/{token}": {
       "get": {
+        "deprecated": true,
+        "description": "Deprecated: use `previewSignInLink` instead.",
         "operationId": "getSignInLink",
         "parameters": [
           {
@@ -13328,6 +13373,8 @@
         }
       },
       "post": {
+        "deprecated": true,
+        "description": "Deprecated: use `signInWithLinkToken` instead.",
         "operationId": "signInWithLink",
         "parameters": [
           {
@@ -13367,6 +13414,146 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/sign-in-link-preview": {
+      "post": {
+        "operationId": "previewSignInLink",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The admin this sign-in link signs in as. Reading it does not use the link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInLinkPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is unknown, used, or expired, or its admin is no longer an active admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/sign-in-link": {
+      "post": {
+        "operationId": "signInWithLinkToken",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in. The link is used up, and the response sets a session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is unknown, used, or expired, or its admin is no longer an active admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }
@@ -15197,6 +15384,8 @@
     },
     "/api/v1/invite-tokens/{token}": {
       "get": {
+        "deprecated": true,
+        "description": "Deprecated: use `previewInvite` instead.",
         "operationId": "getInvite",
         "parameters": [
           {
@@ -15238,6 +15427,8 @@
     },
     "/api/v1/invite-tokens/{token}/accept": {
       "post": {
+        "deprecated": true,
+        "description": "Deprecated: use `acceptInviteWithToken` instead.",
         "operationId": "acceptInvite",
         "parameters": [
           {
@@ -15256,6 +15447,156 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AcceptInvite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The account exists, and the response sets a session cookie for it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "local-login-disabled: password sign-in is off, so the invite is accepted through single sign-on. Otherwise the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is unknown, used, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The handle or email is already in use.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/invite-preview": {
+      "post": {
+        "operationId": "previewInvite",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The invite behind this link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is unknown, used, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/invite/accept": {
+      "post": {
+        "operationId": "acceptInviteWithToken",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInviteWithToken"
               }
             }
           }
@@ -15488,7 +15829,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
+            "description": "The caller is not a workspace admin, the target is a workspace owner and the caller is not (`workspace-owner-required`), the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15566,7 +15907,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin or used a token instead of a session, the origin does not match, the target is the caller, who turns their own off with `DELETE /api/v1/me/totp`, or the target is the break-glass admin, whose two-factor authentication only the server CLI resets (`break-glass-protected`).",
+            "description": "The caller is not a workspace admin or used a token instead of a session, the origin does not match, the target is a workspace owner and the caller is not (`workspace-owner-required`), the target is the caller, who turns their own off with `DELETE /api/v1/me/totp`, or the target is the break-glass admin, whose two-factor authentication only the server CLI resets (`break-glass-protected`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15624,7 +15965,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15690,7 +16031,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15805,7 +16146,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15911,7 +16252,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16024,7 +16365,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16111,7 +16452,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16198,7 +16539,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16266,7 +16607,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16332,7 +16673,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16450,7 +16791,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16557,7 +16898,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16625,7 +16966,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16742,7 +17083,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16820,7 +17161,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16954,7 +17295,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the request names a field other than `agentGuidance`, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23535,7 +23876,7 @@
         },
         "responses": {
           "204": {
-            "description": "Every notification up to `upToId` that the inbox shows is read."
+            "description": "Every notification up to `upToId` that the inbox shows is read. With `inboxTab`, only the notifications of the groups in that tab."
           },
           "400": {
             "description": "The request failed validation.",
@@ -23616,7 +23957,7 @@
         },
         "responses": {
           "204": {
-            "description": "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived."
+            "description": "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived. With `inboxTab`, only the groups in that tab."
           },
           "400": {
             "description": "The request failed validation.",
@@ -26325,7 +26666,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26423,7 +26764,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26489,7 +26830,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26597,7 +26938,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26696,7 +27037,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26784,7 +27125,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26986,7 +27327,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27045,7 +27386,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { createServer } from "node:http";
 import {
-  acceptInviteRoute,
+  acceptInviteWithTokenRoute,
   createAgentRoute,
   createCommentRoute,
   createDependencyRoute,
@@ -136,13 +136,11 @@ const invite = await alice.request(createInviteRoute, {
   body: { email: "bob@example.test", role: "member" },
 });
 const bob = sessionClient(baseUrl);
-const bobUser = await bob.request(acceptInviteRoute, {
-  params: {
+const bobUser = await bob.request(acceptInviteWithTokenRoute, {
+  body: {
     token: new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
       "token",
     ) as string,
-  },
-  body: {
     handle: "bob",
     displayName: "Bob",
     password: "bob end to end password",

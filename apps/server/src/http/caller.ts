@@ -291,6 +291,14 @@ export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
   return { caller: auth.caller, user: actor } as const;
 }
 
+export function authorizeOwner(c: Context<AppEnv>) {
+  const auth = authorizeHuman(c, "admin");
+  if (auth.caller && !auth.caller.owner) {
+    return { denied: problem(c, "workspace-owner-required") } as const;
+  }
+  return auth;
+}
+
 export function clientInfo(c: Context<AppEnv>): ClientInfo {
   return c.get("client");
 }
