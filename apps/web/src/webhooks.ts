@@ -8,6 +8,7 @@ import {
   type UpdateWebhook,
   type WebhookCustomHeadersInput,
   type WebhookDelivery,
+  type WebhookSubscription,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { textOf } from "./forms.ts";
@@ -77,12 +78,35 @@ export function webhookBodyOf(
   };
 }
 
+function sameChoice(one: readonly string[], other: readonly string[]) {
+  return new Set(one).symmetricDifference(new Set(other)).size === 0;
+}
+
 export function webhookChangeOf(
-  savedUrl: string,
-  body: CreateWebhook,
+  opened: WebhookSubscription,
+  current: WebhookSubscription,
+  { description, url, filter, customHeaders }: CreateWebhook,
 ): UpdateWebhook {
-  const { url, ...settings } = body;
-  return url === savedUrl && body.customHeaders === undefined ? settings : body;
+  const keepsHeaders =
+    customHeaders === undefined ||
+    (customHeaders.length === 0 && opened.customHeaders.length === 0);
+  const keepsTypes = sameChoice(filter.types, opened.filter.types);
+  const keepsProjects = sameChoice(filter.projectIds, opened.filter.projectIds);
+  return {
+    ...(description === opened.description ? {} : { description }),
+    ...(url === opened.url && keepsHeaders ? {} : { url }),
+    ...(keepsHeaders ? {} : { customHeaders }),
+    ...(keepsTypes && keepsProjects
+      ? {}
+      : {
+          filter: {
+            types: keepsTypes ? current.filter.types : filter.types,
+            projectIds: keepsProjects
+              ? current.filter.projectIds
+              : filter.projectIds,
+          },
+        }),
+  };
 }
 
 export type WebhookStatus = {
