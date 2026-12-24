@@ -76,7 +76,7 @@ resolay.example.com {
 }
 ```
 
-With nginx as the only proxy. `$remote_addr` replaces whatever the client sent. `$proxy_add_x_forwarded_for` would keep it, and is right only behind another proxy of yours:
+With nginx as the only proxy. `$remote_addr` replaces whatever the client sent. `$proxy_add_x_forwarded_for` appends to it instead, which you need only behind another proxy of yours:
 
 ```nginx
 server {
