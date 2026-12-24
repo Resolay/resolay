@@ -6,9 +6,8 @@ import {
   unauthenticatedResponse,
   WorkspaceName,
 } from "./auth.ts";
-import { validationResponse } from "./problem.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
 import { AgentGuidance } from "./projects.ts";
-import { adminOnlyResponse } from "./users.ts";
 
 const workspaceGuidance =
   "Markdown that agents read before working in any project. Hand-off events carry it as `context.guidance.workspace`.";
@@ -88,6 +87,8 @@ export const updateWorkspaceRoute = createRoute({
     200: { description: "The updated workspace.", ...workspaceBody },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: problemResponse(
+      "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the request names a field other than `agentGuidance`, and the caller is not a workspace owner.",
+    ),
   },
 });

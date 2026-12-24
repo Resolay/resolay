@@ -45,7 +45,7 @@ import {
 import { lockWindowKey } from "../../db/sliding-window.ts";
 import {
   createUser,
-  findUser,
+  findUserRow,
   toUser,
   userColumns,
   usersQuery,
@@ -56,6 +56,7 @@ import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
   authorizeHuman,
+  authorizeOwner,
   clientInfo,
   setSessionCookie,
 } from "../caller.ts";
@@ -288,13 +289,23 @@ export function registerUserRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     const { result } = await transactWithEvents<
-      | { outcome: "not-found" | "forbidden" | "break-glass-protected" }
+      | {
+          outcome:
+            | "not-found"
+            | "forbidden"
+            | "workspace-owner-required"
+            | "break-glass-protected";
+        }
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
       await lockAccountForChange(tx, id, "human");
-      const target = await findUser(tx, id);
-      if (!target) return { result: { outcome: "not-found" }, events: [] };
+      const row = await findUserRow(tx, id);
+      if (!row) return { result: { outcome: "not-found" }, events: [] };
+      if (row.owner && !auth.caller.owner) {
+        return { result: { outcome: "workspace-owner-required" }, events: [] };
+      }
+      const target = toUser(row);
       const changesOwnRoleOrSuspension =
         target.id === auth.user.id &&
         (change.role !== undefined || change.deactivated !== undefined);
@@ -353,13 +364,13 @@ export function registerUserRoutes(
   });
 
   app.openapi(getAuthPolicyRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     return c.json({ passwordSignIn: await passwordSignInOf(db) }, 200);
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { passwordSignIn } = c.req.valid("json");
     const settings = await db.transaction((tx) =>

@@ -21,7 +21,7 @@ import {
 } from "./identity-providers.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
-import { adminOnlyResponse } from "./users.ts";
+import { ownerOnlyResponse } from "./users.ts";
 
 export const ssoFlowCookieName = "resolay_sso_flow";
 
@@ -173,7 +173,7 @@ export const listIdentityProviderPresetsRoute = createRoute({
       content: { "application/json": { schema: IdentityProviderPresetList } },
     },
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });
 
@@ -203,7 +203,7 @@ export const listIdentityProvidersRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });
 
@@ -226,7 +226,7 @@ export const createIdentityProviderRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
     409: problemResponse(
       "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
     ),
@@ -250,7 +250,7 @@ export const updateIdentityProviderRoute = createRoute({
     200: { description: "The updated provider.", ...identityProviderBody },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
       `identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in. ${samlMetadataChanged}`,
@@ -271,7 +271,7 @@ export const deleteIdentityProviderRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
       "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another enabled provider and no password while password sign-in is on.",
@@ -399,7 +399,7 @@ export const refreshIdentityProviderMetadataRoute = createRoute({
       "The ID is malformed, or the provider is not a SAML provider.",
     ),
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
       `identity-provider-in-use: identities are linked to the provider, and the metadata now names another entity ID. ${samlMetadataChanged}`,

@@ -4,7 +4,7 @@ import { authenticated, unauthenticatedResponse } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { validationResponse } from "./problem.ts";
 import { BooleanQuery } from "./tasks.ts";
-import { adminOnlyResponse } from "./users.ts";
+import { ownerOnlyResponse } from "./users.ts";
 
 export const auditEntryTypes = {
   setup:
@@ -155,7 +155,7 @@ export const listAuditEntriesRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });
 
@@ -174,6 +174,6 @@ export const listAuditEntryTypesRoute = createRoute({
       },
     },
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: ownerOnlyResponse,
   },
 });
