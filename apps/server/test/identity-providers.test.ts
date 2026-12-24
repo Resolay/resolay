@@ -955,6 +955,39 @@ describe("sign-in lockout", () => {
     expectLockout(await deleteProvider(workspace, id), deletesLast);
   });
 
+  test("while password sign-in is off, deleting a provider that holds someone's last way to sign in is refused for any case of its ID, and nothing is deleted", async () => {
+    const workspace = await setUpWorkspace();
+    const id = await addIdentityProvider(workspace, "corp");
+    await addIdentityProvider(workspace, "other");
+    const mia = await addUser(workspace, "mia");
+    await workspace.pool.query(
+      "UPDATE app_user SET password_hash = NULL WHERE actor_id = $1",
+      [mia.id],
+    );
+    await workspace.pool.query(
+      "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'idp-mia')",
+      [mia.id, id],
+    );
+    await setPasswordSignIn(workspace, false);
+    for (const sentId of [id, id.toUpperCase()]) {
+      const sent = await deleteProvider(workspace, sentId);
+      expect([sentId, sent.status, sent.body]).toMatchObject([
+        sentId,
+        409,
+        {
+          type: "urn:resolay:problem:identity-provider-in-use",
+          detail:
+            "Deleting this provider would leave 1 person with no way to sign in.",
+        },
+      ]);
+      expect(await enabledProviderCount(workspace)).toBe(2);
+      const { rows } = await workspace.pool.query(
+        "SELECT user_id, provider_id FROM user_identity",
+      );
+      expect(rows).toEqual([{ user_id: mia.id, provider_id: id }]);
+    }
+  });
+
   test("racing password sign-in off against disabling the last provider lets exactly one through", async () => {
     const workspace = await setUpWorkspace();
     const id = await addIdentityProvider(workspace);

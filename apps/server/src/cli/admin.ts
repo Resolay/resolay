@@ -220,7 +220,7 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
   });
   if (!updated) throw new UsageError(`No user has the email ${email}.`);
   report([
-    `Reset the password of ${email}, ended their sessions, and revoked their personal access tokens.`,
+    `Reset the password of ${email}, ended their sessions, revoked their personal access tokens, and ended the app connections they approved.`,
     ...(generated ? [`Password: ${password}`] : []),
   ]);
 }
@@ -417,7 +417,7 @@ async function deactivate(db: Database, values: Values): Promise<void> {
   });
   if (!found) throw new UsageError(`No user has the email ${email}.`);
   report([
-    `Deactivated ${email}, ended their sessions, and revoked their tokens.`,
+    `Deactivated ${email}, ended their sessions, revoked their tokens, and ended the app connections they approved.`,
   ]);
 }
 

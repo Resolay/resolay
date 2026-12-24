@@ -16,7 +16,7 @@ export const auditEntryTypes = {
     "A person accepted an invite with a password and joined the workspace.",
   adminCreate: "The server CLI created an admin after setup.",
   resetPassword:
-    "The server CLI set a new password for a person and ended their sessions and personal access tokens.",
+    "The server CLI set a new password for a person and ended their sessions, personal access tokens, and OAuth connections.",
   setPolicy: "An admin turned password sign-in on or off.",
   auditRetentionChange:
     "An admin changed the number of days that audit entries are kept.",
@@ -43,7 +43,7 @@ export const auditEntryTypes = {
     "An admin or the server CLI removed a person's two-factor authentication.",
   recoveryCodesRegenerate: "A person replaced their two-factor recovery codes.",
   oauthAuthorize:
-    "A person approved an MCP client's OAuth sign-in, on the consent page or again without it after approving as much before, which lets the client act for them. Records the client ID and the scopes.",
+    "A person approved an MCP client's OAuth sign-in on the consent page, which lets the client act for them or, when a workspace admin chose an agent, as that agent. Records the client ID and the scopes, and for an agent the grant, the approver, and the agent.",
   oauthClientPolicyChange:
     "An admin turned Only OAuth clients allowed by an admin on or off.",
   oauthClientDocumentApprove:
@@ -58,7 +58,7 @@ export const auditEntryTypes = {
   oauthClientEnable: "An admin enabled an OAuth client again.",
   oauthClientSecretRotate: "An admin replaced an OAuth client's secret.",
   oauthRevoke:
-    "An MCP client's OAuth access to a person's account ended, revoked by the client or by the person, or ended because the client presented a used refresh token outside its 30-minute repeat. Records the client ID and the scopes, and `reason` `refresh-reuse` for the last.",
+    "An MCP client's OAuth access as a person or as an agent ended. The client or the person who approved it revoked it, or the client presented a used refresh token outside its 30-minute repeat, with `reason` `refresh-reuse`. A connection that acts as an agent also ends when an admin revokes it, with `agent-deactivated` when the agent is deactivated, with `approver-deactivated` or `approver-lost-admin` when its approver is deactivated or stops being a workspace admin, and with `password-reset` when the server CLI resets the approver's password. Records the client ID and the scopes, and for an agent the grant, the approver, and the agent.",
 } as const;
 
 export type AuditEntryType = keyof typeof auditEntryTypes;

@@ -9,7 +9,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`. A person's OAuth access token, also `rso_…`, works only on the MCP endpoint its grant names."
+        "description": "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`. An access token from OAuth sign-in, also `rso_…`, works only on the MCP endpoint its grant names."
       },
       "sessionCookie": {
         "type": "apiKey",
@@ -1157,6 +1157,13 @@
               "read"
             ],
             "description": "The maximum access a workspace admin allows for this client."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OAuthConsentAgent"
+            },
+            "description": "The active agents the person can connect the client as, by handle. Present only for a workspace admin."
           }
         },
         "required": [
@@ -1195,6 +1202,53 @@
           "name",
           "registeredByAdmin",
           "host"
+        ]
+      },
+      "OAuthConsentAgent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/ProjectId"
+                },
+                "key": {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "key",
+                "name"
+              ]
+            },
+            "description": "The Teams the agent belongs to, which it can read."
+          }
+        },
+        "required": [
+          "id",
+          "handle",
+          "displayName",
+          "description",
+          "teams"
         ]
       },
       "OAuthGrant": {
@@ -12572,17 +12626,17 @@
           },
           "expires_in": {
             "type": "integer",
-            "description": "Whole seconds until the token expires: 30 days for an agent's token, 24 hours for a person's.",
+            "description": "Whole seconds until the token expires: 30 days for a token from `client_credentials`, 24 hours for one from OAuth sign-in.",
             "example": 2592000
           },
           "scope": {
             "type": "string",
-            "description": "The granted scopes, separated by spaces. An agent's are API scopes such as `read tasks:write`; a person's are `read` or `read write`.",
+            "description": "The granted scopes, separated by spaces. Those of `client_credentials` are API scopes such as `read tasks:write`; those of OAuth sign-in are `read` or `read write`.",
             "example": "read tasks:write comments:write"
           },
           "refresh_token": {
             "type": "string",
-            "description": "Only for a person's MCP client: an `rsr_…` refresh token that lasts 25 days and is replaced by each refresh.",
+            "description": "Only from OAuth sign-in: an `rsr_…` refresh token that lasts 25 days and is replaced by each refresh.",
             "example": "rsr_4kT9mQ2xW7vB1nR5cY8zL3hD6fJ0sA2qE4uW7iO9gH"
           }
         },
@@ -14279,7 +14333,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The client, where the approval goes, the account, and the access asked.",
+            "description": "The client, where the approval goes, the account, the access asked, and, for a workspace admin, the agents to choose from.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15381,7 +15435,7 @@
         },
         "responses": {
           "200": {
-            "description": "The updated user. Deactivating ends the user's sessions and personal access tokens.",
+            "description": "The updated user. Deactivating ends the user's sessions, personal access tokens, and OAuth connections, those that act as an agent included. Taking the workspace admin role ends the connections they approved that act as an agent. Neither reactivating the user nor giving the role back restores them.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17195,7 +17249,7 @@
         },
         "responses": {
           "200": {
-            "description": "The updated agent. Deactivating returns the tasks it holds as delegate to their assignees, and its tokens stop authenticating until it is reactivated.",
+            "description": "The updated agent. Deactivating returns the tasks it holds as delegate to their assignees, ends its OAuth connections for good, and stops its tokens from authenticating until it is reactivated.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17280,7 +17334,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The agent's new client secret, which appears only in this response. The old secret stops working at once, and every access token the agent holds is revoked.",
+            "description": "The agent's new client secret, which appears only in this response. The old secret stops working at once, and every access token issued for the client secret is revoked. The OAuth connections that act as the agent keep working.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28615,17 +28669,17 @@
           {
             "schema": {
               "type": "string",
-              "description": "With `consent`, the consent page shows even when the person already granted this client as much on this resource."
+              "description": "Accepted and ignored: the consent page shows on every request, whatever the person approved before."
             },
             "required": false,
-            "description": "With `consent`, the consent page shows even when the person already granted this client as much on this resource.",
+            "description": "Accepted and ignored: the consent page shows on every request, whatever the person approved before.",
             "name": "prompt",
             "in": "query"
           }
         ],
         "responses": {
           "302": {
-            "description": "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`, or, when the person already holds a grant of this client on this resource with the same or wider scopes and `prompt` is not `consent`, straight to `redirect_uri` with `code`, `state`, and `iss`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
+            "description": "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
             "headers": {
               "location": {
                 "schema": {
@@ -28678,7 +28732,19 @@
                     "type": "string",
                     "enum": [
                       "approve",
+                      "approve-as-agent",
                       "cancel"
+                    ],
+                    "description": "`approve` connects the client as the person, `approve-as-agent` as the agent that `agent` names, which only a workspace admin can choose, and `cancel` connects nothing."
+                  },
+                  "agent": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      },
+                      {
+                        "description": "The ID of an active agent. Required with `approve-as-agent`, and refused with `approve`."
+                      }
                     ]
                   },
                   "access": {
@@ -28711,7 +28777,7 @@
             }
           },
           "400": {
-            "description": "A page with a fixed explanation: the form is malformed, the sealed request is expired or another person's, or `access` is `full` where the request allows only `read`.",
+            "description": "A page with a fixed explanation: the form is malformed, `approve-as-agent` has no `agent` or `approve` has one, the sealed request is expired or another person's, or `access` is `full` where the request allows only `read`.",
             "content": {
               "text/html": {
                 "schema": {
@@ -28731,7 +28797,7 @@
             }
           },
           "403": {
-            "description": "A page with a fixed explanation: the `Origin` header is missing or not the public URL's, or the client is disabled.",
+            "description": "A page with a fixed explanation: the `Origin` header is missing or not the public URL's, the client is disabled, or, with `approve-as-agent`, the person is no workspace admin or no active agent has the ID. Nothing is granted, and never a grant that acts as the person instead.",
             "content": {
               "text/html": {
                 "schema": {

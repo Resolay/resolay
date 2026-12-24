@@ -42,14 +42,26 @@ A successful `login` that used two-factor authentication includes `metadata.seco
 
 ## OAuth sign-in for MCP clients
 
-| Type             | Records                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oauthAuthorize` | A person approved an MCP client on the consent page, or the client signed in again without it because the person had approved as much.                                    |
-| `oauthRevoke`    | An MCP client's access to a person's account ended because the client revoked one of its tokens, or the person chose **Revoke access** under **Authorized applications**. |
+| Type             | Records                                                                                                                                                                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oauthAuthorize` | A person approved an MCP client on the consent page, as themselves or as an agent.                                                                                                                                                  |
+| `oauthRevoke`    | An MCP client's access ended because the client revoked one of its tokens, or the person who approved it chose **Revoke access** under **Authorized applications**. For a connection that acts as an agent, also the endings below. |
 
-Both record `metadata.clientId`, the client's registered ID or the URL of its metadata document, and `metadata.scopes`, `["read"]` or `["read", "write"]`. The person is the entry's actor.
+Both record `metadata.clientId`, the client's registered ID or the URL of its metadata document, and `metadata.scopes`, `["read"]` or `["read", "write"]`. For a connection that acts as the person, that person is the entry's actor and its user.
+
+For a connection that acts as an agent, the entry's user is the agent, and its actor is the person who did it: the approver for `oauthAuthorize`, and whoever ended the connection for `oauthRevoke`. The actor is empty when the client or the server CLI ended it. The metadata adds `grantId`, `approvedBy`, the ID of the person who approved it, `agentId`, and `agentHandle`.
 
 The server also writes `oauthRevoke` when it ends a grant because the client presented a used refresh token outside its 30-minute repeat, a sign that someone else may hold a copy. That entry adds `metadata.reason`, `refresh-reuse`.
+
+A connection that acts as an agent writes `oauthRevoke` in every one of these cases too:
+
+| `metadata.reason`      | The connection ended because                                         |
+| ---------------------- | -------------------------------------------------------------------- |
+| none                   | An admin chose **Revoke** on the agent's page.                       |
+| `agent-deactivated`    | The agent was deactivated.                                           |
+| `approver-deactivated` | The person who approved it was deactivated.                          |
+| `approver-lost-admin`  | The person who approved it is no longer a workspace admin.           |
+| `password-reset`       | `resolay-server admin reset-password` reset the approver's password. |
 
 ### OAuth client administration
 

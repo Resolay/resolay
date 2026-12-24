@@ -3,8 +3,9 @@ import {
   Agent,
   type AgentClientSecret,
   type CreateAgent,
+  OAuthConsentAgent,
 } from "@resolay/schema";
-import { eq, sql } from "drizzle-orm";
+import { asc, eq, isNull, sql } from "drizzle-orm";
 import {
   type ClientSecret,
   newClientSecret,
@@ -17,7 +18,13 @@ import {
   type Transaction,
 } from "./client.ts";
 import { lockAccountForChange } from "./locks.ts";
-import { actor, agent, uniqueConstraint } from "./schema.ts";
+import {
+  actor,
+  agent,
+  project,
+  projectMember,
+  uniqueConstraint,
+} from "./schema.ts";
 
 const agentColumns = {
   id: actor.id,
@@ -66,6 +73,33 @@ export async function findAgent(
 ): Promise<Agent | null> {
   const [row] = await agentsQuery(db).where(eq(agent.actorId, id));
   return row ? toAgent(row) : null;
+}
+
+export async function connectableAgents(
+  db: Queryable,
+): Promise<OAuthConsentAgent[]> {
+  const rows = await db
+    .select({
+      agent: {
+        id: actor.id,
+        handle: actor.handle,
+        displayName: actor.displayName,
+        description: agent.description,
+      },
+      team: { id: project.id, key: project.key, name: project.name },
+    })
+    .from(agent)
+    .innerJoin(actor, eq(actor.id, agent.actorId))
+    .leftJoin(projectMember, eq(projectMember.actorId, agent.actorId))
+    .leftJoin(project, eq(project.id, projectMember.projectId))
+    .where(isNull(actor.deactivatedAt))
+    .orderBy(asc(actor.handle), asc(project.key));
+  return [...Map.groupBy(rows, (row) => row.agent.id).values()].map((held) =>
+    OAuthConsentAgent.parse({
+      ...held[0]?.agent,
+      teams: held.flatMap(({ team }) => team ?? []),
+    }),
+  );
 }
 
 export async function lockAgentForChange(tx: Transaction, id: string) {

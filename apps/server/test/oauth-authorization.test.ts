@@ -528,23 +528,20 @@ describe("the authorization request", () => {
     expect(await count(workspace, "oauth_grant")).toBe(1);
   });
 
-  test("every redirect to the client carries iss: a code after approval, a code when consent is skipped, access_denied on cancel, and an error", async () => {
+  test("every redirect to the client carries iss: a code after approval, with state only when the client sent one, access_denied on cancel, and an error", async () => {
     const { app, mia } = await team();
     const client = await registered(app);
     const approved = await approvedCode(app, mia.credentials, client.client_id);
-    const { challenge } = pkce();
-    const skipped = locationOf(
-      await authorize(
-        app,
-        mia.credentials,
-        authorizeQuery(client.client_id, challenge, { state: null }),
-      ),
+    const { back: withoutState } = await approvedCode(
+      app,
+      mia.credentials,
+      client.client_id,
+      { state: null },
     );
     const { request } = await consentRequest(
       app,
       mia.credentials,
       client.client_id,
-      { prompt: "consent" },
     );
     const cancelled = locationOf(
       await decide(app, mia.credentials, { request, decision: "cancel" }),
@@ -553,11 +550,11 @@ describe("the authorization request", () => {
       await authorize(
         app,
         mia.credentials,
-        authorizeQuery(client.client_id, challenge, { scope: "admin" }),
+        authorizeQuery(client.client_id, pkce().challenge, { scope: "admin" }),
       ),
     );
     expect(
-      [approved.back, skipped, cancelled, failed].map((url) => [
+      [approved.back, withoutState, cancelled, failed].map((url) => [
         ...url.searchParams.keys(),
       ]),
     ).toEqual([
@@ -566,7 +563,7 @@ describe("the authorization request", () => {
       ["error", "state", "iss"],
       ["error", "state", "iss"],
     ]);
-    for (const url of [approved.back, skipped, cancelled, failed]) {
+    for (const url of [approved.back, withoutState, cancelled, failed]) {
       expect(url.searchParams.get("iss")).toBe(issuer);
     }
     expect(cancelled.searchParams.get("error")).toBe("access_denied");
@@ -598,40 +595,17 @@ describe("the authorization request", () => {
     ]);
   });
 
-  test("the consent page is skipped, with a new grant of the scopes asked, for a client the person already granted as much on that resource, and shown with prompt=consent, for a wider ask, on the other resource, or to another person", async () => {
+  test("the consent page shows on every request, also when the person already granted the client as much on that resource, and whatever prompt says", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
-    await signedIn(app, mia.credentials, client.client_id, {}, "read");
-    const { challenge } = pkce();
-    const ask = async (as: Credentials, fields: Record<string, string>) =>
-      locationOf(
-        await authorize(
-          app,
-          as,
-          authorizeQuery(client.client_id, challenge, fields),
-        ),
-      ).pathname;
-    expect(await ask(mia.credentials, { scope: "read" })).toBe("/callback");
-    expect(
-      await ask(mia.credentials, { scope: "read", prompt: "consent" }),
-    ).toBe("/oauth/consent");
-    expect(await ask(mia.credentials, { scope: "read write" })).toBe(
-      "/oauth/consent",
-    );
-    expect(
-      await ask(mia.credentials, { resource: `${issuer}/mcp/readonly` }),
-    ).toBe("/oauth/consent");
-    expect(await ask(workspace.admin, { scope: "read" })).toBe(
-      "/oauth/consent",
-    );
-    expect(
-      (
-        await rows<{ scopes: string[] }>(
-          workspace,
-          "SELECT scopes FROM oauth_grant ORDER BY created_at",
-        )
-      ).map((row) => row.scopes),
-    ).toEqual([["read"], ["read"]]);
+    await signedIn(app, mia.credentials, client.client_id);
+    for (const prompt of [null, "none", "consent"]) {
+      await consentRequest(app, mia.credentials, client.client_id, {
+        scope: "read",
+        prompt,
+      });
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(1);
   });
 });
 
@@ -650,7 +624,7 @@ describe("the consent page and the decision", () => {
       tokenScopes: ["read"],
     },
   ] as const)(
-    "an admin's $endpoint grant issues only $scope scopes after approval, skipped consent and refresh",
+    "an admin's $endpoint grant issues only $scope scopes after approval and refresh",
     async ({ endpoint, scope, access, tokenScopes }) => {
       const workspace = await setUpWorkspace();
       const { admin } = workspace;
@@ -658,27 +632,10 @@ describe("the consent page and the decision", () => {
       const { client_id: clientId } = await registered(app);
       const fields = { resource: `${issuer}${endpoint}`, scope };
       const first = await signedIn(app, admin, clientId, fields, access);
-      const { verifier, challenge } = pkce();
-      const back = locationOf(
-        await authorize(
-          app,
-          admin,
-          authorizeQuery(clientId, challenge, fields),
-        ),
-      );
-      expect(back.pathname).toBe("/callback");
-      const skipped = issued(
-        await exchange(
-          app,
-          clientId,
-          back.searchParams.get("code") ?? "",
-          verifier,
-        ),
-      );
       const refreshed = issued(
-        await refresh(app, clientId, skipped.refresh_token),
+        await refresh(app, clientId, first.refresh_token),
       );
-      for (const issued of [first, skipped, refreshed]) {
+      for (const issued of [first, refreshed]) {
         expect(issued.scope).toBe(scope);
         expect(
           await rows(
@@ -857,39 +814,24 @@ describe("the consent page and the decision", () => {
     },
   ];
 
-  const issuances = [
-    {
-      path: "Approve",
-      prepare: async (app: TestApp, as: Credentials, clientId: string) => {
-        const { request } = await consentRequest(app, as, clientId);
-        return async () =>
-          decide(app, as, { request, decision: "approve", access: "full" });
-      },
-    },
-    {
-      path: "an authorization request that skips the consent page",
-      prepare: async (app: TestApp, as: Credentials, clientId: string) => {
-        await signedIn(app, as, clientId);
-        const { challenge } = pkce();
-        return async () =>
-          authorize(app, as, authorizeQuery(clientId, challenge));
-      },
-    },
-  ];
-
-  test.each(
-    accountChanges.flatMap((change) =>
-      issuances.map((issuance) => ({ ...change, ...issuance })),
-    ),
-  )(
-    "$change that commits while $path waits for the account lock wins: it shows the signed-out page and leaves no grant and no code",
-    async ({ apply, prepare }) => {
+  test.each(accountChanges)(
+    "$change that commits while Approve waits for the account lock wins: it shows the signed-out page and leaves no grant and no code",
+    async ({ apply }) => {
       const { workspace, app, mia } = await team();
       const client = await registered(app);
-      const request = await prepare(app, mia.credentials, client.client_id);
+      const { request } = await consentRequest(
+        app,
+        mia.credentials,
+        client.client_id,
+      );
       const response = await requestDuringChange(workspace, {
         lock: (tx) => lockUserAccount(tx, mia.id, "change"),
-        request,
+        request: async () =>
+          decide(app, mia.credentials, {
+            request,
+            decision: "approve",
+            access: "full",
+          }),
         beforeCommit: (tx) => apply(tx, mia.id),
       });
       refusalPage(response, 401);
@@ -897,32 +839,6 @@ describe("the consent page and the decision", () => {
       expect(await count(workspace, "oauth_code")).toBe(0);
     },
   );
-
-  test("an authorization request that would skip the consent page sends the person to it instead, issuing no code, when the grant it relied on is revoked while it waits for the account lock", async () => {
-    const { workspace, app, mia } = await team();
-    const client = await registered(app);
-    const tokens = await signedIn(app, mia.credentials, client.client_id);
-    const { challenge } = pkce();
-    const response = await requestDuringChange(workspace, {
-      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
-      request: async () =>
-        authorize(
-          app,
-          mia.credentials,
-          authorizeQuery(client.client_id, challenge),
-        ),
-      beforeCommit: async () => {
-        const revoked = await sendForm(app, "/oauth/revoke", {
-          token: tokens.refresh_token,
-          client_id: client.client_id,
-        });
-        expect(revoked.status).toBe(200);
-      },
-    });
-    expect(locationOf(response).pathname).toBe("/oauth/consent");
-    expect(await count(workspace, "oauth_grant")).toBe(0);
-    expect(await count(workspace, "oauth_code")).toBe(0);
-  });
 
   test("POST /oauth/authorize with a foreign or missing Origin answers 403 with the error page and grants nothing", async () => {
     const { workspace, app, mia } = await team();
@@ -2314,7 +2230,7 @@ describe.each(maximumClientKinds)("%s maximum access", (kind) => {
     const fields = { resource: `${issuer}${endpoint}` };
     const requested = endpoint === "/mcp" ? "full" : "read";
 
-    test("consent reports Read only after lowering and a read grant covers the capped request", async () => {
+    test("consent reports Read only after lowering, and approving the access asked for then grants read", async () => {
       const setup = await team();
       const { app, workspace, mia } = setup;
       const { admin } = workspace;
@@ -2359,46 +2275,16 @@ describe.each(maximumClientKinds)("%s maximum access", (kind) => {
         { scopes: ["read"] },
       ]);
 
-      const { challenge, verifier } = pkce();
-      const skipped = locationOf(
-        await authorize(
-          app,
-          mia.credentials,
-          authorizeQuery(clientId, challenge, fields),
-        ),
-      );
-      expect(skipped.searchParams.get("code")).toBeTruthy();
       expect(
         issued(
           await exchange(
             app,
             clientId,
-            skipped.searchParams.get("code") ?? "",
-            verifier,
+            decision.searchParams.get("code") ?? "",
+            pending.verifier,
           ),
         ).scope,
       ).toBe("read");
-
-      expect(
-        (
-          await send(app, "PATCH", path, {
-            as: admin,
-            body: { maximumAccess: "full" },
-          })
-        ).status,
-      ).toBe(200);
-      const raised = locationOf(
-        await authorize(
-          app,
-          mia.credentials,
-          authorizeQuery(clientId, pkce().challenge, fields),
-        ),
-      );
-      if (endpoint === "/mcp") {
-        expect(raised.pathname).toBe("/oauth/consent");
-      } else {
-        expect(raised.searchParams.get("code")).toBeTruthy();
-      }
     });
 
     test("exchange, refresh, and token use honor the current maximum with grants left unchanged by the admin update", async () => {
