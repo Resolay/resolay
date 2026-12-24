@@ -19,7 +19,6 @@ export type AuthorizationRequest = {
   state: string | null;
   resource: string | null;
   scope: string | null;
-  promptConsent: boolean;
 };
 
 type GrantRequest = { endpoint: McpEndpoint; access: Access };
@@ -67,7 +66,6 @@ const parameterNames = [
   "state",
   "resource",
   "scope",
-  "prompt",
 ] as const;
 
 type ParameterName = (typeof parameterNames)[number];
@@ -107,7 +105,6 @@ export function parseAuthorizationRequest(
     state,
     resource: values.get("resource") ?? null,
     scope: values.get("scope") ?? null,
-    promptConsent: (values.get("prompt") ?? "").split(" ").includes("consent"),
   };
 }
 

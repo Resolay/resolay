@@ -16,6 +16,7 @@ import { answered } from "./api.ts";
 import { admin, serverUrl, setupToken, workspaceName } from "./instance.ts";
 import {
   callMcp,
+  chooseFullAccess,
   clientAuthorization,
   connectOAuthClient,
   loopbackCallback,
@@ -184,6 +185,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
     await expect(
       page.getByText("registered by an admin", { exact: true }),
     ).toBeVisible();
+    await chooseFullAccess(page);
     await page.getByRole("button", { name: "Approve" }).click();
     const code = (await callback.answer).get("code");
     if (code === null) throw new Error("Expected an authorization code");
@@ -672,7 +674,6 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
       callback.redirectUri,
       pkce().challenge,
     );
-    authorization.searchParams.delete("prompt");
     await member.goto(authorization.href);
     await expect(
       member.getByRole("radio", { name: "Full access" }),

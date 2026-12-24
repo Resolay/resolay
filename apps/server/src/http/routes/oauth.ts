@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  ActorId,
   authorizationServerMetadataRoute,
   clientIdPattern,
   getOAuthConsentRoute,
@@ -13,6 +14,7 @@ import {
   OAuthAccess,
   OAuthClientRegistration,
   type OAuthConsent,
+  OAuthDecision,
   type OAuthError,
   OAuthGrant,
   type OAuthRegistrationError,
@@ -99,11 +101,12 @@ import {
   redirectWith,
 } from "../../auth/oauth/redirect-uri.ts";
 import { refreshTransition } from "../../auth/oauth/refresh.ts";
-import { grantScopes } from "../../auth/scopes.ts";
+import { grantScopes, isWorkspaceAdmin } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
 import type { ClientInfo } from "../../auth/sessions.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
+import { connectableAgents } from "../../db/agents.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent, oauthGrant } from "../../db/schema.ts";
 import { readWorkspace } from "../../db/workspace.ts";
@@ -419,6 +422,8 @@ const pageTexts = {
   expired:
     "This request expired, or was made in another sign-in or for another account. Start connecting again from the app.",
   "access-exceeded": "The app did not ask for full access.",
+  "agent-not-available":
+    "Only a workspace admin can connect an app as an agent, and only as an active one. Nothing was connected. Start connecting again from the app.",
   "client-not-allowed":
     "A workspace admin decides which apps may connect to Resolay. Ask an admin to allow this one.",
 } as const;
@@ -777,19 +782,18 @@ function registerSignInRoutes(
   const issue = async (
     c: Context<AppEnv>,
     pending: PendingAuthorization,
-    access: Access,
-    consent: "approved" | "held",
+    approved: Pick<Grant, "access" | "agentId">,
   ): Promise<Response> => {
     const issuance = await db.transaction((tx) =>
-      issueCode(tx, pending, access, consent, clientInfo(c)),
+      issueCode(tx, pending, approved, clientInfo(c)),
     );
     switch (issuance.outcome) {
       case "issued":
         return backToClient(c, pending, { code: issuance.code });
       case "signed-out":
         return refusalPage(c, "signed-out", 401);
-      case "consent-needed":
-        return toConsentPage(c, pending);
+      case "agent-not-available":
+        return refusalPage(c, "agent-not-available", 403);
       case "client-not-allowed":
         return refusalPage(c, "client-not-allowed");
     }
@@ -882,17 +886,14 @@ function registerSignInRoutes(
     if (typeof asked === "string") {
       return backToClient(c, request, { error: asked });
     }
-    const pending: PendingAuthorization = {
+    return toConsentPage(c, {
       ...session,
       clientId: client.id,
       redirectUri: request.redirectUri,
       codeChallenge: request.codeChallenge,
       state: request.state,
       ...asked,
-    };
-    return request.promptConsent
-      ? toConsentPage(c, pending)
-      : issue(c, pending, asked.access, "held");
+    });
   });
 
   app.post(oauthDecisionRoute.path, async (c) => {
@@ -904,12 +905,16 @@ function registerSignInRoutes(
     const form = await formOf(c);
     if ("error" in form) return refusalPage(c, "malformed");
     const sealed = form.get("request");
-    const decision = form.get("decision");
+    const decision = OAuthDecision.safeParse(form.get("decision"));
     const access = OAuthAccess.safeParse(form.get("access") ?? "read");
+    const agentId = ActorId.nullable().safeParse(form.get("agent") ?? null);
     if (
       sealed === undefined ||
-      (decision !== "approve" && decision !== "cancel") ||
-      !access.success
+      !decision.success ||
+      !access.success ||
+      !agentId.success ||
+      (decision.data === "approve" && agentId.data !== null) ||
+      (decision.data === "approve-as-agent" && agentId.data === null)
     ) {
       return refusalPage(c, "malformed");
     }
@@ -922,13 +927,16 @@ function registerSignInRoutes(
       pending.redirectUri,
     );
     if (typeof client === "string") return refusalPage(c, client);
-    if (decision === "cancel") {
+    if (decision.data === "cancel") {
       return backToClient(c, pending, { error: "access_denied" });
     }
     if (!within(access.data, pending.access)) {
       return refusalPage(c, "access-exceeded");
     }
-    return issue(c, pending, access.data, "approved");
+    return issue(c, pending, {
+      access: access.data,
+      agentId: agentId.data,
+    });
   });
 }
 
@@ -984,6 +992,9 @@ export function registerOAuthConsentRoute(
           resource: pending.endpoint,
           access: capAccess(pending.access, maximumAccess),
           maximumAccess,
+          ...(isWorkspaceAdmin(auth.user) && {
+            agents: await connectableAgents(tx),
+          }),
         } satisfies OAuthConsent,
         200,
       );

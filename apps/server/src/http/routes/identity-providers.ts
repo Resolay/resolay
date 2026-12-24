@@ -614,6 +614,7 @@ export function registerIdentityProviderRoutes(
       const passwordSignIn = await lockPasswordSignIn(tx);
       const [row] = await tx
         .select({
+          id: identityProvider.id,
           slug: identityProvider.slug,
           enabled: identityProvider.enabled,
         })
@@ -640,7 +641,7 @@ export function registerIdentityProviderRoutes(
           !canSignInWithout(
             account,
             passwordSignIn,
-            (ref) => ref.providerId === id,
+            (ref) => ref.providerId === row.id,
           ),
       ).length;
       if (stranded > 0) return { kind: "stranding", stranded } as const;

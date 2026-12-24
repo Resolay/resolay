@@ -1,6 +1,6 @@
 # MCP
 
-The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable HTTP transport. An MCP client connects with the server's URL and needs nothing installed. A person signs the client in through the browser with [OAuth sign-in](#oauth-sign-in), or the client sends a bearer token. `resolay mcp` serves the same tools over stdio.
+The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable HTTP transport. An MCP client connects with the server's URL and needs nothing installed. A person signs the client in through the browser with [OAuth sign-in](#oauth-sign-in), as themselves or, for a workspace admin, [as an agent](#connect-as-an-agent), or the client sends a bearer token. `resolay mcp` serves the same tools over stdio.
 
 ## Tools
 
@@ -76,7 +76,7 @@ A person connects an MCP client that supports OAuth with the URL alone: `<public
 5. The person approves the client on the consent page.
 6. The browser returns to the client's redirect URI with `code`, `state`, and `iss`. The client exchanges the code and its PKCE verifier at `POST /oauth/token` for an access token and a refresh token.
 
-Each approval creates a grant for one client and one endpoint. The connection's access is limited by the person's permissions and consent, the scopes the client requested, the endpoint, and any [maximum access](#maximum-access) set by a workspace admin. Two devices that connect the same client hold two grants.
+Each approval creates a grant for one client, one endpoint, and one account that the client acts as: the person, or the agent a workspace admin chose. The connection's access is limited by that account's permissions, the access chosen on the consent page, the scopes the client requested, the endpoint, and any [maximum access](#maximum-access) set by a workspace admin. Two devices that connect the same client hold two grants.
 
 #### Public URL
 
@@ -86,28 +86,46 @@ Resolay offers OAuth sign-in when `RESOLAY_PUBLIC_URL` is `https`, or `http` on 
 - `POST /oauth/token` answers `authorization_code` and `refresh_token` with `400 unsupported_grant_type`.
 - The challenges of `/mcp` and `/mcp/readonly` name no protected resource metadata and no scope: `401` carries `WWW-Authenticate: Bearer realm="resolay"`, with `error="invalid_token"` added when the request sent a credential, and the `403` of a tool that writes carries `Bearer error="insufficient_scope"`.
 
-An agent's client credentials, the revocation of its tokens, and bearer tokens on `/mcp` and `/mcp/readonly` work the same either way. So do **Authorized applications** and `/api/v1/me/oauth-grants`, where a person sees and [revokes](#revoking) the grants made while the public URL offered OAuth sign-in.
+An agent's client credentials, the revocation of its tokens, and bearer tokens on `/mcp` and `/mcp/readonly` work the same either way. So do **Authorized applications** and `/api/v1/me/oauth-grants`, where a person sees and [revokes](#revoking) the grants they approved while the public URL offered OAuth sign-in.
 
 #### The consent page
 
-The page at `/oauth/consent` is titled `Connect <client name> to Resolay`. The name is the client's own claim. Below it, the page shows what Resolay checked:
+The page at `/oauth/consent` shows on every authorization request, whatever the person approved before. Resolay accepts the `prompt` parameter and ignores it.
+
+The page is titled `Connect <client name> to Resolay`. The name is the client's own claim. Below it, the page shows what Resolay checked and what the approval does:
 
 - **App**: the host of the client's [metadata document](#client-id-metadata-documents), or `registered` for a client that registered itself.
 - **Approval goes to**: the host of the redirect URI. For a private-use redirect URI such as `com.example.app:/callback`, it shows "the app that handles `com.example.app:`", followed by the host in parentheses when the URI names one. For a redirect URI on `127.0.0.1`, `[::1]`, or `localhost`, whatever its scheme, the page adds "This app receives the approval on this device (`<host>`). Approve only if you started this connection."
-- **Account**: the name and email of the signed-in person.
+- **Approved by**: the name and email of the signed-in person.
+- **Acts as**: **You**, or the agent chosen under **Connect as**, with its name and handle.
+- **Can read**: the Teams that account can read.
+
+A workspace admin first chooses under **Connect as**: **Yourself**, or one of the active agents. Nothing is chosen at the start, and **Approve** stays disabled until the admin chooses. The button then names the choice, such as **Approve as @coder**. Everyone else, and an admin of a workspace with no active agent, connects the client as themselves and sees no **Connect as**.
 
 The person chooses the access:
 
-| Choice          | Scopes                                  | The client can                                                                                                                    |
-| --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the person can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications. |
-| **Read only**   | `read`                                  | Read what the person can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                       |
+| Choice          | Scopes                                  | The client can                                                                                                                                                  |
+| --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
+| **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                         |
 
-The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp` and the client’s maximum allows write access, the page offers both choices with **Full access** selected. The page offers **Read only** alone when the client asks only for `read`, connects to `/mcp/readonly`, or an admin limits the client to Read only. When the admin sets that limit, the page also shows “A workspace admin allows this app to read only.” An OAuth token never holds `webhooks:manage` or `admin`.
+**Read only** is selected at the start. The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp` and the client’s maximum allows write access, the page offers both choices. The page offers **Read only** alone when the client asks only for `read`, connects to `/mcp/readonly`, or an admin limits the client to Read only. When the admin sets that limit, the page also shows “A workspace admin allows this app to read only.” An OAuth token never holds `webhooks:manage` or `admin`.
 
 **Approve** sends the browser to the client with a code. **Cancel** sends it with `error=access_denied`. Both first check the redirect URI against the client's redirect URIs again, and show an error page instead when the client is gone or no longer has it. The request on the page lasts 10 minutes and works only in the sign-in it was made in. A code is issued only while that sign-in lasts and the person is active: a deactivation or a password reset that ends the sign-in first wins, and the browser shows a page saying the person is signed out.
 
-The page is skipped when the person already holds a grant of the same client on the same endpoint that covers the access the client requests within its maximum, unless the request carries `prompt=consent`. Every answer under `/oauth/`, the consent page included, carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot show the page in a frame.
+Each approval adds a grant and changes no earlier one. To change the account or the access of a connection, sign in again from the client, then [revoke](#revoking) the earlier grant. Until then it works for as long as the client keeps refreshing it, and it expires after 25 days without a refresh.
+
+Every answer under `/oauth/`, the consent page included, carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot show the page in a frame.
+
+#### Connect as an agent
+
+A workspace admin connects a client as an agent by choosing the agent under **Connect as**. The client then works as that agent: `whoami` names the agent, its changes carry the agent's name, and it reads the Teams the agent belongs to, not those of the admin. Adding the agent to a Team or removing it takes effect on the next request, without a new approval.
+
+The server checks the choice again when the admin presses **Approve**. When the person is no longer a workspace admin, or the agent was deactivated or does not exist, the browser shows an error page and nothing is connected, not even as the person.
+
+The connection belongs to the admin who approved it. It ends when that admin is deactivated or stops being a workspace admin, when `resolay-server admin reset-password` resets their password, or when the agent is deactivated. None of these comes back when the change is undone. Work that must go on without that person uses the agent's [client credentials](agents.md) instead.
+
+The client sends nothing that tells two connections on one machine apart, so each approval is a connection of its own. To use two agents on one machine, add the same `/mcp` URL to the client twice under different names, and choose a different agent in each sign-in. This works only in a client that stores its sign-ins per server name. Check with `whoami` in both, also after a restart of the client.
 
 #### Redirect URIs
 
@@ -123,18 +141,20 @@ A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhos
 - **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. A used refresh token that the client presents at any other time ends the grant: every token of the grant stops working, and the person signs in again. An earlier access token keeps working until it expires, its grant ends, or the grant is narrowed below the token’s access.
 - **Scope.** A refresh with `scope` `read` narrows the grant itself to `read`: the grant's earlier access tokens that can write stop working at once, the new pair and every later refresh of the grant hold `read`, and asking for `read write` again gets `invalid_scope`. Full access takes a new sign-in.
 - **Bound to its endpoint.** A token works only on the MCP endpoint of its grant. The other MCP endpoint and every `/api/v1` route answer it `401` with `error="invalid_token"`.
-- **Apart from API keys.** `GET /api/v1/me/tokens` does not list a person's OAuth tokens, and `DELETE /api/v1/me/tokens/{id}` does not revoke them.
-- **Rate limit.** Requests with a person's OAuth tokens count against an allowance of their own: 5,000 an hour per person, across all of the person's MCP clients. The person's personal access tokens keep their own 2,500 an hour. See [Rate limits](api.md#rate-limits).
+- **Apart from API keys and client credentials.** `GET /api/v1/me/tokens` does not list a person's OAuth tokens, and `DELETE /api/v1/me/tokens/{id}` does not revoke them. The token routes of an agent list and revoke only its tokens from `client_credentials`, and rotating the agent's client secret leaves its grants working.
+- **Rate limit.** Requests with a person's OAuth tokens count against an allowance of their own: 5,000 an hour per person, across all of the person's MCP clients. The person's personal access tokens keep their own 2,500 an hour. The grants that act as an agent share 5,000 an hour per agent, apart from the 5,000 of its client credentials. See [Rate limits](api.md#rate-limits).
 
 #### Revoking
 
-The person revokes a grant on **Settings > Security & access**. **Authorized applications** lists each grant with the client's name, the host of its [metadata document](#client-id-metadata-documents) or `registered`, the endpoint, **Full access** or **Read only**, and when it was authorized and last used. **Revoke access** asks for confirmation and ends the grant. A grant is listed until it ends: it is revoked, a used refresh token ends it as in [Rotation](#tokens-of-a-grant), or its newest refresh token expires, 25 days after it was issued. A grant whose code the client never exchanged leaves the list when the code expires, 10 minutes after it was issued. Everyone, a workspace admin included, sees and revokes only their own grants.
+The person who approved a grant revokes it on **Settings > Security & access**. **Authorized applications** lists each grant with the client's name, the agent it acts as if there is one, the host of its [metadata document](#client-id-metadata-documents) or `registered`, the endpoint, **Full access** or **Read only**, and when it was authorized and last used. **Revoke access** asks for confirmation and ends the grant. A grant is listed until it ends: it is revoked, a used refresh token ends it as in [Rotation](#tokens-of-a-grant), or its newest refresh token expires, 25 days after it was issued. A grant whose code the client never exchanged leaves the list when the code expires, 10 minutes after it was issued. Everyone, a workspace admin included, sees and revokes only the grants they approved there.
 
-From a signed-in browser session, `GET /api/v1/me/oauth-grants` lists the same grants, and `DELETE /api/v1/me/oauth-grants/{id}` revokes one. A token cannot call either route.
+A workspace admin also sees and revokes every grant that acts as an agent, whoever approved it, on the agent's page under **Settings > Administration > Agents**.
+
+From a signed-in browser session, `GET /api/v1/me/oauth-grants` lists the same grants, and `DELETE /api/v1/me/oauth-grants/{id}` revokes one. For an agent, a workspace admin uses `GET /api/v1/agents/{id}/oauth-grants` and `DELETE /api/v1/agents/{id}/oauth-grants/{grantId}`. A token cannot call any of these routes.
 
 The client revokes a grant at `POST /oauth/revoke` with either of its tokens that Resolay still stores, also one that has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role. A pair that a [repeated refresh](#tokens-of-a-grant) replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh [narrows the grant](#tokens-of-a-grant) to `read` or an admin lowers the app's maximum access to **Read only**. A token no longer stored, an unknown token, or another client's gets the same answer and changes nothing.
 
-Either way, every token of the grant stops working at once, and the [audit log](operating/audit-log.md#oauth-sign-in-for-mcp-clients) records `oauthRevoke`. Revoking one grant leaves the person's other grants working, those of the same client on another device included. Deactivating the person ends all of the person's grants.
+Either way, every token of the grant stops working at once, and the [audit log](operating/audit-log.md#oauth-sign-in-for-mcp-clients) records `oauthRevoke`. Revoking one grant leaves the person's other grants working, those of the same client on another device included. Deactivating the person ends every grant they approved.
 
 #### Client ID metadata documents
 
@@ -172,7 +192,7 @@ An empty allow list blocks every MCP client from signing in with OAuth. Turning 
 
 #### Maximum access
 
-In **Settings > Administration > OAuth clients**, a workspace admin can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
+In **Settings > Administration > OAuth clients**, a workspace admin can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. No maximum applies to a client that registered itself or to a metadata document without an enabled approval, so anyone who approves it can choose **Full access**. To hold every client to a maximum, turn on [**Only OAuth clients allowed by an admin**](#only-clients-allowed-by-an-admin). Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
 
 To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
 
@@ -180,7 +200,7 @@ To change the setting, open the client's or approval's details and choose **Chan
 
 Three kinds of token work:
 
-- A person's OAuth access token, `rso_…`, from [OAuth sign-in](#oauth-sign-in). It works only on the endpoint of its grant.
+- An OAuth access token, `rso_…`, from [OAuth sign-in](#oauth-sign-in), which acts as the person or as the agent chosen on the consent page. It works only on the endpoint of its grant.
 - A person's personal access token, `rsp_…`. A signed-in person creates one under **Settings > API keys** or with `POST /api/v1/me/tokens`.
 - An agent's access token, `rso_…`, from `POST /oauth/token`. It lasts 30 days and has no refresh token, so the client needs a new one in its header before it expires.
 
@@ -203,7 +223,7 @@ A client connected there cannot change workspace content, whatever its token's s
 | `200`  | The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem document.                                                                                                                                                                                                                                                 |
 | `202`  | The body was a notification or a response, such as `notifications/initialized`. There is no answer body.                                                                                                                                                                                                                                                                  |
 | `400`  | The body is not JSON, is not a JSON-RPC message, or is a batch: send one message per request. Also a request other than `initialize` whose `MCP-Protocol-Version` header names a revision the server does not support; only this error lists the supported revisions. `initialize` does not check the header.                                                             |
-| `401`  | No `Authorization` header, or a token that is unknown, expired, revoked, or not an `rsp_` or `rso_` token, or a person's OAuth token of a grant on the other endpoint. The body is the `unauthenticated` problem document.                                                                                                                                                |
+| `401`  | No `Authorization` header, or a token that is unknown, expired, revoked, or not an `rsp_` or `rso_` token, or an OAuth sign-in token of a grant on the other endpoint. The body is the `unauthenticated` problem document.                                                                                                                                                |
 | `403`  | The request has an `Origin` header that is not the origin of `RESOLAY_PUBLIC_URL`. A request without `Origin` passes this check. The same host on another port is another origin. The server checks `Origin` before the method. Also a `tools/call` on `/mcp` of a tool that writes, by a token without the scope that tool needs, with the `forbidden` problem document. |
 | `405`  | `GET`, `DELETE`, or any method other than `POST`. The answer carries `Allow: POST` and a JSON-RPC error. A `HEAD` answer carries `Allow: POST` and has no body.                                                                                                                                                                                                           |
 | `406`  | The `Accept` header must list `application/json` and `text/event-stream` explicitly, each with a positive quality value. The quality defaults to `1`.                                                                                                                                                                                                                     |

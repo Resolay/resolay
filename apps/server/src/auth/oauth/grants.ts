@@ -1,12 +1,10 @@
-import { accessOf, type McpEndpoint } from "@resolay/schema";
+import { type Agent, accessOf, type McpEndpoint } from "@resolay/schema";
 import {
   and,
-  asc,
   desc,
   eq,
   inArray,
   isNotNull,
-  isNull,
   lt,
   lte,
   not,
@@ -14,16 +12,18 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { findAgent } from "../../db/agents.ts";
 import {
   type Database,
   one,
   type Queryable,
   type Transaction,
 } from "../../db/client.ts";
-import { lockUserAccount } from "../../db/locks.ts";
+import { lockActor, lockUserAccount } from "../../db/locks.ts";
 import {
   actor,
   apiToken,
+  appUser,
   oauthClient,
   oauthClientApproval,
   oauthCode,
@@ -44,7 +44,6 @@ import {
   capAccess,
   grantScopesOf,
   tokenScopesOf,
-  within,
 } from "./access.ts";
 import {
   consentLifetimeMinutes,
@@ -53,6 +52,7 @@ import {
 import { clientListsRedirect, clientSummaryOf, findClient } from "./clients.ts";
 import {
   type GrantEnding,
+  grantAuditDetail,
   liveGrant,
   lockClientGrantCreation,
   narrowGrants,
@@ -143,39 +143,29 @@ export async function lockGrant(
   return { grant: grantOf(grant) as LockedGrant, personActive };
 }
 
-async function heldAccess(
+async function lockAgentForApproval(
   tx: Transaction,
-  {
-    userId,
-    clientId,
-    endpoint,
-  }: Pick<Grant, "userId" | "clientId" | "endpoint">,
-) {
-  return tx
-    .select({ scopes: oauthGrant.scopes, redirectUri: oauthGrant.redirectUri })
-    .from(oauthGrant)
-    .where(
-      and(
-        eq(oauthGrant.userId, userId),
-        isNull(oauthGrant.agentId),
-        eq(oauthGrant.clientId, clientId),
-        eq(oauthGrant.resource, endpoint),
-        liveGrant,
-      ),
-    )
-    .orderBy(asc(oauthGrant.id))
-    .for("share", { of: oauthGrant });
+  approverId: string,
+  agentId: string,
+): Promise<Agent | null> {
+  const [approver] = await tx
+    .select({ role: appUser.role })
+    .from(appUser)
+    .where(eq(appUser.actorId, approverId));
+  if (approver?.role !== "admin") return null;
+  await lockActor(tx, agentId, "share");
+  const agent = await findAgent(tx, agentId);
+  return agent?.deactivatedAt === null ? agent : null;
 }
 
 type Issuance =
   | { outcome: "issued"; code: string }
-  | { outcome: "signed-out" | "consent-needed" | "client-not-allowed" };
+  | { outcome: "signed-out" | "agent-not-available" | "client-not-allowed" };
 
 export async function issueCode(
   tx: Transaction,
   pending: PendingAuthorization,
-  access: Access,
-  consent: "approved" | "held",
+  { access, agentId }: Pick<Grant, "access" | "agentId">,
   from: ClientInfo,
 ): Promise<Issuance> {
   const policy = await readOAuthClientPolicy(tx, { lock: "share" });
@@ -183,8 +173,14 @@ export async function issueCode(
   if ((await holdSessionOf(tx, pending.sessionHash, pending.userId)) === null) {
     return { outcome: "signed-out" };
   }
+  const agent =
+    agentId === null
+      ? null
+      : await lockAgentForApproval(tx, pending.userId, agentId);
+  if (agentId !== null && agent === null) {
+    return { outcome: "agent-not-available" };
+  }
   await lockClientGrantCreation(tx, pending.clientId);
-  const held = consent === "held" ? await heldAccess(tx, pending) : [];
   const client = await findClient(tx, pending.clientId, "share");
   const approval =
     client?.registration === "document"
@@ -198,23 +194,14 @@ export async function issueCode(
     return { outcome: "client-not-allowed" };
   }
   const effectiveAccess = capAccess(access, clientMaximum(client, approval));
-  if (
-    consent === "held" &&
-    !held.some(
-      ({ scopes, redirectUri }) =>
-        within(effectiveAccess, accessOf(scopes)) &&
-        clientAllowed(client, redirectUri, policy, approval),
-    )
-  ) {
-    return { outcome: "consent-needed" };
-  }
-  const code = await grantWithCode(tx, pending, effectiveAccess, from);
+  const code = await grantWithCode(tx, pending, agent, effectiveAccess, from);
   return { outcome: "issued", code };
 }
 
 async function grantWithCode(
   tx: Transaction,
   pending: PendingAuthorization,
+  agent: Agent | null,
   access: Access,
   from: ClientInfo,
 ): Promise<string> {
@@ -223,12 +210,13 @@ async function grantWithCode(
       .insert(oauthGrant)
       .values({
         userId: pending.userId,
+        agentId: agent?.id ?? null,
         clientId: pending.clientId,
         resource: pending.endpoint,
         redirectUri: pending.redirectUri,
         scopes: grantScopesOf[access],
       })
-      .returning({ id: oauthGrant.id }),
+      .returning(),
   );
   const code = randomBase62();
   await tx.insert(oauthCode).values({
@@ -251,9 +239,9 @@ async function grantWithCode(
     action: "oauthAuthorize",
     outcome: "success",
     actorId: pending.userId,
-    userId: pending.userId,
+    userId: agent?.id ?? pending.userId,
     client: from,
-    detail: { clientId: pending.clientId, scopes: grantScopesOf[access] },
+    detail: grantAuditDetail(grant, agent?.handle),
   });
   return code;
 }

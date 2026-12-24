@@ -304,7 +304,7 @@ describe("the shape of an authorization request", () => {
   const authorizeUrl = (query: URLSearchParams | string) =>
     new URL(`https://resolay.test/oauth/authorize?${query}`);
 
-  test("a complete request parses, with no state, resource, or scope and no prompt", () => {
+  test("a complete request parses, with no state, resource, or scope", () => {
     expect(
       parseAuthorizationRequest(authorizeUrl(new URLSearchParams(valid))),
     ).toEqual({
@@ -314,7 +314,6 @@ describe("the shape of an authorization request", () => {
       state: null,
       resource: null,
       scope: null,
-      promptConsent: false,
     });
   });
 
