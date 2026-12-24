@@ -4,6 +4,8 @@ import { and, asc, eq } from "drizzle-orm";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { event } from "../src/db/schema.ts";
+import { locateCurrentTask } from "../src/db/tasks.ts";
+import { findUser } from "../src/db/users.ts";
 import { dispatchOnce, fanOut } from "../src/events/dispatcher.ts";
 import { toEvent } from "../src/events/log.ts";
 import {
@@ -568,6 +570,17 @@ test("a subscription follows the person: a workspace owner who has not joined a 
   expect(await notified(root)).toEqual([task.id]);
   expect(await notified(olga)).toEqual([task.id]);
   expect(await notified(mia)).toEqual([]);
+}, 60_000);
+
+test("a request that began for an admin who is not an owner stays one when it reads the account again", async () => {
+  const { workspace, task } = await privateTeam();
+  const db = database(workspace.pool);
+  const actor = await findUser(db, await adminId(workspace));
+  if (!actor) throw new Error("The first account is missing");
+  const locate = (owner: boolean) =>
+    locateCurrentTask(db, { actor, owner, authority: "full" }, task.id);
+  expect(await locate(true)).toMatchObject({ id: task.id });
+  expect(await locate(false)).toBeNull();
 }, 60_000);
 
 async function teamEvents() {
