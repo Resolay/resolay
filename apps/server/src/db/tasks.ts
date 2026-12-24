@@ -81,7 +81,7 @@ import {
   type Transaction,
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
-import { lockActor, lockTaskGraph } from "./locks.ts";
+import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
 import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
@@ -985,6 +985,7 @@ export async function createTask(
   { projectId, blocks, blockedBy, pullRequests, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const by = caller.actor;
+  await holdCallerRole(tx, caller);
   const lookup = await projectFor(
     tx,
     caller,
@@ -1049,6 +1050,7 @@ export async function updateTask(
   >
 > {
   const by = caller.actor;
+  await holdCallerRole(tx, caller);
   const located = await locateTask(tx, caller, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   const {
@@ -1205,6 +1207,7 @@ export async function setTaskArchived(
   archived: boolean,
 ): Promise<Refusable<Task, { problem: "not-found" }>> {
   const by = caller.actor;
+  await holdCallerRole(tx, caller);
   const located = await locateTask(tx, caller, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   await lockTaskGraph(tx);

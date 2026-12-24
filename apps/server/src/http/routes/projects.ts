@@ -23,7 +23,7 @@ import {
 import { and, asc, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
-import { lockTaskGraph } from "../../db/locks.ts";
+import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
   createProject,
@@ -166,6 +166,7 @@ export function registerProjectRoutes(
     const { result } = await transactWithEvents<
       ProjectRefusal | { problem: "project-key-taken" } | Project
     >(db, async (tx) => {
+      await holdCallerRole(tx, auth.caller);
       const lookup = await projectFor(
         tx,
         auth.caller,
@@ -258,6 +259,7 @@ export function registerProjectRoutes(
         | { problem: "actor-not-eligible" }
         | { member: ProjectMember; added: boolean }
       >(db, async (tx) => {
+        await holdCallerRole(tx, auth.caller);
         const lookup = await projectFor(
           tx,
           auth.caller,
@@ -338,6 +340,7 @@ export function registerProjectRoutes(
       const { result } = await transactWithEvents<ProjectRefusal | null>(
         db,
         async (tx) => {
+          await holdCallerRole(tx, auth.caller);
           const lookup = await projectFor(
             tx,
             auth.caller,
