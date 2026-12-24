@@ -3,6 +3,7 @@ import {
   createWebhookRoute,
   deleteWebhookRoute,
   type EventSeq,
+  getWebhookRoute,
   pingWebhookRoute,
   type ReplayRequest,
   replayWebhookRoute,
@@ -24,6 +25,7 @@ import {
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import {
   actorsQuery,
   agentWebhookQuery,
@@ -98,7 +100,7 @@ export function WebhookScreen({ id }: { id: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const webhookId = WebhookId.safeParse(id);
   return me.role === "admin" && webhookId.success ? (
-    <WebhookOrNotFound id={webhookId.data} />
+    <WebhookOrNotFound key={webhookId.data} id={webhookId.data} />
   ) : (
     <NotFound />
   );
@@ -546,8 +548,17 @@ function DeleteWebhook({ webhook }: { webhook: WebhookSubscription }) {
 }
 
 function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
-  const update = useInvalidatingWrite(shownBy(webhook), (body: UpdateWebhook) =>
-    api.request(updateWebhookRoute, { params: { id: webhook.id }, body }),
+  const [opened, setOpened] = useState(webhook);
+  const update = useInvalidatingWrite(
+    shownBy(webhook),
+    async (entered: CreateWebhook) => {
+      const params = { id: webhook.id };
+      const current = await api.request(getWebhookRoute, { params });
+      const body = webhookChangeOf(opened, current, entered);
+      return Object.keys(body).length === 0
+        ? current
+        : api.request(updateWebhookRoute, { params, body });
+    },
   );
   const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
   const errors = fieldErrors(update.error);
@@ -557,21 +568,24 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        update.mutate(
-          webhookChangeOf(
-            webhook.url,
-            webhookBodyOf(new FormData(event.currentTarget), replacement),
-          ),
-          { onSuccess: () => setReplacement(undefined) },
-        );
+        const form = event.currentTarget;
+        update.mutate(webhookBodyOf(new FormData(form), replacement), {
+          onSuccess: (saved) => {
+            flushSync(() => {
+              setOpened(saved);
+              setReplacement(undefined);
+            });
+            form.reset();
+          },
+        });
       }}
     >
       <WebhookFields
-        defaults={{ ...webhook, ...webhook.filter }}
+        defaults={{ ...opened, ...opened.filter }}
         errors={errors}
       />
       <CustomHeadersField
-        stored={webhook.customHeaders}
+        stored={opened.customHeaders}
         replacement={replacement}
         submitted={update.variables?.customHeaders}
         onChange={setReplacement}

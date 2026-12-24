@@ -3,8 +3,10 @@ import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  type CreateWebhook,
   createAgentRoute,
   createWebhookRoute,
+  getWebhookRoute,
   problemType,
   setAgentWebhookRoute,
   updateWebhookRoute,
@@ -12,6 +14,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
+import { workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -46,7 +49,7 @@ async function startReceiver() {
 
 async function pausedWebhook(
   api: Client,
-  body: { url: string; description?: string },
+  body: Pick<CreateWebhook, "url" | "customHeaders"> & { description?: string },
 ) {
   const created = await api.request(createWebhookRoute, { body });
   return api.request(updateWebhookRoute, {
@@ -268,6 +271,107 @@ test("a webhook's custom headers are entered once, shown by name only, kept by a
   } finally {
     receiver.close();
   }
+});
+
+test("saving the edit form keeps what another admin changed in other fields since it was opened, shows it, and sends nothing without a change", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const { api, project } = await workspace();
+  const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
+  const { id } = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/opened/${suffix}`,
+    description: `Opened ${suffix}`,
+    customHeaders,
+  });
+  const params = { id };
+  const changes: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") changes.push(request.postDataJSON());
+  });
+  await signIn(page, admin);
+  await page.goto(`/settings/admin/webhooks/${id}`);
+  const edit = page.getByRole("form", { name: "Edit webhook" });
+  const label = edit.getByRole("textbox", { name: "Label" });
+  const url = edit.getByRole("textbox", { name: "URL" });
+  const tasks = edit.getByRole("checkbox", { name: /^Tasks / });
+  const team = edit
+    .getByRole("group", { name: "Teams" })
+    .getByRole("checkbox", { name: project.key });
+  await expect(label).toHaveValue(`Opened ${suffix}`);
+
+  const movedUrl = `http://127.0.0.1:9/moved/${suffix}`;
+  await api.request(updateWebhookRoute, {
+    params,
+    body: {
+      url: movedUrl,
+      customHeaders,
+      filter: { types: ["task.*"], projectIds: [] },
+    },
+  });
+  await label.fill(`Edited ${suffix}`);
+  await team.check();
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit.getByRole("status")).toHaveText("Saved.");
+  const saved = {
+    url: movedUrl,
+    description: `Edited ${suffix}`,
+    filter: { types: ["task.*"], projectIds: [project.id] },
+    customHeaders: [{ name: "Authorization" }],
+  };
+  expect(await api.request(getWebhookRoute, { params })).toMatchObject(saved);
+  expect(changes).toEqual([
+    { description: saved.description, filter: saved.filter },
+  ]);
+  await expect(url).toHaveValue(movedUrl);
+  await expect(tasks).toBeChecked();
+  await expect(team).toBeChecked();
+  await expect(label).toHaveValue(saved.description);
+
+  await api.request(updateWebhookRoute, {
+    params,
+    body: { description: `Renamed ${suffix}` },
+  });
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(label).toHaveValue(`Renamed ${suffix}`);
+  await expect(
+    page.getByRole("heading", { name: `Renamed ${suffix}`, level: 1 }),
+  ).toBeVisible();
+  await expect(edit.getByRole("status")).toHaveText("Saved.");
+  expect(changes).toHaveLength(1);
+});
+
+test("going back from one webhook's page straight to another's shows the other's own values in the edit form", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const api = await signedInApi(admin);
+  const names = [`First ${suffix}`, `Second ${suffix}`] as const;
+  for (const description of names) {
+    await pausedWebhook(api, {
+      url: `http://127.0.0.1:9/back/${suffix}`,
+      description,
+    });
+  }
+  await signIn(page, admin);
+  await page.goto("/settings/admin/webhooks");
+  const label = page
+    .getByRole("form", { name: "Edit webhook" })
+    .getByRole("textbox", { name: "Label" });
+  const list = page.getByRole("list", { name: "Webhooks" });
+  await list.getByRole("link", { name: names[0] }).click();
+  await expect(label).toHaveValue(names[0]);
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Webhooks" })
+    .click();
+  await list.getByRole("link", { name: names[1] }).click();
+  await expect(label).toHaveValue(names[1]);
+  await page.evaluate("history.go(-2)");
+  await expect(
+    page.getByRole("heading", { name: names[0], level: 1 }),
+  ).toBeVisible();
+  await expect(label).toHaveValue(names[0]);
 });
 
 test("replaying from an event retention already removed offers to start from the oldest event the server kept", async ({

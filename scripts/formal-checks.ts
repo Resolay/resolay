@@ -145,6 +145,10 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  "webhook-form": {
+    actions: ["openForm", "readCurrent", "commitSave"],
+    invariants: ["otherFieldsStay"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -491,6 +495,11 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
+    singleWorker: true,
+  },
+  "formal/webhook-form.tla.ts": {
+    inventory: inventory["webhook-form"],
+    minimumStates: 180,
     singleWorker: true,
   },
 
@@ -1001,6 +1010,13 @@ export const checks = {
         at(field(last, "grants"), 0, "choice") !== "approver" &&
         at(field(last, "grants"), 0, "subject") === "approver",
     ),
+  ),
+  "formal/mutants/webhook-form-send-opened-values.tla.ts": mutant(
+    "webhook-form",
+    "otherFieldsStay",
+    "openForm(*,*) openForm(*,*) commitSave(*) commitSave(*)",
+    valueIs("stored", "original", "label"),
+    valueIs("overwritten", "label", "field"),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
