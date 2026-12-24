@@ -759,6 +759,8 @@ export const connectionEvent = pgTable(
   ],
 );
 
+export const webhookResources = ["legacy", "team", "workspace"] as const;
+
 export const webhookSubscription = pgTable(
   "webhook_subscription",
   {
@@ -769,7 +771,14 @@ export const webhookSubscription = pgTable(
     ownerKind: actorKind().notNull(),
     url: text().notNull(),
     description: text().notNull().default(""),
-    filter: jsonb().notNull().$type<WebhookFilter>(),
+    filter: jsonb("event_filter").notNull().$type<WebhookFilter>(),
+    resource: text()
+      .notNull()
+      .default("legacy")
+      .$type<(typeof webhookResources)[number]>(),
+    teamId: uuid()
+      .references(() => project.id)
+      .$type<ProjectId>(),
     customHeaders: jsonb()
       .notNull()
       .default([])
@@ -790,6 +799,18 @@ export const webhookSubscription = pgTable(
     check(
       "webhook_subscription_previous_secret_has_rotation_time",
       sql`${table.previousSecret} IS NULL OR ${table.secretRotatedAt} IS NOT NULL`,
+    ),
+    check(
+      "webhook_subscription_resource",
+      sql`${table.resource} IN (${literalList(webhookResources)})`,
+    ),
+    check(
+      "webhook_subscription_team_resource_has_team",
+      sql`(${table.resource} = 'team') = (${table.teamId} IS NOT NULL)`,
+    ),
+    check(
+      "webhook_subscription_agent_is_legacy",
+      sql`${table.ownerKind} <> 'agent' OR ${table.resource} = 'legacy'`,
     ),
     foreignKey({
       name: "webhook_subscription_owner_kind",

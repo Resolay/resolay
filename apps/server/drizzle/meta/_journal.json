@@ -309,6 +309,13 @@
       "when": 1798143541651,
       "tag": "0043_team_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798147153201,
+      "tag": "0044_webhook_resource_kinds",
+      "breakpoints": true
     }
   ]
 }
