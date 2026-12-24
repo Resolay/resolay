@@ -12,6 +12,18 @@ A sign-in can set a second cookie, the [known browser cookie](sign-in/password.m
 
 Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password. Client authentications at `/oauth/token` and `/oauth/revoke` have the same three limits for a client ID, counted apart from sign-ins. The limits count and refuse failed client authentication. A client that authenticates successfully skips them. A deactivated agent, or an MCP client that uses another method than its registered one, fails even with the right secret.
 
+### The person a page shows
+
+A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route or renewing the session. The header is optional, and it changes nothing for a request with a token or without a live session.
+
+The web app sends the ID of the person its page shows, on every request once `GET /api/v1/me` has named that person. After this refusal it asks `GET /api/v1/me` without the header, and loads the page again if the answer names another person than the page shows. It sends no header with `POST /api/v1/auth/logout`, so signing out ends the session that the browser holds, whoever it belongs to.
+
+No route under `/api/v1/` streams its answer or serves a file to download. These requests carry the session cookie and cannot carry the header, and the server processes them as the person of the session:
+
+- The pages a browser opens by itself: `GET /oauth/authorize`, the single sign-on and SAML routes under `/api/v1/auth/`, and `GET /api/v1/auth/saml/{slug}/link`. A link completes only in the session that started it.
+- The form on the OAuth consent page, `POST /oauth/authorize`.
+- The service worker's `GET /api/v1/instance` and `POST /api/v1/me/push-subscriptions` after the browser replaced a push subscription.
+
 ### Administrative automation
 
 Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and whenever the key relies on the workspace admin role: to use Teams the admin has not joined, to manage Teams where the admin is not a Team owner, to manage workspace-wide labels, and to read every event. Without `admin`, the key acts as an ordinary member. Include `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Using these routes with a key that lacks `read`, or that lacks `admin` for a webhook of a person or an agent, is [deprecated](webhooks.md#deprecated-access). Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
@@ -120,6 +132,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `dependency-cycle`           | 409    | The edge would close a cycle of blocks edges                                 |
 | `comment-deleted`            | 409    | The comment was deleted                                                      |
 | `vapid-key-changed`          | 409    | The push subscription was made with a key that is not current                |
+| `session-user-changed`       | 409    | The session belongs to another person than Resolay-Expected-User names       |
 | `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
 | `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
 | `outcome-team-has-tasks`     | 409    | The team still has tasks in the project                                      |
