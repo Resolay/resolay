@@ -12,9 +12,11 @@ import {
   withoutSavedAnswerHeader,
 } from "./offline.ts";
 import {
+  inPushOrder,
   pushChannelOf,
   registerSubscription,
   subscribeAndRegister,
+  unsubscribe,
 } from "./push.ts";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -114,17 +116,19 @@ self.addEventListener("notificationclick", (event) => {
 
 self.addEventListener("pushsubscriptionchange", (event) => {
   event.waitUntil(
-    subscribeAndRegister({
-      pushManager: self.registration.pushManager,
-      channel: pushChannelOf(navigator),
-      vapidPublicKey: async () => {
-        const instance: Instance = await (
-          await fetch("/api/v1/instance", { cache: "no-store" })
-        ).json();
-        return instance.vapidPublicKey;
-      },
-      register: (subscription) => registerSubscription(fetch, subscription),
-    }),
+    inPushOrder(() =>
+      subscribeAndRegister({
+        pushManager: self.registration.pushManager,
+        channel: pushChannelOf(navigator),
+        vapidPublicKey: async () => {
+          const instance: Instance = await (
+            await fetch("/api/v1/instance", { cache: "no-store" })
+          ).json();
+          return instance.vapidPublicKey;
+        },
+        register: (subscription) => registerSubscription(fetch, subscription),
+      }),
+    ),
   );
 });
 
@@ -142,7 +146,10 @@ async function openAt(url: string): Promise<void> {
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
   const response = await fromTheNetwork(event.request);
   session += 1;
-  event.waitUntil(afterPendingWrites((cache) => forgetThePerson(event, cache)));
+  event.waitUntil(
+    inPushOrder(() => unsubscribe(self.registration.pushManager)),
+  );
+  event.waitUntil(afterPendingWrites(forgetThePerson));
   return response;
 }
 
@@ -168,23 +175,36 @@ async function networkFirst(
         reason,
       }),
   );
-  if (savable) {
-    event.waitUntil(save(event, response.clone(), rule, startedIn));
+  if (savable && startedIn === session) {
+    const saved = save(request, response.clone(), rule, startedIn);
+    event.waitUntil(saved);
+    if (rule.kind === "owner") {
+      event.waitUntil(unsubscribeIfTheSessionChanged(saved, startedIn));
+    }
   }
   return response;
 }
 
+function unsubscribeIfTheSessionChanged(
+  saved: Promise<void>,
+  startedIn: number,
+): Promise<void> {
+  return inPushOrder(async () => {
+    await saved.catch(() => {});
+    if (startedIn !== session) await unsubscribe(self.registration.pushManager);
+  });
+}
+
 function save(
-  event: FetchEvent,
+  request: Request,
   response: Response,
   rule: OfflineRule,
   startedIn: number,
 ): Promise<void> {
-  const { request } = event;
   return afterPendingWrites(async (cache) => {
     if (startedIn !== session) return;
     if (rule.kind === "owner") {
-      await saveSignedInUser(event, cache, response);
+      await saveSignedInUser(request, cache, response);
       return;
     }
     if (!response.ok) return;
@@ -194,14 +214,13 @@ function save(
 }
 
 async function saveSignedInUser(
-  event: FetchEvent,
+  request: Request,
   cache: Cache,
   response: Response,
 ): Promise<void> {
-  const { request } = event;
   if (response.status === 401) {
     session += 1;
-    await forgetThePerson(event, cache);
+    await forgetThePerson(cache);
     return;
   }
   if (!response.ok) return;
@@ -213,25 +232,18 @@ async function saveSignedInUser(
   let liveCache = cache;
   if (anotherPerson) {
     session += 1;
-    liveCache = await forgetThePerson(event, cache);
+    liveCache = await forgetThePerson(cache);
   }
   if (user.kind === "human") await liveCache.put(request, response);
 }
 
-function forgetThePerson(event: FetchEvent, cache: Cache): Promise<Cache> {
+function forgetThePerson(cache: Cache): Promise<Cache> {
   return forgetSavedAnswers({
     forgetThePersonsAnswers: () =>
       forgetWhere(cache, (rule) => rule?.kind !== "public"),
     forgetEveryAnswer: () => caches.delete(apiCacheName),
-    unsubscribeFromPush,
-    keepAlive: (work) => event.waitUntil(work),
     openTheLiveCache: () => caches.open(apiCacheName),
   });
-}
-
-async function unsubscribeFromPush(): Promise<void> {
-  const subscription = await self.registration.pushManager?.getSubscription();
-  await subscription?.unsubscribe();
 }
 
 async function forgetWhere(

@@ -2,12 +2,14 @@ import type { QueryClient } from "@tanstack/react-query";
 import { apiFetch, instanceQuery } from "./api.ts";
 import {
   type BrowserPushManager,
+  inPushOrder,
   isIosOutsideTheApp,
   type PushRegistration,
   pushChannelOf,
   registerSubscription,
   renewUnderTheCurrentKey,
   subscribeAndRegister,
+  unsubscribe,
 } from "./push.ts";
 
 export const serviceWorkerOn =
@@ -48,7 +50,9 @@ export async function turnOnPush(
 ): Promise<void> {
   if ((await permission) !== "granted") return;
   const { pushManager } = await navigator.serviceWorker.ready;
-  await subscribeAndRegister(registrationThrough(queryClient, pushManager));
+  await inPushOrder(() =>
+    subscribeAndRegister(registrationThrough(queryClient, pushManager)),
+  );
 }
 
 export async function renewPushAtStart(
@@ -57,13 +61,14 @@ export async function renewPushAtStart(
   if (!pushManagerOn) return;
   const registration = await navigator.serviceWorker.getRegistration();
   if (registration === undefined) return;
-  await renewUnderTheCurrentKey(
-    registrationThrough(queryClient, registration.pushManager),
+  await inPushOrder(() =>
+    renewUnderTheCurrentKey(
+      registrationThrough(queryClient, registration.pushManager),
+    ),
   );
 }
 
 export async function unsubscribeThisBrowser(): Promise<void> {
   const registration = await navigator.serviceWorker.getRegistration();
-  const subscription = await registration?.pushManager.getSubscription();
-  await subscription?.unsubscribe();
+  await inPushOrder(() => unsubscribe(registration?.pushManager));
 }

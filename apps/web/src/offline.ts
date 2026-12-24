@@ -143,23 +143,13 @@ export async function answerNetworkFirst(
 export async function forgetSavedAnswers<LiveCache>({
   forgetThePersonsAnswers,
   forgetEveryAnswer,
-  unsubscribeFromPush,
-  keepAlive,
   openTheLiveCache,
 }: {
   forgetThePersonsAnswers: () => Promise<void>;
   forgetEveryAnswer: () => Promise<unknown>;
-  unsubscribeFromPush: () => Promise<void>;
-  keepAlive: (unsubscription: Promise<void>) => void;
   openTheLiveCache: () => Promise<LiveCache>;
 }): Promise<LiveCache> {
-  const forgotten = forgetThePersonsAnswers().catch(() => forgetEveryAnswer());
-  keepAlive(
-    Promise.resolve()
-      .then(unsubscribeFromPush)
-      .catch(() => {}),
-  );
-  await forgotten;
+  await forgetThePersonsAnswers().catch(() => forgetEveryAnswer());
   return openTheLiveCache();
 }
 

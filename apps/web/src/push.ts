@@ -84,6 +84,17 @@ export type BrowserPushManager = {
   }): Promise<BrowserSubscription>;
 };
 
+export function inPushOrder(work: () => Promise<void>): Promise<void> {
+  return navigator.locks.request("resolay-push", work);
+}
+
+export async function unsubscribe(
+  pushManager: BrowserPushManager | undefined,
+): Promise<void> {
+  const subscription = await pushManager?.getSubscription();
+  await subscription?.unsubscribe();
+}
+
 type RegisterAnswer = "registered" | "vapid-key-changed";
 
 export type PushRegistration = {
