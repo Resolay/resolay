@@ -1,4 +1,5 @@
 import type { Node } from "prosemirror-model";
+import { EditorState } from "prosemirror-state";
 import { describe, expect, test } from "vitest";
 import { corpus } from "./corpus/index.ts";
 import { parseMarkdown, serializeMarkdown } from "./format.ts";
@@ -124,6 +125,23 @@ test.each([
   ],
 ])("%s saves as %s", (markdown, expected) => {
   expect(loadAndSave(markdown)).toBe(expected);
+});
+
+test.each([
+  "java&#9;script:alert(1)",
+  "java&#10;script:alert(1)",
+  "java&#13;script:alert(1)",
+  "&#10; javascript:alert(1)",
+  "javascript:alert(1) //",
+  "data:text/html, x",
+])("the unsafe destination %s makes no link or image", (destination) => {
+  const loaded = parseMarkdown(
+    `[label](<${destination}>) ![photo](<${destination}>)`,
+  );
+  loaded.descendants((node) => {
+    expect(node.marks).toEqual([]);
+    expect(node.type).not.toBe(nodes.image);
+  });
 });
 
 test("an autolink with an entity-shaped query round-trips", () => {
@@ -284,4 +302,42 @@ test.each([
   expect(
     [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
   ).toEqual(["ada"]);
+});
+
+const serverMentions = (markdown: string) =>
+  [...markdown.matchAll(serverMentionPattern)].map(([, handle]) => handle);
+
+test.each([
+  ["[@ada\\_](/x)", ["ada"]],
+  ["[@ada\\_x and @bob_](/x)", ["ada", "bob_"]],
+  ["*[see @ada-\\_x](/x)*", ["ada-"]],
+  ["[@ada_](/x)", ["ada_"]],
+  ["\\@ada\\_x", ["ada"]],
+  ["@ada\\_x", ["ada"]],
+  [
+    "[https://example.test/@ada\\_](https://example.test/@ada_)",
+    ["ada", "ada_"],
+  ],
+])("editing around %s keeps who it mentions", (markdown, handles) => {
+  expect(serverMentions(markdown)).toEqual(handles);
+  const state = EditorState.create({
+    doc: parseMarkdown(`before\n\n${markdown}`),
+  });
+  const edited = state.apply(
+    state.tr
+      .insertText(" after", state.doc.content.size - 1)
+      .insertText("changed ", 1)
+      .addMark(1, state.doc.content.size + 13, marks.strong.create()),
+  );
+  const saved = serializeMarkdown(edited.doc);
+  expect(saved).toContain("changed before");
+  expect(saved).toContain("after");
+  expect(serverMentions(saved)).toEqual(handles);
+  expect(loadAndSave(saved)).toBe(saved);
+});
+
+test("inline code over an escaped handle stays one code span", () => {
+  const state = EditorState.create({ doc: parseMarkdown("[@ada\\_](/x)") });
+  const { doc } = state.apply(state.tr.addMark(1, 6, marks.code.create()));
+  expect(serializeMarkdown(doc)).toBe("[`@ada_`](/x)");
 });

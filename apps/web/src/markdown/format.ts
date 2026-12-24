@@ -16,6 +16,8 @@ import { type CellAlignment, nodes, schema } from "./schema.ts";
 
 const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
+const endsInHandle = /(?<![\w@.-])@[a-z0-9][a-z0-9_-]{0,37}$/i;
+
 const taskMarker = /^\[([ xX])\](?:\s+|$)/;
 
 function markTaskListItems(state: StateCore): void {
@@ -62,6 +64,20 @@ function splitMentions(text: Token, state: StateCore): Token[] {
   return parts;
 }
 
+function markEscapedUnderscores(tokens: readonly Token[]): void {
+  let text = "";
+  for (const token of tokens) {
+    if (
+      token.type === "text_special" &&
+      token.content === "_" &&
+      endsInHandle.test(text.slice(-40))
+    ) {
+      token.type = "escaped_underscore";
+    }
+    text = token.type.startsWith("text") ? text + token.content : "";
+  }
+}
+
 function markMentions(state: StateCore): void {
   for (const block of state.tokens) {
     if (block.type !== "inline" || block.children === null) continue;
@@ -73,6 +89,7 @@ function markMentions(state: StateCore): void {
         ? splitMentions(token, state)
         : [token];
     });
+    markEscapedUnderscores(block.children);
   }
 }
 
@@ -185,6 +202,7 @@ const parser = new MarkdownParser(schema, tokenizer, {
     }),
   },
   s: { mark: "strike" },
+  escaped_underscore: { mark: "escaped_underscore", noCloseToken: true },
   table: { block: "table" },
   thead: { ignore: true },
   tbody: { ignore: true },
@@ -416,6 +434,7 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
         return `${/^ .* $/s.test(text) && /[^ ]/.test(text) && !delimiter.startsWith(" ") ? " " : ""}${delimiter}`;
       },
     },
+    escaped_underscore: { open: "", close: "", mixable: true },
     strike: {
       open: "~~",
       close: "~~",
