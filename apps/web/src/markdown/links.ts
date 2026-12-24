@@ -1,17 +1,6 @@
 import { taskIdentifierPattern } from "@resolay/schema";
 
-const allowedProtocols = new Set(["http:", "https:", "mailto:"]);
-const resolutionBase = "https://relative.invalid/";
-
-export function safeHref(href: string): string | null {
-  try {
-    return allowedProtocols.has(new URL(href, resolutionBase).protocol)
-      ? href
-      : null;
-  } catch {
-    return null;
-  }
-}
+export { safeHref } from "@resolay/schema";
 
 export function linkDestination(url: string, original: string): string {
   return url === original

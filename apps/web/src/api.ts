@@ -85,6 +85,7 @@ import {
   outcomeListsKey,
   outcomeTasksKey,
   readOutcome,
+  readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import {
@@ -835,16 +836,24 @@ export function outcomesQuery(
   return queryOptions({
     queryKey: [...outcomeListsKey(userId), { team, state, archived }] as const,
     staleTime: 0,
-    queryFn: ({ signal }) =>
-      api.requestAll(listOutcomesRoute, {
-        query: {
-          limit: 200,
-          ...(team ? { team } : {}),
-          ...(state ? { state: [state] } : {}),
-          archived: archived ? "true" : "false",
-        },
+    queryFn: ({ client, queryKey, signal }) =>
+      readOutcomes(
+        client,
+        captureSession(client),
+        userId,
+        queryKey,
         signal,
-      }),
+        () =>
+          api.requestAll(listOutcomesRoute, {
+            query: {
+              limit: 200,
+              ...(team ? { team } : {}),
+              ...(state ? { state: [state] } : {}),
+              archived: archived ? "true" : "false",
+            },
+            signal,
+          }),
+      ),
   });
 }
 
