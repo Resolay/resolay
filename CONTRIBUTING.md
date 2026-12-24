@@ -103,4 +103,4 @@ The API under `/api/v1`, the events, the webhook headers, and the MCP tools are 
 
 Resolay is licensed under [Apache-2.0](LICENSE). Under section 5 of that license, a contribution that you submit to the project is licensed under the same terms. The project asks for no contributor license agreement and no sign-off line on commits.
 
-The site at https://docs.resolay.com is deployed from `main` and release tags by `.github/workflows/docs.yml`. The deploy job runs in the `docs` deployment environment, which holds the Cloudflare credentials and allows only `main` and `v*` tags.
+The site at https://docs.resolay.com is deployed from `main` by `.github/workflows/docs.yml`. The deploy job runs in the `docs` deployment environment, which holds the Cloudflare credentials and allows only `main` and `v*` tags.

@@ -25,6 +25,11 @@ export const EventRetentionDays = z
       "Days the server keeps events and archived notifications. The next pruning run deletes older ones.",
   });
 
+export const AuditRetentionDays = EventRetentionDays.openapi({
+  description:
+    "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them.",
+});
+
 export const Workspace = z
   .object({
     name: z.string(),
@@ -33,6 +38,7 @@ export const Workspace = z
       .nullable()
       .openapi({ description: workspaceGuidance }),
     eventRetentionDays: EventRetentionDays,
+    auditRetentionDays: AuditRetentionDays,
     passwordSignIn: PasswordSignIn,
   })
   .openapi("Workspace");
@@ -45,6 +51,7 @@ export const UpdateWorkspace = z
       description: workspaceGuidance,
     }),
     eventRetentionDays: EventRetentionDays,
+    auditRetentionDays: AuditRetentionDays,
   })
   .partial()
   .openapi("UpdateWorkspace");
