@@ -9,7 +9,7 @@ import {
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { meQuery, myTasksQueryKey, personChanged, shouldRetry } from "./api.ts";
+import { checkPerson, meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
 import {
   auditAccessDeniedKey,
   forgetAuditDenialForOtherUser,
@@ -46,7 +46,6 @@ const queryClient: QueryClient = new QueryClient({
         query.queryHash !== hashKey(meQuery.queryKey)
       ) {
         queryClient.removeQueries({ queryKey: meQuery.queryKey });
-        tellOtherTabs("check");
         void router.invalidate();
       }
     },
@@ -79,7 +78,7 @@ startOverWhenTheSessionChanges({
     root.unmount();
     queryClient.clear();
   },
-  personChanged: () => personChanged(queryClient),
+  checkPerson,
 });
 tellOtherTabs("check");
 

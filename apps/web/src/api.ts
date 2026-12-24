@@ -88,7 +88,9 @@ import {
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import {
-  refuseRequestsWhileStartingOver,
+  followThePerson,
+  refuseWhileStartingOver,
+  rememberPerson,
   tellOtherTabs,
 } from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
@@ -116,7 +118,7 @@ function controllingWorker(): ServiceWorker | null {
 }
 
 export const apiFetch: typeof fetch = async (input, init) => {
-  refuseRequestsWhileStartingOver();
+  refuseWhileStartingOver();
   const request = requestAsSent(input, init);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
@@ -141,10 +143,15 @@ export const apiFetch: typeof fetch = async (input, init) => {
         workerSaves && controllingWorker() === workerWhenSent,
     }),
   );
+  await followThePerson(request, response, checkPerson);
   return response;
 };
 
 export const api = createClient({ fetch: apiFetch });
+
+export function checkPerson(): void {
+  void api.request(meRoute).catch(() => {});
+}
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -788,6 +795,7 @@ export function startSession(queryClient: QueryClient, user: User): void {
   }
   queryClient.clear();
   queryClient.setQueryData(meQuery.queryKey, user);
+  rememberPerson(user.id);
   tellOtherTabs("changed");
   refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);
 }
@@ -795,6 +803,7 @@ export function startSession(queryClient: QueryClient, user: User): void {
 export function endSession(queryClient: QueryClient): void {
   queryClient.clear();
   forgetComposeDraft();
+  rememberPerson(undefined);
   tellOtherTabs("changed");
 }
 
@@ -827,16 +836,6 @@ export function captureSession(client: QueryClient) {
 }
 
 export type Session = ReturnType<typeof captureSession>;
-
-export async function personChanged(client: QueryClient): Promise<boolean> {
-  const shown = client.getQueryData(meQuery.queryKey);
-  if (!shown) return false;
-  try {
-    return (await api.request(meRoute)).id !== shown.id;
-  } catch (error) {
-    return isProblem(error, "unauthenticated");
-  }
-}
 
 export function outcomesQuery(
   userId: ActorId,

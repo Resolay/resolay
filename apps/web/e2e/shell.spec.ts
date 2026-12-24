@@ -211,6 +211,11 @@ test("signing out in one tab takes the other tab from its task to the sign-in pa
   const otherTab = await context.newPage();
   await otherTab.goto("/");
   const menu = await openWorkspaceMenu(otherTab);
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET" && request.url().includes("/api/v1/tasks/"))
+      writes.push(`${request.method()} ${request.url()}`);
+  });
   await menu.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(otherTab).toHaveURL("/sign-in");
   await expect(page).toHaveURL(
@@ -222,6 +227,7 @@ test("signing out in one tab takes the other tab from its task to the sign-in pa
   await expect(page).toHaveURL(taskPath);
   await expect(description).toBeVisible();
   await expect(description).not.toContainText("Not saved yet.");
+  expect(writes).toEqual([]);
   await expect(await openWorkspaceMenu(page)).toContainText(
     second.credentials.email,
   );
