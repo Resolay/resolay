@@ -13,6 +13,7 @@ import {
 import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
+  type QueryKey,
   useMutation,
   useQueryClient,
   useSuspenseQuery,
@@ -104,10 +105,13 @@ export function SecurityAndAccessScreen({
   );
 }
 
-function AuthorizedApplications() {
-  const { data: grants } = useSuspenseQuery(oauthGrantsQuery);
+type Listed = Pick<OAuthGrant, "id">;
+
+export function useFocusAfterRevoke<List extends HTMLElement>(
+  grants: readonly Listed[],
+) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<List>(null);
   const revoked = useRef<{ id: string; index: number } | null>(null);
   useLayoutEffect(() => {
     const gone = revoked.current;
@@ -118,10 +122,17 @@ function AuthorizedApplications() {
     const next = remaining?.[gone.index] ?? remaining?.[gone.index - 1];
     (next?.querySelector("button") ?? heading.current)?.focus();
   }, [grants]);
+  return { heading, list, revoked };
+}
+
+function AuthorizedApplications() {
+  const { data: grants } = useSuspenseQuery(oauthGrantsQuery);
+  const { heading, list, revoked } =
+    useFocusAfterRevoke<HTMLUListElement>(grants);
   return (
     <Section title="Authorized applications" headingRef={heading}>
       <p className="-mt-2 text-[13px] text-ink-muted">
-        MCP clients you approved to use your account.
+        MCP clients you approved to connect to Resolay.
       </p>
       {grants.length === 0 ? (
         <p className="text-[13px] text-ink-muted">
@@ -146,6 +157,12 @@ function AuthorizedApplications() {
                   </span>
                   <code className="font-mono">{grant.resource}</code>
                   <span>{accessChoices[accessOf(grant.scopes)].label}</span>
+                  {grant.actingAs && (
+                    <span className="wrap-anywhere">
+                      Acts as {grant.actingAs.displayName} (@
+                      {grant.actingAs.handle})
+                    </span>
+                  )}
                   <span>
                     Authorized <When at={grant.createdAt} />
                   </span>
@@ -173,6 +190,28 @@ function AuthorizedApplications() {
   );
 }
 
+export function useRevokeGrant(
+  { id }: Listed,
+  listKey: QueryKey,
+  request: () => Promise<unknown>,
+  onRevoked: () => void,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      request().catch((error: unknown) => {
+        if (!isProblem(error, "not-found")) throw error;
+      }),
+    onSuccess: () => {
+      onRevoked();
+      queryClient.setQueryData<Listed[]>(listKey, (listed) =>
+        listed?.filter((grant) => grant.id !== id),
+      );
+      return queryClient.invalidateQueries({ queryKey: listKey, exact: true });
+    },
+  });
+}
+
 function RevokeGrant({
   grant,
   onRevoked,
@@ -180,28 +219,16 @@ function RevokeGrant({
   grant: OAuthGrant;
   onRevoked: () => void;
 }) {
-  const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const name = grant.client.name;
   const authorized = shownTime(grant.createdAt);
-  const revoke = useMutation({
-    mutationFn: () =>
-      api
-        .request(revokeOAuthGrantRoute, { params: { id: grant.id } })
-        .catch((error: unknown) => {
-          if (!isProblem(error, "not-found")) throw error;
-        }),
-    onSuccess: () => {
-      onRevoked();
-      queryClient.setQueryData(oauthGrantsQuery.queryKey, (listed) =>
-        listed?.filter(({ id }) => id !== grant.id),
-      );
-      return queryClient.invalidateQueries({
-        queryKey: oauthGrantsQuery.queryKey,
-        exact: true,
-      });
-    },
-  });
+  const as = grant.actingAs ? ` as @${grant.actingAs.handle}` : "";
+  const revoke = useRevokeGrant(
+    grant,
+    oauthGrantsQuery.queryKey,
+    () => api.request(revokeOAuthGrantRoute, { params: { id: grant.id } }),
+    onRevoked,
+  );
   return (
     <ConfirmRevoke
       confirming={confirming}
@@ -209,9 +236,9 @@ function RevokeGrant({
       revoke={revoke}
       onRevoke={() => revoke.mutate()}
       action="Revoke access"
-      actionLabel={`Revoke access for ${name} on ${grant.resource}, authorized ${authorized}`}
+      actionLabel={`Revoke access for ${name} on ${grant.resource}${as}, authorized ${authorized}`}
       title="Revoke access"
-      description={`${name} loses its connection to ${grant.resource} at once, and its tokens stop working. You authorized this connection on ${authorized}.`}
+      description={`${name} loses its connection to ${grant.resource}${as} at once, and its tokens stop working. You authorized this connection on ${authorized}.`}
     />
   );
 }

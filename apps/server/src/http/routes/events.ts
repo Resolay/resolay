@@ -161,7 +161,11 @@ export function registerEventRoutes(
         ConnectionEvent.parse({
           ...row,
           occurredAt: row.occurredAt.toISOString(),
-          connection: { ...row.connection, active },
+          connection: {
+            ...row.connection,
+            agentId: row.connection.agentId ?? null,
+            active,
+          },
         }),
       ),
       200,

@@ -205,7 +205,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
 
     await page.goto("/settings/admin/oauth-clients");
     const row = page.getByRole("row").filter({ hasText: name });
-    await expect(row).toContainText("1 grants, 1 people");
+    await expect(row).toContainText("1 grant, 1 approver");
     await row.getByRole("link", { name }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
     const counts = answered(page, "GET", clientEndpoint);
@@ -213,7 +213,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
     expect((await counts).status()).toBe(200);
     const disable = page.getByRole("dialog", { name: `Disable ${name}?` });
     await expect(disable).toContainText(
-      "1 grants of 1 people end at once, and their tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.",
+      "1 grant of 1 approver ends at once, and its tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.",
     );
     await expect(disable.getByRole("button", { name: "Cancel" })).toBeFocused();
     const disabled = answered(page, "PATCH", clientEndpoint);
@@ -222,7 +222,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
     await expect(
       page.getByRole("button", { name: "Enable client" }),
     ).toBeVisible();
-    await expect(page.getByText("0 grants, 0 people")).toBeVisible();
+    await expect(page.getByText("0 grants, 0 approvers")).toBeVisible();
     expect(
       (
         await callMcp(
@@ -354,7 +354,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     const turnOn = page.getByRole("dialog", {
       name: "Turn on Only OAuth clients allowed by an admin?",
     });
-    await expect(turnOn.getByText(/^1 grant of 1 person/)).toBeVisible();
+    await expect(turnOn.getByText(/^1 grant of 1 approver/)).toBeVisible();
     await expect(
       turnOn.getByText(
         "Dynamic client registration stops accepting while this is on.",
@@ -456,7 +456,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     await access.getByRole("radio", { name: "Read only" }).check();
     await expect(
       review.getByText(
-        "1 grant of 1 person that can write is narrowed to read.",
+        "1 grant of 1 approver that can write is narrowed to read.",
       ),
     ).toBeVisible();
     await access.getByRole("radio", { name: "Read & Write" }).check();
@@ -497,7 +497,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     const disable = page.getByRole("dialog", {
       name: `Disable the approval of ${name}?`,
     });
-    await expect(disable.getByText(/^2 grants of 1 person/)).toBeVisible();
+    await expect(disable.getByText(/^2 grants of 1 approver/)).toBeVisible();
     const disabled = answered(
       page,
       "PATCH",
@@ -533,7 +533,9 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
       name: "Allow any MCP client again?",
     });
     await expect(
-      turnOff.getByText(/1 grant of 1 person that have not expired work again/),
+      turnOff.getByText(
+        /1 grant of 1 approver that have not expired work again/,
+      ),
     ).toBeVisible();
     await expect(
       turnOff.getByText(
@@ -607,7 +609,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
       name: `Limit ${name} to Read only?`,
     });
     await expect(lower).toContainText(
-      "1 grant of 1 person that can write is narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.",
+      "1 grant of 1 approver that can write is narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.",
     );
     await expect(lower.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");

@@ -1,4 +1,4 @@
-import { accessOf, type McpEndpoint, OAuthGrant } from "@resolay/schema";
+import { accessOf, type McpEndpoint } from "@resolay/schema";
 import {
   and,
   asc,
@@ -127,6 +127,7 @@ function grantOf({
 export async function lockGrant(
   tx: Transaction,
   grantId: string,
+  holder?: SQL,
 ): Promise<HeldGrant | null> {
   const [row] = await tx
     .select({
@@ -135,7 +136,7 @@ export async function lockGrant(
     })
     .from(oauthGrant)
     .innerJoin(actor, eq(actor.id, oauthGrant.userId))
-    .where(eq(oauthGrant.id, grantId))
+    .where(and(eq(oauthGrant.id, grantId), holder))
     .for("update", { of: oauthGrant });
   if (!row) return null;
   const { personActive, ...grant } = row;
@@ -398,14 +399,21 @@ export async function applyRefresh(
   return pair;
 }
 
-export async function grantsOfPerson(
+export async function liveGrants(
   db: Queryable,
-  userId: string,
-): Promise<OAuthGrant[]> {
+  condition: SQL | undefined,
+  limit?: number,
+) {
   const policy = await readOAuthClientPolicy(db);
-  const rows = await db
+  const query = db
     .select({
       id: oauthGrant.id,
+      approvedBy: oauthGrant.userId,
+      actingAs: {
+        id: actor.id,
+        handle: actor.handle,
+        displayName: actor.displayName,
+      },
       redirectUri: oauthGrant.redirectUri,
       approval: {
         id: oauthClientApproval.id,
@@ -425,44 +433,42 @@ export async function grantsOfPerson(
     })
     .from(oauthGrant)
     .innerJoin(oauthClient, eq(oauthClient.id, oauthGrant.clientId))
+    .leftJoin(actor, eq(actor.id, oauthGrant.agentId))
     .leftJoin(
       oauthClientApproval,
       eq(oauthClientApproval.clientId, oauthClient.id),
     )
-    .where(and(eq(oauthGrant.userId, userId), liveGrant))
-    .orderBy(desc(oauthGrant.createdAt), desc(oauthGrant.id));
-  return rows.map((row) =>
-    OAuthGrant.parse({
-      ...row,
-      client: clientSummaryOf(row.client),
-      clientAllowed: clientAllowed(
-        row.client,
-        row.redirectUri,
-        policy,
-        row.approval,
-      ),
-      createdAt: row.createdAt.toISOString(),
-      lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
-    }),
-  );
+    .where(and(condition, liveGrant))
+    .orderBy(desc(oauthGrant.id));
+  const rows = await (limit === undefined ? query : query.limit(limit));
+  return rows.map((row) => ({
+    ...row,
+    client: clientSummaryOf(row.client),
+    clientAllowed: clientAllowed(
+      row.client,
+      row.redirectUri,
+      policy,
+      row.approval,
+    ),
+    createdAt: row.createdAt.toISOString(),
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+  }));
 }
 
-export function revokeGrantOfPerson(
+export function revokeGrant(
   db: Database,
-  userId: string,
   id: string,
-  from: ClientInfo,
+  holder: SQL,
+  ending: GrantEnding,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const [found] = await tx
+    const held = await lockGrant(tx, id, holder);
+    const [live] = await tx
       .select({ id: oauthGrant.id })
       .from(oauthGrant)
-      .where(
-        and(eq(oauthGrant.id, id), eq(oauthGrant.userId, userId), liveGrant),
-      );
-    const held = found && (await lockGrant(tx, found.id));
-    if (!held) return false;
-    await endGrant(tx, held.grant, { by: userId, from });
+      .where(and(eq(oauthGrant.id, id), liveGrant));
+    if (!held || !live) return false;
+    await endGrant(tx, held.grant, ending);
     return true;
   });
 }

@@ -622,7 +622,7 @@ type Database = {
   ): Promise<{ rows: Record<string, unknown>[] }>;
 };
 
-async function withDatabase<Result>(
+export async function withDatabase<Result>(
   use: (database: Database) => Promise<Result>,
 ): Promise<Result> {
   const address = process.env[databaseUrlVariable];

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { rows } from "./section.tsx";
 
 const cell = "px-3 py-1.5 font-normal";
@@ -11,10 +11,12 @@ const wraps = {
 export function KeyTable({
   columns,
   actions = true,
+  bodyRef,
   children,
 }: {
   columns: readonly string[];
   actions?: boolean;
+  bodyRef?: Ref<HTMLTableSectionElement>;
   children: ReactNode;
 }) {
   return (
@@ -34,7 +36,9 @@ export function KeyTable({
             )}
           </tr>
         </thead>
-        <tbody role="rowgroup">{children}</tbody>
+        <tbody ref={bodyRef} role="rowgroup">
+          {children}
+        </tbody>
       </table>
     </div>
   );

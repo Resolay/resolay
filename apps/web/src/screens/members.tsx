@@ -372,13 +372,13 @@ function dialogOf(
     case "change-role":
       return {
         title: "Change role",
-        description: `Choose the workspace role of ${action.user.displayName}. Admins manage the workspace settings and every team.`,
+        description: `Choose the workspace role of ${action.user.displayName}. Admins manage the workspace settings and every team. When an admin becomes a member, the app connections they approved for agents end.`,
         body: <ChangeRole user={action.user} onDone={onDone} />,
       };
     case "suspend":
       return {
         title: "Suspend user",
-        description: `${action.user.displayName} loses access immediately. Their sessions and personal API keys end, and tasks delegated to them return to their assignees.`,
+        description: `${action.user.displayName} loses access immediately. Their sessions, personal API keys, and app connections end, including the connections they approved for agents, and tasks delegated to them return to their assignees.`,
         body: (
           <Confirm
             confirm="Suspend"

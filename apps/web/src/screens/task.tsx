@@ -30,6 +30,7 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   actorsQuery,
+  agentsQuery,
   api,
   captureSession,
   connectionEventsQuery,
@@ -1020,9 +1021,11 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
     ...connectionEventsQuery(task),
     enabled: open,
   });
-  const { data: users } = useQuery({ ...usersQuery, enabled: open });
+  const { data: users = [] } = useQuery({ ...usersQuery, enabled: open });
+  const { data: agents = [] } = useQuery({ ...agentsQuery, enabled: open });
   const nameOf = (id: ActorId) =>
-    users?.find((user) => user.id === id)?.displayName ?? names.actor(id);
+    [...users, ...agents].find((actor) => actor.id === id)?.displayName ??
+    names.actor(id);
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);
@@ -1055,8 +1058,9 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
                 <When at={occurredAt} />
               </p>
               <p>
-                {connection.clientName}, approved by{" "}
-                {nameOf(connection.approvedBy)}
+                {connection.clientName}
+                {connection.agentId && ` as ${nameOf(connection.agentId)}`},
+                approved by {nameOf(connection.approvedBy)}
                 {!connection.active && " (ended)"}
               </p>
               <p className="text-ink-muted text-xs">

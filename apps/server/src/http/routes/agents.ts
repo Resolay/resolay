@@ -1,18 +1,22 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   type Agent,
+  AgentOAuthGrant,
   createAgentRoute,
   deleteAgentWebhookRoute,
   getAgentRoute,
   getAgentWebhookRoute,
+  listAgentOAuthGrantsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
+  revokeAgentOAuthGrantRoute,
   revokeAgentTokenRoute,
   rotateAgentSecretRoute,
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "@resolay/schema";
-import { asc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { liveGrants, revokeGrant } from "../../auth/oauth/grants.ts";
 import {
   activeTokensOf,
   revokeToken,
@@ -28,7 +32,12 @@ import {
 } from "../../db/agents.ts";
 import { one } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
-import { actor, agent, webhookSubscription } from "../../db/schema.ts";
+import {
+  actor,
+  agent,
+  oauthGrant,
+  webhookSubscription,
+} from "../../db/schema.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -168,6 +177,40 @@ export function registerAgentRoutes(
     if (!found || !(await revokeToken(db, found.id, tokenId))) {
       return problem(c, "not-found");
     }
+    return c.body(null, 204);
+  });
+
+  app.openapi(listAgentOAuthGrantsRoute, async (c) => {
+    const auth = authorizeSession(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const found = await findAgent(db, c.req.valid("param").id);
+    if (!found) return problem(c, "not-found");
+    const rows = await liveGrants(
+      db,
+      and(
+        eq(oauthGrant.agentId, found.id),
+        start.after ? lt(oauthGrant.id, start.after) : undefined,
+      ),
+      limit + 1,
+    );
+    return c.json(
+      pageOf(rows, limit, (row) => AgentOAuthGrant.parse(row)),
+      200,
+    );
+  });
+
+  app.openapi(revokeAgentOAuthGrantRoute, async (c) => {
+    const auth = authorizeSession(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { id, grantId } = c.req.valid("param");
+    const revoked = await revokeGrant(db, grantId, eq(oauthGrant.agentId, id), {
+      by: auth.user.id,
+      from: clientInfo(c),
+    });
+    if (!revoked) return problem(c, "not-found");
     return c.body(null, 204);
   });
 

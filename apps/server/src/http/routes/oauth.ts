@@ -14,6 +14,7 @@ import {
   OAuthClientRegistration,
   type OAuthConsent,
   type OAuthError,
+  OAuthGrant,
   type OAuthRegistrationError,
   type OAuthTokenResponse,
   oauthAuthorizeRoute,
@@ -71,14 +72,14 @@ import {
   applyRefresh,
   endGrant,
   type Grant,
-  grantsOfPerson,
   type IssuedPair,
   issueCode,
   issuePair,
+  liveGrants,
   lockCodeGrant,
   lockGrantOfToken,
   lockRefresh,
-  revokeGrantOfPerson,
+  revokeGrant,
   spendCode,
 } from "../../auth/oauth/grants.ts";
 import {
@@ -104,7 +105,7 @@ import type { ClientInfo } from "../../auth/sessions.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
-import { actor, agent } from "../../db/schema.ts";
+import { actor, agent, oauthGrant } from "../../db/schema.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeSession, clientInfo } from "../caller.ts";
@@ -997,16 +998,24 @@ export function registerOAuthGrantRoutes(
   app.openapi(listOAuthGrantsRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
-    return c.json({ data: await grantsOfPerson(db, auth.user.id) }, 200);
+    const grants = await liveGrants(db, eq(oauthGrant.userId, auth.user.id));
+    return c.json(
+      { data: grants.map((grant) => OAuthGrant.parse(grant)) },
+      200,
+    );
   });
 
   app.openapi(revokeOAuthGrantRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    if (!(await revokeGrantOfPerson(db, auth.user.id, id, clientInfo(c)))) {
-      return problem(c, "not-found");
-    }
+    const revoked = await revokeGrant(
+      db,
+      id,
+      eq(oauthGrant.userId, auth.user.id),
+      { by: auth.user.id, from: clientInfo(c) },
+    );
+    if (!revoked) return problem(c, "not-found");
     return c.body(null, 204);
   });
 }
