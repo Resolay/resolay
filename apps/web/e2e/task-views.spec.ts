@@ -715,7 +715,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await signIn(page, reader.credentials);
     await page.goto(`/teams/${project.key}`);
-    const count = page
+    const header = page
       .getByRole("heading", { name: project.name, level: 1 })
       .locator("..");
     await expect(rows(main(page))).toHaveCount(4);
@@ -738,7 +738,7 @@ for (const width of [1280, 390]) {
       mold.identifier,
       pour.identifier,
     ]);
-    await expect(count).toContainText("2");
+    await expect(header.getByText("2", { exact: true })).toBeVisible();
     const menu = await openDisplay(page);
     await option(menu, "Layout", "Board").click();
     await expect(board(page).locator("h2")).toHaveText([
