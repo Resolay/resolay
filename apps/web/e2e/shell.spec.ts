@@ -280,11 +280,15 @@ function questionsBeforeLeaving(page: Page): string[] {
 async function signOut(page: Page) {
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(({ pathname }) => pathname === "/sign-in");
 }
 
 async function loseTheSession(page: Page) {
   await page.context().clearCookies();
   await page.getByRole("link", { name: "Inbox" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Sign in again" }),
+  ).toBeVisible();
 }
 
 async function signInOnThePage(page: Page, { credentials }: Reader) {
@@ -296,6 +300,11 @@ async function signInOnThePage(page: Page, { credentials }: Reader) {
 async function signInElsewhereAndGoBack(page: Page, { credentials }: Reader) {
   await signInElsewhere(page, credentials);
   await page.goBack();
+}
+
+async function signInElsewhereAndFocus(page: Page, { credentials }: Reader) {
+  await signInElsewhere(page, credentials);
+  await page.evaluate('window.dispatchEvent(new Event("focus"))');
 }
 
 for (const [how, leave, arrive] of [
@@ -315,9 +324,9 @@ for (const [how, leave, arrive] of [
     signInElsewhereAndGoBack,
   ],
   [
-    "loses the session, the next person, who signed in elsewhere and goes back,",
+    "loses the session, the next person, who signed in elsewhere and focuses the page,",
     loseTheSession,
-    signInElsewhereAndGoBack,
+    signInElsewhereAndFocus,
   ],
 ] as const) {
   test(`after a person with a description that could not be saved ${how} opens the task without that text, and none of it is saved`, async ({
@@ -339,7 +348,6 @@ for (const [how, leave, arrive] of [
 
     const asked = questionsBeforeLeaving(page);
     await leave(page);
-    await expect(page).toHaveURL(({ pathname }) => pathname === "/sign-in");
     await page.unroute(`**/api/v1${path}`);
     await arrive(page, second);
     await page.getByRole("link", { name: "My tasks" }).click();

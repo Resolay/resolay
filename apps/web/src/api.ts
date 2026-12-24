@@ -92,6 +92,9 @@ import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
 import {
   confirmedPerson,
   confirmThePerson,
+  currentSession,
+  endSession,
+  replaceSession,
   startingOver,
 } from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
@@ -122,8 +125,33 @@ function controllingWorker(): ServiceWorker | null {
   return navigator.serviceWorker?.controller ?? null;
 }
 
+export async function checkTheSession(
+  signal: AbortSignal = startingOver.signal,
+): Promise<void> {
+  const me: { id?: unknown } | null = await fetch(
+    requestAsSent(meRoute.path, { signal }),
+  )
+    .then((answer) =>
+      savedAnswerReasonOf(answer) === null ? answer.json() : null,
+    )
+    .catch(() => null);
+  startingOver.signal.throwIfAborted();
+  if (typeof me?.id !== "string") return;
+  confirmThePerson(me.id);
+  replaceSession();
+}
+
+function firstAborted(signals: AbortSignal[]): Promise<void> {
+  const first = AbortSignal.any(signals);
+  return new Promise((resolve) => {
+    if (first.aborted) resolve();
+    first.addEventListener("abort", () => resolve());
+  });
+}
+
 export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
+  const session = currentSession();
   const request = requestAsSent(input, init);
   const person = confirmedPerson();
   if (person !== undefined && !request.url.endsWith(logoutRoute.path))
@@ -152,24 +180,23 @@ export const apiFetch: typeof fetch = async (input, init) => {
     }),
   );
   startingOver.signal.throwIfAborted();
-  if (response.status === 409) {
-    const refusal: { type?: string } = await response
-      .clone()
-      .json()
-      .catch(() => ({}));
-    if (refusal.type === problemType("session-user-changed")) {
-      const me: { id?: unknown } | null = await fetch(
-        requestAsSent(meRoute.path, { signal: request.signal }),
-      )
-        .then((answer) =>
-          savedAnswerReasonOf(answer) === null ? answer.json() : null,
-        )
-        .catch(() => null);
-      startingOver.signal.throwIfAborted();
-      if (typeof me?.id === "string") confirmThePerson(me.id);
-    }
-  }
-  return response;
+  if (response.status !== 401 && response.status !== 409) return response;
+  const { type }: { type?: string } = await response
+    .clone()
+    .json()
+    .catch(() => ({}));
+  if (type === problemType("session-user-changed"))
+    await checkTheSession(request.signal);
+  if (person === undefined || type !== problemType("unauthenticated"))
+    return response;
+  endSession(session);
+  if (isWrite) return response;
+  await firstAborted([
+    session.replaced.signal,
+    request.signal,
+    startingOver.signal,
+  ]);
+  return apiFetch(input, init);
 };
 
 export const api = createClient({ fetch: apiFetch });

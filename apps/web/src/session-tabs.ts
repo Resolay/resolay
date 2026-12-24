@@ -1,7 +1,17 @@
+type Session = { ended: boolean; replaced: AbortController };
+
+const startSession = (): Session => ({
+  ended: false,
+  replaced: new AbortController(),
+});
+
 const channel = new BroadcastChannel("resolay-session");
+const signedInAgain = "signed-in-again";
+const subscribers = new Set<() => void>();
 export const startingOver = new AbortController();
 let forgetThePerson = () => {};
 let person: string | undefined;
+let session = startSession();
 
 function startOver(load: () => void): void {
   startingOver.abort();
@@ -9,9 +19,11 @@ function startOver(load: () => void): void {
   forgetThePerson();
 }
 
-export function startOverInEveryTab(path: string): void {
+export function startOverInEveryTab(path?: string): void {
   channel.postMessage("changed");
-  startOver(() => location.replace(path));
+  startOver(() =>
+    path === undefined ? location.reload() : location.replace(path),
+  );
 }
 
 export const confirmedPerson = (): string | undefined => person;
@@ -22,7 +34,36 @@ export function confirmThePerson(id: string): void {
   startingOver.signal.throwIfAborted();
 }
 
-export function startOverWhenTold(forget: () => void): void {
+export const currentSession = (): Session => session;
+
+export const sessionEnded = (): boolean => session.ended;
+
+export function onSessionChange(notify: () => void): () => void {
+  subscribers.add(notify);
+  return () => subscribers.delete(notify);
+}
+
+export function endSession(refused: Session): void {
+  refused.ended = true;
+  for (const notify of subscribers) notify();
+}
+
+export function replaceSession(): void {
+  const { replaced } = session;
+  session = startSession();
+  replaced.abort();
+  for (const notify of subscribers) notify();
+}
+
+export function signedInAgainInEveryTab(): void {
+  channel.postMessage(signedInAgain);
+  replaceSession();
+}
+
+export function startOverWhenTold(
+  forget: () => void,
+  checkTheSession: () => void,
+): void {
   forgetThePerson = forget;
   window.addEventListener(
     "beforeunload",
@@ -33,7 +74,10 @@ export function startOverWhenTold(forget: () => void): void {
   );
   channel.addEventListener(
     "message",
-    () => startOver(() => location.reload()),
+    ({ data }) =>
+      data === signedInAgain
+        ? checkTheSession()
+        : startOver(() => location.reload()),
     { signal: startingOver.signal },
   );
 }

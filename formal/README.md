@@ -180,6 +180,17 @@ The search covers one queue with three places, a limit of two per receiver, and 
 
 The search covers one request with three answers and two session ends, with bodies that end in every order. In traces, `latest` is the answer that arrived last and is not yet written, `queue` holds the steps that wait, and `deletedBefore` is the session whose cleanup ran last. The model leaves out the comparison of the signed-in person, cache operations that fail, and a restart of the worker, which the worker tests cover.
 
+## Signing in again
+
+| Invariant                 | Property                                                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `lateRefusalAsksNothing`  | A page asks for a new sign-in only for a refusal that is not older than the last sign-in the page has confirmed. |
+| `readsWaitOnlyWhileAsked` | A refused read waits only while the page asks for a new sign-in, so none is left waiting once the page goes on.  |
+
+`endSession` and `signIn` change the session of the browser. `sendRequest`, `answerRequest`, and `receiveAnswer` are one request of a page that shows the first person, and `askWhoIsSignedIn` and `receiveWhoIsSignedIn` its question to `/me`, whose answer can arrive before or after the refusals. A page that finds the second person starts over. [Requests](../apps/web/src/api.ts), [session](../apps/web/src/session-tabs.ts), [tests](../apps/web/src/session-tabs.test.ts)
+
+The search covers two requests, each a read or a write, one end of the session, and one new sign-in by either person. In traces, `known` counts the sign-ins the page has confirmed, and `askedAt` is null while the page asks for nothing. The model leaves out other tabs, and saved answers of `/me`, which the tests cover.
+
 ## Mutants
 
 Each mutant changes one modeled behavior and must report exit 12 for exactly the expected invariant. The trace must contain the listed calls in order and show the specified state evidence. An asterisk accepts any value for that argument.
@@ -245,6 +256,8 @@ The event-log mutants for stale records, failed retries, and changed retry ident
 | [oauth-grant-fall-back-to-approver](mutants/oauth-grant-fall-back-to-approver.tla.ts)       | `agentGrantNeedsChoice`                | `deactivateAgent("coder")` → `checkApproval("coder")` → `commitApproval`                                                                                                                                                                                                                                                            | grants.0.choice = "coder", grants.0.subject = "approver"                                                          |
 | [saved-answers-no-session-check](mutants/saved-answers-no-session-check.tla.ts)             | `endedSessionAnswersStayDeleted`       | `answerArrives` → `endSession` → `readBody(0)` → `runNextWrite` → `runNextWrite`                                                                                                                                                                                                                                                    | saved = 0, deletedBefore = 1, answers.0.session = 0                                                               |
 | [saved-answers-no-latest-check](mutants/saved-answers-no-latest-check.tla.ts)               | `laterAnswerIsNotReplaced`             | `answerArrives` → `answerArrives` → `readBody(1)` → `readBody(0)` → `runNextWrite` → `runNextWrite`                                                                                                                                                                                                                                 | saved = 0, answers.1.written = true                                                                               |
+| [sign-in-again-late-refusal-asks](mutants/sign-in-again-late-refusal-asks.tla.ts)           | `lateRefusalAsksNothing`               | `endSession` → `answerRequest(*)` → `signIn("first")` → `receiveWhoIsSignedIn` → `receiveAnswer(*)`                                                                                                                                                                                                                                 |
+| [sign-in-again-late-read-waits](mutants/sign-in-again-late-read-waits.tla.ts)               | `readsWaitOnlyWhileAsked`              | `endSession` → `answerRequest(*)` → `signIn("first")` → `receiveWhoIsSignedIn` → `receiveAnswer(*)`                                                                                                                                                                                                                                 |
 
 The unrestricted runs for the five recording and retry-identity mutants reach a pre-setup refusal. Each also runs twice against the replay-inserted first event. The HTTP witness allows worker 0 through both budget checks and preserves the original failure. The post-connect witness lets setup start and spends the remaining budget before the write. Both use the same mutations and check action arguments and final state.
 
@@ -314,6 +327,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [inbox.tla.ts](inbox.tla.ts)                                                                                           | PASS                                                     |           2,001 |   63.62 |
 | [oauth-grant.tla.ts](oauth-grant.tla.ts)                                                                               | PASS                                                     |             468 |    9.22 |
 | [saved-answers.tla.ts](saved-answers.tla.ts)                                                                           | PASS                                                     |           3,431 |    4.98 |
+| [sign-in-again.tla.ts](sign-in-again.tla.ts)                                                                           | PASS                                                     |           4,384 |   31.45 |
 | [searches/inbox-alpha-beta.tla.ts](searches/inbox-alpha-beta.tla.ts)                                                   | PASS                                                     |           2,395 |   56.48 |
 | [searches/inbox-beta-alpha.tla.ts](searches/inbox-beta-alpha.tla.ts)                                                   | PASS                                                     |           3,116 |   79.81 |
 | [searches/inbox-beta-beta.tla.ts](searches/inbox-beta-beta.tla.ts)                                                     | PASS                                                     |           3,116 |   79.06 |
@@ -384,6 +398,8 @@ The results cover the finite inputs and transitions specified above. The databas
 | [mutants/oauth-grant-fall-back-to-approver.tla.ts](mutants/oauth-grant-fall-back-to-approver.tla.ts)                   | REJECTED (exit 12, agentGrantNeedsChoice)                |              55 |    2.31 |
 | [mutants/saved-answers-no-session-check.tla.ts](mutants/saved-answers-no-session-check.tla.ts)                         | REJECTED (exit 12, endedSessionAnswersStayDeleted)       |             142 |    1.09 |
 | [mutants/saved-answers-no-latest-check.tla.ts](mutants/saved-answers-no-latest-check.tla.ts)                           | REJECTED (exit 12, laterAnswerIsNotReplaced)             |             250 |    1.07 |
+| [mutants/sign-in-again-late-refusal-asks.tla.ts](mutants/sign-in-again-late-refusal-asks.tla.ts)                       | REJECTED (exit 12, lateRefusalAsksNothing)               |             814 |    7.99 |
+| [mutants/sign-in-again-late-read-waits.tla.ts](mutants/sign-in-again-late-read-waits.tla.ts)                           | REJECTED (exit 12, readsWaitOnlyWhileAsked)              |             814 |    7.89 |
 | [coverage/event-log-poll-full-page.tla.ts](coverage/event-log-poll-full-page.tla.ts)                                   | REACHED (exit 12, notFullPollReached)                    |             449 |    8.01 |
 | [coverage/event-log-poll-short-page.tla.ts](coverage/event-log-poll-short-page.tla.ts)                                 | REACHED (exit 12, notShortPollReached)                   |             451 |    8.56 |
 | [coverage/event-log-poll-empty-page.tla.ts](coverage/event-log-poll-empty-page.tla.ts)                                 | REACHED (exit 12, notEmptyPollReached)                   |           1,095 |   21.67 |
@@ -412,7 +428,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [coverage/oauth-grant-two-agents.tla.ts](coverage/oauth-grant-two-agents.tla.ts)                                       | REACHED (exit 12, notTwoAgentsReached)                   |             435 |    8.45 |
 | [counterexamples/event-log-pause-after-budget-check.tla.ts](counterexamples/event-log-pause-after-budget-check.tla.ts) | KNOWN VIOLATION (exit 12, deliveredOnlyWithRetry)        |           2,222 |   20.58 |
 
-The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. So do the four `in-flight` entries and the three `saved-answers` entries. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
+The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. So do the four `in-flight` entries the three `saved-answers` entries, and the three `sign-in-again` entries. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
 
 The previous combined run reached the 180-second limit in both replay safety searches. The baseline below uses their completed isolated reruns. The current figures come from the single-worker replay searches within the combined run.
 

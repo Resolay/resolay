@@ -4,7 +4,6 @@ import {
   oauthConsentPagePath,
   SsoDenyReason,
 } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -77,6 +76,7 @@ import {
 } from "./screens/security-and-access.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
+import { SignInAgain } from "./screens/sign-in-again.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { loadProject, ProjectScreen } from "./screens/team.tsx";
@@ -110,6 +110,7 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
       <>
         <OfflineBanner />
         <Outlet />
+        <SignInAgain />
       </>
     );
   },
@@ -430,20 +431,14 @@ const apiKeysRoute = createRoute({
 async function readCurrentRole({
   cause,
   context: { queryClient },
-  location,
 }: {
   cause: "preload" | "enter" | "stay";
   context: RouterContext;
-  location: ParsedLocation;
 }) {
   if (cause === "preload") return;
-  try {
-    await queryClient.fetchQuery({ ...meQuery, staleTime: 0, retry: false });
-  } catch (error) {
-    if (!isProblem(error, "unauthenticated")) return;
-    queryClient.removeQueries({ queryKey: meQuery.queryKey });
-    throw signInRedirect(location);
-  }
+  await queryClient
+    .fetchQuery({ ...meQuery, staleTime: 0, retry: false })
+    .catch(() => {});
 }
 
 const adminScreen = { beforeLoad: readCurrentRole, preload: false } as const;
