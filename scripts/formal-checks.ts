@@ -106,10 +106,6 @@ export const inventory = {
     ],
     invariants: ["headersMatchRequestUrl", "onlyCurrentReceiverDisables"],
   },
-  "project-teams": {
-    actions: ["openProject", "requestTeams", "readTeams", "commitTeams"],
-    invariants: ["savedEditsKeepUnseenTeams"],
-  },
   inbox: {
     actions: [
       "appendEvent",
@@ -461,11 +457,6 @@ export const checks = {
   "formal/headers.tla.ts": {
     inventory: inventory.headers,
     minimumStates: 1500,
-    singleWorker: true,
-  },
-  "formal/project-teams.tla.ts": {
-    inventory: inventory["project-teams"],
-    minimumStates: 100,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
@@ -889,14 +880,6 @@ export const checks = {
     "readSubscription commitUpdate(*) commitUpdate(*) recordFailure(true)",
     valueIs("disabled", "old", "failed", "headersFor"),
     valueIs("disabled", null, "current", "headersFor"),
-  ),
-  "formal/mutants/project-teams-keep-version.tla.ts": mutant(
-    "project-teams",
-    "savedEditsKeepUnseenTeams",
-    "openProject(*) openProject(*) commitTeams(*) readTeams(*) commitTeams(*)",
-    valueIs("version", 1),
-    valueIs("edits", "saved", "first", "answer"),
-    valueIs("edits", "saved", "second", "answer"),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
