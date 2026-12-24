@@ -176,6 +176,12 @@ export const envSpec = [
     secret: false,
     required: false,
   },
+  {
+    name: "WAIT_SECONDS",
+    meaning: "Seconds to wait. Unset, 20 for a page and 30 for an API answer.",
+    secret: false,
+    required: false,
+  },
 ] as const satisfies readonly EnvSpec[];
 
 export type EnvName = (typeof envSpec)[number]["name"];
@@ -524,6 +530,8 @@ export function parseChecklistConfig(
     cwd,
     reader.text("OUTPUT_DIR") ?? "authentik-checklist-report",
   );
+  if (!/^([1-9]\d{0,2})?$/.test(reader.text("WAIT_SECONDS") ?? ""))
+    reader.problem(`${variable("WAIT_SECONDS")} must be an integer, 1 to 999.`);
   const emails = [breakGlass, secondAdmin, member, newPerson1, newPerson2]
     .filter((person) => person !== null)
     .map((person) => person.email.toLowerCase());

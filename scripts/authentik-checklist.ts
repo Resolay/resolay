@@ -76,9 +76,9 @@ import {
 } from "./authentik-checklist-texts.ts";
 import { TotpCodes } from "./authentik-checklist-totp.ts";
 
-const patienceMs = 20_000;
-
-const apiAnswerMs = 30_000;
+const waitMs = Number(process.env[variable("WAIT_SECONDS")]) * 1_000;
+const patienceMs = waitMs || 20_000;
+const apiAnswerMs = waitMs || 30_000;
 
 const expect = playwrightExpect.configure({ timeout: patienceMs });
 
@@ -907,8 +907,6 @@ async function refusedLogin(
   return `${account.email}: ${status} ${title}`;
 }
 
-const offRequestAnswerMs = 30_000;
-
 async function passwordSignInOff(
   checklist: Checklist,
   { check }: Recorder,
@@ -942,7 +940,7 @@ async function passwordSignInOff(
           .catch(() => false);
         const offRequestConfirmed = Promise.race([
           confirmed,
-          pause(offRequestAnswerMs, false, { ref: false }),
+          pause(apiAnswerMs, false, { ref: false }),
         ]);
         checklist.ledger.offRequestConfirmed = offRequestConfirmed;
         try {
