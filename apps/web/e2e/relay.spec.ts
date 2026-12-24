@@ -3,6 +3,7 @@ import { createInviteRoute, createProjectRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
+import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -76,10 +77,8 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   const newTask = ada.getByRole("dialog");
   await newTask.getByLabel("Title").fill("Write the launch notes");
   await newTask.getByLabel("Description").fill("Cover the relay trail.");
-  await newTask.getByLabel("Priority").selectOption({ label: "High" });
-  await newTask
-    .getByLabel("Assignee")
-    .selectOption({ label: admin.displayName });
+  await chooseFromChip(propertyChip(newTask, "Priority"), "High");
+  await chooseFromChip(propertyChip(newTask, "Assignee"), admin.displayName);
   await expect(
     newTask.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
