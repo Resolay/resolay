@@ -160,6 +160,10 @@ export const NotificationsUpTo = z
       description:
         "The newest notification the client shows. Notifications that arrived after it stay as they are.",
     }),
+    inboxTab: InboxTab.optional().openapi({
+      description:
+        "Limits the action to the groups of this tab. A group that a notification after `upToId` moved from `other` to `priority` stays as it is. Without this field, the action applies to both tabs.",
+    }),
   })
   .openapi("NotificationsUpTo");
 export type NotificationsUpTo = z.infer<typeof NotificationsUpTo>;

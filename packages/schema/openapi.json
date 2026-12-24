@@ -5391,6 +5391,16 @@
                 "description": "The newest notification the client shows. Notifications that arrived after it stay as they are."
               }
             ]
+          },
+          "inboxTab": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InboxTab"
+              },
+              {
+                "description": "Limits the action to the groups of this tab. A group that a notification after `upToId` moved from `other` to `priority` stays as it is. Without this field, the action applies to both tabs."
+              }
+            ]
           }
         },
         "required": [

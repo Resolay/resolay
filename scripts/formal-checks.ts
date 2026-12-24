@@ -131,6 +131,10 @@ export const inventory = {
       "snoozedGroupsFollowAwakeRows",
     ],
   },
+  "inbox-tabs": {
+    actions: ["notify", "openTab", "markAllRead"],
+    invariants: ["readAllStaysInShownTab"],
+  },
   "oauth-grant": {
     actions: [
       "checkApproval",
@@ -494,6 +498,11 @@ export const checks = {
     inventory: inventory.inbox,
     minimumStates: 2000,
     search: { model: "inbox", branch: "beta-beta" },
+    singleWorker: true,
+  },
+  "formal/inbox-tabs.tla.ts": {
+    inventory: inventory["inbox-tabs"],
+    minimumStates: 1200,
     singleWorker: true,
   },
   "formal/oauth-grant.tla.ts": {
@@ -1008,6 +1017,20 @@ export const checks = {
     valueIs("groups", false, 0, "snoozed"),
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
+  ),
+  "formal/mutants/inbox-tabs-bound-other.tla.ts": mutant(
+    "inbox-tabs",
+    "readAllStaysInShownTab",
+    'notify(*,"other") notify(*,"other") notify(*,"priority") openTab("other") markAllRead',
+    valueIs("rows", true, 0, "read"),
+    valueIs("rows", false, 2, "read"),
+  ),
+  "formal/mutants/inbox-tabs-unbounded-priority.tla.ts": mutant(
+    "inbox-tabs",
+    "readAllStaysInShownTab",
+    'notify(*,"other") notify(*,"priority") openTab("priority") notify(*,"priority") markAllRead',
+    valueIs("rows", true, 0, "read"),
+    valueIs("rows", false, 2, "read"),
   ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",
