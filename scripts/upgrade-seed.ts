@@ -457,7 +457,7 @@ const sections: Section[] = [
             slug: "upgrade-idp",
             displayName: "Upgrade identity provider",
             fields: {
-              issuer: "https://idp.example.test/",
+              issuer: `https://${receiverUrl.hostname}/`,
               clientId: "resolay-upgrade",
               clientSecret,
             },
