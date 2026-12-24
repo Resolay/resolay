@@ -157,6 +157,17 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
+  visibility: {
+    actions: [
+      "lockHead",
+      "readVisibility",
+      "commitWrite",
+      "beginChange",
+      "lockHeadForChange",
+      "commitChange",
+    ],
+    invariants: ["teamPublicMatchesLogOrder"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -504,6 +515,11 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
+    singleWorker: true,
+  },
+  "formal/visibility.tla.ts": {
+    inventory: inventory.visibility,
+    minimumStates: 100,
     singleWorker: true,
   },
 
@@ -1067,6 +1083,14 @@ export const checks = {
         at(field(last, "grants"), 0, "choice") !== "approver" &&
         at(field(last, "grants"), 0, "subject") === "approver",
     ),
+  ),
+  "formal/mutants/visibility-read-before-head-lock.tla.ts": mutant(
+    "visibility",
+    "teamPublicMatchesLogOrder",
+    "readVisibility(*) beginChange lockHeadForChange commitChange lockHead(*) commitWrite(*)",
+    valueIs("visibility", "public"),
+    valueIs("log", "public", 0, "to"),
+    valueIs("log", false, 1, "teamPublic"),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
