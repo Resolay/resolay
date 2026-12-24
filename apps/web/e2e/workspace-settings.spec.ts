@@ -1,6 +1,7 @@
 import {
   createTaskRoute,
   getWorkspaceRoute,
+  updateUserRoute,
   updateWorkspaceRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
@@ -149,6 +150,47 @@ test("with Admins only, a member has no way to create a team in the sidebar or t
     }
   });
 });
+
+for (const { lost, role } of [
+  { lost: "the setting changes to Admins only", role: "member" },
+  { lost: "the person stops being an admin", role: "admin" },
+] as const) {
+  test(`when ${lost} while Create team is open, the refusal shows and the button and the command go away`, async ({
+    page,
+  }) => {
+    await withDefaultsRestored(async (api) => {
+      const { project } = await workspace();
+      const { user, credentials } = await newReader(api, project);
+      const params = { id: user.id };
+      const adminsOnly = { body: { teamCreation: "admins" } } as const;
+      if (role === "admin") {
+        await api.request(updateUserRoute, { params, body: { role } });
+        await api.request(updateWorkspaceRoute, adminsOnly);
+      }
+      await signIn(page, credentials);
+      await page.getByRole("button", { name: "Create team" }).click();
+      const dialog = page.getByRole("dialog", { name: "Create team" });
+      await dialog.getByLabel("Name").fill("Late team");
+      await dialog.getByLabel("Key").fill("LATE");
+      if (role === "admin") {
+        await api.request(updateUserRoute, {
+          params,
+          body: { role: "member" },
+        });
+      } else {
+        await api.request(updateWorkspaceRoute, adminsOnly);
+      }
+      const refused = answered(page, "POST", /^\/api\/v1\/projects$/);
+      await dialog.getByRole("button", { name: "Create team" }).click();
+      expect((await refused).status()).toBe(403);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "Only workspace admins can create teams",
+      );
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expectTeamCreation(page, false);
+    });
+  });
+}
 
 test("event retention of 0 days is refused with a visible error and nothing changes, and 30 days saves", async ({
   page,

@@ -190,16 +190,6 @@ The search covers one request with three answers and two session ends, with bodi
 
 The search covers one team that starts private, two writers with one event each, and two changes, in every order. No request changes a visibility yet, so the change stands for an `UPDATE` of the team's row. Exclusions include the row lock of the team, rollbacks, and what reads the stored value.
 
-## Team creation
-
-| Invariant                     | Property                                                                            |
-| ----------------------------- | ----------------------------------------------------------------------------------- |
-| `teamsFollowCommittedSetting` | A member's team is stored only while the committed setting lets everyone create it. |
-
-`readSetting` is the `FOR SHARE` read of the workspace row that starts a member's request, and `finishCreate` commits the team or answers the refusal, which releases the row. `lockForChange` is the `FOR UPDATE` read in `updateWorkspaceSettings`, and `commitChange` publishes the new setting. [Create route](../apps/server/src/http/routes/projects.ts), [setting write](../apps/server/src/db/workspace.ts), [creation tests](../apps/server/test/team-creation.test.ts)
-
-The search covers two members with one request each and two changes, in every order. Exclusions include workspace admins, whose requests do not read the setting, and rollbacks.
-
 ## Mutants
 
 Each mutant changes one modeled behavior and must report exit 12 for exactly the expected invariant. The trace must contain the listed calls in order and show the specified state evidence. An asterisk accepts any value for that argument.
@@ -266,7 +256,6 @@ The event-log mutants for stale records, failed retries, and changed retry ident
 | [saved-answers-no-session-check](mutants/saved-answers-no-session-check.tla.ts)             | `endedSessionAnswersStayDeleted`       | `answerArrives` → `endSession` → `readBody(0)` → `runNextWrite` → `runNextWrite`                                                                                                                                                                                                                                                    | saved = 0, deletedBefore = 1, answers.0.session = 0                                                               |
 | [saved-answers-no-latest-check](mutants/saved-answers-no-latest-check.tla.ts)               | `laterAnswerIsNotReplaced`             | `answerArrives` → `answerArrives` → `readBody(1)` → `readBody(0)` → `runNextWrite` → `runNextWrite`                                                                                                                                                                                                                                 | saved = 0, answers.1.written = true                                                                               |
 | [visibility-read-before-head-lock](mutants/visibility-read-before-head-lock.tla.ts)         | `teamPublicMatchesLogOrder`            | `readVisibility(*)` → `beginChange` → `lockHeadForChange` → `commitChange` → `lockHead(*)` → `commitWrite(*)`                                                                                                                                                                                                                       | visibility = "public", log.0.to = "public", log.1.teamPublic = false                                              |
-| [team-creation-no-setting-hold](mutants/team-creation-no-setting-hold.tla.ts)               | `teamsFollowCommittedSetting`          | `readSetting(*)` → `lockForChange` → `commitChange` → `finishCreate(*)`                                                                                                                                                                                                                                                             | setting = "admins", log.0 = "admins", log.1 = "created"                                                           |
 
 The unrestricted runs for the five recording and retry-identity mutants reach a pre-setup refusal. Each also runs twice against the replay-inserted first event. The HTTP witness allows worker 0 through both budget checks and preserves the original failure. The post-connect witness lets setup start and spends the remaining budget before the write. Both use the same mutations and check action arguments and final state.
 
@@ -337,7 +326,6 @@ The results cover the finite inputs and transitions specified above. The databas
 | [oauth-grant.tla.ts](oauth-grant.tla.ts)                                                                               | PASS                                                     |             468 |    9.22 |
 | [saved-answers.tla.ts](saved-answers.tla.ts)                                                                           | PASS                                                     |           3,431 |    4.98 |
 | [visibility.tla.ts](visibility.tla.ts)                                                                                 | PASS                                                     |             123 |    5.07 |
-| [team-creation.tla.ts](team-creation.tla.ts)                                                                           | PASS                                                     |              62 |    4.73 |
 | [searches/inbox-alpha-beta.tla.ts](searches/inbox-alpha-beta.tla.ts)                                                   | PASS                                                     |           2,395 |   56.48 |
 | [searches/inbox-beta-alpha.tla.ts](searches/inbox-beta-alpha.tla.ts)                                                   | PASS                                                     |           3,116 |   79.81 |
 | [searches/inbox-beta-beta.tla.ts](searches/inbox-beta-beta.tla.ts)                                                     | PASS                                                     |           3,116 |   79.06 |
@@ -409,7 +397,6 @@ The results cover the finite inputs and transitions specified above. The databas
 | [mutants/saved-answers-no-session-check.tla.ts](mutants/saved-answers-no-session-check.tla.ts)                         | REJECTED (exit 12, endedSessionAnswersStayDeleted)       |             142 |    1.09 |
 | [mutants/saved-answers-no-latest-check.tla.ts](mutants/saved-answers-no-latest-check.tla.ts)                           | REJECTED (exit 12, laterAnswerIsNotReplaced)             |             250 |    1.07 |
 | [mutants/visibility-read-before-head-lock.tla.ts](mutants/visibility-read-before-head-lock.tla.ts)                     | REJECTED (exit 12, teamPublicMatchesLogOrder)            |              84 |    4.33 |
-| [mutants/team-creation-no-setting-hold.tla.ts](mutants/team-creation-no-setting-hold.tla.ts)                           | REJECTED (exit 12, teamsFollowCommittedSetting)          |              27 |    3.37 |
 | [coverage/event-log-poll-full-page.tla.ts](coverage/event-log-poll-full-page.tla.ts)                                   | REACHED (exit 12, notFullPollReached)                    |             449 |    8.01 |
 | [coverage/event-log-poll-short-page.tla.ts](coverage/event-log-poll-short-page.tla.ts)                                 | REACHED (exit 12, notShortPollReached)                   |             451 |    8.56 |
 | [coverage/event-log-poll-empty-page.tla.ts](coverage/event-log-poll-empty-page.tla.ts)                                 | REACHED (exit 12, notEmptyPollReached)                   |           1,095 |   21.67 |
@@ -438,7 +425,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [coverage/oauth-grant-two-agents.tla.ts](coverage/oauth-grant-two-agents.tla.ts)                                       | REACHED (exit 12, notTwoAgentsReached)                   |             435 |    8.45 |
 | [counterexamples/event-log-pause-after-budget-check.tla.ts](counterexamples/event-log-pause-after-budget-check.tla.ts) | KNOWN VIOLATION (exit 12, deliveredOnlyWithRetry)        |           2,222 |   20.58 |
 
-The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. So do the four `in-flight` entries, the three `saved-answers` entries, the two `visibility` entries and the two `team-creation` entries. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
+The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. So do the four `in-flight` entries, the three `saved-answers` entries and the two `visibility` entries. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
 
 The previous combined run reached the 180-second limit in both replay safety searches. The baseline below uses their completed isolated reruns. The current figures come from the single-worker replay searches within the combined run.
 

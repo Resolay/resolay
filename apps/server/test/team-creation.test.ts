@@ -4,10 +4,11 @@ import {
   page,
   type TeamCreation,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { updateWorkspaceSettings } from "../src/db/workspace.ts";
-import { type Credentials, send } from "./client.ts";
-import { requestDuringChange } from "./during-lock.ts";
+import { type Credentials, type Sent, send } from "./client.ts";
+import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   addUser,
   adminId,
@@ -97,6 +98,23 @@ test("settings stored without a choice let everyone create teams", async () => {
   expect((await create(workspace, mia.credentials, "GAR")).status).toBe(201);
 });
 
+test("a stored value this version does not know lets only admins create teams, and the other settings stay readable", async () => {
+  const workspace = await setUpWorkspace();
+  const mia = await addUser(workspace, "mia");
+  await workspace.pool.query(
+    `UPDATE workspace SET settings = '{"eventRetentionDays": 30, "teamCreation": "owners"}'`,
+  );
+  const read = await send(workspace.app, "GET", "/api/v1/workspace", {
+    as: mia.credentials,
+  });
+  expect([read.status, read.body]).toMatchObject([
+    200,
+    { eventRetentionDays: 30, teamCreation: "admins" },
+  ]);
+  refused(await create(workspace, mia.credentials, "GAR"), restricted);
+  expect((await create(workspace, workspace.admin, "OPS")).status).toBe(201);
+});
+
 test("a change of another setting keeps who can create teams, and an unknown value is refused", async () => {
   const workspace = await setUpWorkspace();
   await choose(workspace, "admins");
@@ -142,4 +160,25 @@ test("a member's request that arrives while the setting changes to admins waits 
   });
   refused(sent, restricted);
   expect(await teamKeys(workspace)).not.toContain("GAR");
+});
+
+test("a member's request that has read the setting creates its team before a change to admins, which waits for it", async () => {
+  const workspace = await setUpWorkspace();
+  const mia = await addUser(workspace, "mia");
+  let changed: Promise<Sent> | undefined;
+  const created = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`SELECT FROM event_log_head FOR UPDATE`),
+    request: () => create(workspace, mia.credentials, "GAR"),
+    beforeCommit: async () => {
+      changed = change(workspace, { teamCreation: "admins" });
+      await waitersOnLocks(workspace.pool, 2);
+    },
+  });
+  expect(created.status).toBe(201);
+  const answer = await changed;
+  expect([answer?.status, answer?.body]).toMatchObject([
+    200,
+    { teamCreation: "admins" },
+  ]);
+  expect(await teamKeys(workspace)).toContain("GAR");
 });

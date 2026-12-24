@@ -179,6 +179,10 @@ function TeamCreationSetting({ saved }: { saved: TeamCreation }) {
   const update = useWorkspaceWrite();
   return (
     <Section title="Team creation">
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        Workspace owners and admins can always create teams. With Admins only,
+        their API keys need the Admin permission for it.
+      </p>
       <form
         className="grid max-w-xs gap-3"
         onSubmit={(event) => {

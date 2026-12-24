@@ -13,7 +13,7 @@ export const WorkspaceSettings = z.object({
   passwordSignIn: PasswordSignIn.default(true),
   eventRetentionDays: EventRetentionDays.default(90),
   auditRetentionDays: AuditRetentionDays.default(90),
-  teamCreation: TeamCreation.default("everyone"),
+  teamCreation: TeamCreation.default("everyone").catch("admins"),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettings>;
 
