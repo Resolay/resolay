@@ -201,30 +201,6 @@ export async function activeFocusStop(page: Page): Promise<FocusStop> {
   };
 }
 
-export function tabPressesSeen(): number {
-  const registry = window as Window & { tabPresses?: KeyboardEvent[] };
-  if (registry.tabPresses === undefined) {
-    const presses: KeyboardEvent[] = [];
-    registry.tabPresses = presses;
-    addEventListener(
-      "keydown",
-      (event) => {
-        if (event.key === "Tab") presses.push(event);
-      },
-      { capture: true },
-    );
-  }
-  return registry.tabPresses.length;
-}
-
-export function tabPressAfter(seen: number): "unseen" | "cancelled" | "done" {
-  const presses =
-    (window as Window & { tabPresses?: KeyboardEvent[] }).tabPresses ?? [];
-  const press = presses[seen];
-  if (press === undefined || presses.length !== seen + 1) return "unseen";
-  return press.defaultPrevented ? "cancelled" : "done";
-}
-
 type Tabbable = { element: string; visited: boolean };
 
 function seenTabbableControls(
