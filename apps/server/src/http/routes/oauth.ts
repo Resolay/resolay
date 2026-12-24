@@ -518,7 +518,11 @@ function registerTokenAndRevokeRoutes(
     const transition =
       locked && refreshTransition(locked.presented, client.id, locked.at);
     if (locked && transition?.kind === "end-grant") {
-      await endGrant(tx, locked.grant, clientInfo(c), "refresh-reuse");
+      await endGrant(tx, locked.grant, {
+        by: null,
+        from: clientInfo(c),
+        reason: "refresh-reuse",
+      });
       return refuse(c, invalidGrant);
     }
     const maximum = await allowedClientMaximum(
@@ -660,7 +664,7 @@ function registerTokenAndRevokeRoutes(
             });
           }
           if (grant?.clientId === current.id) {
-            await endGrant(tx, grant, clientInfo(c));
+            await endGrant(tx, grant, { by: null, from: clientInfo(c) });
           }
           return c.body(null, 200);
         },

@@ -5,12 +5,14 @@ import {
   count,
   countDistinct,
   eq,
+  isNotNull,
   not,
   type SQL,
   sql,
 } from "drizzle-orm";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import {
+  actor,
   apiToken,
   type oauthClient,
   type oauthClientApproval,
@@ -20,6 +22,7 @@ import {
 } from "../../db/schema.ts";
 import { lockWindowKey } from "../../db/sliding-window.ts";
 import { audit } from "../audit.ts";
+import type { ClientInfo } from "../sessions.ts";
 import { type Access, grantScopesOf, tokenScopesOf } from "./access.ts";
 import type { OAuthAdmin } from "./policy.ts";
 
@@ -62,6 +65,68 @@ export function describeConnections({
     people,
     writable: { grants: writableGrants, people: writablePeople },
   };
+}
+
+export type GrantEnding = {
+  by: string | null;
+  from?: ClientInfo;
+  reason?:
+    | "refresh-reuse"
+    | "agent-deactivated"
+    | "approver-deactivated"
+    | "approver-lost-admin"
+    | "password-reset";
+};
+
+export async function recordGrantEnd(
+  tx: Transaction,
+  grant: Pick<
+    typeof oauthGrant.$inferSelect,
+    "id" | "userId" | "agentId" | "clientId" | "scopes"
+  >,
+  { by, from, reason }: GrantEnding,
+): Promise<void> {
+  const [agent] = grant.agentId
+    ? await tx
+        .select({ handle: actor.handle })
+        .from(actor)
+        .where(eq(actor.id, grant.agentId))
+    : [];
+  await audit(tx, {
+    action: "oauthRevoke",
+    outcome: "success",
+    actorId: grant.agentId ? by : grant.userId,
+    userId: grant.agentId ?? grant.userId,
+    ...(from && { client: from }),
+    detail: {
+      ...(grant.agentId && {
+        grantId: grant.id,
+        approvedBy: grant.userId,
+        agentId: grant.agentId,
+        agentHandle: agent?.handle,
+      }),
+      clientId: grant.clientId,
+      scopes: grant.scopes,
+      ...(reason && { reason }),
+    },
+  });
+}
+
+export async function endAgentGrants(
+  tx: Transaction,
+  condition: SQL,
+  ending: GrantEnding,
+): Promise<void> {
+  const held = await tx
+    .select({ grant: oauthGrant, live: sql<boolean>`${liveGrant}` })
+    .from(oauthGrant)
+    .where(and(condition, isNotNull(oauthGrant.agentId)))
+    .orderBy(asc(oauthGrant.id))
+    .for("update");
+  for (const { grant, live } of held) {
+    await tx.delete(oauthGrant).where(eq(oauthGrant.id, grant.id));
+    if (live) await recordGrantEnd(tx, grant, ending);
+  }
 }
 
 export function lockClientGrantCreation(

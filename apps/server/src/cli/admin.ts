@@ -208,7 +208,7 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
       .update(appUser)
       .set({ passwordHash })
       .where(eq(appUser.actorId, user.id));
-    await endAccessOf(tx, user.id);
+    await endAccessOf(tx, user.id, { by: null, reason: "password-reset" });
     await audit(tx, {
       action: "resetPassword",
       outcome: "success",
@@ -398,7 +398,7 @@ async function deactivate(db: Database, values: Values): Promise<void> {
     const row = await lockAccountByEmail(tx, email);
     if (!row) return { result: false, events: [] };
     const before = toUser(row);
-    const returned = await deactivateActor(tx, before);
+    const returned = await deactivateActor(tx, before, { by: null });
     await audit(tx, {
       action: "deactivate",
       outcome: "success",

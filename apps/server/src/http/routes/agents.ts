@@ -32,7 +32,12 @@ import { actor, agent, webhookSubscription } from "../../db/schema.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeHuman, authorizeSession } from "../caller.ts";
+import {
+  type AppEnv,
+  authorizeHuman,
+  authorizeSession,
+  clientInfo,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import { insertSubscription, toSubscription, urlAllowed } from "./webhooks.ts";
@@ -99,7 +104,12 @@ export function registerAgentRoutes(
             .where(eq(agent.actorId, id));
         }
         const returned =
-          deactivated === true ? await deactivateActor(tx, before) : [];
+          deactivated === true
+            ? await deactivateActor(tx, before, {
+                by: auth.user.id,
+                from: clientInfo(c),
+              })
+            : [];
         if (deactivated === false) {
           await tx
             .update(actor)

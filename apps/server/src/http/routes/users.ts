@@ -14,6 +14,7 @@ import {
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
+import { endAgentGrants } from "../../auth/oauth/grant-access.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { startSession } from "../../auth/sessions.ts";
 import {
@@ -30,7 +31,13 @@ import {
   lockNotificationFanOut,
 } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
-import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
+import {
+  actor,
+  appUser,
+  invite,
+  oauthGrant,
+  userTotp,
+} from "../../db/schema.ts";
 import { lockWindowKey } from "../../db/sliding-window.ts";
 import {
   createUser,
@@ -277,8 +284,17 @@ export function registerUserRoutes(
           .set({ role: change.role })
           .where(eq(appUser.actorId, id));
       }
+      const ending = { by: auth.user.id, from: clientInfo(c) };
+      if (change.role !== undefined && change.role !== "admin") {
+        await endAgentGrants(tx, eq(oauthGrant.userId, id), {
+          ...ending,
+          reason: "approver-lost-admin",
+        });
+      }
       const returned =
-        change.deactivated === true ? await deactivateActor(tx, target) : [];
+        change.deactivated === true
+          ? await deactivateActor(tx, target, ending)
+          : [];
       if (change.deactivated === false) {
         await tx
           .update(actor)

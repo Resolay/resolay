@@ -71,7 +71,7 @@ describe("a write authorized by a session commits only while the session holds",
     const sent = await requestDuringChange(workspace, {
       lock: (tx) => lockUserAccount(tx, mia.id, "change"),
       request: () => createToken(workspace, mia.credentials),
-      beforeCommit: (tx) => endAccessOf(tx, mia.id),
+      beforeCommit: (tx) => endAccessOf(tx, mia.id, { by: null }),
     });
     refusedWith(sent, 401, "unauthenticated");
     expect(await liveTokensOf(workspace, mia.id)).toBe(0);
@@ -166,11 +166,15 @@ describe("a write authorized by a session commits only while the session holds",
     const mia = await addUser(workspace, "mia");
     const sent = await requestDuringChange(workspace, {
       lock: (tx) =>
-        deactivateActor(tx, {
-          id: ActorId.parse(mia.id),
-          kind: "human",
-          handle: Handle.parse("mia"),
-        }),
+        deactivateActor(
+          tx,
+          {
+            id: ActorId.parse(mia.id),
+            kind: "human",
+            handle: Handle.parse("mia"),
+          },
+          { by: null },
+        ),
       request: () => createToken(workspace, mia.credentials),
     });
     refusedWith(sent, 401, "unauthenticated");

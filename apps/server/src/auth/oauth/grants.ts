@@ -51,9 +51,11 @@ import {
 } from "./authorization.ts";
 import { clientListsRedirect, clientSummaryOf, findClient } from "./clients.ts";
 import {
+  type GrantEnding,
   liveGrant,
   lockClientGrantCreation,
   narrowGrants,
+  recordGrantEnd,
 } from "./grant-access.ts";
 import {
   clientAllowed,
@@ -458,7 +460,7 @@ export function revokeGrantOfPerson(
       );
     const held = found && (await lockGrant(tx, found.id));
     if (!held) return false;
-    await endGrant(tx, held.grant, from);
+    await endGrant(tx, held.grant, { by: userId, from });
     return true;
   });
 }
@@ -539,20 +541,12 @@ export async function pruneOAuthSignIn(db: Queryable): Promise<void> {
 export async function endGrant(
   tx: Transaction,
   grant: LockedGrant,
-  from: ClientInfo,
-  reason?: "refresh-reuse",
+  ending: GrantEnding,
 ): Promise<void> {
   await tx.delete(oauthGrant).where(eq(oauthGrant.id, grant.id));
-  await audit(tx, {
-    action: "oauthRevoke",
-    outcome: "success",
-    actorId: grant.userId,
-    userId: grant.userId,
-    client: from,
-    detail: {
-      clientId: grant.clientId,
-      scopes: grantScopesOf[grant.access],
-      ...(reason && { reason }),
-    },
-  });
+  await recordGrantEnd(
+    tx,
+    { ...grant, scopes: grantScopesOf[grant.access] },
+    ending,
+  );
 }
