@@ -33,6 +33,7 @@ import {
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
+import { chatTestBucket, spendRequest } from "../rate-limit.ts";
 import { registerTeamRoute } from "../team-routes.ts";
 import { urlAllowed } from "./webhooks.ts";
 
@@ -112,7 +113,7 @@ async function managedBy(
 
 export function registerChatIntegrationRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, secretKey, egressAllow }: AppDependencies,
+  { db, secretKey, egressAllow, now }: AppDependencies,
 ): void {
   async function insert(
     values: Omit<
@@ -303,19 +304,26 @@ export function registerChatIntegrationRoutes(
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    const integration = await managedBy(db, auth.caller, id);
-    if (!integration) return problem(c, "not-found");
-    if (integration.disabledReason === null) {
-      await db.transaction(async (tx) => {
-        await tx
-          .select({ id: chatIntegration.id })
-          .from(chatIntegration)
-          .where(eq(chatIntegration.id, id))
-          .for("key share");
-        await tx.insert(chatPing).values({ integrationId: id });
-      });
-      await notifyEvents(db);
-    }
+    if (!(await managedBy(db, auth.caller, id))) return problem(c, "not-found");
+    const unsent = await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ disabledReason: chatIntegration.disabledReason })
+        .from(chatIntegration)
+        .where(eq(chatIntegration.id, id))
+        .for("key share");
+      if (!locked) return problem(c, "not-found");
+      if (locked.disabledReason !== null) return c.body(null, 202);
+      const bucket = chatTestBucket(auth.caller.actor.id);
+      const spend = await spendRequest(tx, bucket, now());
+      if (!spend.allowed) {
+        c.header("retry-after", String(spend.retryAfterSeconds));
+        return problem(c, "rate-limited");
+      }
+      await tx.insert(chatPing).values({ integrationId: id });
+      return null;
+    });
+    if (unsent) return unsent;
+    await notifyEvents(db);
     return c.body(null, 202);
   });
 }

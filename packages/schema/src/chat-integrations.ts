@@ -8,7 +8,11 @@ import {
 } from "./auth.ts";
 import { DisabledReason, type EventType } from "./events.ts";
 import { PageQuery, page } from "./pagination.ts";
-import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  problemResponse,
+  retryAfterProblemResponse,
+  validationResponse,
+} from "./problem.ts";
 import {
   ProjectId,
   projectNotFoundResponse,
@@ -278,5 +282,8 @@ export const pingChatIntegrationRoute = createRoute({
     401: unauthenticatedResponse,
     403: missingScopeResponse,
     404: notFound,
+    429: retryAfterProblemResponse(
+      "`rate-limited`: the caller sent 3 test messages in a row. One more is allowed every 20 seconds.",
+    ),
   },
 });
