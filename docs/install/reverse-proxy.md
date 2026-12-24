@@ -76,7 +76,7 @@ resolay.example.com {
 }
 ```
 
-With nginx as the only proxy. `$remote_addr` replaces whatever the client sent. `$proxy_add_x_forwarded_for` would keep it, and is right only behind another proxy of yours:
+With nginx as the only proxy. `$remote_addr` replaces whatever the client sent. `$proxy_add_x_forwarded_for` appends to it instead, which you need only behind another proxy of yours:
 
 ```nginx
 server {
@@ -92,6 +92,17 @@ server {
 	}
 }
 ```
+
+The server sends these headers itself, so the proxy does not need to add them:
+
+| Answers                      | Header                                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| All                          | `X-Content-Type-Options: nosniff`                                                                        |
+| All                          | `Referrer-Policy: same-origin`                                                                           |
+| HTML pages outside `/oauth/` | `Content-Security-Policy: script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` |
+| All under `/oauth/`          | `Content-Security-Policy: frame-ancestors 'none'`                                                        |
+
+Do not send `Referrer-Policy: no-referrer` from the proxy. The `add_header` of nginx does not replace the server's header but adds a second one after it, and the browser follows the last. With `no-referrer`, the browser would send `Origin: null` with the form of the consent page for [MCP clients](../mcp.md), and the server would refuse the answer. No other site can show Resolay in a frame. An inline script that the proxy adds to an HTML page outside `/oauth/` does not run. The policy under `/oauth/` sets no rule for scripts.
 
 ## 6. Check the result
 

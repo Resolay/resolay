@@ -1,0 +1,1 @@
+ALTER TABLE "app_user" ADD COLUMN "email_trusted" boolean DEFAULT true NOT NULL;

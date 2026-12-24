@@ -55,9 +55,12 @@ describe("resolay-server admin", () => {
       "ops",
     ]);
     const { rows } = await workspace.pool.query(
-      "SELECT role, break_glass FROM app_user WHERE email = 'ops@example.com'",
+      "SELECT role, break_glass, email_trusted FROM app_user ORDER BY email",
     );
-    expect(rows[0]).toEqual({ role: "admin", break_glass: false });
+    expect(rows).toEqual([
+      { role: "admin", break_glass: false, email_trusted: true },
+      { role: "admin", break_glass: true, email_trusted: true },
+    ]);
   });
 
   test("reset-password replaces the password and ends existing sessions", async () => {

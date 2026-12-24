@@ -11,7 +11,7 @@ import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
@@ -36,6 +36,24 @@ const administrationPages = [
 
 const accountLabels = accountPages.map(([label]) => label);
 const administrationLabels = administrationPages.map(([label]) => label);
+
+const teamSections = [
+  "Name and key",
+  "Members",
+  "Statuses",
+  "Labels",
+  "Chat channels",
+];
+
+function sectionLinks(page: Page) {
+  return page
+    .getByRole("navigation", { name: "Sections on this page" })
+    .getByRole("link");
+}
+
+function sectionHeading(page: Page, name: string) {
+  return page.getByRole("main").getByRole("heading", { name, level: 2 });
+}
 
 test("a member sees only account pages and administered projects, hides Administration links, commands and main/create controls while keeping Ctrl+K and C, gets Not found on Administration routes and real or unknown details without admin-only API requests, and cannot edit another project's settings", async ({
   browser,
@@ -181,6 +199,11 @@ test("a member sees only account pages and administered projects, hides Administ
   await expect(
     page.getByRole("region", { name: "Name and key" }),
   ).toBeVisible();
+  const readerRole = page.getByLabel(`Role of ${reader.user.displayName}`);
+  await expect(readerRole).toHaveValue("admin");
+  for (const role of [readerRole, page.getByLabel("Role", { exact: true })]) {
+    await expect(role.getByRole("option")).toHaveText(["Team owner", "Member"]);
+  }
   await expect(
     nav.getByRole("link", { name: administered.name }),
   ).toHaveAttribute("aria-current", "page");
@@ -227,11 +250,10 @@ test("a member sees only account pages and administered projects, hides Administ
 
   await page.goto(`/teams/${project.key}/settings`);
   await expect(page.getByRole("alert")).toHaveText(
-    "Only team admins and workspace admins manage this team's settings.",
+    "Only team owners and workspace admins manage this team's settings.",
   );
-  await expect(page.getByRole("region", { name: "Name and key" })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole("main").getByRole("region")).toHaveCount(0);
+  await expect(sectionLinks(page)).toHaveCount(0);
 });
 
 test("a workspace admin sees Account, Administration and Your teams in order, each page opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
@@ -362,6 +384,74 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   await expect(
     page.getByRole("button", { name: "Open navigation" }),
   ).toBeVisible();
+});
+
+test("the Team settings link to their sections in page order, and with the keyboard alone a link sets the fragment, shows the section and focuses its heading, again when it is followed twice, and Back returns to the link and the earlier scroll position", async ({
+  page,
+}) => {
+  const { project } = await workspace();
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await signIn(page, admin);
+  await page.goto(`/teams/${project.key}/settings`);
+  const links = sectionLinks(page);
+  await expect(links).toHaveText(teamSections);
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 2 }),
+  ).toHaveText(teamSections);
+
+  await page.evaluate(
+    "new Promise((scrolled) => { addEventListener('scroll', scrolled, { once: true }); scrollTo(0, 40); }).then(() => {})",
+  );
+  await links.first().focus();
+  for (const _ of ["Members", "Statuses", "Labels"]) {
+    await page.keyboard.press("Tab");
+  }
+  const link = links.filter({ hasText: "Labels" });
+  const heading = sectionHeading(page, "Labels");
+  await expect(link).toBeFocused();
+  await expect(heading).not.toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/teams/${project.key}/settings#labels`);
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  await expect(links.and(page.locator("[aria-current]"))).toHaveText("Labels");
+
+  await page.goBack();
+  await expect(page).toHaveURL(`/teams/${project.key}/settings`);
+  await expect(link).toBeFocused();
+  await expect.poll(() => page.evaluate("scrollY")).toBe(40);
+
+  await page.keyboard.press("Enter");
+  await expect(heading).toBeFocused();
+  await link.focus();
+  await expect(heading).not.toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+});
+
+test("at 390 pixels the Team settings open at the section in the fragment, below the top bar and with its heading focused, and the section links wrap without sideways scrolling", async ({
+  page,
+}) => {
+  const { project } = await workspace();
+  await page.setViewportSize({ width: 390, height: 500 });
+  await signIn(page, admin);
+  await page.goto(`/teams/${project.key}/settings#statuses`);
+  const heading = sectionHeading(page, "Statuses");
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  const bar = await page.getByRole("banner").first().boundingBox();
+  const shown = await heading.boundingBox();
+  if (bar === null || shown === null) throw new Error("Both are on screen");
+  expect(shown.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+
+  await expectNoHorizontalScroll(page);
+  const links = sectionLinks(page);
+  await expect(links).toHaveText(teamSections);
+  const first = await links.first().boundingBox();
+  const last = await links.last().boundingBox();
+  if (first === null || last === null) throw new Error("The links are shown");
+  expect(last.y).toBeGreaterThanOrEqual(first.y + first.height);
 });
 
 for (const destination of ["webhook", "filtered audit log"] as const) {

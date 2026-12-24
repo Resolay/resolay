@@ -17,8 +17,10 @@ import {
   refreshRoleWhenForbidden,
 } from "./audit-access.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
+import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity } from "./connectivity.ts";
 import { createAppRouter } from "./router.tsx";
+import { startOverWhenTold } from "./session-tabs.ts";
 import "./styles.css";
 
 const queryClient: QueryClient = new QueryClient({
@@ -56,6 +58,12 @@ const queryClient: QueryClient = new QueryClient({
   }),
 });
 
+startOverWhenTold(() => {
+  app.unmount();
+  queryClient.clear();
+  forgetComposeDraft();
+});
+
 const router = createAppRouter(queryClient);
 
 window.addEventListener("online", () =>
@@ -67,7 +75,8 @@ if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
 
-createRoot(root).render(
+const app = createRoot(root);
+app.render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

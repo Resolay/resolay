@@ -130,7 +130,7 @@ type AuthenticatedAccess = {
 
 type AnonymousOutcome = { status: number; problem: ProblemSlug | null };
 
-type DocumentedAccess =
+export type Access =
   | {
       credentials: "none";
       scope: null;
@@ -138,19 +138,6 @@ type DocumentedAccess =
       anonymous: AnonymousOutcome;
     }
   | AuthenticatedAccess;
-
-export type Access =
-  | (DocumentedAccess & { knownDeviation?: never; observedAccess?: never })
-  | (AuthenticatedAccess & {
-      knownDeviation: string;
-      observedAccess: { credentials: "session" } | { scope: Scope };
-    });
-
-export function expectedRuntimeAccess(access: Access): DocumentedAccess {
-  return access.observedAccess
-    ? { ...access, ...access.observedAccess }
-    : access;
-}
 
 function publicAccess(status: number, problem: ProblemSlug | null = null) {
   return {
@@ -173,13 +160,6 @@ const sessionWriteTasks = {
 const admin = { ...read, scope: "admin" } as const;
 const sessionAdmin = { ...sessionRead, scope: "admin" } as const;
 const manageWebhooks = { ...read, scope: "webhooks:manage" } as const;
-
-const listChatIntegrationsAccess = {
-  ...writeTasks,
-  knownDeviation:
-    "The access contract lists tasks:write for team settings. Listing chat integrations accepts read credentials from team or workspace admins.",
-  observedAccess: { scope: "read" },
-} as const satisfies Access;
 
 export const accessContract = defineAccessContract({
   getLiveness: operation("get /healthz", publicAccess(200)),
@@ -240,18 +220,11 @@ export const accessContract = defineAccessContract({
     sessionRead,
   ),
   listLinkedIdentities: operation("get /api/v1/me/identities", peopleRead),
-  startIdentityLink: operation("post /api/v1/me/identities/{slug}/link", {
-    ...peopleRead,
-    knownDeviation:
-      "OpenAPI advertises bearer access, but starting an identity link requires a session.",
-    observedAccess: { credentials: "session" },
-  }),
-  unlinkIdentity: operation("delete /api/v1/me/identities/{id}", {
-    ...peopleRead,
-    knownDeviation:
-      "OpenAPI advertises bearer access, but unlinking an identity requires a session.",
-    observedAccess: { credentials: "session" },
-  }),
+  startIdentityLink: operation(
+    "post /api/v1/me/identities/{slug}/link",
+    sessionRead,
+  ),
+  unlinkIdentity: operation("delete /api/v1/me/identities/{id}", sessionRead),
   getOAuthConsent: operation("get /api/v1/oauth/consent", sessionRead),
   listOAuthGrants: operation("get /api/v1/me/oauth-grants", sessionRead),
   revokeOAuthGrant: operation(
@@ -511,11 +484,11 @@ export const accessContract = defineAccessContract({
   pingWebhook: operation("post /api/v1/webhooks/{id}/ping", manageWebhooks),
   listProjectChatIntegrations: operation(
     "get /api/v1/projects/{key}/chat-integrations",
-    listChatIntegrationsAccess,
+    read,
   ),
   listTeamChatIntegrations: operation(
     "get /api/v1/teams/{key}/chat-integrations",
-    listChatIntegrationsAccess,
+    read,
   ),
   createTeamChatIntegration: operation(
     "post /api/v1/teams/{key}/chat-integrations",
@@ -1717,7 +1690,7 @@ export function accessViolations(
   observed: Observation,
 ): string[] {
   const { caller, status, type } = observed;
-  const sessionOnly = expectedRuntimeAccess(access).credentials === "session";
+  const sessionOnly = access.credentials === "session";
   let requiredOutcome: AnonymousOutcome | undefined;
   switch (caller) {
     case "anonymous":

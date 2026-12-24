@@ -92,6 +92,7 @@ export async function bootstrapWorkspace(
       const system = await createWorkspaceRows(tx, request.workspaceName);
       const created = await createUser(tx, {
         email: request.admin.email,
+        emailTrusted: true,
         handle: request.admin.handle,
         displayName: request.admin.displayName,
         role: "admin",

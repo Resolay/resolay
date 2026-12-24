@@ -24,7 +24,7 @@ For the SAML ACS URL, see [SAML service provider values](saml.md#service-provide
 OpenID Connect sign-in starts at `GET /api/v1/auth/sso/<slug>/start`. See [SAML service provider values](saml.md#service-provider-values) for the SAML start URL. `GET /api/v1/instance` lists the enabled providers. When the provider sends the browser back, the first matching rule decides:
 
 1. An identity already linked to this provider signs in its user, unless the user is deactivated.
-2. A trusted email that belongs to a member links the identity and signs the member in, unless the member already has another identity at this provider. Admins are refused and link the provider from **Settings > Security & access** instead. The break-glass admin never signs in through single sign-on.
+2. A trusted email that belongs to a member links the identity and signs the member in, unless the member already has another identity at this provider. Admins are refused and link the provider from **Settings > Security & access** instead. A member whose account was created with an email that was not trusted is refused with `email-in-use`, and links the provider there too. The break-glass admin never signs in through single sign-on.
 3. A trusted email with a pending invite creates the account with the invite's role. This works with JIT off, and it is how invited people join while password sign-in is off.
 4. With JIT on, a new member account is created. When `jit.allowedDomains` is not empty, only a trusted email in one of those domains qualifies. JIT never creates a second account for an email that already has one.
 5. Anything else is refused. The browser goes to `/sign-in?denied=<reason>`, such as `invite-required`, and the page shows why.
@@ -32,6 +32,8 @@ OpenID Connect sign-in starts at `GET /api/v1/auth/sso/<slug>/start`. See [SAML 
 Before these rules, the callback refuses a sign-in with `state-mismatch` when the provider answers a different sign-in than the one the browser started, and with `provider-disabled` when the provider is no longer enabled. These refusals also go to `/sign-in?denied=<reason>`.
 
 `emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified` for OpenID Connect only, `always` trusts every email, and `never` trusts none. SAML accepts `never` or `always`. Sign-in never changes a role.
+
+Resolay records whether an account's email was trusted when the account was created. It always is for an account from workspace setup, the `admin create` command, or an invite. For an account that JIT created, it depends on the provider's `emailTrust` at that sign-in. Linking a provider later does not change the record. Accounts created before migration `0041_app_user_email_trusted` count as created with a trusted email. To review the ones that JIT created, look in the [audit log](../operating/audit-log.md) for successful `ssoLogin` entries whose `metadata.decision` is `provision`, for as long as the log keeps them.
 
 ## Sign-in methods
 

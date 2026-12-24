@@ -54,6 +54,7 @@ import { registerUserRoutes } from "./routes/users.ts";
 import { registerViewPreferencesRoutes } from "./routes/view-preferences.ts";
 import { registerWebhookRoutes } from "./routes/webhooks.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace.ts";
+import { securityHeaders } from "./security-headers.ts";
 import { serveWebApp, type WebApp } from "./web-app.ts";
 
 export type AppDependencies = {
@@ -83,6 +84,7 @@ export function createApp(dependencies: AppDependencies) {
     return problem(c, "internal");
   });
 
+  app.use(securityHeaders);
   app.use("/oauth/*", async (c, next) => {
     await next();
     c.header("Cache-Control", "no-store");

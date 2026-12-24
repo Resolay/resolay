@@ -288,6 +288,20 @@
       "when": 1798085724642,
       "tag": "0040_oauth_grant_subject",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798122948882,
+      "tag": "0041_app_user_email_trusted",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798141826912,
+      "tag": "0042_workspace_owner",
+      "breakpoints": true
     }
   ]
 }

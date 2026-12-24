@@ -15,7 +15,7 @@ import { stillBefore } from "../../db/deadlines.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
 import { lockIdentitySubject, lockUserAccounts } from "../../db/locks.ts";
 import { actor, appUser, invite, userIdentity } from "../../db/schema.ts";
-import { createUser } from "../../db/users.ts";
+import { createUser, type NewUser } from "../../db/users.ts";
 import { actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents, type WriteWithEvents } from "../../events/log.ts";
 import { audit } from "../audit.ts";
@@ -63,6 +63,7 @@ const accountColumns = {
   role: appUser.role,
   breakGlass: appUser.breakGlass,
   deactivatedAt: actor.deactivatedAt,
+  emailTrusted: appUser.emailTrusted,
 };
 
 function toAccount(row: {
@@ -70,12 +71,14 @@ function toAccount(row: {
   role: WorkspaceRole;
   breakGlass: boolean;
   deactivatedAt: Date | null;
+  emailTrusted: boolean;
 }): Account {
   return {
     id: ActorId.parse(row.id),
     role: row.role,
     breakGlass: row.breakGlass,
     active: row.deactivatedAt === null,
+    emailTrusted: row.emailTrusted,
   };
 }
 
@@ -181,18 +184,17 @@ export function handleCandidates(claims: SsoClaims, email: Email): Handle[] {
 async function createSsoUser(
   tx: Transaction,
   claims: SsoClaims,
-  email: Email,
-  role: WorkspaceRole,
+  account: Pick<NewUser, "email" | "emailTrusted" | "role">,
 ): Promise<User | null> {
+  const { email } = account;
   const displayName = (claims.name ?? claims.username ?? localPart(email))
     .trim()
     .slice(0, 100);
   for (const handle of handleCandidates(claims, email)) {
     const created = await createUser(tx, {
-      email,
+      ...account,
       handle,
       displayName,
-      role,
       passwordHash: null,
       breakGlass: false,
     });
@@ -309,8 +311,14 @@ async function apply(
     }
     case "accept-invite":
     case "provision": {
-      const role = decision.kind === "accept-invite" ? decision.role : "member";
-      const user = await createSsoUser(tx, claims, decision.email, role);
+      const { email } = decision;
+      const user = await createSsoUser(
+        tx,
+        claims,
+        decision.kind === "accept-invite"
+          ? { email, emailTrusted: true, role: decision.role }
+          : { email, emailTrusted: decision.emailTrusted, role: "member" },
+      );
       if (!user) return noEvents(await denied("email-in-use", null));
       if (decision.kind === "accept-invite") {
         await tx

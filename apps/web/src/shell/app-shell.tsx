@@ -29,6 +29,7 @@ import {
 } from "react";
 import {
   api,
+  endSession,
   instanceQuery,
   managesProject,
   meQuery,
@@ -37,7 +38,6 @@ import {
   unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
-import { forgetComposeDraft } from "../compose-draft.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
@@ -532,8 +532,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
   const signOut = useMutation({
     mutationFn: () => api.request(logoutRoute),
     onSuccess: async () => {
-      queryClient.clear();
-      forgetComposeDraft();
+      endSession(queryClient);
       await navigate({ to: "/sign-in" });
     },
   });

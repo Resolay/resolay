@@ -21,7 +21,7 @@ export const checkOrder = [
   "agent-outage",
 ] as const;
 
-export type CheckId = (typeof checkOrder)[number];
+export type CheckId = (typeof checkOrder)[number] | "merged";
 
 export type Cost = "fast" | "heavy" | "ci-only";
 
@@ -226,6 +226,12 @@ export const checks: Record<CheckId, Check> = {
     ciCommands: ["bash scripts/agent-outage.sh"],
     local: [],
     inputs: agentRuns,
+  },
+  merged: {
+    cost: "fast",
+    ciCommands: [],
+    local: [],
+    inputs: [],
   },
 };
 
@@ -711,3 +717,8 @@ export function planForUnknownChange(reason: string): Plan {
     e2eSpecs: undefined,
   };
 }
+
+export const planForMerged: Plan = {
+  ...plan([], []),
+  checks: new Map([["merged", ["HEAD with origin/main"]]]),
+};

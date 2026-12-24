@@ -212,6 +212,7 @@ export function registerUserRoutes(
         const created = await createUser(tx, {
           ...account,
           email: row.email,
+          emailTrusted: true,
           role: row.role,
           passwordHash,
           breakGlass: false,
