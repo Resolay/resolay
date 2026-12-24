@@ -33,6 +33,7 @@ import {
   expectReceiverLockedFirst,
   expectRefusedSendsExhaustRetries,
   expectStalledWorkerLeavesLaterDeliveryIntact,
+  sendDueWhileMembershipsFail,
 } from "./delivery-claims.ts";
 import {
   addUser,
@@ -98,6 +99,15 @@ async function makeDue(workspace: Workspace) {
   await workspace.pool.query(
     "UPDATE webhook_delivery SET next_attempt_at = now() WHERE state = 'pending'",
   );
+}
+
+const internalError =
+  "An internal error stopped this attempt. The server log has the details.";
+
+async function setAttempts(workspace: Workspace, attempts: number) {
+  await workspace.pool.query("UPDATE webhook_delivery SET attempt = $1", [
+    attempts,
+  ]);
 }
 
 async function deliveries(workspace: Workspace, id: string) {
@@ -515,6 +525,169 @@ describe("webhook delivery", () => {
     expect((await subscription(workspace, hook.id)).disabledReason).toBe(
       "failing",
     );
+  });
+
+  test.each([
+    { answer: 410, failedBefore: 0 },
+    { answer: 410, failedBefore: maxAttempts - 1 },
+    { answer: 500, failedBefore: maxAttempts - 1 },
+  ])(
+    "a $answer after $failedBefore failed attempts, from a URL that is replaced while it answers, leaves the subscription on and the delivery goes to the new URL",
+    async ({ answer, failedBefore }) => {
+      const workspace = await setUpWorkspace();
+      const before = await startReceiver();
+      const after = await startReceiver();
+      const hook = await subscribe(workspace, before.url);
+      await addUser(workspace, "mia");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      await setAttempts(workspace, failedBefore);
+      before.respondWith([
+        {
+          status: answer,
+          beforeReplying: async () => {
+            const moved = await send(
+              workspace.app,
+              "PATCH",
+              `/api/v1/webhooks/${hook.id}`,
+              { as: workspace.admin, body: { url: after.url } },
+            );
+            expect(moved.status).toBe(200);
+          },
+        },
+      ]);
+      await sendDue(deps);
+      expect(before.received).toHaveLength(1);
+      expect(await subscription(workspace, hook.id)).toMatchObject({
+        url: after.url,
+        disabledReason: null,
+      });
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "pending", attempt: failedBefore, lastStatus: answer },
+      ]);
+
+      expect(await sendDue(deps)).toBe(0);
+      await makeDue(workspace);
+      await sendDue(deps);
+      expect(after.received).toHaveLength(1);
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "succeeded", attempt: failedBefore + 1 },
+      ]);
+    },
+  );
+
+  test.each([
+    "url = 'http://127.0.0.1/new'",
+    "signing_secret = 'rotated'",
+    `custom_headers = '[{"name": "X-Key", "sealedValue": "c2VhbGVk"}]'`,
+  ])(
+    "a 410 that waits on a save of %s leaves the subscription on",
+    async (change) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      const mover = await heldTransaction(workspace);
+      await mover.query(`UPDATE webhook_subscription SET ${change}`);
+      receiver.respondWith([{ status: 410 }]);
+      const sending = sendDue(deps);
+      settledBeforeTeardown(sending);
+      await untilWaitingOnALock(workspace, {
+        waiters: [sending],
+        blockedBy: mover.pid,
+      });
+      await mover.end("COMMIT");
+      await sending;
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "pending", attempt: 0, lastStatus: 410 },
+      ]);
+    },
+  );
+
+  test.each([0, maxAttempts - 1])(
+    "a failure inside the server after %i failed attempts does not count as an attempt",
+    async (failedBefore) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      await setAttempts(workspace, failedBefore);
+      expect(await sendDueWhileMembershipsFail(workspace)).toBe(1);
+      expect(receiver.received).toHaveLength(0);
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        {
+          state: "pending",
+          attempt: failedBefore,
+          lastStatus: null,
+          lastError: internalError,
+        },
+      ]);
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+
+      expect(await sendDue(deps)).toBe(0);
+      await makeDue(workspace);
+      await sendDue(deps);
+      expect(receiver.received).toHaveLength(1);
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "succeeded", attempt: failedBefore + 1, lastError: null },
+      ]);
+    },
+  );
+
+  test("a database failure while an answer is recorded shows no query and no stored secret", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
+      as: workspace.admin,
+      body: {
+        url: receiver.url,
+        customHeaders: [{ name: "Authorization", value: "Bearer gateway" }],
+      },
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT signing_secret, custom_headers FROM webhook_subscription",
+    );
+    await addUser(workspace, "mia");
+    const deps = dispatcherFor(workspace);
+    await fanOut(deps.db);
+    receiver.respondWith([
+      {
+        status: 410,
+        beforeReplying: async () => {
+          await workspace.pool.query(
+            "ALTER TABLE webhook_subscription RENAME TO webhook_subscription_offline",
+          );
+        },
+      },
+    ]);
+    expect(await sendDue(deps)).toBe(1);
+    await workspace.pool.query(
+      "ALTER TABLE webhook_subscription_offline RENAME TO webhook_subscription",
+    );
+    expect(receiver.received).toHaveLength(1);
+    const [delivery] = await deliveries(workspace, hook.id);
+    const shown = String(delivery?.lastError);
+    expect(shown).not.toMatch(/params:|select /i);
+    expect(shown).not.toContain(rows[0].custom_headers[0].sealedValue);
+    expect(shown).not.toContain(String(rows[0].signing_secret));
+    expect(delivery).toMatchObject({
+      state: "pending",
+      attempt: 0,
+      lastStatus: null,
+      lastError: internalError,
+    });
+    expect(await sendDue(deps)).toBe(0);
+    expect((await subscription(workspace, hook.id)).disabledReason).toBeNull();
   });
 
   test("a paused subscription sends nothing, then resumes from where fan-out stopped", async () => {

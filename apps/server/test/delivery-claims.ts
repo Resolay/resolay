@@ -249,6 +249,21 @@ export async function expectReceiverLockedFirst(
   );
 }
 
+export async function sendDueWhileMembershipsFail(
+  workspace: Workspace,
+): Promise<number> {
+  await workspace.pool.query(
+    "ALTER TABLE project_member RENAME TO project_member_offline",
+  );
+  try {
+    return await sendDue(dispatcherFor(workspace));
+  } finally {
+    await workspace.pool.query(
+      "ALTER TABLE project_member_offline RENAME TO project_member",
+    );
+  }
+}
+
 export async function expectExpiredClaimIgnored(
   workspace: Workspace,
   table: DeliveryTable,
@@ -262,11 +277,6 @@ export async function expectExpiredClaimIgnored(
   if (outcome === "drop") {
     await workspace.pool.query("UPDATE notification SET read_at = now()");
   }
-  if (outcome === "exception") {
-    await workspace.pool.query(
-      "UPDATE webhook_subscription SET signing_secret = ''",
-    );
-  }
   await workspace.pool.query(`
     CREATE FUNCTION expire_lease() RETURNS trigger LANGUAGE plpgsql AS $body$
     BEGIN
@@ -276,7 +286,11 @@ export async function expectExpiredClaimIgnored(
     CREATE TRIGGER expire_lease BEFORE UPDATE ON ${table}
       FOR EACH ROW WHEN (OLD.next_attempt_at ${reply ? ">" : "<="} now() AND NEW.attempt = OLD.attempt)
       EXECUTE FUNCTION expire_lease();`);
-  expect(await sendDue(deps)).toBe(1);
+  expect(
+    await (outcome === "exception"
+      ? sendDueWhileMembershipsFail(workspace)
+      : sendDue(deps)),
+  ).toBe(1);
   expect(receiver.received).toHaveLength(reply ? 1 : 0);
   const { rows } = await workspace.pool.query(
     `SELECT state, attempt, last_status, last_error, next_attempt_at < now() AS expired FROM ${table}`,

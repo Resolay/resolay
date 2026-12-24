@@ -7,15 +7,21 @@ type Update = {
   committed: boolean;
 };
 type Request = { url: Url; headersFor: Url | null };
+type Sent = Request & { urlWhenSent: Url; failure: "retry" | "final" | null };
 
 const mutation = {};
-const headersOptions = { compareUrlAtRequest: false, ...mutation };
+const headersOptions = {
+  compareUrlAtRequest: false,
+  compareUrlAlone: false,
+  ...mutation,
+};
 
 let url: Url = "old";
 let headersFor: Url | null = "old";
 const updates: Record<Client, Update | null> = { first: null, second: null };
 let attempt: Request | null = null;
-const sent: (Request & { urlWhenSent: Url })[] = [];
+const sent: Sent[] = [];
+let disabled: { failed: Request; current: Request } | null = null;
 
 export const requestUpdate = (
   client: Client,
@@ -44,13 +50,30 @@ export const commitUpdate = (client: Client) => {
 };
 
 export const readSubscription = () => {
-  if (attempt === null && sent.length < 2) attempt = { url, headersFor };
+  if (disabled || attempt || sent.length === 2) return;
+  if (sent.some((request) => request.failure === null)) return;
+  attempt = { url, headersFor };
 };
 
 export const sendRequest = () => {
   if (attempt === null) return;
-  sent.push({ ...attempt, urlWhenSent: url });
+  sent.push({ ...attempt, urlWhenSent: url, failure: null });
   attempt = null;
+};
+
+export const recordFailure = (final: boolean) => {
+  const request = sent.find(({ failure }) => failure === null);
+  if (!request) return;
+  request.failure = final ? "final" : "retry";
+  const unchanged =
+    request.url === url &&
+    (headersOptions.compareUrlAlone || request.headersFor === headersFor);
+  if (final && unchanged) {
+    disabled = {
+      failed: { url: request.url, headersFor: request.headersFor },
+      current: { url, headersFor },
+    };
+  }
 };
 
 export const headersMatchRequestUrl = () =>
@@ -59,12 +82,18 @@ export const headersMatchRequestUrl = () =>
       request.headersFor === null || request.headersFor === request.url,
   );
 
+export const onlyCurrentReceiverDisables = () =>
+  disabled === null ||
+  (disabled.failed.url === disabled.current.url &&
+    disabled.failed.headersFor === disabled.current.headersFor);
+
 export const headersCoverage = {
   get retryAfterMove() {
     const [first, retry] = sent;
     return (
       first?.headersFor === "old" &&
       first.urlWhenSent === "new" &&
+      first.failure === "final" &&
       retry?.url === "new" &&
       retry.headersFor === null
     );
