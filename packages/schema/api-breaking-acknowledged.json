@@ -22,5 +22,21 @@
     "at": "POST /api/v1/chat-integrations/{id}/ping",
     "text": "the mandatory response header `X-RateLimit-Requests-Reset` removed for the status `429` [a3370cc22d0f]",
     "reason": "A test message over its own limit now answers 429 to callers with a session cookie too, and those answers never carry the hourly X-RateLimit-Requests-* headers. Answers to tokens still carry them."
+  },
+  {
+    "baseTag": "v0.5.0",
+    "file": "packages/schema/openapi.json",
+    "id": "api-security-removed",
+    "at": "DELETE /api/v1/me/identities/{id}",
+    "text": "the endpoint scheme security `bearerAuth` was removed from the API [8980a8b85788]",
+    "reason": "Only the description changes. In v0.5.0 unlinking an identity already answers 403 session-required to every bearer token."
+  },
+  {
+    "baseTag": "v0.5.0",
+    "file": "packages/schema/openapi.json",
+    "id": "api-security-removed",
+    "at": "POST /api/v1/me/identities/{slug}/link",
+    "text": "the endpoint scheme security `bearerAuth` was removed from the API [81cf95119a3d]",
+    "reason": "Only the description changes. In v0.5.0 starting an identity link already answers 403 session-required to every bearer token."
   }
 ]
