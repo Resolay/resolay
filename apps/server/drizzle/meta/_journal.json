@@ -267,6 +267,13 @@
       "when": 1798072142271,
       "tag": "0037_connection_event",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798075799655,
+      "tag": "0038_oauth_grant_subject",
+      "breakpoints": true
     }
   ]
 }

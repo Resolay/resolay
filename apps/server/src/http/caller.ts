@@ -57,11 +57,6 @@ function scopesForAuthority(
   return authority === "mcp" ? scopes.intersection(mcpScopes) : scopes;
 }
 
-const findActorOf: Record<
-  TokenBearer["kind"],
-  (db: Queryable, id: string) => Promise<Actor | null>
-> = { personal: findUser, agent: findAgent, oauth: findUser };
-
 function credentialOf(bearer: TokenBearer): Caller["credential"] {
   return bearer.kind === "oauth"
     ? {
@@ -210,7 +205,8 @@ export async function callerOfBearer(
     const bearer = await bearerOfToken(connection, presented, via);
     if (!bearer) return null;
     await markBearerUsed(connection, bearer);
-    const actor = await findActorOf[bearer.kind](connection, bearer.actorId);
+    const find = bearer.actorKind === "agent" ? findAgent : findUser;
+    const actor: Actor | null = await find(connection, bearer.actorId);
     if (!actor) return null;
     const held = scopesHeldBy(holderOf(actor));
     const scopes = bearer.scopes.filter((scope) => held.has(scope));

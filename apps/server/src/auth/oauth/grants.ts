@@ -73,6 +73,7 @@ export const accessTokenLifetimeSeconds = 24 * 60 * 60;
 export type Grant = {
   id: string;
   userId: string;
+  agentId: string | null;
   clientId: string;
   endpoint: McpEndpoint;
   redirectUri: string | null;
@@ -104,6 +105,7 @@ export type LockedRefresh = {
 const grantFields = {
   id: oauthGrant.id,
   userId: oauthGrant.userId,
+  agentId: oauthGrant.agentId,
   clientId: oauthGrant.clientId,
   endpoint: oauthGrant.resource,
   redirectUri: oauthGrant.redirectUri,
@@ -292,8 +294,8 @@ export async function issuePair(
       .insert(apiToken)
       .values({
         ...issued.stored,
-        kind: "human",
-        actorId: grant.userId,
+        kind: grant.agentId ? "agent" : "human",
+        actorId: grant.agentId ?? grant.userId,
         grantId: grant.id,
         scopes: tokenScopesOf[access],
         expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
