@@ -51,7 +51,7 @@ import {
   taskLabel,
   uniqueConstraint,
 } from "../../db/schema.ts";
-import { replaceLabelOnTasks } from "../../db/tasks.ts";
+import { readableBy, replaceLabelOnTasks } from "../../db/tasks.ts";
 import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const groupMate = alias(taskLabel, "group_mate");
@@ -98,15 +98,21 @@ async function refusalFor(
 type SharedGroup = {
   problem: "labels-would-share-group";
   tasks: TaskIdentifier[];
+  hiddenTaskCount: number;
 };
 
 async function tasksCrowdingGroup(
   tx: Transaction,
+  caller: Caller,
   arriving: readonly LabelId[],
   groupId: LabelGroupId,
 ): Promise<SharedGroup | null> {
   const crowded = await tx
-    .selectDistinct({ key: project.key, number: task.number })
+    .selectDistinct({
+      key: project.key,
+      number: task.number,
+      readable: readableBy(caller),
+    })
     .from(taskLabel)
     .innerJoin(task, eq(task.id, taskLabel.taskId))
     .innerJoin(project, eq(project.id, task.projectId))
@@ -128,14 +134,26 @@ async function tasksCrowdingGroup(
       ),
     )
     .orderBy(asc(project.key), asc(task.number));
-  return crowded.length === 0
-    ? null
-    : {
-        problem: "labels-would-share-group",
-        tasks: crowded.map(({ key, number }) =>
-          TaskIdentifier.parse(`${key}-${number}`),
-        ),
-      };
+  if (crowded.length === 0) return null;
+  const readable = crowded.filter((row) => row.readable);
+  return {
+    problem: "labels-would-share-group",
+    tasks: readable.map(({ key, number }) =>
+      TaskIdentifier.parse(`${key}-${number}`),
+    ),
+    hiddenTaskCount: crowded.length - readable.length,
+  };
+}
+
+async function managesEveryTeamOf(
+  tx: Transaction,
+  caller: Caller,
+  labels: readonly Label[],
+): Promise<boolean> {
+  for (const projectId of new Set(labels.map((each) => each.projectId))) {
+    if (await refusalFor(tx, caller, projectId)) return false;
+  }
+  return true;
 }
 
 type NameTaken = { problem: "name-taken" };
@@ -412,6 +430,9 @@ export function registerLabelRoutes(
         if (namesakes.length > 0 && !converting) {
           return { result: namesakesRefusal(request.projectId), events: [] };
         }
+        if (!(await managesEveryTeamOf(tx, auth.caller, namesakes))) {
+          return { result: { problem: "forbidden" }, events: [] };
+        }
         if (request.groupId !== null) {
           const [group] = await tx
             .select({ projectId: labelGroup.projectId })
@@ -428,6 +449,7 @@ export function registerLabelRoutes(
           if (namesakes.length > 0) {
             const crowded = await tasksCrowdingGroup(
               tx,
+              auth.caller,
               namesakes.map(({ id }) => id),
               request.groupId,
             );
@@ -501,6 +523,9 @@ export function registerLabelRoutes(
         ) {
           return { result: namesakesRefusal(before.projectId), events: [] };
         }
+        if (!(await managesEveryTeamOf(tx, auth.caller, namesakes))) {
+          return { result: { problem: "forbidden" }, events: [] };
+        }
         const regrouped =
           change.groupId !== undefined && change.groupId !== before.groupId;
         const groupId = regrouped ? change.groupId : before.groupId;
@@ -518,6 +543,7 @@ export function registerLabelRoutes(
         if (groupId && (regrouped || namesakes.length > 0)) {
           const crowded = await tasksCrowdingGroup(
             tx,
+            auth.caller,
             [id, ...namesakes.map((namesake) => namesake.id)],
             groupId,
           );

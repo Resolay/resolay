@@ -13,8 +13,21 @@ import {
   suggestTeamKey,
   withTeamId,
 } from "@resolay/schema";
-import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
-import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  or,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
+import {
+  actsAsWorkspaceAdmin,
+  actsAsWorkspaceOwner,
+  type Reader,
+} from "../auth/scopes.ts";
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import {
@@ -25,7 +38,7 @@ import {
   projectMember,
   status,
 } from "./schema.ts";
-import { holdsAdminRole } from "./users.ts";
+import { holdsAdminRole, isStoredOwner } from "./users.ts";
 
 export const defaultStatuses = [
   { name: "Backlog", type: "backlog", color: defaultStatusColors.backlog },
@@ -110,18 +123,42 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
 
 export type ProjectAccess = "none" | "read" | "manage";
 
-export function reachesEveryTeam(reader: Reader): SQL<boolean> | undefined {
-  return actsAsWorkspaceAdmin(reader)
-    ? holdsAdminRole(reader.actor.id)
+export type TeamReader =
+  | (Pick<Reader, "owner" | "authority"> & { actor: { id: string } })
+  | { account: string | SQL };
+
+export function accountOf(reader: TeamReader): string | SQL {
+  return "account" in reader ? reader.account : reader.actor.id;
+}
+
+export function reachesEveryTeam(reader: TeamReader): SQL<boolean> | undefined {
+  return "account" in reader || actsAsWorkspaceOwner(reader)
+    ? isStoredOwner(accountOf(reader))
     : undefined;
+}
+
+export function readsTeam(
+  reader: TeamReader,
+  teamId: SQLWrapper,
+  mode: "read" | "lock" = "read",
+): SQL {
+  const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
+  return or(
+    reachesEveryTeam(reader),
+    mode === "lock"
+      ? sql`exists (${joined} and ${projectMember.projectId} = ${teamId} for key share)`
+      : sql`${teamId} in (${joined})`,
+  ) as SQL;
 }
 
 function projectAccess(
   projectRole: ProjectRole | null,
   reachesEvery: boolean,
+  isAdmin: boolean,
 ): ProjectAccess {
-  if (projectRole === "admin" || reachesEvery) return "manage";
-  return projectRole === null ? "none" : "read";
+  if (reachesEvery) return "manage";
+  if (projectRole === null) return "none";
+  return projectRole === "admin" || isAdmin ? "manage" : "read";
 }
 
 export type VisibleProject = {
@@ -145,6 +182,9 @@ export async function projectFor(
       row: project,
       myRole: projectMember.role,
       reachesEvery: reachesEveryTeam(reader) ?? sql<boolean>`false`,
+      isAdmin: actsAsWorkspaceAdmin(reader)
+        ? holdsAdminRole(reader.actor.id)
+        : sql<boolean>`false`,
     })
     .from(project)
     .leftJoin(
@@ -159,7 +199,7 @@ export async function projectFor(
     ? await query.for("no key update", { of: project })
     : await query;
   const access = visible
-    ? projectAccess(visible.myRole, visible.reachesEvery)
+    ? projectAccess(visible.myRole, visible.reachesEvery, visible.isAdmin)
     : ("none" as const);
   if (!visible || access === "none") return { problem: "not-found" };
   if (need === "manage" && access !== "manage") return { problem: "forbidden" };

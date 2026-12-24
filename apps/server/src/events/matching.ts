@@ -8,7 +8,7 @@ import {
   type TaskChange,
   type TaskId,
 } from "@resolay/schema";
-import { and, eq, inArray, like, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, like, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import {
   type OutcomeVisibility,
@@ -21,6 +21,7 @@ export type Viewer = {
   id: string;
   active: boolean;
   isAdmin: boolean;
+  isOwner: boolean;
   isAgent: boolean;
   projectIds: ReadonlySet<string>;
 };
@@ -113,7 +114,7 @@ export function shownTo(
   ): Listed | HiddenTask =>
     "hidden" in task
       ? task
-      : viewer.isAdmin || viewer.projectIds.has(task.projectId)
+      : viewer.isOwner || viewer.projectIds.has(task.projectId)
         ? showTaskOutcome(task, visibleOutcome)
         : { id: task.id, hidden: true };
   const hideGraph = <
@@ -211,7 +212,8 @@ export function typePatternCondition(
 export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
   return (
     viewer.active &&
-    (viewer.isAdmin ||
+    (viewer.isOwner ||
+      (viewer.isAdmin && event.projectId === null) ||
       (event.subject.type === "actor" && event.subject.id === viewer.id) ||
       removesViewer(viewer, event) ||
       (event.projectId !== null && viewer.projectIds.has(event.projectId)))
@@ -219,13 +221,13 @@ export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
 }
 
 export function visibleCondition(viewer: Viewer): SQL | undefined {
-  if (viewer.isAdmin) return undefined;
+  if (viewer.isOwner) return undefined;
   const ownSubject = and(
     eq(event.subjectType, "actor"),
     eq(event.subjectId, viewer.id),
   );
   return or(
-    ownSubject,
+    viewer.isAdmin ? isNull(event.projectId) : ownSubject,
     eq(removedActorId, viewer.id),
     viewer.projectIds.size === 0
       ? undefined

@@ -10,10 +10,24 @@ export function isWorkspaceAdmin(actor: Actor): boolean {
 
 export type WorkspaceAuthority = "full" | "mcp" | "member";
 
-export type Reader = { actor: Actor; authority: WorkspaceAuthority };
+export type Reader = {
+  actor: Actor;
+  owner: boolean;
+  authority: WorkspaceAuthority;
+};
 
-export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {
+export function actsAsWorkspaceAdmin({
+  actor,
+  authority,
+}: Pick<Reader, "actor" | "authority">): boolean {
   return authority === "full" && isWorkspaceAdmin(actor);
+}
+
+export function actsAsWorkspaceOwner({
+  owner,
+  authority,
+}: Pick<Reader, "owner" | "authority">): boolean {
+  return authority === "full" && owner;
 }
 
 function canManageEveryWebhook({

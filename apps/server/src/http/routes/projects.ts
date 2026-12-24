@@ -20,7 +20,7 @@ import {
   updateProjectRoute,
   updateTeamRoute,
 } from "@resolay/schema";
-import { and, asc, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, ne } from "drizzle-orm";
 import { one } from "../../db/client.ts";
 import { lockTaskGraph } from "../../db/locks.ts";
 import {
@@ -31,7 +31,7 @@ import {
   type ProjectRefusal,
   projectFor,
   projectKeyIs,
-  reachesEveryTeam,
+  readsTeam,
   reserveProjectKey,
   toActorSummary,
   toProject,
@@ -105,7 +105,7 @@ export function registerProjectRoutes(
       )
       .where(
         and(
-          or(reachesEveryTeam(auth.caller), isNotNull(projectMember.role)),
+          readsTeam(auth.caller, project.id),
           start.after
             ? gt(project.id, ProjectId.parse(start.after))
             : undefined,

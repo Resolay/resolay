@@ -1042,10 +1042,7 @@ async function sendWebhook(
     shownTo(
       await viewerOf(db, subscription.ownerId),
       toEvent(row),
-      await outcomeVisibility(db, {
-        actor: { id: subscription.ownerId },
-        authority: "full",
-      }),
+      await outcomeVisibility(db, { account: subscription.ownerId }),
     ),
   );
   const sentAt = new Date();
