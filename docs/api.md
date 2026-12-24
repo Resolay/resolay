@@ -10,6 +10,18 @@
 
 Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password. Client authentications at `/oauth/token` and `/oauth/revoke` have the same three limits for a client ID, counted apart from sign-ins. The limits count and refuse failed client authentication. A client that authenticates successfully skips them. A deactivated agent, or an MCP client that uses another method than its registered one, fails even with the right secret.
 
+### The person a page shows
+
+A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route or renewing the session. The header is optional, and it changes nothing for a request with a token or without a live session.
+
+The web app sends the ID of the person its page shows, on every request once `GET /api/v1/me` has named that person. After this refusal it asks `GET /api/v1/me` without the header, and loads the page again if the answer names another person than the page shows. It sends no header with `POST /api/v1/auth/logout`, so signing out ends the session that the browser holds, whoever it belongs to.
+
+No route under `/api/v1/` streams its answer or serves a file to download. These requests carry the session cookie and cannot carry the header, and the server processes them as the person of the session:
+
+- The pages a browser opens by itself: `GET /oauth/authorize`, the single sign-on and SAML routes under `/api/v1/auth/`, and `GET /api/v1/auth/saml/{slug}/link`. A link completes only in the session that started it.
+- The form on the OAuth consent page, `POST /oauth/authorize`.
+- The service worker's `GET /api/v1/instance` and `POST /api/v1/me/push-subscriptions` after the browser replaced a push subscription.
+
 ### Administrative automation
 
 Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and whenever the key relies on the workspace admin role: to use Teams the admin has not joined, to manage Teams where the admin is not a Team owner, to manage workspace-wide labels, and to read every event. Without `admin`, the key acts as an ordinary member. Include `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Using these routes with a key that lacks `read`, or that lacks `admin` for a webhook of a person or an agent, is [deprecated](webhooks.md#deprecated-access). Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
@@ -22,6 +34,8 @@ These administrative actions require a signed-in browser session and answer `403
 - List the app connections that act as an agent with `GET /api/v1/agents/{id}/oauth-grants`, which takes `cursor` and `limit`, and revoke one with `DELETE /api/v1/agents/{id}/oauth-grants/{grantId}`.
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
+
+Every workspace admin is a workspace owner. A route that needs an owner answers `403 workspace-owner-required` to an admin who is not one: the routes under `/api/v1/admin`, the audit log, a change to the workspace other than its agent guidance, and a change to another owner's account. An owner manages every webhook under `/api/v1/webhooks`. An admin who is not an owner manages only the webhooks they created, and any other webhook answers `404 not-found`.
 
 ## Teams
 
@@ -103,6 +117,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `scope-exceeds-caller`       | 403    | A token cannot have scopes its creator lacks                                 |
 | `session-required`           | 403    | This needs a signed-in browser session, not a token                          |
 | `humans-only`                | 403    | Only a person can do this                                                    |
+| `workspace-owner-required`   | 403    | Only a workspace owner can do this                                           |
 | `sso-denied`                 | 403    | Single sign-on refused                                                       |
 | `not-found`                  | 404    | Not found                                                                    |
 | `handle-taken`               | 409    | Handle already in use                                                        |
@@ -118,6 +133,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `dependency-cycle`           | 409    | The edge would close a cycle of blocks edges                                 |
 | `comment-deleted`            | 409    | The comment was deleted                                                      |
 | `vapid-key-changed`          | 409    | The push subscription was made with a key that is not current                |
+| `session-user-changed`       | 409    | The session belongs to another person than Resolay-Expected-User names       |
 | `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
 | `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
 | `outcome-team-has-tasks`     | 409    | The team still has tasks in the project                                      |
@@ -136,6 +152,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `label-not-in-project`       | 422    | A task's labels are workspace-wide or of the task's project                  |
 | `labels-share-group`         | 422    | A task carries at most one label from each group                             |
 | `dependency-on-itself`       | 422    | A task cannot block itself                                                   |
+| `too-many-pull-requests`     | 422    | A task links at most 20 pull requests                                        |
 | `handoff-needs-change`       | 422    | A handoff note is written with its hand-off, as handoffNote                  |
 | `comment-parent-not-on-task` | 422    | A reply answers a comment of the same task                                   |
 | `idempotency-key-reused`     | 422    | This Idempotency-Key came with a different request                           |
@@ -219,3 +236,14 @@ Resolay does not version its API beyond `/api/v1`. An item that will be removed 
 - **Breaking.** The removal or rename of a stable item. An optional request field that becomes required. A required response field that becomes optional or nullable. An accepted type or value that becomes narrower. A new required parameter. A changed status code or problem type for an existing case. The removal of a value from a response enum.
 - **Deprecating.** The operation, parameter, or schema property carries OpenAPI's `deprecated: true`, and its description starts with the reason, as in "Deprecated: use `x` instead." A deprecated MCP tool says "Deprecated:" at the start of its description. OpenAPI has no such flag for a missing scope or a status code, so the description of the operation or the response starts with "Deprecated:" and says what changes. The release notes list each deprecation.
 - **Removing.** A breaking change is allowed only as the removal of an item that an earlier release already marked as deprecated. The release notes of that later release list the removal.
+
+### Deprecated operations
+
+A later release removes these operations. Each replacement takes the token of the link in the request body.
+
+| Deprecated                                  | Use instead                         |
+| ------------------------------------------- | ----------------------------------- |
+| `GET /api/v1/sign-in-links/{token}`         | `POST /api/v1/sign-in-link-preview` |
+| `POST /api/v1/sign-in-links/{token}`        | `POST /api/v1/auth/sign-in-link`    |
+| `GET /api/v1/invite-tokens/{token}`         | `POST /api/v1/invite-preview`       |
+| `POST /api/v1/invite-tokens/{token}/accept` | `POST /api/v1/auth/invite/accept`   |

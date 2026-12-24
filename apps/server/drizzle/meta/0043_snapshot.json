@@ -1,5 +1,5 @@
 {
-  "id": "1df0940e-c402-44f3-a2d4-7d282bedd707",
+  "id": "545d49c5-6869-4a62-8e96-c49232419891",
   "prevId": "3ea92215-b5f7-4871-8b26-9b0a2caab518",
   "version": "7",
   "dialect": "postgresql",
@@ -5908,7 +5908,7 @@
         },
         "view_preferences_view_type": {
           "name": "view_preferences_view_type",
-          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity')"
+          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity')"
         },
         "view_preferences_owner": {
           "name": "view_preferences_owner",
@@ -5916,7 +5916,7 @@
         },
         "view_preferences_project": {
           "name": "view_preferences_project",
-          "value": "(\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog')) = (\"view_preferences\".\"project_id\" IS NOT NULL)"
+          "value": "(\"view_preferences\".\"view_type\" = 'allTasks') = (\"view_preferences\".\"project_id\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
@@ -5961,6 +5961,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "opened_with": {
+          "name": "opened_with",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -5998,7 +6004,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "web_session_opened_with": {
+          "name": "web_session_opened_with",
+          "value": "\"web_session\".\"opened_with\" IN ('password', 'sso', 'link')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.webhook_delivery": {

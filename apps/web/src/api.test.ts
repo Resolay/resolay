@@ -1,3 +1,4 @@
+import { problemCatalog, problemMediaType, problemType } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -288,6 +289,44 @@ describe("apiFetch", () => {
       reason,
     );
     expect(connectivity.current()).toBe("online");
+  });
+
+  const refusedAs = (slug: "session-user-changed" | "name-taken") =>
+    Response.json(
+      { type: problemType(slug), ...problemCatalog[slug] },
+      { status: 409, headers: { "content-type": problemMediaType } },
+    );
+
+  test.each([
+    ["names another conflict", () => refusedAs("name-taken")],
+    ["carries no problem", () => new Response("Conflict", { status: 409 })],
+  ])(
+    "a 409 that %s is returned without asking who is signed in",
+    async (_, conflict) => {
+      inABrowser();
+      const send = theNetwork(async () => conflict());
+      expect((await apiFetch(tasksUrl, comment)).status).toBe(409);
+      expect(send).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test("a refusal for another person is returned when the request is aborted while /me is asked", async () => {
+    inABrowser();
+    const aborting = new AbortController();
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", ({ url, signal }: Request) => {
+      asked.push(new URL(url).pathname);
+      if (asked.length === 1) {
+        return Promise.resolve(refusedAs("session-user-changed"));
+      }
+      queueMicrotask(() => aborting.abort());
+      return new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    });
+    const answer = await apiFetch(tasksUrl, { signal: aborting.signal });
+    expect(answer.status).toBe(409);
+    expect(asked).toEqual(["/api/v1/tasks", "/api/v1/me"]);
   });
 
   test("a saved answer that arrives after a later request got an answer from the network does not count as offline", async () => {

@@ -275,9 +275,13 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
 const inboxRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/inbox",
+  validateSearch: (search: Record<string, unknown>): { tab?: "other" } =>
+    search.tab === "other" ? { tab: "other" } : {},
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(inboxQuery),
-  component: InboxScreen,
+  component: function InboxRoute() {
+    return <InboxScreen tab={inboxRoute.useSearch().tab ?? "priority"} />;
+  },
 });
 
 const activityRoute = createRoute({

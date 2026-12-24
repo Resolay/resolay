@@ -240,7 +240,7 @@ function titleAndUsableWidth(title: Element) {
 for (const [id, title] of [
   ["project-list", "Compress the hero images"],
   ["my-tasks-created", "Compress the hero images"],
-  ["inbox", "Write the launch announcement"],
+  ["inbox", "Draft the accessibility statement"],
 ] as const) {
   test(`narrow ${id} titles use the full row width`, async ({ browser }) => {
     await showScreen(
@@ -361,7 +361,11 @@ for (const width of [1440, 768, 390]) {
   }) => {
     const headings: unknown[] = [];
     for (const [id, controls, links] of [
-      ["inbox", ["Display options"], []],
+      [
+        "inbox",
+        ["Display options"],
+        [expect.stringMatching(/^Priority/), expect.stringMatching(/^Other/)],
+      ],
       ["my-tasks-assigned", ["Display options"], myTasksLinks],
       ["my-tasks-activity", ["Display options"], myTasksLinks],
       ["project-list", ["List", "Board", "Display options"], teamLinks],

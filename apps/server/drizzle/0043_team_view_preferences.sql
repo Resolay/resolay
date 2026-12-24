@@ -1,4 +1,0 @@
-ALTER TABLE "view_preferences" DROP CONSTRAINT "view_preferences_view_type";--> statement-breakpoint
-ALTER TABLE "view_preferences" DROP CONSTRAINT "view_preferences_project";--> statement-breakpoint
-ALTER TABLE "view_preferences" ADD CONSTRAINT "view_preferences_view_type" CHECK ("view_preferences"."view_type" IN ('allTasks', 'activeTasks', 'backlog', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity'));--> statement-breakpoint
-ALTER TABLE "view_preferences" ADD CONSTRAINT "view_preferences_project" CHECK (("view_preferences"."view_type" IN ('allTasks', 'activeTasks', 'backlog')) = ("view_preferences"."project_id" IS NOT NULL));

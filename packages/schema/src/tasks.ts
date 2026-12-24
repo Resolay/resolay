@@ -66,6 +66,38 @@ export type ActorRef = z.infer<typeof ActorRef>;
 
 const nullableOutcomeId = z.union([OutcomeId, z.null()]);
 
+export const pullRequestUrlPattern =
+  /^https:\/\/github\.com\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\/(?!\.{1,2}\/|[^/]*\.[Gg][Ii][Tt]\/)([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,8})(?:[/?#].*)?$/;
+
+export const PullRequestUrl = z
+  .string()
+  .regex(pullRequestUrlPattern, {
+    error:
+      "Use the full address of a GitHub pull request, such as https://github.com/acme/web/pull/128.",
+  })
+  .openapi("PullRequestUrl", {
+    description:
+      "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
+    example: "https://github.com/acme/web/pull/128",
+  });
+
+export const pullRequestsPerTask = 20;
+
+export const PullRequestLink = z
+  .object({
+    url: z.string(),
+    repository: z.string().openapi({ example: "acme/web" }),
+    number: z.int().min(1),
+    title: z.nullable(z.string()),
+    addedById: ActorId,
+    addedAt: z.iso.datetime(),
+  })
+  .openapi("PullRequestLink", {
+    description:
+      "A pull request linked to the task. The server does not ask GitHub whether it exists.",
+  });
+export type PullRequestLink = z.infer<typeof PullRequestLink>;
+
 const taskFields = {
   title: z.string(),
   description: z.string().openapi({ description: "Markdown." }),
@@ -136,6 +168,9 @@ export const Task = z
         "True while the task is open and one of its blockers is neither `completed` nor `canceled`.",
     }),
     childCounts: ChildCounts,
+    pullRequestCount: z.int().min(0).default(0).openapi({
+      description: "The number of pull requests linked to the task.",
+    }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
     }),
@@ -243,6 +278,10 @@ export const TaskChanges = z
     blockingIds: fieldChange(z.array(TaskId)).openapi({
       description:
         "The tasks that wait for this task, before and after a dependency was added or removed.",
+    }),
+    pullRequest: fieldChange(z.nullable(z.string())).openapi({
+      description:
+        "The address of a pull request that was linked, as `to`, or unlinked, as `from`. The other side is null.",
     }),
   })
   .openapi("TaskChanges", {
@@ -404,6 +443,26 @@ const dependencyAdditions = {
   blockedBy: taskRefs(`Tasks that block this task, ${appendOnly}`),
 };
 
+const pullRequestEdits = {
+  pullRequests: z
+    .array(
+      z.strictObject({
+        url: PullRequestUrl,
+        title: z.string().trim().min(1).max(256).optional(),
+      }),
+    )
+    .max(pullRequestsPerTask)
+    .openapi({
+      description: `Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. More than ${pullRequestsPerTask} in one request answer \`400\`, and a write that would leave more than ${pullRequestsPerTask} on the task answers \`422 too-many-pull-requests\`.`,
+    }),
+  removePullRequests: z
+    .array(PullRequestUrl)
+    .max(pullRequestsPerTask)
+    .openapi({
+      description: `Pull requests to unlink, by address. ${removalsFirst} An address that is linked again afterwards is a new link without the earlier title.`,
+    }),
+};
+
 export const UpdateTask = z
   .strictObject({
     projectId: ProjectId.openapi({
@@ -413,6 +472,7 @@ export const UpdateTask = z
     ...writableFields,
     ...dependencyRemovals,
     ...dependencyAdditions,
+    ...pullRequestEdits,
   })
   .partial()
   .openapi("UpdateTask", { description: "The fields to change." });
@@ -423,6 +483,7 @@ export const CreateTask = z
     projectId: ProjectId,
     ...writableFields,
     ...dependencyAdditions,
+    pullRequests: pullRequestEdits.pullRequests,
   })
   .partial()
   .required({ projectId: true, title: true })
@@ -440,7 +501,7 @@ export const TaskWriteResult = z
     task: Task,
     change: z.nullable(ChangeTimelineItem).openapi({
       description:
-        "The write's history entry for the task's fields, with its handoff comment, or null when no field changed. Each dependency that the write adds or removes records its own history entries on both of its tasks, so a write that only edits dependencies answers null.",
+        "The write's history entry for the task's fields, with its handoff comment, or null when no field changed. Each dependency that the write adds or removes records its own history entries on both of its tasks, so a write that only edits dependencies answers null. Each pull request that the write links or unlinks records its own history entry too.",
     }),
   })
   .openapi("TaskWriteResult");
@@ -642,7 +703,7 @@ export const TaskGraphQuery = z.object({
 export type TaskGraphQuery = z.infer<typeof TaskGraphQuery>;
 
 export const TaskInclude = z
-  .enum(["relay", "graph", "comments"])
+  .enum(["relay", "graph", "comments", "pullRequests"])
   .openapi("TaskInclude");
 export type TaskInclude = z.infer<typeof TaskInclude>;
 
@@ -657,7 +718,7 @@ export const TaskReadQuery = z.object({
     .openapi({
       type: "string",
       description:
-        "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+        "Comma-separated parts to embed: `relay`, `graph`, `comments`, and `pullRequests`.",
       example: "relay,graph,comments",
     }),
 });
@@ -677,6 +738,10 @@ export const TaskDetail = Task.extend({
     .openapi({
       description: `With \`include=comments\`: the latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
     }),
+  pullRequests: z.array(PullRequestLink).optional().openapi({
+    description:
+      "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address.",
+  }),
 }).openapi("TaskDetail");
 export type TaskDetail = z.infer<typeof TaskDetail>;
 
@@ -738,7 +803,7 @@ const taskWriteConflict = problemResponse(
   `\`task-tree-cycle\`: the parent is the task itself or one of its descendants. ${dependencyCycle} ${keyInUseRefusal}`,
 );
 const fieldRefusals =
-  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link.";
+  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests.";
 const keyReusedRefusal =
   "`idempotency-key-reused`: the key came with a different request.";
 const writeRefused = problemResponse(`${fieldRefusals} ${keyReusedRefusal}`);

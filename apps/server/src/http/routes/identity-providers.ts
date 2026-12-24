@@ -57,7 +57,7 @@ import {
   userIdentity,
 } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
+import { type AppEnv, authorizeOwner, clientInfo } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
 import { urlAllowed } from "./webhooks.ts";
@@ -351,7 +351,7 @@ export function registerIdentityProviderRoutes(
   const nextMetadataRevision = sql`${identityProvider.metadataRevision} + 1`;
 
   app.openapi(listIdentityProviderPresetsRoute, (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     return c.json(
       { data: Object.values(presets).map(toPresetDefinition) },
@@ -360,7 +360,7 @@ export function registerIdentityProviderRoutes(
   });
 
   app.openapi(listIdentityProvidersRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -380,7 +380,7 @@ export function registerIdentityProviderRoutes(
   });
 
   app.openapi(createIdentityProviderRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
     const preset = presets[request.preset];
@@ -453,7 +453,7 @@ export function registerIdentityProviderRoutes(
   });
 
   app.openapi(updateIdentityProviderRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
@@ -544,7 +544,7 @@ export function registerIdentityProviderRoutes(
   });
 
   app.openapi(refreshIdentityProviderMetadataRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const before = await findById(id);
@@ -607,7 +607,7 @@ export function registerIdentityProviderRoutes(
   });
 
   app.openapi(deleteIdentityProviderRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
