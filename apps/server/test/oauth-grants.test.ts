@@ -620,18 +620,21 @@ describe("a grant approved for an agent", () => {
       undo: ({ workspace, mia }) =>
         change(workspace, `users/${mia.id}`, { deactivated: false }),
     },
-    {
-      ending: "resetting the approver's password from the shell",
-      ends: ["viaMia", "own"],
+    ...[
+      { command: "deactivate", reason: "approver-deactivated" },
+      { command: "reset-password", reason: "password-reset" },
+    ].map(({ command, reason }) => ({
+      ending: `the shell command ${command} for the approver`,
+      ends: ["viaMia", "own"] satisfies Held[],
       by: null,
-      reason: "password-reset",
-      end: ({ workspace }) =>
+      reason,
+      end: ({ workspace }: AgentTeam) =>
         runAdminCommand(workspace.url, [
-          "reset-password",
+          command,
           "--email",
           "mia@example.test",
         ]),
-    },
+    })),
     {
       ending: "the approver's Revoke access",
       ends: ["viaMia"],
