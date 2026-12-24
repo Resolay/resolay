@@ -306,7 +306,8 @@ export function applyTaskPatch(
   }
   const links = context.links && editLinks(context.links, by.id, at);
   if (links && "problem" in links) return links;
-  const linked = links !== undefined && links.saved.length > 0;
+  const linked =
+    links !== undefined && links.removed.length + links.saved.length > 0;
   const statuses = context.statuses.filter(
     (status) => status.projectId === projectId,
   );

@@ -91,6 +91,7 @@ async function linksOf(target: Task, as = alice): Promise<PullRequestLink[]> {
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   const detail = TaskDetail.parse(sent.body);
   expect(detail.pullRequestCount).toBe(detail.pullRequests?.length);
+  expect((sent.body as TaskDetail).pullRequests).toEqual(detail.pullRequests);
   return detail.pullRequests ?? [];
 }
 
@@ -127,6 +128,7 @@ describe("pull request addresses", () => {
     ["https://github.com/acme/web/pull/128/files", "acme/web", 128],
     ["https://github.com/acme/web/pull/128?diff=split#r1", "acme/web", 128],
     ["https://github.com/a-b/Web.JS_2/pull/7#top", "a-b/web.js_2", 7],
+    ["https://github.com/Octo_corp/.github/pull/3", "octo_corp/.github", 3],
   ])(
     "%s is stored in lower case without what follows the number",
     async (given, repository, number) => {
@@ -168,6 +170,12 @@ describe("pull request addresses", () => {
     "https://github.com/acme/web/pulls",
     "https://github.com/acme/pull/128",
     "https://github.com/acme/web/extra/pull/128",
+    "https://github.com/-acme/web/pull/128",
+    "https://github.com/acme-/web/pull/128",
+    "https://github.com/acme/./pull/128",
+    "https://github.com/acme/../pull/128",
+    "https://github.com/acme/web.git/pull/128",
+    "https://github.com/acme/Web.GIT/pull/128",
     "https://github.com/acme/web/pull/0",
     "https://github.com/acme/web/pull/128abc",
     "https://github.com/acme/web/pull/1280000000",
@@ -246,7 +254,6 @@ describe("pull request links on a task", () => {
         title: null,
         addedById: alice.id,
         addedAt: result.task.updatedAt,
-        details: null,
       },
       {
         url: first,
@@ -255,7 +262,6 @@ describe("pull request links on a task", () => {
         title: "Add the exporter",
         addedById: alice.id,
         addedAt: result.task.updatedAt,
-        details: null,
       },
     ]);
     expect(await linkHistory(target)).toEqual([
@@ -317,7 +323,7 @@ describe("pull request links on a task", () => {
     expect(updated?.data.previous).toEqual({ title: "Export" });
   });
 
-  test("linking a linked address again, with its title or without one, and unlinking an address that is not linked change nothing", async () => {
+  test("linking a linked address again, without a title or ending with the title it has, and unlinking an address that is not linked change nothing", async () => {
     const linked = address();
     const target = await taskOf(alice, {
       pullRequests: [{ url: linked, title: "Exporter" }],
@@ -330,6 +336,12 @@ describe("pull request links on a task", () => {
     for (const body of [
       { pullRequests: [{ url: linked }] },
       { pullRequests: [{ url: `${linked}/files`, title: "Exporter" }] },
+      {
+        pullRequests: [
+          { url: linked, title: "CSV" },
+          { url: linked, title: "Exporter" },
+        ],
+      },
       { removePullRequests: [address(), address("other/repo")] },
       { pullRequests: [], removePullRequests: [] },
     ]) {
@@ -404,6 +416,11 @@ describe("pull request links on a task", () => {
     );
     expect(removed.task.pullRequestCount).toBe(0);
     expect(await linksOf(target)).toEqual([]);
+    const { rowCount } = await workspace.pool.query(
+      "SELECT FROM task_pull_request WHERE task_id = $1",
+      [target.id],
+    );
+    expect(rowCount).toBe(0);
     const [gone] = eventsOfType(await taskEvents(from), "task.updated");
     expect(gone?.data.previous).toEqual({ pullRequestCount: 1 });
     expect(gone?.data.pullRequests).toEqual([]);
@@ -568,7 +585,6 @@ describe("the same pull request on tasks of different teams", () => {
         title: null,
         addedById: alice.id,
         addedAt: result.task.updatedAt,
-        details: null,
       },
     ]);
     const { rows } = await workspace.pool.query<{ id: string }>(
@@ -718,6 +734,30 @@ describe("events stored before the count existed", () => {
       expect(event.data).not.toHaveProperty("pullRequests");
     }
   });
+
+  test("a stored hand-off context without the count answers without it", async () => {
+    const target = await taskOf();
+    const agent = await addAgent(workspace, `holder${projects}`);
+    await join(target, agent.id);
+    const from = await lastSeq(workspace);
+    written(await patch(target, { delegateId: agent.id }));
+    const stripped = await workspace.pool.query(
+      "UPDATE event SET data = data #- '{context,task,pullRequestCount}' WHERE seq > $1 AND type = 'task.delegated'",
+      [from],
+    );
+    expect(stripped.rowCount).toBe(1);
+    const sent = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/events?after=${from}&types=task.delegated`,
+      { as: workspace.admin },
+    );
+    const [delegated] = (
+      sent.body as { data: { data: { context: { task: object } } }[] }
+    ).data;
+    expect(delegated?.data.context.task).toMatchObject({ id: target.id });
+    expect(delegated?.data.context.task).not.toHaveProperty("pullRequestCount");
+  });
 });
 
 describe("writes at the same time", () => {
@@ -725,6 +765,7 @@ describe("writes at the same time", () => {
     const target = await taskOf();
     await join(target, bob.id);
     const linked = address();
+    await taskOf(bob, { pullRequests: [{ url: linked }] });
     const from = await lastSeq(workspace);
     const gate = await heldTransaction(workspace);
     await gate.query("SELECT id FROM task WHERE id = $1 FOR UPDATE", [
@@ -752,6 +793,37 @@ describe("writes at the same time", () => {
     ]);
     expect((await taskEvents(from)).map((event) => event.type)).toEqual([
       "task.updated",
+    ]);
+  });
+
+  test("an unlink that waits behind the first link of an address removes that link, in a write that also links another", async () => {
+    const target = await taskOf();
+    await join(target, bob.id);
+    const [linked, next] = [address(), address()];
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT id FROM task WHERE id = $1 FOR UPDATE", [
+      target.id,
+    ]);
+    const [first, second] = await runInLockOrder(
+      workspace,
+      gate,
+      () => patch(target, { pullRequests: [{ url: linked }] }),
+      () =>
+        patch(
+          target,
+          { removePullRequests: [linked], pullRequests: [{ url: next }] },
+          bob,
+        ),
+    );
+    written(first);
+    expect(written(second).task.pullRequestCount).toBe(1);
+    expect(await linksOf(target)).toMatchObject([
+      { url: next, addedById: bob.id },
+    ]);
+    expect(await linkHistory(target)).toEqual([
+      { actorId: alice.id, pullRequest: { from: null, to: linked } },
+      { actorId: bob.id, pullRequest: { from: linked, to: null } },
+      { actorId: bob.id, pullRequest: { from: null, to: next } },
     ]);
   });
 

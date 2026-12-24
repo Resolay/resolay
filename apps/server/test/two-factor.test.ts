@@ -11,6 +11,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { verifyPassword } from "../src/auth/secrets.ts";
 import { issueSignInLink } from "../src/auth/sign-in-link.ts";
+import { lockPasswordSignIn } from "../src/auth/sign-in-paths.ts";
 import { completeSso } from "../src/auth/sso/sign-in.ts";
 import {
   accountFailureLimit,
@@ -46,6 +47,7 @@ import {
   personalToken,
   turnPasswordSignInOff,
 } from "./fixtures.ts";
+import { settledBeforeTeardown, untilWaitingOnALock } from "./held-locks.ts";
 import {
   auditRows,
   type ClockedWorkspace,
@@ -392,7 +394,7 @@ describe("signing in with two-factor authentication", () => {
     },
     { name: "account failure limit", lock: lockAccountFailureLimit },
   ])(
-    "turning password sign-in off while the break-glass admin waits for the $name lock denies login without spending a code or creating a session",
+    "turning password sign-in off waits for the break-glass admin's sign-in that waits for the $name lock, and takes effect after that sign-in",
     async ({ lock }) => {
       const workspace = await clockedWorkspace();
       const userId = await adminId(workspace);
@@ -401,30 +403,74 @@ describe("signing in with two-factor authentication", () => {
         workspace.admin,
         adminPassword,
       );
-      const [code = ""] = recoveryCodes;
+      const [code = "", nextCode = ""] = recoveryCodes;
+      await addIdentityProvider(workspace);
+      let turnedOff: Promise<Sent> | undefined;
       const signedIn = await requestDuringChange(workspace, {
         lock: (tx) => lock(tx, userId),
         request: () => signIn(workspace.app, { ...root, code }),
-        beforeCommit: (tx) =>
-          updateWorkspaceSettings(tx, { passwordSignIn: false }),
+        beforeCommit: async (_tx, signInPid) => {
+          turnedOff = send(
+            workspace.app,
+            "PATCH",
+            "/api/v1/admin/auth-policy",
+            {
+              as: workspace.admin,
+              body: { passwordSignIn: false },
+            },
+          );
+          settledBeforeTeardown(turnedOff);
+          await untilWaitingOnALock(workspace, {
+            waiters: [turnedOff],
+            blockedBy: signInPid,
+          });
+        },
       });
-      refusedWith(signedIn, 401, "invalid-credentials");
-      expect(signedIn.sessionId).toBeNull();
-      expect(await lastLoginRow(workspace, root.email)).toEqual({
-        outcome: "denied",
-        user_id: userId,
-        detail: { email: root.email, reason: "local-login-disabled" },
-      });
-      const sessions = await workspace.pool.query(
-        "SELECT 1 FROM web_session WHERE user_id = $1",
-        [userId],
-      );
-      expect(sessions.rowCount).toBe(1);
+      expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+      expect(signedIn.sessionId).not.toBeNull();
+      expect((await turnedOff)?.body).toEqual({ passwordSignIn: false });
       expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
-        recoveryCodesRemaining: recoveryCodes.length,
+        recoveryCodesRemaining: recoveryCodes.length - 1,
       });
+      refusedWith(
+        await signIn(workspace.app, { ...root, code: nextCode }),
+        401,
+        "invalid-credentials",
+      );
     },
   );
+
+  test("turning password sign-in off before the break-glass admin's waiting sign-in denies it without spending a code or creating a session", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const { recoveryCodes } = await enroll(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    const [code = ""] = recoveryCodes;
+    const signedIn = await requestDuringChange(workspace, {
+      lock: (tx) => lockPasswordSignIn(tx),
+      request: () => signIn(workspace.app, { ...root, code }),
+      beforeCommit: (tx) =>
+        updateWorkspaceSettings(tx, { passwordSignIn: false }),
+    });
+    refusedWith(signedIn, 401, "invalid-credentials");
+    expect(signedIn.sessionId).toBeNull();
+    expect(await lastLoginRow(workspace, root.email)).toEqual({
+      outcome: "denied",
+      user_id: userId,
+      detail: { email: root.email, reason: "local-login-disabled" },
+    });
+    const sessions = await workspace.pool.query(
+      "SELECT 1 FROM web_session WHERE user_id = $1",
+      [userId],
+    );
+    expect(sessions.rowCount).toBe(1);
+    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodes.length,
+    });
+  });
 
   test("password sign-in is denied without a new session when policy turns off before a waiting login sees enrollment deleted", async () => {
     const workspace = await clockedWorkspace();
@@ -432,10 +478,10 @@ describe("signing in with two-factor authentication", () => {
     await enroll(workspace, workspace.admin, adminPassword);
 
     const signedIn = await requestDuringChange(workspace, {
-      lock: (tx) => lockEnrolledTotp(tx, userId),
+      lock: (tx) => lockPasswordSignIn(tx),
       request: () => signIn(workspace.app, root),
       beforeCommit: async (tx) => {
-        await turnPasswordSignInOff(workspace);
+        await updateWorkspaceSettings(tx, { passwordSignIn: false });
         await tx.execute(sql`DELETE FROM user_totp WHERE user_id = ${userId}`);
       },
     });
@@ -519,6 +565,12 @@ describe("signing in with two-factor authentication", () => {
     const signedIn = await signIn(workspace.app, { ...root, code });
     expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
     expect(signedIn.sessionId).not.toBeNull();
+    expect(
+      await workspace.pool.query(
+        "SELECT opened_with FROM web_session WHERE id_hash = sha256(convert_to($1, 'UTF8'))",
+        [signedIn.sessionId],
+      ),
+    ).toMatchObject({ rows: [{ opened_with: "password" }] });
     expect(await lastLoginRow(workspace, root.email)).toEqual({
       outcome: "success",
       user_id: rootId,

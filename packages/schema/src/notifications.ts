@@ -69,6 +69,25 @@ export const notificationCategoryOf: Record<
   taskUnblocked: "statusChanges",
 };
 
+export const InboxTab = z.enum(["priority", "other"]).openapi("InboxTab", {
+  description:
+    "`priority` while the group holds an assignment, a delegation, a hand-back, or a mention, read or not. Every other group is `other`.",
+});
+export type InboxTab = z.infer<typeof InboxTab>;
+
+export const inboxTabOf: Record<NotificationType, InboxTab> = {
+  taskAssignedToYou: "priority",
+  taskDelegatedToYou: "priority",
+  taskReturnedToYou: "priority",
+  taskMention: "priority",
+  taskCommentMention: "priority",
+  taskUnassignedFromYou: "other",
+  taskNewComment: "other",
+  taskStatusChanged: "other",
+  taskPriorityUrgent: "other",
+  taskUnblocked: "other",
+};
+
 export const commentExcerptLength = 500;
 
 export const Notification = z
@@ -76,6 +95,7 @@ export const Notification = z
     id: NotificationId,
     type: NotificationType,
     category: NotificationCategory,
+    inboxTab: InboxTab.optional(),
     createdAt: z.iso.datetime(),
     readAt: z.iso.datetime().nullable().openapi({
       description: "Null while the group has an unread notification.",

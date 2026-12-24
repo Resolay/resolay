@@ -42,7 +42,7 @@ import {
   latestDiscussion,
   timelineOf,
 } from "../../db/timeline.ts";
-import { liveLinks } from "../../domain/pull-requests.ts";
+import { linksInOrder } from "../../domain/pull-requests.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
@@ -151,7 +151,7 @@ export function registerTaskRoutes(
         ? { comments: await latestDiscussion(db, found.id) }
         : {}),
       ...(include.has("pullRequests")
-        ? { pullRequests: liveLinks(await linksOf(db, found.id)) }
+        ? { pullRequests: linksInOrder(await linksOf(db, found.id)) }
         : {}),
     };
     return c.json(detail, 200, { ETag: etag(found.version) });

@@ -220,6 +220,8 @@ export const agent = pgTable(
   ],
 );
 
+export const sessionOrigins = ["password", "sso", "link"] as const;
+
 export const webSession = pgTable(
   "web_session",
   {
@@ -231,8 +233,15 @@ export const webSession = pgTable(
     expiresAt: instant().notNull(),
     ip: inet(),
     userAgent: text(),
+    openedWith: text({ enum: sessionOrigins }),
   },
-  (table) => [index("web_session_user").on(table.userId)],
+  (table) => [
+    index("web_session_user").on(table.userId),
+    check(
+      "web_session_opened_with",
+      sql`${table.openedWith} IN (${literalList(sessionOrigins)})`,
+    ),
+  ],
 );
 
 export const oauthClientAuthMethods = [
@@ -1266,10 +1275,6 @@ export const taskPullRequest = pgTable(
       .references(() => actor.id)
       .$type<ActorId>(),
     createdAt: instant().notNull(),
-    removedBy: uuid()
-      .references(() => actor.id)
-      .$type<ActorId>(),
-    removedAt: instant(),
   },
   (table) => [
     primaryKey({ columns: [table.taskId, table.pullRequestId] }),
@@ -1277,7 +1282,6 @@ export const taskPullRequest = pgTable(
       "task_pull_request_title_length",
       sql`char_length(${table.title}) BETWEEN 1 AND 256`,
     ),
-    index("task_pull_request_pull_request").on(table.pullRequestId),
   ],
 );
 

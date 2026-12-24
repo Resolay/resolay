@@ -116,6 +116,11 @@ export const problemCatalog = {
     status: 409,
     title: "The push subscription was made with a key that is not current",
   },
+  "session-user-changed": {
+    status: 409,
+    title:
+      "The session belongs to another person than Resolay-Expected-User names",
+  },
   "labels-would-share-group": {
     status: 409,
     title: "The label would give a task two labels of one group",
