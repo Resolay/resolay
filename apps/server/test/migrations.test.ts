@@ -107,6 +107,16 @@ async function restorePreviousAuditColumns({ pool }: TestDatabase) {
   );
 }
 
+test("each migration in the journal is later than the one before it", () => {
+  const { entries } = JSON.parse(
+    readFileSync(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
+  ) as { entries: { tag: string; when: number }[] };
+  const notLater = entries.filter(
+    ({ when }, index) => when <= (entries[index - 1]?.when ?? 0),
+  );
+  expect(notLater.map((entry) => entry.tag)).toEqual([]);
+});
+
 test("the projects migration gives every stored webhook filter an empty projectIds", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
