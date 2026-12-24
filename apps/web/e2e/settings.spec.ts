@@ -181,6 +181,11 @@ test("a member sees only account pages and administered projects, hides Administ
   await expect(
     page.getByRole("region", { name: "Name and key" }),
   ).toBeVisible();
+  const readerRole = page.getByLabel(`Role of ${reader.user.displayName}`);
+  await expect(readerRole).toHaveValue("admin");
+  for (const role of [readerRole, page.getByLabel("Role", { exact: true })]) {
+    await expect(role.getByRole("option")).toHaveText(["Team owner", "Member"]);
+  }
   await expect(
     nav.getByRole("link", { name: administered.name }),
   ).toHaveAttribute("aria-current", "page");
@@ -227,7 +232,7 @@ test("a member sees only account pages and administered projects, hides Administ
 
   await page.goto(`/teams/${project.key}/settings`);
   await expect(page.getByRole("alert")).toHaveText(
-    "Only team admins and workspace admins manage this team's settings.",
+    "Only team owners and workspace admins manage this team's settings.",
   );
   await expect(page.getByRole("region", { name: "Name and key" })).toHaveCount(
     0,
