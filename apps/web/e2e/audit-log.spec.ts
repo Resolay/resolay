@@ -5,7 +5,7 @@ import { signedInApi } from "./api.ts";
 import { admin, anAddressOfItsOwn } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { signIn, signInElsewhere } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
@@ -684,22 +684,13 @@ test("a supporting read denial stays hidden until access is restored", async ({
 test("a different signed-in admin can open the audit log after entry types were denied", async ({
   page,
 }) => {
-  await aRoleChange();
+  const { changer } = await aRoleChange();
   await signIn(page, admin);
   let switched = false;
   let deniedResponses = 0;
   let denialFinished = () => {};
   const denialSettled = new Promise<void>((resolve) => {
     denialFinished = resolve;
-  });
-  const secondId = randomUUID();
-  await page.context().route("**/api/v1/me", async (route) => {
-    const response = await fetchFromItsOwnAddress(route, page.context());
-    const user = await response.json();
-    await route.fulfill({
-      response,
-      json: switched ? { ...user, id: secondId } : user,
-    });
   });
   await page.route("**/api/v1/audit-entry-types**", async (route) => {
     if (switched) return route.fallback();
@@ -724,6 +715,7 @@ test("a different signed-in admin can open the audit log after entry types were 
   await denialSettled;
   await (await deniedResponse).finished();
   switched = true;
+  await signInElsewhere(page, changer.credentials);
   const recoveredTypes = page.waitForResponse(
     (response) =>
       response.url().includes("/api/v1/audit-entry-types") &&

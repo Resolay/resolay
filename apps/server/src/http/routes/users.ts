@@ -232,7 +232,12 @@ export function registerUserRoutes(
           client,
           detail: { inviteId: row.id },
         });
-        const sessionId = await startSession(tx, created.user.id, client);
+        const sessionId = await startSession(
+          tx,
+          created.user.id,
+          client,
+          "password",
+        );
         return {
           result: { outcome: "accepted", user: created.user, sessionId },
           events: [actorCreated(created.user, created.user)],

@@ -5247,6 +5247,9 @@
           "category": {
             "$ref": "#/components/schemas/NotificationCategory"
           },
+          "inboxTab": {
+            "$ref": "#/components/schemas/InboxTab"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -5384,6 +5387,14 @@
           "commentsAndReplies",
           "statusChanges"
         ]
+      },
+      "InboxTab": {
+        "type": "string",
+        "enum": [
+          "priority",
+          "other"
+        ],
+        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, or a mention, read or not. Every other group is `other`."
       },
       "UpdateNotification": {
         "type": "object",

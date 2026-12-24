@@ -40,7 +40,6 @@ import {
   accountFailureTime,
   enforceAccountFailureLimit,
   enforceFailureLimits,
-  lockAccountFailureLimit,
 } from "../../auth/throttle.ts";
 import {
   anySecondFactor,
@@ -124,12 +123,9 @@ async function withSecondFactor(
 ): Promise<LoginVerdict> {
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
+  const passwordSignIn = await holdPasswordSignIn(tx);
   await lockUserAccount(tx, userId, "share");
   const enrolled = await lockEnrolledTotp(tx, userId);
-  if (enrolled && code !== undefined) {
-    await lockAccountFailureLimit(tx, userId);
-  }
-  const passwordSignIn = await holdPasswordSignIn(tx);
   const [account] = await loginAccounts(tx).where(eq(appUser.actorId, userId));
   const verdict = loginVerdict(
     account,
@@ -277,7 +273,12 @@ export function registerAuthRoutes(
       }
       switch (verdict.outcome) {
         case "success": {
-          const sessionId = await startSession(tx, verdict.account.id, client);
+          const sessionId = await startSession(
+            tx,
+            verdict.account.id,
+            client,
+            "password",
+          );
           return {
             outcome: "signed-in",
             user: toUser(verdict.account),
@@ -325,7 +326,12 @@ export function registerAuthRoutes(
         const used = await useSignInLink(tx, token);
         await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
-        const sessionId = await startSession(tx, used.account.id, client);
+        const sessionId = await startSession(
+          tx,
+          used.account.id,
+          client,
+          "link",
+        );
         return {
           outcome: "signed-in",
           user: toUser(used.account),

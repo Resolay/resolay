@@ -50,6 +50,7 @@ import {
   listUsersRoute,
   listViewPreferencesRoute,
   listWebhooksRoute,
+  logoutRoute,
   meRoute,
   type OutcomeId,
   type OutcomeState,
@@ -58,6 +59,7 @@ import {
   ProjectKey,
   previewInviteRoute,
   previewSignInLinkRoute,
+  problemType,
   type Task,
   type TaskSort,
   type User,
@@ -87,7 +89,11 @@ import {
   readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import { confirmThePerson, startingOver } from "./session-tabs.ts";
+import {
+  confirmedPerson,
+  confirmThePerson,
+  startingOver,
+} from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import {
   keepingANewerShownTask,
@@ -119,6 +125,9 @@ function controllingWorker(): ServiceWorker | null {
 export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const request = requestAsSent(input, init);
+  const person = confirmedPerson();
+  if (person !== undefined && !request.url.endsWith(logoutRoute.path))
+    request.headers.set("Resolay-Expected-User", person);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
     throw new Error(offlineMessage);
@@ -143,6 +152,23 @@ export const apiFetch: typeof fetch = async (input, init) => {
     }),
   );
   startingOver.signal.throwIfAborted();
+  if (response.status === 409) {
+    const refusal: { type?: string } = await response
+      .clone()
+      .json()
+      .catch(() => ({}));
+    if (refusal.type === problemType("session-user-changed")) {
+      const me: { id?: unknown } | null = await fetch(
+        requestAsSent(meRoute.path, { signal: request.signal }),
+      )
+        .then((answer) =>
+          savedAnswerReasonOf(answer) === null ? answer.json() : null,
+        )
+        .catch(() => null);
+      startingOver.signal.throwIfAborted();
+      if (typeof me?.id === "string") confirmThePerson(me.id);
+    }
+  }
   return response;
 };
 
