@@ -21,10 +21,15 @@ import {
 } from "../src/auth/oauth/access.ts";
 import { accessTokenLifetimeSeconds } from "../src/auth/oauth/grants.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
-import { freshToken } from "../src/auth/tokens.ts";
+import { freshToken, newRefreshToken } from "../src/auth/tokens.ts";
 import { createAgent } from "../src/db/agents.ts";
 import { database, one } from "../src/db/client.ts";
-import { apiToken, oauthClient, oauthGrant } from "../src/db/schema.ts";
+import {
+  apiToken,
+  oauthClient,
+  oauthGrant,
+  oauthRefreshToken,
+} from "../src/db/schema.ts";
 import {
   appFor,
   type Credentials,
@@ -317,6 +322,11 @@ export async function oauthToken(
     grantId: grant.id,
     scopes: tokenScopesOf[access],
     expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
+  });
+  await db.insert(oauthRefreshToken).values({
+    hash: newRefreshToken().hash,
+    grantId: grant.id,
+    expiresAt: sql`now() + interval '1 day'`,
   });
   return {
     kind: "token",

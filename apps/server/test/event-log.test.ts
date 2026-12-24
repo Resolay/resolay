@@ -456,9 +456,6 @@ describe("GET /connection-events", () => {
       "SELECT id, occurred_at AS at FROM event WHERE type = 'comment.created' ORDER BY seq",
     );
     await workspace.pool.query("DELETE FROM event");
-    await workspace.pool.query(
-      "INSERT INTO oauth_refresh_token (hash, grant_id, expires_at) SELECT uuid_send(id), id, now() + interval '1 day' FROM oauth_grant",
-    );
     const read = (query: string) =>
       send(workspace.app, "GET", `/api/v1/connection-events?${query}`, {
         as: workspace.admin,

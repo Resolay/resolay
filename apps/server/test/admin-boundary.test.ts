@@ -36,7 +36,9 @@ import {
 } from "./fixtures.ts";
 
 const adminSessionOperations = new Set([
+  "listAgentOAuthGrants",
   "resetUserTotp",
+  "revokeAgentOAuthGrant",
   "revokeAgentToken",
   "rotateAgentSecret",
 ]);

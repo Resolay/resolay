@@ -1209,6 +1209,29 @@
           "clientAllowed": {
             "type": "boolean"
           },
+          "actingAs": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "handle": {
+                "$ref": "#/components/schemas/Handle"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "handle",
+              "displayName"
+            ],
+            "description": "The agent the grant's tokens act as, or `null` when they act as the person who approved it."
+          },
           "resource": {
             "type": "string",
             "enum": [
@@ -1250,12 +1273,13 @@
           "id",
           "client",
           "clientAllowed",
+          "actingAs",
           "resource",
           "scopes",
           "createdAt",
           "lastUsedAt"
         ],
-        "description": "An MCP client's access to the person's account, from one approval of OAuth sign-in."
+        "description": "An MCP client's access to Resolay as the person who approved it or as an agent, from one approval of OAuth sign-in."
       },
       "OAuthGrantId": {
         "type": "string",
@@ -1614,7 +1638,7 @@
                   "grants",
                   "people"
                 ],
-                "description": "Live grants with write access and the distinct people who hold them."
+                "description": "Live grants with write access and the distinct people who approved them."
               }
             },
             "required": [
@@ -1791,7 +1815,7 @@
                   "grants",
                   "people"
                 ],
-                "description": "Live grants with write access and the distinct people who hold them."
+                "description": "Live grants with write access and the distinct people who approved them."
               }
             },
             "required": [
@@ -1987,7 +2011,7 @@
                       "grants",
                       "people"
                     ],
-                    "description": "Live grants with write access and the distinct people who hold them."
+                    "description": "Live grants with write access and the distinct people who approved them."
                   }
                 },
                 "required": [
@@ -2235,6 +2259,77 @@
           "clientSecret",
           "clientSecretCreatedAt"
         ]
+      },
+      "AgentOAuthGrant": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OAuthGrantId"
+          },
+          "client": {
+            "$ref": "#/components/schemas/OAuthClientSummary"
+          },
+          "clientAllowed": {
+            "type": "boolean"
+          },
+          "resource": {
+            "type": "string",
+            "enum": [
+              "/mcp",
+              "/mcp/readonly"
+            ],
+            "description": "The MCP endpoint the grant's tokens work on."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "write"
+              ]
+            },
+            "description": "`read` for **Read only**, `read` and `write` for **Full access**. A refresh with `scope` `read` narrows a grant to `read` and deletes the grant's earlier access tokens that can write.",
+            "example": [
+              "read",
+              "write"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the person approved the client."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When an access token of the grant was last used, or `null` before the first use."
+          },
+          "approvedBy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "description": "The person who approved the connection."
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "client",
+          "clientAllowed",
+          "resource",
+          "scopes",
+          "createdAt",
+          "lastUsedAt",
+          "approvedBy"
+        ],
+        "description": "An MCP client's access to Resolay as an agent, from one approval of OAuth sign-in."
       },
       "AgentToken": {
         "type": "object",
@@ -10703,6 +10798,17 @@
                   }
                 ]
               },
+              "agentId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The agent the connection acts as, or `null` when it acts as the person who approved it."
+              },
               "clientId": {
                 "type": "string",
                 "description": "The app's registered client ID or the URL of its metadata document."
@@ -10719,6 +10825,7 @@
             "required": [
               "grantId",
               "approvedBy",
+              "agentId",
               "clientId",
               "clientName",
               "active"
@@ -17147,6 +17254,195 @@
           },
           "404": {
             "description": "No such agent.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/oauth-grants": {
+      "get": {
+        "operationId": "listAgentOAuthGrants",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The live grants whose tokens act as the agent, newest first, whoever approved them. A person's own grants are not listed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentOAuthGrant"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/oauth-grants/{grantId}": {
+      "delete": {
+        "operationId": "revokeAgentOAuthGrant",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OAuthGrantId"
+            },
+            "required": true,
+            "name": "grantId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The grant is ended with every code and token of it, and `oauthRevoke` is recorded."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such live grant acts as the agent.",
             "content": {
               "application/problem+json": {
                 "schema": {
