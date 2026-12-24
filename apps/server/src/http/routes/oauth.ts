@@ -993,7 +993,7 @@ export function registerOAuthConsentRoute(
           access: capAccess(pending.access, maximumAccess),
           maximumAccess,
           ...(isWorkspaceAdmin(auth.user) && {
-            agents: await connectableAgents(tx),
+            agents: await connectableAgents(tx, auth.user.id),
           }),
         } satisfies OAuthConsent,
         200,

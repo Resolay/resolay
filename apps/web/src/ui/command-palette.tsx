@@ -1,15 +1,22 @@
 import { listTasksRoute } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
-import { api, meQuery } from "../api.ts";
-import { type CommandGroup, matchingCommands } from "../commands.ts";
+import { api, meQuery, projectsQuery, statusesQuery } from "../api.ts";
+import {
+  type Command,
+  type CommandGroup,
+  matchingCommands,
+  splitAtMatches,
+} from "../commands.ts";
+import { projectKeysOf } from "../my-tasks.ts";
 import { problemMessage } from "../problem-message.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
+import { StatusDot } from "./status-dot.tsx";
 
 export const taskSearchLimit = 10;
 
-type Option = { key: string; label: ReactNode; run: () => void };
+type Option = Omit<Command, "id" | "label"> & { key: string; label: ReactNode };
 
 type OptionGroup = { label: string; options: Option[] };
 
@@ -47,6 +54,19 @@ function useTaskSearch(query: string) {
   };
 }
 
+function Marked({ text, query }: { text: string; query: string }) {
+  let start = 0;
+  return (
+    <span className="min-w-0 truncate [&>mark]:bg-transparent [&>mark]:font-semibold [&>mark]:text-accent-text">
+      {splitAtMatches(text, query).map((part, index) => {
+        const key = start;
+        start += part.length;
+        return index % 2 === 0 ? part : <mark key={key}>{part}</mark>;
+      })}
+    </span>
+  );
+}
+
 export function CommandPalette({
   groups,
   onOpenTask,
@@ -61,15 +81,19 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const listId = useId();
   const search = useTaskSearch(query.trim());
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const statuses = useQueries({
+    queries: projectKeysOf(search.tasks, projects).map(statusesQuery),
+  }).flatMap(({ data }) => data ?? []);
 
   const matches = matchingCommands(commands, query).map(
     ({ label, commands, afterTasks }) => ({
       label,
       afterTasks,
-      options: commands.map((command) => ({
-        key: command.id,
-        label: command.label,
-        run: command.run,
+      options: commands.map(({ id, label, ...command }) => ({
+        ...command,
+        key: id,
+        label: <Marked text={label} query={query} />,
       })),
     }),
   );
@@ -82,12 +106,17 @@ export function CommandPalette({
             label: "Tasks",
             options: search.tasks.map((task) => ({
               key: task.id,
+              icon: (
+                <StatusDot
+                  status={statuses.find(({ id }) => id === task.statusId)}
+                />
+              ),
               label: (
                 <>
                   <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
                     {task.identifier}
                   </span>
-                  <span className="min-w-0 truncate">{task.title}</span>
+                  <Marked text={task.title} query={query} />
                 </>
               ),
               run: () => onOpenTask(task.identifier),
@@ -176,6 +205,7 @@ export function CommandPalette({
                   role="option"
                   tabIndex={-1}
                   aria-selected={at === activeIndex}
+                  aria-description={option.shortcut}
                   onMouseDown={(event) => {
                     event.preventDefault();
                     option.run();
@@ -183,7 +213,15 @@ export function CommandPalette({
                   onMouseMove={() => setActive(at)}
                   className="relative flex h-9 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
+                  <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
+                    {option.icon}
+                  </span>
                   {option.label}
+                  {option.shortcut && (
+                    <kbd aria-hidden className="ml-auto text-xs text-ink-muted">
+                      {option.shortcut}
+                    </kbd>
+                  )}
                 </div>
               );
             })}

@@ -2,6 +2,7 @@ import {
   type ActorId,
   type ActorKind,
   type ActorRef,
+  applyLinkRules,
   type CommentId,
   type HandoffComment,
   type LabelGroupId,
@@ -18,6 +19,7 @@ import {
   type TaskId,
   type UpdateTask,
 } from "@resolay/schema";
+import MarkdownIt from "markdown-it";
 import { type NewEvent, newEvent } from "../events/log.ts";
 import type { DependencyField } from "./dependencies.ts";
 import {
@@ -683,12 +685,34 @@ export function departurePatch(
 
 const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
+const markdown = new MarkdownIt("commonmark", { html: false, linkify: true });
+markdown.block.ruler.enable("table");
+markdown.inline.ruler.enable("linkify");
+applyLinkRules(markdown);
+type Token = ReturnType<typeof markdown.parse>[number];
+const codeTokens = new Set(["code_inline", "code_block", "fence"]);
+
+const codeIn = (tokens: readonly Token[]): string[] =>
+  tokens.flatMap((token) =>
+    codeTokens.has(token.type)
+      ? [token.info, token.content]
+      : codeIn(token.children ?? []),
+  );
+
+const handlesIn = (text: string) =>
+  [...text.matchAll(mentionPattern)].flatMap(([, handle]) =>
+    handle ? [handle.toLowerCase()] : [],
+  );
+
 export function mentionedHandles(body: string): string[] {
-  return [
-    ...new Set(
-      [...body.matchAll(mentionPattern)].flatMap(([, handle]) =>
-        handle ? [handle.toLowerCase()] : [],
-      ),
-    ),
-  ];
+  const uses = new Map<string, number>();
+  const count = (handles: readonly string[], by: number) => {
+    for (const handle of handles) {
+      uses.set(handle, (uses.get(handle) ?? 0) + by);
+    }
+  };
+  count(handlesIn(body), 1);
+  if (uses.size === 0) return [];
+  count(codeIn(markdown.parse(body, {})).flatMap(handlesIn), -1);
+  return [...uses].flatMap(([handle, left]) => (left > 0 ? [handle] : []));
 }

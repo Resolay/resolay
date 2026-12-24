@@ -4,7 +4,7 @@ import {
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { isUniqueViolation, one, type Queryable } from "./client.ts";
 import { actor, appUser, uniqueConstraint } from "./schema.ts";
 
@@ -37,6 +37,10 @@ export function toUser(row: UserRow): User {
     createdAt: row.createdAt.toISOString(),
     deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
   });
+}
+
+export function holdsAdminRole(actorId: string): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from ${appUser} where ${and(eq(appUser.actorId, actorId), eq(appUser.role, "admin"))})`;
 }
 
 export function usersQuery(db: Queryable) {

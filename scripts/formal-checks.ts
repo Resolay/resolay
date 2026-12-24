@@ -149,6 +149,10 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  "saved-answers": {
+    actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
+    invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -486,6 +490,11 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
+    singleWorker: true,
+  },
+  "formal/saved-answers.tla.ts": {
+    inventory: inventory["saved-answers"],
+    minimumStates: 3000,
     singleWorker: true,
   },
 
@@ -977,6 +986,21 @@ export const checks = {
     valueIs("groups", false, 0, "snoozed"),
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
+  ),
+  "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
+    "saved-answers",
+    "endedSessionAnswersStayDeleted",
+    "answerArrives endSession readBody(0) runNextWrite runNextWrite",
+    valueIs("saved", 0),
+    valueIs("deletedBefore", 1),
+    valueIs("answers", 0, 0, "session"),
+  ),
+  "formal/mutants/saved-answers-no-latest-check.tla.ts": mutant(
+    "saved-answers",
+    "laterAnswerIsNotReplaced",
+    "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
+    valueIs("saved", 0),
+    valueIs("answers", true, 1, "written"),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

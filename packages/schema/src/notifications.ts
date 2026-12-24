@@ -353,11 +353,13 @@ export const unsubscribeFromTaskRoute = createRoute({
   responses: {
     204: {
       description:
-        "The person is not subscribed. A later assignment or mention subscribes them again.",
+        "The caller is not subscribed. A later assignment or mention subscribes them again.",
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: missingScopeResponse,
+    403: problemResponse(
+      "`forbidden`: `userId` names someone other than the caller, or the credentials lack the `tasks:write` scope.",
+    ),
     404: taskNotFound,
   },
 });

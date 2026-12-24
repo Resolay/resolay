@@ -1,8 +1,13 @@
 import {
+  ActorId,
+  type CreateWebhook,
   ProjectId,
   ProjectKey,
   problemType,
+  type UpdateWebhook,
   type WebhookDelivery,
+  WebhookId,
+  type WebhookSubscription,
 } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
 import { describe, expect, test } from "vitest";
@@ -193,30 +198,75 @@ describe("projectOptionsWith", () => {
 
 describe("webhookChangeOf", () => {
   const url = "https://receiver.example.test/";
-  const settings = {
-    description: "Deploys",
-    filter: { types: [], projectIds: [] },
-  };
+  const [ownTeam, otherTeam] = [
+    "0195f3a4-0000-7000-8000-000000000001",
+    "0195f3a4-0000-7000-8000-000000000002",
+  ].map((id) => ProjectId.parse(id)) as [ProjectId, ProjectId];
   const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
+  const opened: WebhookSubscription = {
+    id: WebhookId.parse("0195f3a4-0000-7000-8000-000000000003"),
+    ownerId: ActorId.parse("0195f3a4-0000-7000-8000-000000000004"),
+    url,
+    description: "Deploys",
+    filter: {
+      types: ["task.*", "comment.*"],
+      projectIds: [ownTeam],
+      involvesOwner: false,
+    },
+    customHeaders: [{ name: "Authorization" }],
+    disabledReason: null,
+    createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  const current: WebhookSubscription = {
+    ...opened,
+    url: `${url}moved`,
+    description: "Renamed",
+    filter: {
+      types: ["label.*"],
+      projectIds: [otherTeam],
+      involvesOwner: false,
+    },
+    customHeaders: [],
+  };
+  const untouched: CreateWebhook = {
+    url,
+    description: "Deploys",
+    filter: { types: ["comment.*", "task.*"], projectIds: [ownTeam] },
+  };
 
-  test.each([
-    ["neither the URL nor the headers changed", { url }, {}],
-    ["the URL changed", { url: `${url}new` }, { url: `${url}new` }],
-    ["the headers changed", { url, customHeaders }, { url, customHeaders }],
+  test.each<[string, Partial<CreateWebhook>, UpdateWebhook]>([
+    ["nothing", {}, {}],
+    ["the label", { description: "" }, { description: "" }],
+    ["the URL", { url: `${url}new` }, { url: `${url}new` }],
+    ["the headers", { customHeaders }, { url, customHeaders }],
+    ["the headers to none", { customHeaders: [] }, { url, customHeaders: [] }],
     [
-      "the headers were removed",
-      { url, customHeaders: [] },
-      { url, customHeaders: [] },
+      "the events",
+      { filter: { types: [], projectIds: [ownTeam] } },
+      { filter: { types: [], projectIds: [otherTeam] } },
+    ],
+    [
+      "the teams",
+      { filter: { types: ["task.*", "comment.*"], projectIds: [] } },
+      { filter: { types: ["label.*"], projectIds: [] } },
     ],
   ])(
-    "when %s, the request names the URL only if it needs to",
-    (_case, body, sent) => {
-      expect(webhookChangeOf(url, { ...settings, ...body })).toStrictEqual({
-        ...settings,
-        ...sent,
-      });
+    "a form that changed %s sends only that and keeps what is stored now",
+    (_field, entered, sent) => {
+      expect(
+        webhookChangeOf(opened, current, { ...untouched, ...entered }),
+      ).toStrictEqual(sent);
     },
   );
+
+  test("an empty header list in a form opened without headers is no change", () => {
+    expect(
+      webhookChangeOf({ ...opened, customHeaders: [] }, opened, {
+        ...untouched,
+        customHeaders: [],
+      }),
+    ).toStrictEqual({});
+  });
 });
 
 describe("olderDeliveriesBefore", () => {

@@ -2,7 +2,7 @@ import type { ActorId, Event } from "@resolay/schema";
 import { Webhook, WebhookVerificationError } from "standardwebhooks";
 import { describe, expect, expectTypeOf, test } from "vitest";
 import { ZodError } from "zod";
-import { verifyWebhook } from "../src/index.ts";
+import { readWebhook, verifyWebhook } from "../src/index.ts";
 
 const secret = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
 
@@ -90,6 +90,51 @@ describe("verifyWebhook", () => {
   test("rejects a signed body that is not an event", () => {
     const payload = JSON.stringify({ ...progress, type: "task.exploded" });
     expect(() => verifyWebhook(payload, signed(payload), secret)).toThrow(
+      ZodError,
+    );
+  });
+});
+
+describe("readWebhook", () => {
+  const unknown = {
+    ...progress,
+    subject: { type: "volcano", id: ids.comment },
+    type: "volcano.exploded",
+    data: { lava: ["hot"] },
+  };
+
+  test("returns an event of a known type, whose data narrows by its type", () => {
+    const payload = JSON.stringify(progress);
+    const received = readWebhook(payload, signed(payload), secret);
+    if (!received.known) throw new Error(received.event.type);
+    expectTypeOf(received.event).toEqualTypeOf<Event>();
+    expect(received.event).toEqual(progress);
+  });
+
+  test("returns an event of an unknown type with its type and data", () => {
+    const payload = JSON.stringify(unknown);
+    expect(readWebhook(payload, new Headers(signed(payload)), secret)).toEqual({
+      known: false,
+      event: unknown,
+    });
+  });
+
+  test("rejects an unknown type with a wrong signature", () => {
+    const payload = JSON.stringify(unknown);
+    const headers = signed(JSON.stringify(progress));
+    expect(() => readWebhook(payload, headers, secret)).toThrow(
+      WebhookVerificationError,
+    );
+  });
+
+  test.each([
+    ["an unknown type with a broken envelope", { ...unknown, actor: null }],
+    ["an unknown type without data", { ...unknown, data: undefined }],
+    ["a known type with broken data", { ...progress, data: {} }],
+    ["a body without a type", { ...unknown, type: undefined }],
+  ])("rejects %s", (_, body) => {
+    const payload = JSON.stringify(body);
+    expect(() => readWebhook(payload, signed(payload), secret)).toThrow(
       ZodError,
     );
   });

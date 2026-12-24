@@ -70,7 +70,6 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
-import { forgetComposeDraft } from "./compose-draft.ts";
 import {
   connectivity,
   evidenceOf,
@@ -85,9 +84,10 @@ import {
   outcomeListsKey,
   outcomeTasksKey,
   readOutcome,
+  readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import { startingOver, tellOtherTabs } from "./session-tabs.ts";
+import { confirmThePerson, startingOver } from "./session-tabs.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -160,10 +160,16 @@ export const authPolicyQuery = queryOptions({
   staleTime: Number.POSITIVE_INFINITY,
 });
 
+async function readMe(signal: AbortSignal) {
+  const me = await api.request(meRoute, { signal });
+  confirmThePerson(me.id);
+  return me;
+}
+
 export const meQuery = queryOptions({
   queryKey: ["me"],
   queryFn: async ({ signal }): Promise<User> => {
-    const me = await api.request(meRoute, { signal });
+    const me = await readMe(signal);
     if (me.kind !== "human") {
       throw new Error("The web app signs in people, not agents.");
     }
@@ -433,7 +439,7 @@ export const notificationSettingsQuery = queryOptions({
 export const hasPasswordQuery = queryOptions({
   queryKey: ["me", "has-password"],
   queryFn: async ({ signal }) => {
-    const me = await api.request(meRoute, { signal });
+    const me = await readMe(signal);
     return me.kind === "human" && me.hasPassword;
   },
 });
@@ -780,31 +786,6 @@ export async function signedInUser(
   }
 }
 
-export function startSession(queryClient: QueryClient, user: User): void {
-  if (queryClient.getQueryData(meQuery.queryKey)?.id !== user.id) {
-    forgetComposeDraft();
-  }
-  queryClient.clear();
-  queryClient.setQueryData(meQuery.queryKey, user);
-  tellOtherTabs();
-  refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);
-}
-
-export function endSession(queryClient: QueryClient): void {
-  queryClient.clear();
-  forgetComposeDraft();
-  tellOtherTabs();
-}
-
-function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
-  queryClient: QueryClient,
-): void {
-  void queryClient.invalidateQueries({
-    queryKey: meQuery.queryKey,
-    exact: true,
-  });
-}
-
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   const clientError = error instanceof ProblemError && error.status < 500;
   const offline = connectivity.current() === "offline";
@@ -835,16 +816,24 @@ export function outcomesQuery(
   return queryOptions({
     queryKey: [...outcomeListsKey(userId), { team, state, archived }] as const,
     staleTime: 0,
-    queryFn: ({ signal }) =>
-      api.requestAll(listOutcomesRoute, {
-        query: {
-          limit: 200,
-          ...(team ? { team } : {}),
-          ...(state ? { state: [state] } : {}),
-          archived: archived ? "true" : "false",
-        },
+    queryFn: ({ client, queryKey, signal }) =>
+      readOutcomes(
+        client,
+        captureSession(client),
+        userId,
+        queryKey,
         signal,
-      }),
+        () =>
+          api.requestAll(listOutcomesRoute, {
+            query: {
+              limit: 200,
+              ...(team ? { team } : {}),
+              ...(state ? { state: [state] } : {}),
+              archived: archived ? "true" : "false",
+            },
+            signal,
+          }),
+      ),
   });
 }
 

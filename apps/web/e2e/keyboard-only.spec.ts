@@ -13,8 +13,6 @@ import {
   type FocusStop,
   moveFocusTo,
   tabbableControls,
-  tabPressAfter,
-  tabPressesSeen,
 } from "./acceptance/keyboard.ts";
 import {
   openPageAs,
@@ -39,8 +37,7 @@ type Walk = {
   ended:
     | "left the page"
     | "came back to where it started"
-    | "left nothing focused after the page cancelled the key"
-    | "left nothing focused after a key the page hid from the check";
+    | "left nothing focused inside the page";
 };
 
 function path(stops: FocusStop[]): string[] {
@@ -166,19 +163,17 @@ class KeyboardOnly {
     const start = await activeFocusStop(this.#page);
     const stops = start.id === null ? [] : [start];
     for (let press = 0; press < limit; press++) {
-      const seen = await this.#page.evaluate(tabPressesSeen);
       await this.press(key);
       const stop = await activeFocusStop(this.#page);
       if (stop.id === null) {
-        const boundary = await this.#page.evaluate(tabPressAfter, seen);
+        const pageHasFocus = await this.#page.evaluate(() =>
+          document.hasFocus(),
+        );
         return {
           stops,
-          ended:
-            boundary === "done"
-              ? "left the page"
-              : boundary === "cancelled"
-                ? "left nothing focused after the page cancelled the key"
-                : "left nothing focused after a key the page hid from the check",
+          ended: pageHasFocus
+            ? "left nothing focused inside the page"
+            : "left the page",
         };
       }
       if (stop.id === stops[0]?.id) {
@@ -715,9 +710,9 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   await fromButtons.expectFocusOn(menuButton);
   await fromButtons.press("Enter");
   await fromButtons.type(`go to ${project.name}`);
-  await expect(menu.getByRole("option", { selected: true })).toHaveText(
-    `Go to ${project.name}`,
-  );
+  await expect(
+    menu.getByRole("option", { selected: true }),
+  ).toHaveAccessibleName(`Go to ${project.name}`);
   await fromButtons.press("Enter");
   await fromButtons.expectOn(projectPage, project.name);
   await fromButtons.expectFocusOn(heading(fromButtons, project.name));
@@ -925,6 +920,12 @@ function pageBlurringAtItsEdge(key: "Tab" | "Shift+Tab"): string {
   `;
 }
 
+const areaDroppingFocus = `
+  <div style="overflow: auto; height: 20px" onfocus="this.blur()">
+    <p style="height: 90px">Notes</p>
+  </div>
+`;
+
 test("the focus walk reaches the start of a long navigation and checks each indicator", async ({
   page,
 }) => {
@@ -959,7 +960,7 @@ test("the focus walk fails when Shift+Tab does not move focus", async ({
   await expect(second).toBeFocused();
 });
 
-test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, or that cancels either at its edge, leaves nothing focused and takes the next key back in, naming the key", async ({
+test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, or that cancels either at its edge, leaves nothing focused and takes the next key back in, naming the key, and fails a page where Tab past the last control lands on an area that drops the focus", async ({
   page,
 }) => {
   const keys = new KeyboardOnly(page);
@@ -969,7 +970,11 @@ test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fa
   };
   await show(pageTrapping("nothing"));
   await keys.expectTabOrder({ kind: "page" });
-  for (const content of [pageTrapping("Tab"), pageBlurringAtItsEdge("Tab")]) {
+  for (const content of [
+    pageTrapping("Tab"),
+    pageBlurringAtItsEdge("Tab"),
+    pageTrapping("nothing") + areaDroppingFocus,
+  ]) {
     await show(content);
     await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
       "Tab moves out of the page past its last control",

@@ -8,6 +8,8 @@ type ReflowRule =
 export function reflowFaults(): Record<ReflowRule, string[]> {
   type Box = { left: number; right: number; top: number; bottom: number };
   type Axis = "x" | "y";
+  type Span = readonly [start: number, end: number];
+  type Frame = { shows: Span; travel?: Span };
   const sides = { x: ["left", "right"], y: ["top", "bottom"] } as const;
   const rounding = 1;
   const viewportWidth = document.documentElement.clientWidth;
@@ -92,6 +94,36 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
       top,
       bottom: top + element.clientHeight,
     };
+  }
+
+  function spanOf(box: Box, axis: Axis): Span {
+    return [box[sides[axis][0]], box[sides[axis][1]]];
+  }
+
+  function travelIn(
+    scroller: Element,
+    shows: Span,
+    sticky: Element | null,
+    axis: Axis,
+  ): Span {
+    const [back, most] =
+      axis === "x"
+        ? [scroller.scrollLeft, scroller.scrollWidth - scroller.clientWidth]
+        : [scroller.scrollTop, scroller.scrollHeight - scroller.clientHeight];
+    const on = most - back;
+    if (sticky === null || sticky.parentElement === null) return [on, back];
+    const [start, end] = spanOf(sticky.getBoundingClientRect(), axis);
+    const within = spanOf(sticky.parentElement.getBoundingClientRect(), axis);
+    const [before, after] = sides[axis].map((side) =>
+      Number.parseFloat(styleOf(sticky)[side].replace("auto", "-Infinity")),
+    ) as [number, number];
+    return [
+      Math.max(Math.min(on, start - shows[0] - before), on + end - within[1]),
+      Math.max(
+        Math.min(back, shows[1] - after - end),
+        back + within[0] - start,
+      ),
+    ];
   }
 
   function establishesFixedContainingBlock(style: CSSStyleDeclaration) {
@@ -303,35 +335,49 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
       top: Number.NEGATIVE_INFINITY,
       bottom: Number.POSITIVE_INFINITY,
     };
-    const clip = { ...everywhere };
     const ellipsized = { ...everywhere };
-    const reachable = { x: true, y: true };
+    const frames: Record<Axis, Frame[]> = { x: [], y: [] };
+    let sticky: Element | null = null;
     for (const clipper of chain) {
       for (const axis of ["x", "y"] as const) {
-        if (!reachable[axis] || !clipsOn(clipper, axis)) continue;
+        if (!clipsOn(clipper, axis)) continue;
+        const shows = spanOf(paddingBox(clipper), axis);
         if (scrollsOn(clipper, axis)) {
-          reachable[axis] = false;
-          continue;
+          const travel = travelIn(clipper, shows, sticky, axis);
+          frames[axis].push({ shows, travel });
+        } else if (marksItsCut(clipper, element, axis)) {
+          const [start, end] = sides[axis];
+          ellipsized[start] = Math.max(ellipsized[start], shows[0]);
+          ellipsized[end] = Math.min(ellipsized[end], shows[1]);
+        } else {
+          frames[axis].push({ shows });
         }
-        const box = paddingBox(clipper);
-        const [start, end] = sides[axis];
-        const bound = marksItsCut(clipper, element, axis) ? ellipsized : clip;
-        bound[start] = Math.max(bound[start], box[start]);
-        bound[end] = Math.min(bound[end], box[end]);
+      }
+      if (styleOf(clipper).position === "sticky") sticky = clipper;
+      else if (clips(clipper) && styleOf(clipper).overflowX !== "clip") {
+        sticky = null;
       }
     }
-    if (reachable.x) {
-      clip.left = Math.max(clip.left, 0);
-      clip.right = Math.min(clip.right, viewportWidth);
-    }
+    frames.x.push({ shows: [0, viewportWidth] });
     const pinned = styleOf(chain.at(-1) ?? element).position === "fixed";
-    if (
-      reachable.y &&
-      (pinned || (!pageScrollsDown && !behindAModal(element)))
-    ) {
-      clip.top = Math.max(clip.top, 0);
-      clip.bottom = Math.min(clip.bottom, viewportHeight);
+    const page = document.scrollingElement;
+    const shows: Span = [0, viewportHeight];
+    if (pinned || (!pageScrollsDown && !behindAModal(element))) {
+      frames.y.push({ shows });
+    } else if (pageScrollsDown && page !== null) {
+      frames.y.push({ shows, travel: travelIn(page, shows, sticky, "y") });
     }
+    const reachOf = (line: Box, axis: Axis) => {
+      let [start, end] = spanOf(line, axis);
+      let needed = end - start;
+      for (const { shows, travel } of frames[axis]) {
+        if (travel) needed = Math.min(needed, shows[1] - shows[0]);
+        start = Math.max(start - (travel?.[0] ?? 0), shows[0] - rounding);
+        end = Math.min(end + (travel?.[1] ?? 0), shows[1] + rounding);
+        if (end - start < needed) return { start, end, whole: false };
+      }
+      return { start, end, whole: true };
+    };
     const emSize = Number.parseFloat(styleOf(element).fontSize);
     const cut = lines.find((line) => {
       const middle = (line.top + line.bottom) / 2;
@@ -345,19 +391,18 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
       return (
         shown.left < shown.right &&
         shown.top < shown.bottom &&
-        (shown.left < clip.left - rounding ||
-          shown.right > clip.right + rounding ||
-          shown.top < clip.top - rounding ||
-          shown.bottom > clip.bottom + rounding)
+        !(reachOf(shown, "x").whole && reachOf(shown, "y").whole)
       );
     });
     if (cut === undefined) return [];
     const at = (from: number, to: number) =>
-      `${Math.round(from)} to ${Math.round(to)}`;
+      from < to ? `${Math.round(from)} to ${Math.round(to)}` : "nowhere";
+    const x = reachOf(cut, "x");
+    const y = reachOf(cut, "y");
     return [
       described(
         element,
-        `a line spans x ${at(cut.left, cut.right)}, y ${at(cut.top, cut.bottom)} but only x ${at(clip.left, clip.right)}, y ${at(clip.top, clip.bottom)} shows`,
+        `a line spans x ${at(cut.left, cut.right)}, y ${at(cut.top, cut.bottom)} but only x ${at(x.start, x.end)}, y ${at(y.start, y.end)} can show`,
       ),
     ];
   });
