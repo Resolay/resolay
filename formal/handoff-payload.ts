@@ -98,7 +98,7 @@ export function desiredNote(name: Operation): string | null {
   if (name === "delegate-with-note") return "Please take this, @bob.";
   if (name === "assign-and-delegate") return "Please pair on this.";
   if (name === "left")
-    return "@bob left the project, so the task returns to its assignee.";
+    return "@bob left the team, so the task returns to its assignee.";
   if (name === "deactivated")
     return "@bob was deactivated, so the task returns to its assignee.";
   return null;
