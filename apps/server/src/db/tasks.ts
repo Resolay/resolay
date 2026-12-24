@@ -1417,8 +1417,11 @@ function searchCondition(q: string): SQL | undefined {
   const identifier = TaskIdentifier.safeParse(q);
   return or(
     hasOperator
+      ? undefined
+      : sql`${lowered(text)} like all (string_to_array(${lowered(patterns)}, ' '))`,
+    hasOperator
       ? words
-      : sql`${lowered(text)} like all (string_to_array(${lowered(patterns)}, ' ')) or (${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
+      : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
     identifier.success ? refCondition(identifier.data) : undefined,
   );
 }

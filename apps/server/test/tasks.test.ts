@@ -1522,6 +1522,31 @@ describe("listing tasks", () => {
     }
   });
 
+  test("q keeps the other filters and the tasks that the caller may read, in every form", async () => {
+    const { workspace, alice, bob, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const ops = await createProject(workspace, as, "OPS");
+    for (const projectId of [eng.id, ops.id]) {
+      await newTask(workspace, as, { projectId, title: "Export tasks as CSV" });
+    }
+    for (const q of [
+      "export",
+      "csv, tasks!",
+      '"tasks as"',
+      "csv -import",
+      "csv OR import",
+      "OPS-1",
+    ]) {
+      const search = `q=${encodeURIComponent(q)}`;
+      expect([
+        q,
+        await listed(workspace, as, `${search}&project=OPS`),
+        await listed(workspace, as, `${search}&archived=true`),
+        (await listed(workspace, bob.credentials, search)).includes("OPS-1"),
+      ]).toEqual([q, ["OPS-1"], [], false]);
+    }
+  });
+
   test("q of letters and digits finds every task that the word search alone finds", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
     const as = alice.credentials;
