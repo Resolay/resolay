@@ -31,7 +31,7 @@ import {
   typePatternCondition,
   visibleCondition,
 } from "../../events/matching.ts";
-import { viewerOf } from "../../events/viewer.ts";
+import { viewerOfCaller } from "../../events/viewer.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
 import { decodeCursor, pageOf, unknownCursor } from "../pagination.ts";
@@ -56,7 +56,7 @@ export function registerEventRoutes(
     const { after, types, limit } = c.req.valid("query");
     const page = await db.transaction(
       async (tx) => {
-        const viewer = await viewerOf(tx, auth.caller.actor.id);
+        const viewer = await viewerOfCaller(tx, auth.caller);
         const visible = visibleCondition(viewer);
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })

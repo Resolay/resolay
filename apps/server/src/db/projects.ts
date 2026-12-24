@@ -10,16 +10,13 @@ import {
   ProjectMember,
   type ProjectRole,
   ProjectSnapshot,
+  type Scope,
   Status,
   suggestTeamKey,
   withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
-import {
-  canManageWorkspace,
-  isWorkspaceAdmin,
-  type WorkspaceAuthority,
-} from "../auth/scopes.ts";
+import { hasAdminScope, isWorkspaceAdmin } from "../auth/scopes.ts";
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import {
@@ -117,12 +114,11 @@ export type ProjectAccess = "none" | "read" | "manage";
 function projectAccess(
   reader: Actor,
   projectRole: ProjectRole | null,
-  need: "read" | { manage: WorkspaceAuthority },
+  need: "read" | { manage: ReadonlySet<Scope> },
 ): ProjectAccess {
   if (
     projectRole === "admin" ||
-    (need !== "read" &&
-      canManageWorkspace({ actor: reader, authority: need.manage }))
+    (need !== "read" && hasAdminScope({ actor: reader, scopes: need.manage }))
   )
     return "manage";
   return projectRole !== null || isWorkspaceAdmin(reader) ? "read" : "none";
@@ -141,7 +137,7 @@ export async function projectFor(
   db: Queryable,
   reader: Actor,
   where: SQL,
-  need: "read" | { manage: WorkspaceAuthority },
+  need: "read" | { manage: ReadonlySet<Scope> },
   options: { lock?: boolean } = {},
 ): Promise<ProjectLookup> {
   const query = db

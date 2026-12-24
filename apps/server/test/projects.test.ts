@@ -317,6 +317,39 @@ describe("projects", () => {
 });
 
 describe("project members", () => {
+  test("a workspace admin's token changes a role in a project the admin has not joined only with the admin scope", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    await createProject(workspace, mia.credentials, "OPS");
+    await setMember(workspace, "OPS", noah.id, "member", mia.credentials);
+    const path = `/api/v1/projects/OPS/members/${noah.id}`;
+    const request = async (
+      method: string,
+      as: Credentials,
+      body?: { role: string },
+    ) => (await send(workspace.app, method, path, { as, body })).status;
+    const roleOfNoah = async () =>
+      (await members(workspace, "OPS")).find(
+        ({ actor }) => actor.id === noah.id,
+      )?.role;
+    const limited = await personalToken(workspace, workspace.admin, [
+      "read",
+      "tasks:write",
+    ]);
+    const full = await personalToken(workspace, workspace.admin, [
+      "tasks:write",
+      "admin",
+    ]);
+    expect(await request("PUT", limited, { role: "admin" })).toBe(403);
+    expect(await request("DELETE", limited)).toBe(403);
+    expect(await roleOfNoah()).toBe("member");
+    expect(await request("PUT", full, { role: "admin" })).toBe(200);
+    expect(await roleOfNoah()).toBe("admin");
+    expect(await request("PUT", workspace.admin, { role: "member" })).toBe(200);
+    expect(await request("DELETE", full)).toBe(204);
+  });
+
   test("PUT adds a member, changes the role, and a repeat changes nothing", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");

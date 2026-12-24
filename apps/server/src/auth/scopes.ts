@@ -20,6 +20,16 @@ export function canManageWorkspace({
   return authority === "full" && isWorkspaceAdmin(actor);
 }
 
+export function hasAdminScope({
+  actor,
+  scopes,
+}: {
+  actor: Actor;
+  scopes: ReadonlySet<Scope>;
+}): boolean {
+  return scopes.has("admin") && isWorkspaceAdmin(actor);
+}
+
 export type ScopeGrant =
   | { granted: true; scopes: Scope[] }
   | { granted: false; missing: Scope[] };

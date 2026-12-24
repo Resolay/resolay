@@ -30,7 +30,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
-import { canManageWorkspace } from "../../auth/scopes.ts";
+import { hasAdminScope } from "../../auth/scopes.ts";
 import {
   isUniqueViolation,
   one,
@@ -84,10 +84,10 @@ async function refusalFor(
   projectId: ProjectId | null,
 ): Promise<ProjectRefusal | null> {
   if (projectId === null) {
-    return canManageWorkspace(caller) ? null : { problem: "forbidden" };
+    return hasAdminScope(caller) ? null : { problem: "forbidden" };
   }
   const lookup = await projectFor(db, caller.actor, eq(project.id, projectId), {
-    manage: caller.authority,
+    manage: caller.scopes,
   });
   return "problem" in lookup ? lookup : null;
 }

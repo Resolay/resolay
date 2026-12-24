@@ -12,7 +12,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ### Administrative automation
 
-Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
+Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it, to manage Teams the admin has not joined, to manage workspace-wide labels, and to read every event, and `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
 
 These administrative actions require a signed-in browser session and answer `403 session-required` to a personal key holding `admin`:
 
