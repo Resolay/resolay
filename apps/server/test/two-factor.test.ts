@@ -1089,7 +1089,7 @@ test.each([true, false])(
           `);
         }
         await tx.execute(
-          sql`UPDATE app_user SET role = 'admin', owner = true WHERE actor_id = ${mia.id}`,
+          sql`UPDATE app_user SET role = 'admin' WHERE actor_id = ${mia.id}`,
         );
       },
     });

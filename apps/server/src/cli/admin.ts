@@ -371,7 +371,7 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
         .where(eq(appUser.breakGlass, true));
       await tx
         .update(appUser)
-        .set({ breakGlass: true, role: "admin", owner: true })
+        .set({ breakGlass: true, role: "admin" })
         .where(eq(appUser.actorId, target.id));
       await audit(tx, {
         action: "transferBreakGlass",

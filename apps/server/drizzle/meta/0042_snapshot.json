@@ -1,5 +1,5 @@
 {
-  "id": "c363bfb8-d2d2-48d0-8b7d-6aacea4ac0d6",
+  "id": "3ea92215-b5f7-4871-8b26-9b0a2caab518",
   "prevId": "d5f4eb72-08f5-4263-9d7e-ba5d1fe83bd6",
   "version": "7",
   "dialect": "postgresql",
@@ -467,7 +467,10 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "generated": {
+            "as": "role = 'admin'",
+            "type": "stored"
+          }
         }
       },
       "indexes": {
@@ -540,10 +543,6 @@
         "app_user_break_glass_is_password_admin": {
           "name": "app_user_break_glass_is_password_admin",
           "value": "NOT \"app_user\".\"break_glass\" OR (\"app_user\".\"role\" = 'admin' AND \"app_user\".\"password_hash\" IS NOT NULL)"
-        },
-        "app_user_owner": {
-          "name": "app_user_owner",
-          "value": "\"app_user\".\"owner\" = (\"app_user\".\"role\" = 'admin')"
         }
       },
       "isRLSEnabled": false

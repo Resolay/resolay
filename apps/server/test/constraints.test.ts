@@ -21,7 +21,7 @@ async function insertHuman(
       [handle],
     );
     await client.query(
-      "INSERT INTO app_user (actor_id, email, role, owner, password_hash, break_glass) VALUES ($1, $2, $3, $3 = 'admin', $4, $5)",
+      "INSERT INTO app_user (actor_id, email, role, password_hash, break_glass) VALUES ($1, $2, $3, $4, $5)",
       [
         rows[0].id,
         `${handle}@example.com`,
@@ -54,9 +54,7 @@ describe("database constraints", () => {
   test("the break-glass account is an admin with a password", async () => {
     const { pool } = await setUpWorkspace();
     await expect(
-      pool.query(
-        "UPDATE app_user SET role = 'member', owner = false WHERE break_glass",
-      ),
+      pool.query("UPDATE app_user SET role = 'member' WHERE break_glass"),
     ).rejects.toThrow(/app_user_break_glass_is_password_admin/);
     await expect(
       pool.query("UPDATE app_user SET password_hash = NULL WHERE break_glass"),
@@ -314,7 +312,7 @@ describe("database constraints", () => {
     ).resolves.toBeDefined();
     await expect(
       pool.query(
-        "UPDATE app_user SET break_glass = true, role = 'admin', owner = true WHERE actor_id = $1",
+        "UPDATE app_user SET break_glass = true, role = 'admin' WHERE actor_id = $1",
         [mia.id],
       ),
     ).rejects.toThrow(/user_identity_user_not_break_glass/);

@@ -293,7 +293,7 @@ describe("SSO completion acts on the account state that holds when it commits", 
       beforeCommit: (tx) =>
         tx
           .update(appUser)
-          .set({ role: "admin", owner: true })
+          .set({ role: "admin" })
           .where(eq(appUser.actorId, member.id)),
     });
     expectDenied(attempt, "link-from-settings");
