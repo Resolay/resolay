@@ -23,6 +23,7 @@ import {
   memberPassword,
   type Workspace,
 } from "./fixtures.ts";
+import { heldTransaction, runInLockOrder } from "./held-locks.ts";
 import {
   clockedWorkspace,
   codeAt,
@@ -271,6 +272,38 @@ describe("password sign-in commits only while the password sign-in switch is on"
     });
     refusedWith(sent, 409, "last-sign-in-method");
     expect(await count(workspace, "user_identity")).toBe(1);
+  });
+
+  test("a password sign-in and the deletion of the provider that the person is linked to both finish when they run at the same time", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const providerId = await addIdentityProvider(workspace);
+    await workspace.pool.query(
+      "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'mia')",
+      [mia.id, providerId],
+    );
+    const gate = await heldTransaction(workspace);
+    await gate.query(
+      "SELECT 1 FROM app_user WHERE actor_id = $1 FOR NO KEY UPDATE",
+      [mia.id],
+    );
+    const [signedIn, deleted] = await runInLockOrder(
+      workspace,
+      gate,
+      () =>
+        signIn(workspace.app, {
+          email: "mia@example.com",
+          password: memberPassword,
+        }),
+      () =>
+        send(
+          workspace.app,
+          "DELETE",
+          `/api/v1/admin/identity-providers/${providerId}`,
+          { as: workspace.admin },
+        ),
+    );
+    expect([signedIn.status, deleted.status]).toEqual([200, 204]);
   });
 
   test("password sign-ins of one person share the account lock, so one waits for no other", async () => {

@@ -3,6 +3,8 @@ import {
   ActorId,
   CommentId,
   commentExcerptLength,
+  InboxTab,
+  inboxTabOf,
   Notification,
   NotificationId,
   type NotificationSettings,
@@ -48,6 +50,7 @@ import { actorRefs, readableBy, visibleTo } from "./tasks.ts";
 const InboxRow = z.object({
   id: NotificationId,
   type: NotificationType,
+  inbox_tab: InboxTab,
   task_id: TaskId,
   comment_id: CommentId.nullable(),
   actor_id: ActorId.nullable(),
@@ -59,6 +62,10 @@ const InboxRow = z.object({
   wakes_at: z.coerce.date().nullable(),
 });
 type InboxRow = z.infer<typeof InboxRow>;
+
+const priorityTypes = NotificationType.options.filter(
+  (type) => inboxTabOf[type] === "priority",
+);
 
 export const awake = (snoozedUntilAt: SQL | AnyPgColumn) =>
   sql`(${snoozedUntilAt} IS NULL OR ${snoozedUntilAt} <= statement_timestamp())`;
@@ -153,13 +160,14 @@ export async function inboxGroups(
         min(a.snoozed_until_at) AS wakes_at,
         bool_or(a.read_at IS NULL AND ${awake(sql.raw("a.snoozed_until_at"))}) AS unread_awake,
         bool_or(a.read_at IS NULL) AS unread_any,
-        max(a.read_at) AS last_read_at
+        max(a.read_at) AS last_read_at,
+        CASE WHEN bool_or(${inArray(sql.raw("a.type"), priorityTypes)}) THEN 'priority' ELSE 'other' END AS inbox_tab
       FROM active a GROUP BY a.task_id
     ), shown AS (
       SELECT g.*, CASE WHEN g.snoozed THEN g.unread_any ELSE g.unread_awake END AS unread
       FROM grouped g
     )
-    SELECT a.id, a.type, a.task_id, a.comment_id, a.actor_id, a.created_at,
+    SELECT a.id, a.type, s.inbox_tab, a.task_id, a.comment_id, a.actor_id, a.created_at,
       a.archived_at, a.emailed_at, s.unread, s.last_read_at,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
@@ -221,6 +229,7 @@ async function shownNotifications(
       id: row.id,
       type: row.type,
       category: notificationCategoryOf[row.type],
+      inboxTab: row.inbox_tab,
       createdAt: row.created_at.toISOString(),
       readAt: row.unread ? null : (row.last_read_at?.toISOString() ?? null),
       snoozedUntilAt: row.wakes_at?.toISOString() ?? null,
