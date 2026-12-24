@@ -1269,6 +1269,50 @@ export const dependency = pgTable(
   ],
 );
 
+export const pullRequest = pgTable(
+  "pull_request",
+  {
+    id: uuidv7().primaryKey(),
+    owner: text().notNull(),
+    name: text().notNull(),
+    number: integer().notNull(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    unique("pull_request_address").on(table.owner, table.name, table.number),
+    check(
+      "pull_request_lower_case",
+      sql`${table.owner} = lower(${table.owner}) AND ${table.name} = lower(${table.name})`,
+    ),
+  ],
+);
+
+export const taskPullRequest = pgTable(
+  "task_pull_request",
+  {
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    pullRequestId: uuid()
+      .notNull()
+      .references(() => pullRequest.id),
+    title: text(),
+    createdBy: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskId, table.pullRequestId] }),
+    check(
+      "task_pull_request_title_length",
+      sql`char_length(${table.title}) BETWEEN 1 AND 256`,
+    ),
+  ],
+);
+
 export const taskLabel = pgTable(
   "task_label",
   {

@@ -23,8 +23,13 @@ import { linkDestination } from "./links.ts";
 import { marks, nodes, schema } from "./schema.ts";
 import { shortcuts } from "./shortcuts.ts";
 
-function type(text: string): string {
-  let state = EditorState.create({ schema, plugins: [markdownShortcuts] });
+function type(text: string, after = ""): string {
+  const doc = parseMarkdown(after);
+  let state = EditorState.create({
+    doc,
+    selection: TextSelection.atEnd(doc),
+    plugins: [markdownShortcuts],
+  });
   for (const char of text) {
     const { from, to } = state.selection;
     const dispatched: Transaction[] = [];
@@ -48,6 +53,27 @@ function type(text: string): string {
 }
 
 describe("typing a Markdown shortcut", () => {
+  test.each([
+    ["担当は`@name`です", "担当は`@name`です"],
+    ["cc`@name`", "cc`@name`"],
+  ])("%j keeps the handle in code", (typed, markdown) => {
+    expect(type(typed)).toBe(markdown);
+  });
+
+  test.each([
+    ["\\`@ada", "` text", "`@ada` text"],
+    ["\\`ask @ada or @bob-b now", "` text", "`ask @ada or @bob-b now` text"],
+  ])(
+    "a mention chosen in %j becomes text in code",
+    (before, typed, markdown) => {
+      expect(type(typed, before)).toBe(markdown);
+    },
+  );
+
+  test("a backtick typed inside inline code stays in it", () => {
+    expect(type("`", "``a `b``")).toBe("`` a `b` ``");
+  });
+
   test.each(shortcuts)("%j saves as %j", (typed, markdown) => {
     expect(type(typed)).toBe(markdown);
   });
@@ -56,6 +82,7 @@ describe("typing a Markdown shortcut", () => {
     ["snake_case_name", "snake_case_name"],
     ["2*3*4", "2\\*3\\*4"],
     ["** not bold **", "\\*\\* not bold \\*\\*"],
+    ["` not code `", "\\` not code \\`"],
     ["#Heading", "#Heading"],
     ["##### five", "\\##### five"],
   ])("%j stays text", (typed, markdown) => {

@@ -55,6 +55,7 @@ import {
   missingFields,
   refusedFields,
 } from "../compose-draft.ts";
+import { composing } from "../shell-keys.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
@@ -373,7 +374,7 @@ export function TaskComposeDialog({
               value={draft.title}
               onChange={(event) => edit({ title: event.target.value })}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                if (event.key === "Enter" && !composing(event.nativeEvent)) {
                   event.preventDefault();
                   formRef.current?.requestSubmit();
                 }
