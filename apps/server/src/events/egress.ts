@@ -1,4 +1,4 @@
-import { lookup as dnsLookup } from "node:dns";
+import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 
 export type EgressAllowList = {
@@ -135,9 +135,68 @@ export class EgressBlockedError extends Error {
   readonly code = "egress-blocked";
 }
 
-export function checkedLookup(allow: EgressAllowList): LookupFunction {
+type NameAnswer = {
+  error: NodeJS.ErrnoException | null;
+  addresses: LookupAddress[];
+};
+
+export type ResolveName = (
+  hostname: string,
+  options: { all: true },
+  callback: (
+    error: NodeJS.ErrnoException | null,
+    addresses: LookupAddress[],
+  ) => void,
+) => void;
+
+export function boundedLookup(resolveName: ResolveName, places: number) {
+  const running = new Map<string, Promise<NameAnswer>>();
+  return async (hostname: string, timeoutMs: number): Promise<NameAnswer> => {
+    const late: NameAnswer = { error: new Error("timeout"), addresses: [] };
+    const deadline = Promise.withResolvers<NameAnswer>();
+    const timer = setTimeout(deadline.resolve, timeoutMs, late);
+    try {
+      while (!running.has(hostname) && running.size >= places) {
+        const ended = await Promise.race([
+          deadline.promise,
+          ...running.values(),
+        ]);
+        if (ended === late) return late;
+      }
+      let lookup = running.get(hostname);
+      if (!lookup) {
+        const answer = Promise.withResolvers<NameAnswer>();
+        lookup = answer.promise;
+        running.set(hostname, lookup);
+        resolveName(hostname, { all: true }, (error, addresses) => {
+          running.delete(hostname);
+          answer.resolve({ error, addresses });
+        });
+      }
+      return await Promise.race([deadline.promise, lookup]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export function lookupPlaces(threadPoolSize: string | undefined): number {
+  const threads = Number.parseInt(threadPoolSize ?? "", 10) || 4;
+  return Math.max(1, Math.min(3, Math.floor((threads + 1) / 2) - 1));
+}
+
+const lookupName = boundedLookup(
+  (hostname, options, callback) => dnsLookup(hostname, options, callback),
+  lookupPlaces(process.env.UV_THREADPOOL_SIZE),
+);
+const saveLookupTimeoutMs = 10_000;
+
+export function checkedLookup(
+  allow: EgressAllowList,
+  timeoutMs: number,
+): LookupFunction {
   return (hostname, options, callback) => {
-    dnsLookup(hostname, { all: true }, (error, addresses) => {
+    void lookupName(hostname, timeoutMs).then(({ error, addresses }) => {
       if (error) return callback(error, []);
       const [first] = addresses;
       const blocked = addresses.find(
@@ -161,8 +220,11 @@ export function resolveAllowed(
   allow: EgressAllowList,
   host: string,
 ): Promise<boolean> {
+  if (isIP(host) !== 0) {
+    return Promise.resolve(destinationAllowed(allow, host, host));
+  }
   return new Promise((resolve) => {
-    checkedLookup(allow)(host, { all: true }, (error) =>
+    checkedLookup(allow, saveLookupTimeoutMs)(host, { all: true }, (error) =>
       resolve(error === null),
     );
   });

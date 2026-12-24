@@ -1,17 +1,26 @@
+import dns, { type LookupAddress } from "node:dns";
+import { readFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import fc from "fast-check";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
+import { checkedRequest } from "../src/events/checked-request.ts";
 import {
   maxAttempts,
+  maxInFlightPerReceiver,
   nextAttemptDelaySeconds,
   retryDelaysSeconds,
 } from "../src/events/dispatcher.ts";
 import {
+  boundedLookup,
   destinationAllowed,
   hostOf,
   isPrivateAddress,
+  lookupPlaces,
   parseEgressAllow,
+  type ResolveName,
 } from "../src/events/egress.ts";
 import { typeMatches } from "../src/events/matching.ts";
+import { urlAllowed } from "../src/http/routes/webhooks.ts";
 
 const octet = fc.integer({ min: 0, max: 255 });
 const ipv4 = (
@@ -153,6 +162,225 @@ describe("the outbound address rule", () => {
     for (const entry of ["10.0.0.0/33", "bad host", "10.0.0.0/8/1", "*."]) {
       expect(() => parseEgressAllow(`ci.example.test,${entry}`)).toThrow(entry);
     }
+  });
+});
+
+function heldNames() {
+  const open = new Map<string, Parameters<ResolveName>[2]>();
+  const asked: string[] = [];
+  const starts = new Map<string, PromiseWithResolvers<void>>();
+  const start = (hostname: string) => {
+    const known = starts.get(hostname) ?? Promise.withResolvers<void>();
+    starts.set(hostname, known);
+    return known;
+  };
+  const end = (
+    hostname: string,
+    error: NodeJS.ErrnoException | null,
+    addresses: LookupAddress[],
+  ) => {
+    const callback = open.get(hostname);
+    open.delete(hostname);
+    callback?.(error, addresses);
+  };
+  const names = {
+    asked,
+    mostOpen: 0,
+    openedTwice: false,
+    resolveName: ((hostname, _options, callback) => {
+      names.openedTwice ||= open.has(hostname);
+      asked.push(hostname);
+      open.set(hostname, callback);
+      names.mostOpen = Math.max(names.mostOpen, open.size);
+      start(hostname).resolve();
+    }) satisfies ResolveName,
+    started: (hostname: string) => start(hostname).promise,
+    answer: (hostname: string, address: string) =>
+      end(hostname, null, [{ address, family: 4 }]),
+    fail: (hostname: string) =>
+      end(hostname, Object.assign(new Error(), { code: "ENOTFOUND" }), []),
+    failAll: () => {
+      for (const hostname of [...open.keys()]) names.fail(hostname);
+    },
+  };
+  return names;
+}
+
+function holdDnsLookups() {
+  const names = heldNames();
+  const stub = vi
+    .spyOn(dns, "lookup")
+    .mockImplementation(names.resolveName as typeof dns.lookup);
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    names.failAll();
+    stub.mockRestore();
+    syncBuiltinESMExports();
+  });
+  return names;
+}
+
+function fakeDeadlines() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+const found = (address: string) => ({
+  error: null,
+  addresses: [{ address, family: 4 }],
+});
+const timedOut = { error: { message: "timeout" }, addresses: [] };
+
+describe("name lookups for outbound requests", () => {
+  const none = parseEgressAllow(undefined);
+
+  test("the deliveries one receiver has in flight share one lookup, another name is looked up beside it, and a later request looks the name up again", async () => {
+    const names = heldNames();
+    const lookup = boundedLookup(names.resolveName, 2);
+    const deliveries = Array.from({ length: maxInFlightPerReceiver }, () =>
+      lookup("silent.example.test", 15_000),
+    );
+    const other = lookup("other.example.test", 15_000);
+    expect(names.asked).toEqual(["silent.example.test", "other.example.test"]);
+
+    names.answer("other.example.test", "203.0.113.7");
+    expect(await other).toEqual(found("203.0.113.7"));
+
+    names.answer("silent.example.test", "203.0.113.8");
+    expect(await Promise.all(deliveries)).toEqual(
+      deliveries.map(() => found("203.0.113.8")),
+    );
+
+    const later = lookup("silent.example.test", 15_000);
+    expect(names.asked).toHaveLength(3);
+    names.answer("silent.example.test", "203.0.113.9");
+    expect(await later).toEqual(found("203.0.113.9"));
+  });
+
+  test("no more lookups run at once than there are places, however many names are asked for, and each name gets its own answer", async () => {
+    const names = heldNames();
+    const lookup = boundedLookup(names.resolveName, 2);
+    const hostnames = Array.from(
+      { length: 12 },
+      (_, index) => `name-${index}.example.test`,
+    );
+    const waits = hostnames.map((hostname) => lookup(hostname, 15_000));
+    expect(names.asked).toEqual(hostnames.slice(0, 2));
+
+    for (const [index, hostname] of hostnames.entries()) {
+      await names.started(hostname);
+      if (index % 2 === 0) {
+        names.fail(hostname);
+        expect((await waits[index])?.error?.code).toBe("ENOTFOUND");
+      } else {
+        names.answer(hostname, `203.0.113.${index}`);
+        expect(await waits[index]).toEqual(found(`203.0.113.${index}`));
+      }
+    }
+    expect(names.asked).toEqual(hostnames);
+    expect(names.mostOpen).toBe(2);
+    expect(names.openedTwice).toBe(false);
+  });
+
+  test("a wait ends at its deadline, a name that waited for a place is never looked up, and a silent name keeps one place until its lookup ends", async () => {
+    fakeDeadlines();
+    const names = heldNames();
+    const lookup = boundedLookup(names.resolveName, 1);
+    const silent = lookup("silent.example.test", 2_000);
+    const gaveUp = lookup("gave-up.example.test", 1_000);
+    const patient = lookup("patient.example.test", 15_000);
+
+    vi.advanceTimersByTime(999);
+    expect(await Promise.race([gaveUp, "still waiting"])).toBe("still waiting");
+    vi.advanceTimersByTime(1);
+    expect(await gaveUp).toMatchObject(timedOut);
+
+    vi.advanceTimersByTime(1_000);
+    expect(await silent).toMatchObject(timedOut);
+    const joined = lookup("silent.example.test", 1_000);
+    expect(names.asked).toEqual(["silent.example.test"]);
+
+    names.answer("silent.example.test", "203.0.113.7");
+    expect(await joined).toEqual(found("203.0.113.7"));
+    await names.started("patient.example.test");
+    expect(names.asked).toEqual([
+      "silent.example.test",
+      "patient.example.test",
+    ]);
+    names.answer("patient.example.test", "203.0.113.8");
+    expect(await patient).toEqual(found("203.0.113.8"));
+  });
+
+  test("saving an address waits ten seconds for its name and then answers as for a name that does not resolve, and an IP address waits for no lookup", async () => {
+    fakeDeadlines();
+    const names = holdDnsLookups();
+    const saving = ["a", "b", "c"].map((name) =>
+      urlAllowed(none, `https://${name}.example.test/hook`),
+    );
+    expect(names.asked[0]).toBe("a.example.test");
+
+    expect(await urlAllowed(none, "https://203.0.113.7/hook")).toBe(true);
+    expect(await urlAllowed(none, "https://10.0.0.1/hook")).toBe(false);
+
+    vi.advanceTimersByTime(9_999);
+    expect(await Promise.race([saving[0], "still waiting"])).toBe(
+      "still waiting",
+    );
+    vi.advanceTimersByTime(1);
+    expect(await Promise.all(saving)).toEqual([false, false, false]);
+  });
+
+  test("a request whose name waits for a place fails at its own deadline with a timeout, and its name is not looked up afterwards", async () => {
+    fakeDeadlines();
+    const names = holdDnsLookups();
+    const saving = ["a", "b", "c"].map((name) =>
+      urlAllowed(none, `https://${name}.example.test/hook`),
+    );
+    const request = checkedRequest(
+      new URL("https://late.example.test/hook"),
+      { method: "POST", headers: {}, body: "" },
+      none,
+      { timeoutMs: 1_000, maxResponseBytes: 0, responseBody: "preview" },
+    );
+
+    vi.advanceTimersByTime(1_000);
+    expect(await request).toEqual({ kind: "failed", error: "timeout" });
+
+    for (const name of ["a", "b", "c"]) {
+      await names.started(`${name}.example.test`);
+      names.fail(`${name}.example.test`);
+    }
+    expect(await Promise.all(saving)).toEqual([false, false, false]);
+    const next = urlAllowed(none, "https://next.example.test/hook");
+    await Promise.race([
+      names.started("next.example.test"),
+      names.started("late.example.test"),
+    ]);
+    expect(names.asked).not.toContain("late.example.test");
+    names.answer("next.example.test", "203.0.113.7");
+    expect(await next).toBe(true);
+  });
+
+  test("the lookups never take every place the thread pool has for them, and the image's pool leaves room for a second name", () => {
+    const places = (threads: number) =>
+      Math.floor((threads + 1) / 2) - lookupPlaces(String(threads));
+    for (let threads = 3; threads <= 1024; threads += 1) {
+      expect(places(threads), String(threads)).toBeGreaterThanOrEqual(1);
+    }
+    expect(lookupPlaces(undefined)).toBe(1);
+    expect(lookupPlaces("not a number")).toBe(1);
+    expect(lookupPlaces("-8")).toBe(1);
+    expect(lookupPlaces("4096")).toBe(3);
+
+    const dockerfile = readFileSync(
+      new URL("../../../docker/Dockerfile", import.meta.url),
+      "utf8",
+    );
+    const [, imagePool] =
+      /^ENV UV_THREADPOOL_SIZE=(\d+)$/m.exec(dockerfile) ?? [];
+    expect(lookupPlaces(imagePool)).toBeGreaterThanOrEqual(2);
   });
 });
 

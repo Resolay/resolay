@@ -56,6 +56,8 @@ Webhook, chat integration, and push subscription URLs and identity provider issu
 
 The server checks the address it connects to on every request and when a URL or issuer is saved. Webhook, chat, and Web Push deliveries have a 15-second deadline. Chat reads up to 4 KiB of the response body. Webhook and Web Push deliveries close the response after the headers. Identity provider requests have a 10-second deadline, reject responses larger than 256 KiB, and do not follow redirects.
 
+Requests to the same name share one name lookup while it runs, and each of them checks every address of the answer. Node gives name lookups half of its thread pool. In the image, which sets `UV_THREADPOOL_SIZE=8`, three of those four places serve the requests under this rule and one stays free for the database connection. With Node's default of four threads, one place serves them and one stays free. A request that waits for a place fails at its own deadline. Saving a URL or issuer waits up to 10 seconds for its name and then answers `422 egress-blocked`.
+
 An identity provider's issuer and the endpoints Resolay contacts directly need allow-list entries if they resolve to a private or loopback address. This covers discovery, token, userinfo when needed, and any key-set request. The authorization endpoint is a browser destination and is outside this requirement.
 
 To allow a destination on your network, list it in `RESOLAY_EGRESS_ALLOW`, comma-separated.
