@@ -76,7 +76,7 @@ export function registerNotificationRoutes(
     if ("denied" in auth) return auth.denied;
     const named = await namedNotification(
       db,
-      auth.user,
+      auth.caller,
       c.req.valid("param").id,
       { archived: "refused" },
     );
@@ -97,7 +97,7 @@ export function registerNotificationRoutes(
     if ("denied" in auth) return auth.denied;
     const named = await namedNotification(
       db,
-      auth.user,
+      auth.caller,
       c.req.valid("param").id,
       { archived: "allowed" },
     );
@@ -115,7 +115,7 @@ export function registerNotificationRoutes(
       c.req.valid("json").upToId,
     );
     if (seq === null) return problem(c, "not-found");
-    await readAllUpTo(db, auth.user, seq);
+    await readAllUpTo(db, auth.caller, seq);
     return c.body(null, 204);
   });
 
@@ -128,7 +128,7 @@ export function registerNotificationRoutes(
       c.req.valid("json").upToId,
     );
     if (seq === null) return problem(c, "not-found");
-    await archiveReadUpTo(db, auth.user, seq);
+    await archiveReadUpTo(db, auth.caller, seq);
     return c.body(null, 204);
   });
 
@@ -138,11 +138,7 @@ export function registerNotificationRoutes(
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const located = await locateTask(
-      db,
-      auth.caller.actor,
-      c.req.valid("param").ref,
-    );
+    const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!located) return problem(c, "not-found");
     const rows = await readingSubscribersAfter(
       db,
@@ -158,7 +154,7 @@ export function registerNotificationRoutes(
     if ("denied" in auth) return auth.denied;
     const { actor: caller } = auth.caller;
     const { ref, userId } = c.req.valid("param");
-    const located = await locateTask(db, caller, ref);
+    const located = await locateTask(db, auth.caller, ref);
     if (!located) return problem(c, "not-found");
     const targetId = personNamed(userId, caller);
     const [target] = await db
@@ -188,7 +184,7 @@ export function registerNotificationRoutes(
     if ("denied" in auth) return auth.denied;
     const { actor: caller } = auth.caller;
     const { ref, userId } = c.req.valid("param");
-    const located = await locateTask(db, caller, ref);
+    const located = await locateTask(db, auth.caller, ref);
     if (!located) return problem(c, "not-found");
     await db
       .delete(taskSubscriber)

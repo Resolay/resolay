@@ -26,6 +26,7 @@ import {
 } from "drizzle-orm";
 import type { AnyPgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import type { Reader } from "../auth/scopes.ts";
 import {
   asksForEmail,
   categoriesGainingEmail,
@@ -135,7 +136,7 @@ export type InboxFilter = {
 
 export async function inboxGroups(
   db: Queryable,
-  caller: OutcomeReader & { actor: Actor },
+  caller: Reader,
   filter: InboxFilter,
 ): Promise<Notification[]> {
   const reader = caller.actor;
@@ -144,7 +145,7 @@ export async function inboxGroups(
       SELECT n.* FROM ${notification} n JOIN ${task} ON ${task.id} = n.task_id
       WHERE n.user_id = ${reader.id} AND n.archived_at IS NULL
         ${filter.taskId ? sql`AND n.task_id = ${filter.taskId}` : sql``}
-        AND ${readableBy(reader)}
+        AND ${readableBy(caller)}
     ), grouped AS (
       SELECT a.task_id, max(a.event_seq) AS newest_seq,
         bool_and(NOT ${awake(sql.raw("a.snoozed_until_at"))}) AS snoozed,
@@ -236,7 +237,7 @@ export type NamedNotification = { taskId: TaskId; eventSeq: number };
 
 export async function namedNotification(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   id: NotificationId,
   { archived }: { archived: "allowed" | "refused" },
 ): Promise<NamedNotification | null> {
@@ -247,7 +248,7 @@ export async function namedNotification(
     .where(
       and(
         eq(notification.id, id),
-        eq(notification.userId, reader.id as ActorId),
+        eq(notification.userId, reader.actor.id as ActorId),
         archived === "refused" ? isNull(notification.archivedAt) : undefined,
         visibleTo(reader),
       ),
@@ -307,9 +308,9 @@ export async function archiveGroup(
   await updateInIdOrder(db, groupUpTo(reader, named), archivedNow);
 }
 
-function shownUpTo(reader: Actor, eventSeq: number): SQL | undefined {
+function shownUpTo(reader: Reader, eventSeq: number): SQL | undefined {
   return and(
-    eq(notification.userId, reader.id as ActorId),
+    eq(notification.userId, reader.actor.id as ActorId),
     lte(notification.eventSeq, eventSeq),
     isNull(notification.archivedAt),
     sql`EXISTS (SELECT 1 FROM ${task} WHERE ${task.id} = ${notification.taskId} AND ${readableBy(reader)})`,
@@ -324,7 +325,7 @@ function shownUpTo(reader: Actor, eventSeq: number): SQL | undefined {
 
 export async function readAllUpTo(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   eventSeq: number,
 ): Promise<void> {
   await updateInIdOrder(
@@ -336,7 +337,7 @@ export async function readAllUpTo(
 
 export async function archiveReadUpTo(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   eventSeq: number,
 ): Promise<void> {
   await updateInIdOrder(

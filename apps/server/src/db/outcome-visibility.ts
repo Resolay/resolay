@@ -19,7 +19,7 @@ function activeActor(db: Queryable, reader: OutcomeReader) {
 }
 
 function canSeeAllOutcomes(db: Queryable, reader: OutcomeReader) {
-  if (reader.authority === "mcp") return undefined;
+  if (reader.authority !== "full") return undefined;
   return exists(
     db
       .select({ id: appUser.actorId })

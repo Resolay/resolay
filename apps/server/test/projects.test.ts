@@ -341,8 +341,8 @@ describe("project members", () => {
       "tasks:write",
       "admin",
     ]);
-    expect(await request("PUT", limited, { role: "admin" })).toBe(403);
-    expect(await request("DELETE", limited)).toBe(403);
+    expect(await request("PUT", limited, { role: "admin" })).toBe(404);
+    expect(await request("DELETE", limited)).toBe(404);
     expect(await roleOfNoah()).toBe("member");
     expect(await request("PUT", full, { role: "admin" })).toBe(200);
     expect(await roleOfNoah()).toBe("admin");

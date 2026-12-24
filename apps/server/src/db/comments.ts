@@ -1,5 +1,4 @@
 import {
-  type Actor,
   Comment,
   CommentId,
   type CommentListQuery,
@@ -9,6 +8,7 @@ import {
 } from "@resolay/schema";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
+import type { Reader } from "../auth/scopes.ts";
 import {
   type CommentChangeRefusal,
   type CommentRefusal,
@@ -52,7 +52,7 @@ async function draftComment(tx: Transaction) {
 
 export async function commentsAfter(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   ref: TaskRef,
   { type, limit }: Pick<CommentListQuery, "type" | "limit">,
   after: string | null,
@@ -79,11 +79,12 @@ export function shownRow(row: CommentRow): Comment {
 
 export async function addComment(
   tx: Transaction,
-  by: Actor,
+  caller: Reader,
   ref: TaskRef,
   request: CreateComment,
 ): Promise<Refusable<CommentWrite, CommentRefusal | NotFound>> {
-  const located = await locateTask(tx, by, ref, "share");
+  const by = caller.actor;
+  const located = await locateTask(tx, caller, ref, "share");
   if (!located) return { refusal: { problem: "not-found" } };
   const [parent] =
     request.parentId === null
@@ -115,7 +116,7 @@ export async function addComment(
 
 async function lockVisibleComment(
   tx: Transaction,
-  reader: Actor,
+  reader: Reader,
   id: CommentId,
 ): Promise<{ stored: Comment; projectId: ProjectId } | null> {
   const [row] = await tx
@@ -131,11 +132,12 @@ async function lockVisibleComment(
 
 export async function reviseComment(
   tx: Transaction,
-  by: Actor,
+  caller: Reader,
   id: CommentId,
   body: string,
 ): Promise<Refusable<CommentWrite, CommentChangeRefusal | NotFound>> {
-  const found = await lockVisibleComment(tx, by, id);
+  const by = caller.actor;
+  const found = await lockVisibleComment(tx, caller, id);
   if (!found) return { refusal: { problem: "not-found" } };
   const { at } = await draftComment(tx);
   const written = editComment(found.stored, found.projectId, by, body, {
@@ -154,10 +156,11 @@ export async function reviseComment(
 
 export async function retractComment(
   tx: Transaction,
-  by: Actor,
+  caller: Reader,
   id: CommentId,
 ): Promise<Refusable<CommentWrite, { problem: "forbidden" } | NotFound>> {
-  const found = await lockVisibleComment(tx, by, id);
+  const by = caller.actor;
+  const found = await lockVisibleComment(tx, caller, id);
   if (!found) return { refusal: { problem: "not-found" } };
   const { at } = await draftComment(tx);
   const written = deleteComment(found.stored, found.projectId, by, {

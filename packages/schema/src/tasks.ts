@@ -755,7 +755,7 @@ export const listTasksRoute = createRoute({
   responses: {
     200: {
       description:
-        "Tasks in the projects the caller belongs to, or in every project for a workspace admin, filtered and sorted.",
+        "Tasks in the projects the caller belongs to, or in every project for a workspace admin with the `admin` scope, filtered and sorted.",
       ...json(page(ListedTask)),
     },
     400: validationResponse,

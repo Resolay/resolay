@@ -30,7 +30,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
-import { hasAdminScope } from "../../auth/scopes.ts";
+import { actsAsWorkspaceAdmin, type Reader } from "../../auth/scopes.ts";
 import {
   isUniqueViolation,
   one,
@@ -84,11 +84,14 @@ async function refusalFor(
   projectId: ProjectId | null,
 ): Promise<ProjectRefusal | null> {
   if (projectId === null) {
-    return hasAdminScope(caller) ? null : { problem: "forbidden" };
+    return actsAsWorkspaceAdmin(caller) ? null : { problem: "forbidden" };
   }
-  const lookup = await projectFor(db, caller.actor, eq(project.id, projectId), {
-    manage: caller.scopes,
-  });
+  const lookup = await projectFor(
+    db,
+    caller,
+    eq(project.id, projectId),
+    "manage",
+  );
   return "problem" in lookup ? lookup : null;
 }
 
@@ -215,12 +218,12 @@ async function deleteLabels(
 
 async function scopeCondition(
   db: Queryable,
-  actor: Actor,
+  reader: Reader,
   key: string | undefined,
   column: PgColumn,
 ) {
   if (key === undefined) return { where: isNull(column) };
-  const lookup = await projectFor(db, actor, projectKeyIs(key), "read");
+  const lookup = await projectFor(db, reader, projectKeyIs(key), "read");
   if ("problem" in lookup) return lookup;
   return { where: or(isNull(column), eq(column, lookup.found.row.id)) };
 }
@@ -237,7 +240,7 @@ export function registerLabelRoutes(
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const scope = await scopeCondition(
       db,
-      auth.caller.actor,
+      auth.caller,
       key,
       labelGroup.projectId,
     );
@@ -365,12 +368,7 @@ export function registerLabelRoutes(
     const { limit, cursor, project: key } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const scope = await scopeCondition(
-      db,
-      auth.caller.actor,
-      key,
-      label.projectId,
-    );
+    const scope = await scopeCondition(db, auth.caller, key, label.projectId);
     if ("problem" in scope) return problem(c, scope.problem);
     const rows = await db
       .select()

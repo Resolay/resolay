@@ -5,7 +5,6 @@ import {
   type ActivityPage,
   type ActivityQuery,
   ActivityStatus,
-  type Actor,
   ActorId,
   activityExcerptLength,
   type CommentId,
@@ -20,6 +19,7 @@ import {
 import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import MarkdownIt from "markdown-it";
 import { z } from "zod";
+import type { Reader } from "../auth/scopes.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, unknownCursor } from "../http/pagination.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
@@ -117,7 +117,7 @@ function excerpt(body: string): string {
 
 async function activityRows(
   tx: Transaction,
-  reader: Actor,
+  reader: Reader,
   { actorId, kind, limit }: ActivityQuery,
   after: Cursor | null,
 ): Promise<Row[]> {
@@ -217,7 +217,7 @@ async function actorsOf(tx: Transaction, rows: readonly Row[]) {
 
 async function statusesOf(
   tx: Transaction,
-  reader: Actor,
+  reader: Reader,
   rows: readonly Row[],
 ) {
   const ids = new Set<StatusId>();
@@ -365,11 +365,11 @@ export async function listActivity(
     after = { at, id };
   }
   return db.transaction(async (tx) => {
-    const rows = await activityRows(tx, reader, query, after);
+    const rows = await activityRows(tx, caller, query, after);
     if (rows.length === 0) return { data: [], nextCursor: null };
     const shown = rows.slice(0, query.limit);
     const actors = await actorsOf(tx, shown);
-    const statuses = await statusesOf(tx, reader, shown);
+    const statuses = await statusesOf(tx, caller, shown);
     const visibleOutcome = shown.some((row) => row.changes?.outcomeId)
       ? await outcomeVisibility(tx, caller)
       : undefined;

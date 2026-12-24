@@ -34,7 +34,6 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { newTask } from "./task-fixtures.ts";
 
 const adminSessionOperations = new Set([
   "listAgentOAuthGrants",
@@ -1159,10 +1158,6 @@ async function unjoinedProject() {
   const { app, admin } = workspace;
   const mia = await addUser(workspace, "mia", "member", "mia@example.test");
   const project = await createProject(workspace, mia.credentials, "OPS");
-  const task = await newTask(workspace, mia.credentials, {
-    projectId: project.id,
-    title: "Rotate the keys",
-  });
   const workspaceAdminId = await adminId(workspace);
   const scopes = ["read", "tasks:write", "comments:write"];
   return {
@@ -1171,12 +1166,10 @@ async function unjoinedProject() {
     admin,
     mia,
     project,
-    task,
     workspaceAdminId,
     limited: await personalToken(workspace, admin, scopes),
     full: await personalToken(workspace, admin, [...scopes, "admin"]),
     member: await personalToken(workspace, mia.credentials, scopes),
-    oauth: await oauthToken(workspace, workspaceAdminId),
   };
 }
 
@@ -1212,7 +1205,7 @@ test("managing a project outside the admin's memberships requires the admin scop
       send(app, "GET", `${path}/chat-integrations`, { as }),
   };
   for (const [name, request] of Object.entries(requests)) {
-    expectProblem(await request(limited), 403, "forbidden", name);
+    expectProblem(await request(limited), 404, "not-found", name);
     expectSuccess(await request(full), `${name}: token with admin`);
     expectSuccess(await request(admin), `${name}: session`);
     expectSuccess(await request(member), `${name}: project admin's token`);
@@ -1238,56 +1231,6 @@ test("managing a project outside the admin's memberships requires the admin scop
     expectSuccess(await request(limited), `${name}: joined as project admin`);
   }
 }, 30_000);
-
-test("an admin's token without the admin scope still reads and writes tasks in every project", async () => {
-  const { app, project, task, limited } = await unjoinedProject();
-  const requests: [method: string, path: string, body?: unknown][] = [
-    ["GET", `/api/v1/projects/${project.key}`],
-    ["GET", `/api/v1/tasks/${task.identifier}`],
-    ["POST", "/api/v1/tasks", { projectId: project.id, title: "New task" }],
-    ["PATCH", `/api/v1/tasks/${task.identifier}`, { priority: 2 }],
-    ["POST", `/api/v1/tasks/${task.identifier}/comments`, { body: "Done." }],
-  ];
-  for (const [method, path, body] of requests) {
-    for (const headers of [{}, { "Resolay-Client": "mcp" }]) {
-      expectSuccess(
-        await send(app, method, path, { as: limited, body, headers }),
-        `${method} ${path} ${JSON.stringify(headers)}`,
-      );
-    }
-  }
-});
-
-test("an admin's OAuth connection reads and writes tasks in every project without managing it", async () => {
-  const { app, project, task, oauth } = await unjoinedProject();
-  const over = { as: oauth, mcpEndpoint: "/mcp" } as const;
-  const path = `/api/v1/projects/${project.key}`;
-  expectSuccess(await send(app, "GET", path, over), "read the project");
-  expectSuccess(
-    await send(app, "PATCH", `/api/v1/tasks/${task.identifier}`, {
-      ...over,
-      body: { priority: 2 },
-    }),
-    "change a task",
-  );
-  expectProblem(
-    await send(app, "PATCH", path, { ...over, body: { name: "Renamed" } }),
-    403,
-    "forbidden",
-  );
-  expectProblem(
-    await send(app, "POST", "/api/v1/labels", {
-      ...over,
-      body: { name: "Shared", color: "#82868e" },
-    }),
-    403,
-    "forbidden",
-  );
-  const events = await send(app, "GET", "/api/v1/events?limit=500", over);
-  expect(events.status).toBe(200);
-  expect(events.text).not.toContain("mia@example.test");
-  expect(events.text).not.toContain(project.id);
-});
 
 test("the webhooks:manage scope alone covers the webhooks of every owner", async () => {
   const workspace = await setUpWorkspace();

@@ -38,7 +38,7 @@ export function registerCommentRoutes(
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const rows = await commentsAfter(
       db,
-      auth.caller.actor,
+      auth.caller,
       c.req.valid("param").ref,
       query,
       start.after,
@@ -61,12 +61,15 @@ export function registerCommentRoutes(
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => addComment(tx, actor, ref, request),
+      (tx) => addComment(tx, auth.caller, ref, request),
       ({ comment }) => ({ status: 201, body: comment }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
     const body = Comment.parse(run.response.body);
-    if (run.replayed && !(await locateCurrentTask(db, actor, body.taskId)))
+    if (
+      run.replayed &&
+      !(await locateCurrentTask(db, auth.caller, body.taskId))
+    )
       return problem(c, "not-found");
     return c.json(body, 201, replayHeaders(run.replayed));
   });
@@ -74,11 +77,10 @@ export function registerCommentRoutes(
   app.openapi(updateCommentRoute, async (c) => {
     const auth = authorize(c, "comments:write");
     if ("denied" in auth) return auth.denied;
-    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const { body } = c.req.valid("json");
     const done = await transactRefusable(db, (tx) =>
-      reviseComment(tx, actor, id, body),
+      reviseComment(tx, auth.caller, id, body),
     );
     if ("refusal" in done) return problem(c, done.refusal.problem);
     return c.json(done.result.comment, 200);
@@ -87,10 +89,9 @@ export function registerCommentRoutes(
   app.openapi(deleteCommentRoute, async (c) => {
     const auth = authorize(c, "comments:write");
     if ("denied" in auth) return auth.denied;
-    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const done = await transactRefusable(db, (tx) =>
-      retractComment(tx, actor, id),
+      retractComment(tx, auth.caller, id),
     );
     if ("refusal" in done) return problem(c, done.refusal.problem);
     return c.body(null, 204);

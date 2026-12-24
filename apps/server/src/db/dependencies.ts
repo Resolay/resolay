@@ -1,5 +1,4 @@
 import {
-  type Actor,
   Dependency,
   DependencyId,
   type TaskChange,
@@ -10,6 +9,7 @@ import {
 } from "@resolay/schema";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import type { Reader } from "../auth/scopes.ts";
 import {
   addDependency,
   type CycleStep,
@@ -55,7 +55,7 @@ async function draftDependency(tx: Transaction) {
 
 async function locatePair(
   tx: Transaction,
-  reader: Actor,
+  reader: Reader,
   ref: TaskRef,
   blockerRef: TaskRef,
 ): Promise<{ blockedId: TaskId; blockerId: TaskId } | null> {
@@ -110,7 +110,7 @@ function nodeOf({
 
 async function cycleThrough(
   tx: Transaction,
-  reader: Actor,
+  reader: Reader,
   blocker: Dependent,
   blocked: Dependent,
 ): Promise<CycleStep[] | null> {
@@ -183,7 +183,7 @@ async function recordHistory(
 
 export async function linkTasks(
   tx: Transaction,
-  by: Actor,
+  caller: Reader,
   ref: TaskRef,
   blockerRef: TaskRef,
 ): Promise<
@@ -192,7 +192,8 @@ export async function linkTasks(
     DependencyRefusal | NotFound
   >
 > {
-  const pair = await locatePair(tx, by, ref, blockerRef);
+  const by = caller.actor;
+  const pair = await locatePair(tx, caller, ref, blockerRef);
   if (!pair) return { refusal: { problem: "not-found" } };
   await lockTaskGraph(tx);
   const loaded = await loadPair(tx, pair);
@@ -200,7 +201,7 @@ export async function linkTasks(
   const cycle =
     existing || pair.blockerId === pair.blockedId
       ? null
-      : await cycleThrough(tx, by, blocker, blocked);
+      : await cycleThrough(tx, caller, blocker, blocked);
   const draft = await draftDependency(tx);
   const outcome = addDependency(
     nodeOf(blocker),
@@ -229,11 +230,12 @@ export async function linkTasks(
 
 export async function unlinkTasks(
   tx: Transaction,
-  by: Actor,
+  caller: Reader,
   ref: TaskRef,
   blockerRef: TaskRef,
 ): Promise<Refusable<null, NotFound>> {
-  const pair = await locatePair(tx, by, ref, blockerRef);
+  const by = caller.actor;
+  const pair = await locatePair(tx, caller, ref, blockerRef);
   if (!pair) return { refusal: { problem: "not-found" } };
   await lockTaskGraph(tx);
   const loaded = await loadPair(tx, pair);
@@ -268,12 +270,12 @@ const edgeWrites = { link: linkTasks, unlink: unlinkTasks };
 
 export async function editDependencies(
   tx: Transaction,
-  by: Actor,
+  caller: Reader,
   edits: readonly EdgeEdit[],
 ): Promise<Refusable<null, DependencyRefusal | NotFound>> {
   const events: NewEvent[] = [];
   for (const { edit, blocked, blocker } of edits) {
-    const written = await edgeWrites[edit](tx, by, blocked, blocker);
+    const written = await edgeWrites[edit](tx, caller, blocked, blocker);
     if ("refusal" in written) return written;
     events.push(...written.events);
   }

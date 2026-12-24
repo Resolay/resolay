@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { hasAdminScope } from "../auth/scopes.ts";
+import { actsAsWorkspaceAdmin } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
 import { actor, appUser, projectMember } from "../db/schema.ts";
 import type { Caller } from "../http/caller.ts";
@@ -36,5 +36,5 @@ export async function viewerOfCaller(
   caller: Caller,
 ): Promise<Viewer> {
   const viewer = await viewerOf(db, caller.actor.id);
-  return { ...viewer, isAdmin: viewer.isAdmin && hasAdminScope(caller) };
+  return { ...viewer, isAdmin: viewer.isAdmin && actsAsWorkspaceAdmin(caller) };
 }

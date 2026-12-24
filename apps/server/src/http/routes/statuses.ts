@@ -116,9 +116,9 @@ async function lockedStatuses(
   if (!found) return { problem: "not-found" };
   const lookup = await projectFor(
     tx,
-    caller.actor,
+    caller,
     eq(project.id, found.projectId),
-    { manage: caller.scopes },
+    "manage",
     { lock: true },
   );
   if ("problem" in lookup) return lookup;
@@ -141,7 +141,7 @@ export function registerStatusRoutes(
       const { key } = c.req.valid("param");
       const lookup = await projectFor(
         db,
-        auth.caller.actor,
+        auth.caller,
         projectKeyIs(key),
         "read",
       );
@@ -166,9 +166,9 @@ export function registerStatusRoutes(
           async (tx) => {
             const lookup = await projectFor(
               tx,
-              actor,
+              auth.caller,
               projectKeyIs(key),
-              { manage: auth.caller.scopes },
+              "manage",
               { lock: true },
             );
             if ("problem" in lookup) return { result: lookup, events: [] };

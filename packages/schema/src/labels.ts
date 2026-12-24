@@ -117,7 +117,7 @@ const projectNotFound = problemResponse(
   "No such project is visible to the caller.",
 );
 const manageForbidden = problemResponse(
-  "A project-scoped entry needs a project admin or a workspace admin, and a workspace-wide one needs a workspace admin. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
+  "A project-scoped entry needs a project admin or a workspace admin with the `admin` scope, and a workspace-wide one needs a workspace admin with the `admin` scope. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
 );
 const groupNotFound = problemResponse(
   "No such label group is visible to the caller.",

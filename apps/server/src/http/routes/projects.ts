@@ -21,7 +21,7 @@ import {
   updateTeamRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
-import { isWorkspaceAdmin } from "../../auth/scopes.ts";
+import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
 import { lockTaskGraph } from "../../db/locks.ts";
 import {
@@ -105,7 +105,9 @@ export function registerProjectRoutes(
       )
       .where(
         and(
-          isWorkspaceAdmin(me) ? undefined : isNotNull(projectMember.role),
+          actsAsWorkspaceAdmin(auth.caller)
+            ? undefined
+            : isNotNull(projectMember.role),
           start.after
             ? gt(project.id, ProjectId.parse(start.after))
             : undefined,
@@ -141,12 +143,7 @@ export function registerProjectRoutes(
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const { key } = c.req.valid("param");
-    const lookup = await projectFor(
-      db,
-      auth.caller.actor,
-      projectKeyIs(key),
-      "read",
-    );
+    const lookup = await projectFor(db, auth.caller, projectKeyIs(key), "read");
     if ("problem" in lookup) return problem(c, lookup.problem);
     return c.json(toProject(lookup.found), 200);
   });
@@ -162,9 +159,9 @@ export function registerProjectRoutes(
     >(db, async (tx) => {
       const lookup = await projectFor(
         tx,
-        me,
+        auth.caller,
         projectKeyIs(key),
-        { manage: auth.caller.scopes },
+        "manage",
         { lock: true },
       );
       if ("problem" in lookup) return { result: lookup, events: [] };
@@ -220,7 +217,7 @@ export function registerProjectRoutes(
         return problem(c, "validation", { errors: start.errors });
       const lookup = await projectFor(
         db,
-        auth.caller.actor,
+        auth.caller,
         projectKeyIs(key),
         "read",
       );
@@ -252,9 +249,12 @@ export function registerProjectRoutes(
         | { problem: "actor-not-eligible" }
         | { member: ProjectMember; added: boolean }
       >(db, async (tx) => {
-        const lookup = await projectFor(tx, me, projectKeyIs(key), {
-          manage: auth.caller.scopes,
-        });
+        const lookup = await projectFor(
+          tx,
+          auth.caller,
+          projectKeyIs(key),
+          "manage",
+        );
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
         const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
@@ -331,9 +331,9 @@ export function registerProjectRoutes(
         async (tx) => {
           const lookup = await projectFor(
             tx,
-            me,
+            auth.caller,
             projectKeyIs(key),
-            actorId === me.id ? "read" : { manage: auth.caller.scopes },
+            actorId === me.id ? "read" : "manage",
           );
           if ("problem" in lookup) return { result: lookup, events: [] };
           const projectId = lookup.found.row.id;
