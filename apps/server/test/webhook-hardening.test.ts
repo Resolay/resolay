@@ -636,8 +636,45 @@ describe("webhook hardening", () => {
       state: "pending",
       attempt: 1,
       last_status: null,
+      last_error:
+        "The signing secret does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or rotate the signing secret.",
     });
-    expect(rows[0].last_error).toContain("dispatcher:");
+  });
+
+  test("a custom header sealed under another key fails the attempt with an error that says how to fix it", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    const lostKey = parseSecretKey(randomBytes(32).toString("base64"));
+    if (lostKey === null) throw new Error("the lost key did not parse");
+    await workspace.pool.query(
+      "UPDATE webhook_subscription SET custom_headers = $1 WHERE id = $2",
+      [
+        JSON.stringify([
+          {
+            name: "Authorization",
+            sealedValue: seal(lostKey, "Bearer unreadable").toString("base64"),
+          },
+        ]),
+        hook.id,
+      ],
+    );
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toHaveLength(0);
+    const { rows } = await workspace.pool.query(
+      "SELECT state, attempt, last_status, last_error FROM webhook_delivery WHERE subscription_id = $1",
+      [hook.id],
+    );
+    expect(rows).toEqual([
+      {
+        state: "pending",
+        attempt: 1,
+        last_status: null,
+        last_error:
+          "A custom header does not open with RESOLAY_SECRET_KEY. Restore the key it was saved with, or enter the custom headers again.",
+      },
+    ]);
   });
 
   test("a huge Retry-After is capped and the attempt still counts", async () => {

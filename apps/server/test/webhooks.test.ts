@@ -100,6 +100,12 @@ async function makeDue(workspace: Workspace) {
   );
 }
 
+async function setAttempts(workspace: Workspace, attempts: number) {
+  await workspace.pool.query("UPDATE webhook_delivery SET attempt = $1", [
+    attempts,
+  ]);
+}
+
 async function deliveries(workspace: Workspace, id: string) {
   const sent = await send(
     workspace.app,
@@ -516,6 +522,93 @@ describe("webhook delivery", () => {
       "failing",
     );
   });
+
+  test.each([
+    { answer: 410, failedBefore: 0 },
+    { answer: 410, failedBefore: maxAttempts - 1 },
+    { answer: 500, failedBefore: maxAttempts - 1 },
+  ])(
+    "a $answer after $failedBefore failed attempts, from a URL that is replaced while it answers, leaves the subscription on and the delivery goes to the new URL",
+    async ({ answer, failedBefore }) => {
+      const workspace = await setUpWorkspace();
+      const before = await startReceiver();
+      const after = await startReceiver();
+      const hook = await subscribe(workspace, before.url);
+      await addUser(workspace, "mia");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      await setAttempts(workspace, failedBefore);
+      before.respondWith([
+        {
+          status: answer,
+          beforeReplying: async () => {
+            const moved = await send(
+              workspace.app,
+              "PATCH",
+              `/api/v1/webhooks/${hook.id}`,
+              { as: workspace.admin, body: { url: after.url } },
+            );
+            expect(moved.status).toBe(200);
+          },
+        },
+      ]);
+      await sendDue(deps);
+      expect(before.received).toHaveLength(1);
+      expect(await subscription(workspace, hook.id)).toMatchObject({
+        url: after.url,
+        disabledReason: null,
+      });
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "pending", attempt: failedBefore, lastStatus: answer },
+      ]);
+
+      await makeDue(workspace);
+      await sendDue(deps);
+      expect(after.received).toHaveLength(1);
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "succeeded", attempt: failedBefore + 1 },
+      ]);
+    },
+  );
+
+  test.each([0, maxAttempts - 1])(
+    "a failure inside the server after %i failed attempts does not count as an attempt",
+    async (failedBefore) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      await setAttempts(workspace, failedBefore);
+      await workspace.pool.query(
+        "ALTER TABLE project_member RENAME TO project_member_offline",
+      );
+      await sendDue(deps);
+      await workspace.pool.query(
+        "ALTER TABLE project_member_offline RENAME TO project_member",
+      );
+      expect(receiver.received).toHaveLength(0);
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        {
+          state: "pending",
+          attempt: failedBefore,
+          lastStatus: null,
+          lastError: expect.stringContaining("dispatcher:"),
+        },
+      ]);
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+
+      await makeDue(workspace);
+      await sendDue(deps);
+      expect(receiver.received).toHaveLength(1);
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "succeeded", attempt: failedBefore + 1, lastError: null },
+      ]);
+    },
+  );
 
   test("a paused subscription sends nothing, then resumes from where fan-out stopped", async () => {
     const workspace = await setUpWorkspace();
