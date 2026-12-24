@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { getInviteRoute } from "@resolay/schema";
 import { expect, test } from "vitest";
 import {
   compareVersions,
@@ -16,9 +20,24 @@ import {
   redacted,
   sectionsRequiredFrom,
   seqsRunFromOneWithoutGap,
+  sessionCaller,
   type WrittenComment,
   withoutField,
 } from "./upgrade-common.ts";
+
+test("a failed invite preview shows no token", async () => {
+  const receiver = createServer((_, response) => response.writeHead(404).end());
+  await once(receiver.listen(0, "127.0.0.1"), "listening");
+  const { port } = receiver.address() as AddressInfo;
+  await expect(
+    sessionCaller(`http://127.0.0.1:${port}`, "admin").call(getInviteRoute, {
+      params: { token: "invite-token" },
+    }),
+  ).rejects.toThrow(
+    "GET /api/v1/invite-tokens/[redacted] as admin answered 404",
+  );
+  receiver.close();
+});
 
 const seeded: Json = {
   id: "t1",
@@ -295,6 +314,7 @@ test("versions compare numerically, part by part", () => {
 
 const beforeEverySection = "0.0.9";
 
+const held = { id: "u1", headers: {} };
 const completeManifest: Manifest = {
   sections: [
     "people",
@@ -311,6 +331,7 @@ const completeManifest: Manifest = {
     memberToken: { kind: "personalAccessToken", token: "t" },
     agent: { kind: "clientCredentials", clientId: "c", clientSecret: "s" },
   },
+  signedIn: { admin: held, member: held, memberToken: held, agent: held },
   snapshots: (
     [
       "people",
@@ -328,6 +349,7 @@ const completeManifest: Manifest = {
       webhookId: `w-${section}`,
       receiverPath: `/${section}`,
       secret: "whsec_x",
+      lastSeq: 1,
     }),
   ),
   chats: (["slack", "discord"] as const).map((target) => ({
@@ -369,6 +391,12 @@ test("a manifest of a seed that ran the identity providers section needs the ide
 
 test("a manifest with everything its sections promise has no gaps", () => {
   expect(manifestGaps(completeManifest, beforeEverySection)).toEqual([]);
+});
+
+test("a manifest without the sessions and tokens that its callers hold is refused", () => {
+  expect(
+    manifestGaps({ ...completeManifest, signedIn: {} }, beforeEverySection),
+  ).toContain("the session or token that the agent already holds");
 });
 
 test("a manifest without webhooks lacks both webhook endpoints", () => {

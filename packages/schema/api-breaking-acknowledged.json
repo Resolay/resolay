@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "baseTag": "v0.5.0",
+    "file": "packages/schema/openapi.json",
+    "id": "required-response-header-removed",
+    "at": "POST /api/v1/chat-integrations/{id}/ping",
+    "text": "the mandatory response header `X-RateLimit-Requests-Limit` removed for the status `429` [a3370cc22d0f]",
+    "reason": "A test message over its own limit now answers 429 to callers with a session cookie too, and those answers never carry the hourly X-RateLimit-Requests-* headers. Answers to tokens still carry them."
+  },
+  {
+    "baseTag": "v0.5.0",
+    "file": "packages/schema/openapi.json",
+    "id": "required-response-header-removed",
+    "at": "POST /api/v1/chat-integrations/{id}/ping",
+    "text": "the mandatory response header `X-RateLimit-Requests-Remaining` removed for the status `429` [a3370cc22d0f]",
+    "reason": "A test message over its own limit now answers 429 to callers with a session cookie too, and those answers never carry the hourly X-RateLimit-Requests-* headers. Answers to tokens still carry them."
+  },
+  {
+    "baseTag": "v0.5.0",
+    "file": "packages/schema/openapi.json",
+    "id": "required-response-header-removed",
+    "at": "POST /api/v1/chat-integrations/{id}/ping",
+    "text": "the mandatory response header `X-RateLimit-Requests-Reset` removed for the status `429` [a3370cc22d0f]",
+    "reason": "A test message over its own limit now answers 429 to callers with a session cookie too, and those answers never carry the hourly X-RateLimit-Requests-* headers. Answers to tokens still carry them."
+  }
+]

@@ -75,6 +75,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
 | Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails. Firefox and WebKit run the Inbox, push, and offline tests.                         |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
+| Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token from an earlier release does not work after the upgrade to the built image.      |
 
 While you plan a change, run `pnpm preflight --plan <file>...` to list the checks those files need. Before you push, run `pnpm preflight`. It runs the fast checks that the changes on your branch need, uncommitted files included, and names the heavy and CI-only checks it did not run. Add `--heavy` to run the heavy checks too.
 
