@@ -1,10 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { createProjectRoute, createTaskRoute } from "@resolay/schema";
+import {
+  createProjectRoute,
+  createTaskRoute,
+  getTaskRoute,
+  loginRoute,
+} from "@resolay/schema";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { newReader, workspace } from "./people.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
@@ -185,6 +190,17 @@ test("a direct task link opens the task after signing in, and Sign out in the wo
   await expect(page).toHaveURL("/sign-in");
 });
 
+test("signing in with a return path that names another site opens the start page of this site", async ({
+  page,
+}) => {
+  await page.goto("/sign-in?redirect=%2F%09%2Fother.example.test%2Fx");
+  await page.getByLabel("Email").fill(admin.email);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+});
+
 test("signing out in one tab takes the other tab from its task to the sign-in page, and signing in as another person there opens the task again for that person", async ({
   page,
   context,
@@ -231,4 +247,142 @@ test("signing out in one tab takes the other tab from its task to the sign-in pa
   await expect(await openWorkspaceMenu(page)).toContainText(
     second.credentials.email,
   );
+});
+
+async function twoPeopleAndATaskOfTheSecond() {
+  const { api, project } = await workspace();
+  const first = await newReader(api, project);
+  const second = await newReader(api, project);
+  const title = `Mend the gate ${suffix()}`;
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title, assigneeId: second.user.id },
+  });
+  const savedDescription = async () =>
+    (await api.request(getTaskRoute, { params: { ref: task.identifier } }))
+      .description;
+  return {
+    first,
+    second,
+    title,
+    savedDescription,
+    path: `/tasks/${task.identifier}`,
+  };
+}
+
+function questionsBeforeLeaving(page: Page): string[] {
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void dialog.dismiss();
+  });
+  return asked;
+}
+
+async function signOut(page: Page) {
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
+}
+
+async function loseTheSession(page: Page) {
+  await page.context().clearCookies();
+  await page.getByRole("link", { name: "Inbox" }).click();
+}
+
+async function signInOnThePage(page: Page, { credentials }: Reader) {
+  await page.getByLabel("Email").fill(credentials.email);
+  await page.getByLabel("Password").fill(credentials.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+async function signInElsewhereAndGoBack(page: Page, { credentials }: Reader) {
+  const status = await page.evaluate(
+    `fetch(${JSON.stringify(loginRoute.path)}, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: ${JSON.stringify(JSON.stringify(credentials))},
+    }).then((answer) => answer.status)`,
+  );
+  expect(status).toBe(200);
+  await page.goBack();
+}
+
+for (const [how, leave, arrive] of [
+  [
+    "signs out, the next person to sign in on that page",
+    signOut,
+    signInOnThePage,
+  ],
+  [
+    "loses the session, the next person to sign in on that page",
+    loseTheSession,
+    signInOnThePage,
+  ],
+  [
+    "signs out, the next person, who signed in elsewhere and goes back,",
+    signOut,
+    signInElsewhereAndGoBack,
+  ],
+  [
+    "loses the session, the next person, who signed in elsewhere and goes back,",
+    loseTheSession,
+    signInElsewhereAndGoBack,
+  ],
+] as const) {
+  test(`after a person with a description that could not be saved ${how} opens the task without that text, and none of it is saved`, async ({
+    page,
+  }) => {
+    const { first, second, title, savedDescription, path } =
+      await twoPeopleAndATaskOfTheSecond();
+    await signIn(page, first.credentials);
+    await page.goto(path);
+    await page.route(`**/api/v1${path}`, (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({ status: 500, body: "" })
+        : route.fallback(),
+    );
+    const description = page.getByRole("region", { name: "Description" });
+    await description.getByRole("textbox").click();
+    await page.keyboard.type("Not saved yet.");
+    await expect(description.getByRole("alert")).toBeVisible();
+
+    const asked = questionsBeforeLeaving(page);
+    await leave(page);
+    await expect(page).toHaveURL(({ pathname }) => pathname === "/sign-in");
+    await page.unroute(`**/api/v1${path}`);
+    await arrive(page, second);
+    await page.getByRole("link", { name: "My tasks" }).click();
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "GET" && request.url().includes("/tasks/"))
+        writes.push(`${request.method()} ${request.url()}`);
+    });
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await description.getByRole("textbox").click();
+    await page.getByRole("textbox", { name: "Comment" }).click();
+
+    await expect(description).not.toContainText("Not saved yet.");
+    await expect(await openWorkspaceMenu(page)).toContainText(
+      second.credentials.email,
+    );
+    expect(writes).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(await savedDescription()).toBe("");
+  });
+}
+
+test("a description typed just before signing out is saved", async ({
+  page,
+}) => {
+  const { second, title, savedDescription, path } =
+    await twoPeopleAndATaskOfTheSecond();
+  await signIn(page, second.credentials);
+  await page.goto(path);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await page.getByRole("textbox", { name: "Description" }).click();
+  await page.keyboard.type("Saved on the way out.");
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/sign-in");
+  await expect.poll(savedDescription).toBe("Saved on the way out.");
 });
