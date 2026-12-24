@@ -9,6 +9,7 @@ import { clientRefOf } from "../src/auth/oauth/clients.ts";
 import {
   isRegisteredRedirectUri,
   redirectTargetOf,
+  redirectWith,
 } from "../src/auth/oauth/redirect-uri.ts";
 import {
   type PresentedRefresh,
@@ -258,6 +259,36 @@ describe("a requested redirect URI against the registered ones", () => {
     "registered %s does not match %s: scheme, host, path, and query match as written, and the port too unless the URI is http on a loopback host",
     (registered, requested) => {
       expect(isRegisteredRedirectUri([registered], requested)).toBe(false);
+    },
+  );
+});
+
+describe("the answer redirect", () => {
+  const issuer = "https://resolay.example.test";
+  const answers = [
+    { code: "c0de", state: "state-1", iss: issuer },
+    { error: "access_denied", state: "state-1", iss: issuer },
+  ];
+
+  test.each([
+    ["https://client.example.test/cb", "https://client.example.test/cb?"],
+    [
+      "https://client.example.test/cb?a=1",
+      "https://client.example.test/cb?a=1&",
+    ],
+    ["https://client.example.test/cb?", "https://client.example.test/cb?"],
+    [
+      "https://client.example.test/cb??a=1",
+      "https://client.example.test/cb??a=1&",
+    ],
+  ])(
+    "to %s keeps its query and adds a success or error answer after it",
+    (registered, kept) => {
+      for (const answer of answers) {
+        expect(redirectWith(registered, answer)).toBe(
+          `${kept}${new URLSearchParams(answer)}`,
+        );
+      }
     },
   );
 });

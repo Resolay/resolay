@@ -74,6 +74,6 @@ export function redirectWith(
       value === null ? [] : [[name, value]],
     ),
   );
-  url.search = url.search ? `${url.search.slice(1)}&${answer}` : `${answer}`;
+  url.search = url.search ? `${url.search}&${answer}` : `${answer}`;
   return url.href;
 }
