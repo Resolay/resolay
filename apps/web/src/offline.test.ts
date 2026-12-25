@@ -269,6 +269,18 @@ describe("pull request details in an answer that is saved", () => {
     });
   });
 
+  test("the state is left out of a task and of every task in a list, which keep their other fields", async () => {
+    const task = { title: "Pack the tent", pullRequestCount: 1 };
+    const shown = { ...task, pullRequestState: "open" };
+    const saved = { ...task, pullRequestState: null };
+    const list = { data: [shown, shown], nextCursor: null };
+    const cleaned = async (answer: object) =>
+      (await withoutPullRequestDetails(Response.json(answer))).json();
+
+    expect(await cleaned(shown)).toEqual(saved);
+    expect(await cleaned(list)).toEqual({ ...list, data: [saved, saved] });
+  });
+
   test.each([
     ["without links", Response.json({ title: "Pack the tent" })],
     ["that is not JSON", new Response("<p>Pack the tent</p>")],

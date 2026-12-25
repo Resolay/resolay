@@ -17,6 +17,7 @@ import {
   act,
   commentOn,
   eventsAfter,
+  inEvents,
   lastSeq,
   link,
   newTask,
@@ -608,7 +609,7 @@ describe("what a team or workspace webhook shows", () => {
     const { created, moved, mia, sent } = await movedIntoOps(workspace);
     for (const { updated, assigned } of sent) {
       expect(updated.data.object).toEqual({
-        ...moved,
+        ...inEvents(moved),
         teamId: moved.projectId,
       });
       const { context } = assigned.data;

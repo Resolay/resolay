@@ -116,14 +116,21 @@ export function savedAnswerReasonOf(
 
 const withoutDetails = (link: object) => ({ ...link, details: null });
 
+function withoutGitHubValues(key: string, value: unknown) {
+  if (key === "pullRequestState") return null;
+  return key === "pullRequests" && Array.isArray(value)
+    ? value.map(withoutDetails)
+    : value;
+}
+
 export async function withoutPullRequestDetails(response: Response) {
-  const answer = await response
-    .clone()
-    .json()
-    .catch(() => null);
-  if (!Array.isArray(answer?.pullRequests)) return response;
-  const pullRequests = answer.pullRequests.map(withoutDetails);
-  return new Response(JSON.stringify({ ...answer, pullRequests }), response);
+  const answer = await response.clone().text();
+  return answer.includes('"pullRequest')
+    ? new Response(
+        JSON.stringify(JSON.parse(answer, withoutGitHubValues)),
+        response,
+      )
+    : response;
 }
 
 export async function savedAnswerInTheSameSession({
