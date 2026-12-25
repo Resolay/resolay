@@ -1,18 +1,22 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveOutcomeRoute,
   type CreateTask,
+  createLabelRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
   listStatusesRoute,
   listTasksRoute,
+  setProjectMemberRoute,
   type Task,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { newReader, workspace } from "./people.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
@@ -156,7 +160,15 @@ test("sub-tasks are added one after another with the team, priority, project and
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: `Harvest ${project.key}`, leadTeamId: project.id },
   });
+  const label = await api.request(createLabelRoute, {
+    body: {
+      name: `Fruit ${project.key}`,
+      color: "#aa3300",
+      projectId: project.id,
+    },
+  });
   const task = await newTask("Pick the apples", {
+    labelIds: [label.id],
     priority: 2,
     outcomeId: outcome.id,
     assigneeId: reader.user.id,
@@ -215,10 +227,8 @@ test("a sub-task of a task that somebody else owns starts without an assignee", 
   expect((await childrenOf(task))[0]?.assigneeId).toBeNull();
 });
 
-test("a refused sub-task and one whose answer is lost keep the text and say why, and sending it again adds it once", async ({
-  page,
-}) => {
-  const { newTask, reader, childrenOf } = await team();
+test("a refused sub-task keeps the text and says why", async ({ page }) => {
+  const { newTask, reader } = await team();
   const task = await newTask("Prune the vines");
   await signIn(page, reader.credentials);
   const shown = await open(page, task);
@@ -238,25 +248,124 @@ test("a refused sub-task and one whose answer is lost keep the text and say why,
   await shown.field.press("Enter");
   await expect(shown.section.getByRole("alert")).toHaveText("Not allowed here");
   await expect(shown.field).toHaveValue("Sharpen the shears");
+});
 
-  await page.unroute("**/api/v1/tasks");
-  await page.route("**/api/v1/tasks", async (route) => {
-    await route.fetch();
-    await route.abort();
+for (const meanwhile of [
+  "the parent changed",
+  "a space was typed after the title",
+]) {
+  test(`a sub-task whose answer was lost keeps the text, and sending it again adds it once, also when ${meanwhile}`, async ({
+    page,
+  }) => {
+    const { newTask, reader, childrenOf } = await team();
+    const task = await newTask("Prune the vines");
+    await signIn(page, reader.credentials);
+    const shown = await open(page, task);
+    await shown.add.click();
+    await shown.field.fill("Sharpen the shears");
+    await page.route("**/api/v1/tasks", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await shown.field.press("Enter");
+    await expect(shown.section.getByRole("alert")).toContainText("offline");
+    await expect(shown.field).toHaveValue("Sharpen the shears");
+    expect(await childrenOf(task)).toHaveLength(1);
+
+    await page.unroute("**/api/v1/tasks");
+    await page.evaluate("window.dispatchEvent(new Event('online'))");
+    if (meanwhile === "the parent changed") {
+      await page.getByRole("button", { name: /^Priority: / }).click();
+      await page.getByRole("menuitem", { name: "High" }).click();
+      await expect(
+        page.getByRole("button", { name: "Priority: High" }),
+      ).toBeVisible();
+    } else await shown.field.fill("Sharpen the shears ");
+    const again = answered(page, "POST", /\/tasks$/);
+    await shown.field.press("Enter");
+    expect((await again).headers()["idempotency-replayed"]).toBe("true");
+    await expect(shown.subtasks.getByRole("link")).toHaveCount(1);
+    await expect(shown.field).toHaveValue("");
+    expect(await childrenOf(task)).toHaveLength(1);
   });
-  await shown.field.press("Enter");
-  await expect(shown.section.getByRole("alert")).toContainText("offline");
-  await expect(shown.field).toHaveValue("Sharpen the shears");
-  expect(await childrenOf(task)).toHaveLength(1);
+}
 
-  await page.unroute("**/api/v1/tasks");
-  await page.evaluate("window.dispatchEvent(new Event('online'))");
-  const again = answered(page, "POST", /\/tasks$/);
+test("a sub-task that is saved late leaves the next title that is being typed", async ({
+  page,
+}) => {
+  const { newTask, reader } = await team();
+  const task = await newTask("Turn the hay");
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks", async (route) => {
+    arrived.resolve();
+    await held.promise;
+    await route.fallback();
+  });
+  await shown.add.click();
+  await shown.field.fill("Rake the north side");
   await shown.field.press("Enter");
-  expect((await again).headers()["idempotency-replayed"]).toBe("true");
+  await arrived.promise;
+  await shown.field.press("Escape");
+  await shown.add.click();
+  await shown.field.fill("Rake the south side");
+  held.resolve();
+  await expect(shown.subtasks.getByRole("link")).toHaveCount(1);
+  await expect(shown.field).toHaveValue("Rake the south side");
+});
+
+test("a sub-task of a task in an archived project is refused once with its title kept, and is then added without the project", async ({
+  page,
+}) => {
+  const { api, project, newTask, reader, childrenOf } = await team();
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: `Past ${project.key}`, leadTeamId: project.id },
+  });
+  const task = await newTask("Store the hay", { outcomeId: outcome.id });
+  await api.request(archiveOutcomeRoute, { params: { id: outcome.id } });
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  const keys = new Set<string | undefined>();
+  page.on("request", (request) => {
+    if (request.method() === "POST")
+      keys.add(request.headers()["idempotency-key"]);
+  });
+  await shown.add.click();
+  await shown.field.fill("Sweep the barn");
+  await shown.field.press("Enter");
+  await expect(shown.section.getByRole("alert")).toHaveText(
+    "The project is archived",
+  );
+  await expect(shown.field).toHaveValue("Sweep the barn");
+  await shown.field.press("Enter");
   await expect(shown.subtasks.getByRole("link")).toHaveCount(1);
   await expect(shown.field).toHaveValue("");
-  expect(await childrenOf(task)).toHaveLength(1);
+  expect(keys.size).toBe(2);
+  expect(await childrenOf(task)).toMatchObject([
+    { title: "Sweep the barn", outcomeId: null },
+  ]);
+});
+
+test("a right-click on a found task chooses nothing, and Enter still chooses it", async ({
+  page,
+}) => {
+  const { newTask, reader, graphOf } = await team();
+  const parent = await newTask("Keep the bees");
+  const task = await newTask("Build a hive");
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  await shown.actions.click();
+  await page.getByRole("menuitem", { name: "Set parent…" }).click();
+  await chooseTask(page, parent);
+  await page
+    .getByRole("option", { name: parent.identifier })
+    .click({ button: "right" });
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  expect(await graphOf(task)).toEqual([]);
+  await shown.picker.press("Enter");
+  await expect(page.getByRole("link", { name: parent.title })).toBeVisible();
 });
 
 test("blockers and blocked tasks are links with their status, finished ones are struck through, and only a visible one can be removed", async ({
@@ -355,6 +464,21 @@ test("by keyboard alone a parent, a blocker, a blocked task and a sub-task are a
     await expect(page.getByRole("option", { selected: true })).toHaveText(name);
     await page.keyboard.press("Enter");
   };
+  await page.keyboard.press("Control+k");
+  const groups = page.getByRole("dialog").getByRole("group");
+  await expect(groups.nth(0)).toHaveAccessibleName(task.identifier);
+  await expect(groups.nth(1)).toHaveAccessibleName(
+    `${task.identifier} relations`,
+  );
+  await expect(groups.nth(1).getByRole("option")).toHaveText([
+    "Set parent…",
+    "Add blocker…",
+    "Add blocked task…",
+  ]);
+  await expect(page.getByRole("option", { selected: true })).toHaveText(
+    "Rename task",
+  );
+  await page.keyboard.press("Escape");
   for (const [typed, name, choice] of [
     ["set parent", "Set parent…", parent],
     ["add blocker", "Add blocker…", blocker],
@@ -446,6 +570,38 @@ test.describe("at 390 pixels by touch", () => {
     await expect(page.getByText("Sub-task of")).toHaveCount(0);
     expect(await graphOf(task)).toHaveLength(1);
   });
+});
+
+test("at 390 pixels an assignee with a long unbroken name stays inside the row, clear of the remove control", async ({
+  page,
+}) => {
+  const { api, project, newTask, reader } = await team();
+  const suffix = randomBytes(4).toString("hex");
+  const owner = await joinByInvite(api, {
+    email: `long-${suffix}@example.test`,
+    password: passphrases.reader,
+    handle: `long-${suffix}`,
+    displayName: "W".repeat(100),
+    role: "member",
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: owner.id },
+    body: { role: "member" },
+  });
+  const blocker = await newTask("Mix the lime", { assigneeId: owner.id });
+  const task = await newTask("Paint the wall", { blockedBy: [blocker.id] });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  const link = shown.blockedBy.getByRole("link");
+  await expect(link).toContainText(owner.displayName);
+  expect(
+    await link.evaluate((row) => row.scrollWidth - row.clientWidth),
+  ).toBeLessThanOrEqual(0);
+  await expect(shown.blockedBy.getByRole("button")).toBeInViewport({
+    ratio: 1,
+  });
+  await expectNoHorizontalScroll(page);
 });
 
 test("offline the lists stay and every control for them is gone, and a sub-task that is being typed is kept", async ({

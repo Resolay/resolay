@@ -5,7 +5,7 @@ import {
   type TaskRef,
   type UpdateTask,
 } from "@resolay/schema";
-import { idempotencyKey, isHiddenTask } from "@resolay/sdk";
+import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
@@ -66,7 +66,7 @@ export function useRelations(task: TaskDetail, focusOpener: () => void) {
     pick("Add blocker", (ref) => ({ blockedBy: [ref] })),
     pick("Add blocked task", (ref) => ({ blocks: [ref] })),
   ].filter(() => editable);
-  usePageCommands(task.identifier, () => commands);
+  usePageCommands(`${task.identifier} relations`, () => commands);
   return {
     commands,
     dialog: (
@@ -154,7 +154,7 @@ function TaskLink({ node }: { node: GraphNode }) {
     <Link
       to="/tasks/$identifier"
       params={{ identifier }}
-      className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-ink-muted hover:bg-hover"
+      className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-ink-muted wrap-anywhere hover:bg-hover"
     >
       <StatusDot status={{ type, color: "var(--ink-muted)" }} />
       <span className="sr-only">{finished ? "Finished" : "Open"}</span>{" "}
@@ -169,8 +169,8 @@ function TaskLink({ node }: { node: GraphNode }) {
   );
 }
 
-type Draft = { title: string; key: string };
-const newDraft = (title = ""): Draft => ({ title, key: idempotencyKey() });
+type Submission = { title: string; parent: TaskDetail; key: string };
+type Draft = { title: string; sent?: Submission };
 
 function AddSubtask({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();
@@ -179,19 +179,19 @@ function AddSubtask({ task }: { task: TaskDetail }) {
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const create = useMutation({
-    mutationFn: ({ title, key }: Draft) => {
-      const { projectId, id: parentId, priority, outcomeId } = task;
+    mutationFn: ({ title, parent, key }: Submission) => {
+      const { projectId, id: parentId, priority, outcomeId } = parent;
       const me = captureSession(queryClient)?.userId;
-      const assigneeId = task.assigneeId === me ? me : null;
+      const assigneeId = parent.assigneeId === me ? me : null;
       return api.request(createTaskRoute, {
         headers: { "idempotency-key": key },
         body: { projectId, title, parentId, priority, outcomeId, assigneeId },
       });
     },
     onMutate: () => captureSession(queryClient),
-    onSuccess: ({ task: { outcomeId } }, _, session) => {
+    onSuccess: ({ task: { outcomeId } }, sent, session) => {
       if (!session?.isCurrent()) return;
-      setDraft((open) => open && newDraft());
+      setDraft((open) => (open?.sent === sent ? { title: "" } : open));
       invalidateOutcomeProgress(queryClient, session, outcomeId);
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
@@ -205,8 +205,15 @@ function AddSubtask({ task }: { task: TaskDetail }) {
     if (create.isPending) return;
     const title = draft?.title.trim();
     if (title === "") return close();
-    if (draft && title) create.mutate({ ...draft, title });
-    else flushSync(() => setDraft(newDraft()));
+    if (title) {
+      const archived = isProblem(create.error, "outcome-archived");
+      const parent = archived ? { ...task, outcomeId: null } : task;
+      let sent = archived ? undefined : draft?.sent;
+      if (sent?.title !== title)
+        sent = { title, parent, key: idempotencyKey() };
+      setDraft({ title, sent });
+      create.mutate(sent);
+    } else flushSync(() => setDraft({ title: "" }));
     field.current?.focus();
   };
   return (
@@ -220,7 +227,7 @@ function AddSubtask({ task }: { task: TaskDetail }) {
           className="h-9 min-w-0 rounded-md border border-field-boundary bg-surface px-2.5 text-sm placeholder:text-ink-muted"
           value={draft.title}
           readOnly={create.isPending}
-          onChange={({ target }) => setDraft(newDraft(target.value))}
+          onChange={({ target }) => setDraft({ ...draft, title: target.value })}
           onKeyDown={({ key, nativeEvent }) => {
             if (composing(nativeEvent)) return;
             if (key === "Escape") close();

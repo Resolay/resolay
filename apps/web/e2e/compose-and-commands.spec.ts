@@ -999,9 +999,6 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   await expect(
     menu.getByRole("group", { name: task.identifier }).getByRole("option"),
   ).toHaveText([
-    "Set parent…",
-    "Add blocker…",
-    "Add blocked task…",
     "Rename task",
     "Archive task",
     "Change status…",

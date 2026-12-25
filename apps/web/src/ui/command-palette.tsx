@@ -211,7 +211,7 @@ export function CommandPalette({
                   aria-description={option.shortcut}
                   onMouseDown={(event) => {
                     event.preventDefault();
-                    option.run();
+                    if (event.button === 0) option.run();
                   }}
                   onMouseMove={() => setActive(at)}
                   className="relative flex h-9 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"

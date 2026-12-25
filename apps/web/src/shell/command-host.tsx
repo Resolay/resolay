@@ -225,7 +225,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
-    );
+    ).sort((a, b) => a.label.localeCompare(b.label));
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,
