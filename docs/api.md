@@ -50,7 +50,7 @@ When an input accepts `projectId`, `project`, or `projectIds` to name a Team, yo
 
 When the Team is required, supply one of the two names. To create a task, use `teamId` or `projectId`. To save an `allTasks`, `activeTasks` or `backlog` view, use `team` or `project`. For compatibility with existing clients, the OpenAPI request schemas for these two operations list only the required legacy name.
 
-Responses include `teamId` alongside `projectId` on task records, statuses, labels, label groups, view preferences, Team chat integration scopes, and event envelopes. `GET /api/v1/me` includes `teams` alongside `projects`. Use `teamIds` as an input alias when creating or updating a webhook subscription. Subscription responses return those IDs in `filter.projectIds`. Stored event contexts include the Team aliases when they fit in the context size limit. Task moves use `projectId` in task history. Event types, subject types, problem identifiers, schema names, and `replaceProjectLabels` keep their original spelling.
+Responses include `teamId` alongside `projectId` on task records, statuses, labels, label groups, view preferences, Team chat integration scopes, and event envelopes. `GET /api/v1/me` includes `teams` alongside `projects`. To create a webhook subscription for a Team, send `resource: "team"` with `teamId`. In an update of an older webhook, `filter.teamIds` is an input alias of `filter.projectIds`. Subscription responses return those IDs in `filter.projectIds`. Stored event contexts include the Team aliases when they fit in the context size limit. Task moves use `projectId` in task history. Event types, subject types, problem identifiers, schema names, and `replaceProjectLabels` keep their original spelling.
 
 ## Rate limits
 

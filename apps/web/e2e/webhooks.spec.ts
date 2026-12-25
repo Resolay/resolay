@@ -69,14 +69,14 @@ async function pausedOlderWebhook(
   teamIds: string[],
   body: Pick<CreateWebhook, "url"> & Partial<CreateWebhook>,
 ) {
-  const webhook = await pausedWebhook(api, body);
+  const { id } = await pausedWebhook(api, body);
   await withDatabase((database) =>
     database.query(
       "UPDATE webhook_subscription SET resource = 'legacy', event_filter = jsonb_build_object('types', '[]'::jsonb, 'projectIds', $2::jsonb) WHERE id = $1",
-      [webhook.id, JSON.stringify(teamIds)],
+      [id, JSON.stringify(teamIds)],
     ),
   );
-  return webhook;
+  return id;
 }
 
 async function copiedSecret(page: Page) {
@@ -280,7 +280,7 @@ test("the form creates a workspace webhook without a team, and the list names it
   await expect(kindOf("Team")).toContainText(`Team webhook: ${project.name}`);
   await expect(kindOf("Older")).toContainText(`Older webhook: ${project.name}`);
 
-  await page.goto(`/settings/admin/webhooks/${older.id}`);
+  await page.goto(`/settings/admin/webhooks/${older}`);
   await expect(page.getByText(`Older webhook: ${project.name}`)).toBeVisible();
   await expect(page.getByText(/^Owner: /)).toContainText(admin.displayName);
   await expect(
@@ -404,7 +404,7 @@ test("at 390 pixels a team name of 69 characters without a break widens neither 
   await expectNoHorizontalScroll(page);
   await page.goto(`/settings/admin/webhooks/${ofTeam.id}`);
   await fits("Team webhook");
-  await page.goto(`/settings/admin/webhooks/${older.id}`);
+  await page.goto(`/settings/admin/webhooks/${older}`);
   await fits("Older webhook");
 });
 
@@ -489,7 +489,7 @@ test("saving the edit form keeps what another admin changed in other fields sinc
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
   const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
-  const { id } = await pausedOlderWebhook(api, [], {
+  const id = await pausedOlderWebhook(api, [], {
     url: `http://127.0.0.1:9/opened/${suffix}`,
     description: `Opened ${suffix}`,
     customHeaders,
@@ -556,7 +556,7 @@ test("the edit form's fields are disabled while a save runs, and usable again af
 }) => {
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
-  const { id } = await pausedOlderWebhook(api, [], {
+  const id = await pausedOlderWebhook(api, [], {
     url: `http://127.0.0.1:9/held/${suffix}`,
     customHeaders: [{ name: "Authorization", value: "Bearer test" }],
   });

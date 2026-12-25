@@ -171,6 +171,7 @@ export const webhookKeyReach: readonly {
   scopes: readonly Scope[];
   reach: "refused" | "own teams" | "every webhook";
 }[] = [
+  { scopes: ["tasks:write"], reach: "refused" },
   { scopes: ["read"], reach: "refused" },
   { scopes: ["webhooks:manage"], reach: "refused" },
   { scopes: ["admin"], reach: "refused" },

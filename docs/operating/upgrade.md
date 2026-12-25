@@ -87,8 +87,8 @@ Turning password sign-in off now [ends sessions](../sign-in/password.md#turning-
 
 Existing webhooks go on sending, and older ones keep their team filter. Before the upgrade, check the scripts that call `/api/v1/webhooks`:
 
-- **Keys.** A personal API key without `read` gets `403`. A key without `admin` gets `404` for an older webhook or an agent's webhook, and the list leaves these out. Create a key with `read`, `webhooks:manage`, and `admin`. A team owner's key for the webhooks of their own teams needs only the first two.
-- **Creating.** `POST /api/v1/webhooks` without `resource`, or with a team filter, answers `400`. Send `resource: "team"` with `teamId`, once for each team, or `resource: "workspace"`. Version 0.7.0 takes these requests too. Version 0.6.0 or earlier ignores `resource` and creates a webhook for every team its owner reads, so change a script only after its server runs 0.7.0 or later.
+- **Keys.** A personal API key without `read` or without `webhooks:manage` gets `403`. A key with both but without `admin` gets `404` for an older webhook or an agent's webhook, and the list leaves these out. Create a key with `read`, `webhooks:manage`, and `admin`. A team owner's key for the webhooks of their own teams needs only the first two.
+- **Creating.** `POST /api/v1/webhooks` without `resource`, or with a team filter that is not empty, answers `400`. Send `resource: "team"` with `teamId`, once for each team, or `resource: "workspace"`. Version 0.7.0 takes these requests too. Version 0.6.0 or earlier ignores `resource` and creates a webhook for every team its owner reads, so change a script only after its server runs 0.7.0 or later.
 
 [Webhooks](../webhooks.md#refused-requests) lists the requests and their answers.
 

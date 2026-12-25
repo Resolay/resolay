@@ -137,7 +137,11 @@ describe("webhook delivery", () => {
     const submit = (method: string, path: string, filter: unknown) =>
       send(workspace.app, method, path, {
         as: workspace.admin,
-        body: { resource: "workspace", url, filter },
+        body: {
+          url,
+          filter,
+          ...(method === "POST" && { resource: "workspace" }),
+        },
       });
     const path = "/api/v1/webhooks";
     expect((await submit("POST", path, { types })).status).toBe(201);
