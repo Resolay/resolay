@@ -6,6 +6,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
   bodyTooLargeResponse,
@@ -22,10 +23,7 @@ import {
   TaskSummary,
 } from "./tasks.ts";
 
-export const NotificationId = z
-  .uuid()
-  .brand<"NotificationId">()
-  .openapi("NotificationId");
+export const NotificationId = brandedId("NotificationId");
 export type NotificationId = z.infer<typeof NotificationId>;
 
 export const NotificationType = z
