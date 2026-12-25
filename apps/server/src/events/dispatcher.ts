@@ -181,7 +181,7 @@ type ClaimedDelivery = {
 
 export type Outcome =
   | { kind: "succeeded"; status: number }
-  | { kind: "gone"; status: number | null }
+  | { kind: "gone"; status: number }
   | { kind: "dropped"; error: string }
   | { kind: "rejected"; status: number; error: string }
   | {

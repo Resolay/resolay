@@ -165,9 +165,6 @@ export async function notificationPushesOf(
 }
 
 function outcomeOf(result: PostResult): Outcome {
-  if (result.kind === "failed" && result.error === "egress-blocked") {
-    return { kind: "gone", status: null };
-  }
   if (result.kind === "failed") {
     return {
       kind: "failed",

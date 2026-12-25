@@ -34,6 +34,7 @@ import {
   expectRefusedSendsExhaustRetries,
   expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
+import { stubLookup } from "./dns.ts";
 import { createProject, setMember } from "./fixtures.ts";
 import {
   heldTransaction,
@@ -305,12 +306,20 @@ describe("the push service's answer", () => {
       "plain http",
       (url: string) => url.replace("127.0.0.1", "push.example.test"),
     ],
+    [
+      "https to a name that resolves to 0.0.0.0",
+      (url: string) =>
+        url.replace("http://127.0.0.1", "https://push.example.test"),
+    ],
   ])(
-    "a stored endpoint over %s gets no request and loses its subscription, also when RESOLAY_EGRESS_ALLOW lists its host",
+    "a stored endpoint over %s gets no request, fails the attempt and keeps its subscription, also when RESOLAY_EGRESS_ALLOW lists its host",
     async (_, endpointOf) => {
       const team = await pushTeam();
       const { workspace, bob, deps } = team;
       const endpoint = endpointOf(team.laptop.endpoint);
+      stubLookup("push.example.test", () => [
+        { address: "0.0.0.0", family: 4 },
+      ]);
       await workspace.pool.query("UPDATE push_subscription SET endpoint = $1", [
         seal(secretKey, endpoint),
       ]);
@@ -321,8 +330,10 @@ describe("the push service's answer", () => {
         pushEgressAllow: parseEgressAllow(undefined),
       });
       expect(workspace.pushService.requestsStarted).toBe(0);
-      expect(await subscriptionsOf(workspace, bob.credentials)).toEqual([]);
-      expect(await deliveryRows(workspace)).toEqual([]);
+      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
+      expect(await deliveryRows(workspace)).toMatchObject([
+        { state: "pending", attempt: 1, lastError: "egress-blocked" },
+      ]);
     },
   );
 

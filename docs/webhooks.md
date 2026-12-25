@@ -100,7 +100,7 @@ To allow a destination on your network, list it in `RESOLAY_EGRESS_ALLOW`, comma
 RESOLAY_EGRESS_ALLOW=agents.lan,*.internal,10.0.5.0/24,fd00:1::/64
 ```
 
-The list does not apply to push subscriptions. The endpoint of a browser push subscription must use `https` and a public address. Saving another endpoint answers `422 egress-blocked`. A stored subscription whose endpoint does not fit gets no push and is removed, as when the push service answers `404` or `410`.
+The list does not apply to push subscriptions. The endpoint of a browser push subscription must use `https` and a public address. Saving another endpoint answers `422 egress-blocked`. A push to a stored endpoint that does not fit is not sent and counts as a failed attempt. The subscription stays.
 
 Entries are IP addresses, CIDR blocks, exact hostnames, or `*.suffix` names. A listed webhook or chat destination may use plain `http`. An identity provider issuer may use plain `http` only on a listed loopback host. The server refuses to start when an entry does not parse, and names it. Saving a URL or issuer the rule blocks answers `422 egress-blocked`. A blocked webhook send is recorded as a failed attempt whose `lastError` in `GET /api/v1/webhooks/{id}/deliveries` is `egress-blocked`. A stored plain `http` URL stops receiving sends when its host leaves the list.
 
