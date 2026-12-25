@@ -180,7 +180,7 @@ export async function holdTask(
         await lockTaskRows(attempt, [id], "share");
         const task = await locateTask(attempt, caller, id);
         if (task && task.projectId !== team) throw new TaskMoved();
-        return task && { ...task, teamIsOpen: held.open.has(team) };
+        return task;
       });
     } catch (error) {
       if (!(error instanceof TaskMoved)) throw error;

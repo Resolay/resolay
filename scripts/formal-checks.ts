@@ -208,6 +208,19 @@ export const inventory = {
     ],
     invariants: ["delegateCanReadTeam"],
   },
+  subscribers: {
+    actions: [
+      "beginSubscribe",
+      "lockRole",
+      "commitSubscribe",
+      "lockRoleForChange",
+      "commitRoleChange",
+      "join",
+      "lockMembershipForRemoval",
+      "commitRemoval",
+    ],
+    invariants: ["subscribedPersonCouldRead"],
+  },
   "content-read": {
     actions: [
       "checkAccess",
@@ -585,6 +598,11 @@ export const checks = {
   "formal/team-writes.tla.ts": {
     inventory: inventory["team-writes"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/subscribers.tla.ts": {
+    inventory: inventory.subscribers,
+    minimumStates: 50,
     singleWorker: true,
   },
   "formal/content-read.tla.ts": {
@@ -1234,6 +1252,14 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("joined", false),
     valueIs("delegated", true),
+  ),
+  "formal/mutants/subscribers-read-before-lock.tla.ts": mutant(
+    "subscribers",
+    "subscribedPersonCouldRead",
+    "beginSubscribe lockRoleForChange commitRoleChange lockRole commitSubscribe",
+    valueIs("owner", false),
+    valueIs("joined", false),
+    valueIs("admittedReader", false),
   ),
   "formal/mutants/content-read-unchecked.tla.ts": mutant(
     "content-read",

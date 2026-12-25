@@ -5,6 +5,7 @@ import { send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
+  addUser,
   agentToken,
   createProject,
   setMember,
@@ -59,6 +60,36 @@ test("subscribing another person to a task in a private Team waits for their rem
   const { rows } = await workspace.pool.query(
     "SELECT user_id FROM task_subscriber WHERE task_id = $1 AND user_id = $2",
     [task.id, bob.id],
+  );
+  expect(rows).toEqual([]);
+}, 30_000);
+
+test("subscribing a workspace owner to a task in a private Team waits while they lose the owner role and leaves no subscription", async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const olga = await addUser(workspace, "olga", "admin");
+  const eng = await createProject(workspace, alice.credentials, "ENG");
+  const task = await newTask(workspace, alice.credentials, {
+    projectId: eng.id,
+    title: "Private work",
+  });
+  const subscribed = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(
+        sql`UPDATE app_user SET owner = false WHERE actor_id = ${olga.id}`,
+      ),
+    request: () =>
+      send(
+        workspace.app,
+        "PUT",
+        `/api/v1/tasks/${task.id}/subscribers/${olga.id}`,
+        { as: alice.credentials },
+      ),
+  });
+  refused(subscribed, "actor-not-member");
+  const { rows } = await workspace.pool.query(
+    "SELECT user_id FROM task_subscriber WHERE task_id = $1 AND user_id = $2",
+    [task.id, olga.id],
   );
   expect(rows).toEqual([]);
 }, 30_000);
