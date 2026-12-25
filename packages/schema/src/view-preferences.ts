@@ -44,6 +44,7 @@ const preferenceValues = {
     "status",
     "statusType",
     "priority",
+    "assignee",
     "activityDate",
     "none",
   ]),
@@ -93,7 +94,12 @@ const myTasksTab = z.strictObject(myTasksPreferences).partial();
 const teamView = z
   .strictObject({
     layout,
-    taskGrouping: taskGrouping.extract(["status", "priority", "none"]),
+    taskGrouping: taskGrouping.extract([
+      "status",
+      "priority",
+      "assignee",
+      "none",
+    ]),
     viewOrdering: taskViewOrdering,
     viewOrderingDirection,
     fieldPriority,

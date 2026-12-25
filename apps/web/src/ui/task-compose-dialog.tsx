@@ -90,7 +90,10 @@ function openingDraft(
   if (project === undefined) return stillVisible;
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(stillVisible, project.id, activeMemberIds(members));
+  const draft = inProject(stillVisible, project.id, activeMemberIds(members));
+  return context.assigneeId === undefined
+    ? draft
+    : { ...draft, assigneeId: context.assigneeId };
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;

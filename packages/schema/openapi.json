@@ -6441,6 +6441,7 @@
               "status",
               "statusType",
               "priority",
+              "assignee",
               "activityDate",
               "none"
             ]
@@ -6512,6 +6513,7 @@
                     "enum": [
                       "status",
                       "priority",
+                      "assignee",
                       "none"
                     ]
                   },
@@ -6591,6 +6593,7 @@
                     "enum": [
                       "status",
                       "priority",
+                      "assignee",
                       "none"
                     ]
                   },
@@ -6670,6 +6673,7 @@
                     "enum": [
                       "status",
                       "priority",
+                      "assignee",
                       "none"
                     ]
                   },
@@ -6994,6 +6998,7 @@
                   "status",
                   "statusType",
                   "priority",
+                  "assignee",
                   "activityDate",
                   "none"
                 ]

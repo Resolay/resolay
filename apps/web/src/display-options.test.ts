@@ -131,6 +131,25 @@ test("the active and backlog views of a team start grouped by status and ordered
 test("a board never shows a list without grouping: no grouping becomes status grouping, and the other groupings stay", () => {
   expect(boardGrouping("none")).toBe("status");
   expect(boardGrouping("priority")).toBe("priority");
+  expect(boardGrouping("assignee")).toBe("assignee");
+});
+
+test("team views offer assignee grouping and My tasks views do not", () => {
+  for (const viewType of ["allTasks", "activeTasks", "backlog"] as const) {
+    expect(
+      displayViews[viewType].choices.taskGrouping.map((c) => c.value),
+    ).toContain("assignee");
+  }
+  for (const viewType of [
+    "myTasks",
+    "myTasksCreatedByMe",
+    "myTasksSubscribedTo",
+    "myTasksActivity",
+  ] as const) {
+    expect(
+      displayViews[viewType].choices.taskGrouping.map((c) => c.value),
+    ).not.toContain("assignee");
+  }
 });
 
 test("a project's record names its project, and a My tasks record names none", () => {

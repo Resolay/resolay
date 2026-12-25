@@ -92,6 +92,7 @@ const teamView: ViewDisplay = {
     taskGrouping: [
       { value: "status", label: "Status" },
       priorityGrouping,
+      { value: "assignee", label: "Assignee" },
       noGrouping,
     ],
     viewOrdering: orderings,

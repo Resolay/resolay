@@ -24,7 +24,11 @@ export type ComposeDraft = {
   dueOn: string | null;
 };
 
-export type ComposeContext = { projectId: ProjectId; statusId?: StatusId };
+export type ComposeContext = {
+  projectId: ProjectId;
+  statusId?: StatusId;
+  assigneeId?: ActorId | null;
+};
 
 export const emptyDraft: ComposeDraft = {
   projectId: null,
