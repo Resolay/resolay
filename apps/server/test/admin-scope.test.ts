@@ -7,7 +7,7 @@ import {
   page,
   User,
 } from "@resolay/schema";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { outcomeVisibility } from "../src/db/outcome-visibility.ts";
@@ -26,6 +26,7 @@ import {
 import { viewerOf } from "../src/events/viewer.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { dispatcherFor, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   addUser,
@@ -650,6 +651,23 @@ test("in a private and in a public team each caller has the level of its workspa
     data: [{ id: team.ops.id, visibility: "public", myRole: null }],
   });
 }, 120_000);
+
+test("a read that began while a team was public answers as for a private team once the team is private", async () => {
+  const { workspace, app, task, noah } = await privateTeam();
+  await makePublic(workspace, "OPS");
+  const read = () =>
+    send(app, "GET", `/api/v1/tasks/${task.identifier}`, {
+      as: noah.credentials,
+    });
+  expect((await read()).status).toBe(200);
+  const late = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE task IN ACCESS EXCLUSIVE MODE`),
+    request: read,
+    beforeCommit: (tx) =>
+      tx.execute(sql`UPDATE project SET visibility = 'private'`),
+  });
+  expect(late.status).toBe(404);
+}, 60_000);
 
 test("a workspace admin who is not an owner manages a private team only after joining it", async () => {
   const { workspace, app, lead, ada, noah } = await privateTeam();
