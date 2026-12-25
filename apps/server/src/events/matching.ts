@@ -72,10 +72,8 @@ function removesViewer(viewer: Viewer, event: VisibleEvent): boolean {
   return event.removedActorId === viewer.id;
 }
 
-const noTeams: ReadonlySet<string> = new Set();
-
 export function shownTo(
-  viewer: Pick<Viewer, "isOwner" | "projectIds" | "publicProjectIds">,
+  viewer: Pick<Viewer, "isOwner" | "projectIds">,
   event: Event,
   visibleOutcome: OutcomeVisibility,
 ): Event {
@@ -119,9 +117,7 @@ export function shownTo(
   ): Listed | HiddenTask =>
     "hidden" in task
       ? task
-      : viewer.isOwner ||
-          viewer.projectIds.has(task.projectId) ||
-          viewer.publicProjectIds.has(task.projectId)
+      : viewer.isOwner || viewer.projectIds.has(task.projectId)
         ? showTaskOutcome(task, visibleOutcome)
         : { id: task.id, hidden: true };
   const hideGraph = <
@@ -195,11 +191,7 @@ export function shownToOwnTeam(
 ): Event {
   const teamId = event.projectId;
   const shown = shownTo(
-    {
-      isOwner: false,
-      projectIds: new Set(teamId ? [teamId] : []),
-      publicProjectIds: noTeams,
-    },
+    { isOwner: false, projectIds: new Set(teamId ? [teamId] : []) },
     event,
     visibleOutcome,
   );

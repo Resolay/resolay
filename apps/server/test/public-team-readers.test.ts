@@ -348,38 +348,54 @@ test("GET /events follows public periods and current visibility, preserves own r
   );
 }, 120_000);
 
-test("GET /events shows related tasks and outcomes of a public team to visitors and hides them from tokens, MCP, agents and when private", async () => {
+test("GET /events keeps related tasks of unjoined public teams hidden, also after a task moves to a private team", async () => {
   const workspace = await setUpWorkspace();
   const lead = await addUser(workspace, "lead");
   const noah = await addUser(workspace, "noah");
   const own = await createProject(workspace, workspace.admin, "OWN");
   await setMember(workspace, "OWN", noah.id);
   const ops = await createProject(workspace, lead.credentials, "OPS");
-  const outcomeRes = await send(workspace.app, "POST", "/api/v1/outcomes", {
-    as: lead.credentials,
-    body: { name: "Public goal", leadTeamId: ops.id },
-  });
-  expect(outcomeRes.status).toBe(201);
-  const outcomeId = (outcomeRes.body as { id: string }).id;
+  const secret = await createProject(workspace, workspace.admin, "SEC");
   const blocker = await newTask(workspace, lead.credentials, {
     projectId: ops.id,
-    title: "Public blocker",
-    outcomeId,
+    title: "Stays in OPS",
+  });
+  const movedBlocker = await newTask(workspace, workspace.admin, {
+    projectId: ops.id,
+    title: "Moved to private team",
   });
   const waiting = await newTask(workspace, workspace.admin, {
     projectId: own.id,
     title: "Waiting task",
   });
+  const waitingOnMoved = await newTask(workspace, workspace.admin, {
+    projectId: own.id,
+    title: "Waiting on moved task",
+  });
   expect(
     (await link(workspace, workspace.admin, waiting.id, blocker.id)).status,
+  ).toBe(201);
+  expect(
+    (await link(workspace, workspace.admin, waitingOnMoved.id, movedBlocker.id))
+      .status,
   ).toBe(201);
   written(
     await patchTask(workspace, workspace.admin, blocker.id, {
       statusId: await statusIdOf(workspace, "OPS", "completed"),
     }),
   );
+  written(
+    await patchTask(workspace, workspace.admin, movedBlocker.id, {
+      statusId: await statusIdOf(workspace, "OPS", "completed"),
+    }),
+  );
+  written(
+    await patchTask(workspace, workspace.admin, movedBlocker.id, {
+      projectId: secret.id,
+    }),
+  );
 
-  const blockerOf = async (access: Access) => {
+  const blockerOf = async (access: Access, taskId: string) => {
     const res = await send(
       workspace.app,
       "GET",
@@ -387,7 +403,9 @@ test("GET /events shows related tasks and outcomes of a public team to visitors 
       access,
     );
     expect(res.status).toBe(200);
-    const [unblocked] = EventsPage.parse(res.body).data;
+    const unblocked = EventsPage.parse(res.body).data.find(
+      (each) => each.type === "task.unblocked" && each.taskId === taskId,
+    );
     if (unblocked?.type !== "task.unblocked") {
       throw new Error("task.unblocked event missing");
     }
@@ -400,24 +418,53 @@ test("GET /events shows related tasks and outcomes of a public team to visitors 
   };
   const noahMcp: Access = { as: noah.credentials, headers: mcpHeaders };
 
-  expect(await blockerOf(noahSession)).toEqual({
+  expect(await blockerOf(noahSession, waiting.id)).toEqual({
     id: blocker.id,
     hidden: true,
   });
-  await setVisibility(workspace, ops.id, lead.id, "public");
-  expect(await blockerOf(noahSession)).toMatchObject({
-    id: blocker.id,
-    projectId: ops.id,
-    outcomeId,
+  expect(await blockerOf(noahSession, waitingOnMoved.id)).toEqual({
+    id: movedBlocker.id,
+    hidden: true,
   });
-  expect(await blockerOf(noahToken)).toEqual({ id: blocker.id, hidden: true });
-  expect(await blockerOf(noahMcp)).toEqual({ id: blocker.id, hidden: true });
 
-  await setVisibility(workspace, ops.id, lead.id, "private");
-  expect(await blockerOf(noahSession)).toEqual({
+  await setVisibility(workspace, ops.id, lead.id, "public");
+
+  expect(await blockerOf(noahSession, waiting.id)).toEqual({
     id: blocker.id,
     hidden: true,
   });
+  expect(await blockerOf(noahSession, waitingOnMoved.id)).toEqual({
+    id: movedBlocker.id,
+    hidden: true,
+  });
+  expect(await blockerOf(noahToken, waiting.id)).toEqual({
+    id: blocker.id,
+    hidden: true,
+  });
+  expect(await blockerOf(noahMcp, waiting.id)).toEqual({
+    id: blocker.id,
+    hidden: true,
+  });
+  expect(
+    (
+      await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${blocker.id}`,
+        noahSession,
+      )
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${movedBlocker.id}`,
+        noahSession,
+      )
+    ).status,
+  ).toBe(404);
 }, 60_000);
 
 test("GET /connection-events shows a non-owner admin tasks of a public team and hides them once private", async () => {
@@ -575,6 +622,14 @@ test("a public team subscribes and notifies an unjoined person, never an agent, 
   );
   expect(marked.status).toBe(200);
   expect(Notification.parse(marked.body).readAt).not.toBeNull();
+  const unmarked = await send(
+    workspace.app,
+    "PATCH",
+    `/api/v1/notifications/${notice.id}`,
+    { as: noah.credentials, body: { read: false } },
+  );
+  expect(unmarked.status).toBe(200);
+  expect(Notification.parse(unmarked.body).readAt).toBeNull();
   expect(
     (
       await send(workspace.app, "POST", "/api/v1/notifications/read-all", {
@@ -583,6 +638,8 @@ test("a public team subscribes and notifies an unjoined person, never an agent, 
       })
     ).status,
   ).toBe(204);
+  const [readByAll] = await inboxOf(workspace, noah.credentials);
+  expect(readByAll?.readAt).not.toBeNull();
   expect(
     (
       await send(workspace.app, "POST", "/api/v1/notifications/archive-read", {
