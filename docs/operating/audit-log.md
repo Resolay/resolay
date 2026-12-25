@@ -88,7 +88,7 @@ The admin is the actor in each entry. A maximum access change counts the grants 
 
 The owner is the actor in each entry. No entry holds a key or a secret.
 
-A replica older than 0.7.0 answers `500` for a page of audit entries that holds one of these entries. [Upgrade](upgrade.md) says when to stop such replicas.
+A page of audit entries that holds one of these entries fails with `500` on a replica older than 0.7.0. [Upgrade](upgrade.md) says when to stop such replicas.
 
 ## Changes made through an app connection
 
