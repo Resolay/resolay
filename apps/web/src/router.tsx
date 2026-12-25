@@ -3,6 +3,7 @@ import {
   IdentityLinkResult,
   oauthConsentPagePath,
   SsoDenyReason,
+  type TeamViewType,
 } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -331,26 +332,35 @@ const projectRoute = createRoute({
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        href: `/teams/${encodeURIComponent(project.key)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+        href: `${location.pathname.replace(/^\/teams\/[^/]+/i, `/teams/${encodeURIComponent(project.key)}`)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
         replace: true,
       });
     }
     return { project };
   },
-  loader: async ({ context: { queryClient, project } }) => {
-    if (project === undefined) return null;
-    await loadProject(queryClient, project);
-    return project.id;
-  },
-  component: function ProjectRoute() {
-    return (
-      <ProjectScreen
-        projectId={projectRoute.useLoaderData()}
-        layout={projectRoute.useSearch().view}
-      />
-    );
-  },
 });
+
+function teamViewRoute<Path extends string>(
+  path: Path,
+  viewType: TeamViewType,
+) {
+  return createRoute({
+    getParentRoute: () => projectRoute,
+    path,
+    loader: ({ context: { queryClient, project } }) =>
+      project && loadProject(queryClient, project, viewType),
+    component: function TeamViewRoute() {
+      const { project } = projectRoute.useRouteContext();
+      return (
+        <ProjectScreen
+          projectId={project?.id ?? null}
+          viewType={viewType}
+          layout={projectRoute.useSearch().view}
+        />
+      );
+    },
+  });
+}
 
 const legacyProjectRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -616,7 +626,11 @@ const routeTree = rootRoute.addChildren([
     outcomesRoute,
     outcomeRoute,
     teamsRoute,
-    projectRoute,
+    projectRoute.addChildren([
+      teamViewRoute("/", "allTasks"),
+      teamViewRoute("/active", "activeTasks"),
+      teamViewRoute("/backlog", "backlog"),
+    ]),
     legacyProjectRoute,
     taskRoute,
     settingsRoute.addChildren([

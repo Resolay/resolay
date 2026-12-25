@@ -9,6 +9,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   type CSSProperties,
+  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -27,6 +28,7 @@ import type {
 } from "../task-list.ts";
 import { identifierWidth } from "../task-list.ts";
 import { FormAlert } from "./form-alert.tsx";
+import { PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
@@ -58,7 +60,8 @@ function focusTheTask(container: HTMLElement, task: ListedTask) {
   const moved = links.find(
     (link) => link.getAttribute("href") === `/tasks/${task.identifier}`,
   );
-  (moved ?? links[0])?.focus();
+  const tab = document.querySelector<HTMLElement>('main [aria-current="page"]');
+  (moved ?? links[0] ?? tab)?.focus();
 }
 
 function focusAfterTheListMoves(
@@ -262,6 +265,15 @@ export function TaskPropertySummary({
       {task.isBlocked ? (
         <span className="shrink-0 text-xs text-danger">Blocked</span>
       ) : null}
+      {task.pullRequestCount === 0 ? null : (
+        <span className="flex shrink-0 items-center gap-0.5 text-xs text-ink-muted">
+          <PullRequestIcon />
+          {task.pullRequestCount}
+          <span className="sr-only">
+            {task.pullRequestCount === 1 ? " pull request" : " pull requests"}
+          </span>
+        </span>
+      )}
     </span>
   );
 }
@@ -450,9 +462,10 @@ function WriteProblem({ write }: { write: TaskWrite }) {
 type ViewProps = {
   groups: TaskGroup<TaskRowData>[];
   presentation: TaskPresentation;
+  empty?: ReactNode;
 };
 
-export function TaskList({ groups, presentation }: ViewProps) {
+export function TaskList({ groups, presentation, empty }: ViewProps) {
   const listRef = useRowNavigation<HTMLDivElement>();
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
@@ -480,6 +493,7 @@ export function TaskList({ groups, presentation }: ViewProps) {
       }
     >
       <WriteProblem write={write} />
+      {groups.length === 0 ? empty : null}
       {groups.map((group) =>
         group.heading === null ? (
           <div key={group.key}>{rowsOf(group)}</div>
@@ -497,6 +511,7 @@ export function TaskList({ groups, presentation }: ViewProps) {
 export function TaskBoard({
   groups,
   presentation,
+  empty,
   onNewTaskIn,
 }: ViewProps & { onNewTaskIn?: ((status: Status) => void) | undefined }) {
   const boardRef = useRowNavigation<HTMLElement>("column");
@@ -533,7 +548,8 @@ export function TaskBoard({
   return (
     <div className="mt-4 grid grid-cols-1 gap-3">
       <WriteProblem write={write} />
-      <div className="relative min-w-0 px-2">
+      {groups.length === 0 ? empty : null}
+      <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
           ref={boardRef}
           aria-label="Board"

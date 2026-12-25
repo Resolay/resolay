@@ -1,5 +1,5 @@
 import type { ProjectId } from "@resolay/schema";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   createContext,
@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { projectsQuery } from "../api.ts";
+import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext } from "../compose-draft.ts";
 import {
@@ -47,6 +47,7 @@ const dismissed: Closing = { kind: "dismissed" };
 
 type Host = {
   canCreate: boolean;
+  canCreateTeam: boolean;
   openCommandMenu: () => void;
   openOutcomeCreate: (teamId?: ProjectId) => void;
   openTeamCreate: () => void;
@@ -102,6 +103,12 @@ function whenNothingHasFocus(focus: () => void) {
 export function CommandHost({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { data: me } = useSuspenseQuery(meQuery);
+  const isAdmin = me.role === "admin";
+  const { data: workspace } = useQuery({
+    ...workspaceQuery,
+    enabled: !isAdmin,
+  });
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
@@ -109,6 +116,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef<ProjectId[]>([]);
   const canCreate = projects.length > 0;
+  const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
   function show(next: Overlay) {
     if (current.current.kind === "closed") {
@@ -154,7 +162,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     return projectId === undefined ? null : { projectId };
   }
 
-  const [host] = useState<Omit<Host, "canCreate">>(() => ({
+  const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
     openCommandMenu: () => show({ kind: "commandMenu" }),
     openOutcomeCreate: (teamId) =>
       show({
@@ -193,7 +201,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [host, canCreate]);
 
-  const value = useMemo(() => ({ ...host, canCreate }), [host, canCreate]);
+  const value = useMemo(
+    () => ({ ...host, canCreate, canCreateTeam }),
+    [host, canCreate, canCreateTeam],
+  );
 
   const closeAndNavigate = (go: () => Promise<void>) =>
     close({ kind: "navigated", navigate: go });
@@ -232,12 +243,16 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 },
               ]
             : []),
-          {
-            id: "create-team",
-            label: "Create team",
-            icon: <ComposeIcon />,
-            run: () => host.openTeamCreate(),
-          },
+          ...(canCreateTeam
+            ? [
+                {
+                  id: "create-team",
+                  label: "Create team",
+                  icon: <ComposeIcon />,
+                  run: () => host.openTeamCreate(),
+                },
+              ]
+            : []),
         ],
       },
       {

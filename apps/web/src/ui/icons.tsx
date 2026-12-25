@@ -39,6 +39,12 @@ export function MenuIcon() {
   return <LineIcon d="M2.5 4h11M2.5 8h11M2.5 12h11" />;
 }
 
+export function PullRequestIcon() {
+  return (
+    <LineIcon d="M4.5 5.5v5m0-5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0-3v-4a2 2 0 0 0-2-2h-2m1.75-1.75L7.5 4.5l1.75 1.75" />
+  );
+}
+
 export function InboxIcon() {
   return (
     <LineIcon

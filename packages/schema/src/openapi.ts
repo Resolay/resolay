@@ -50,6 +50,13 @@ import {
 } from "./comments.ts";
 import { getActorRoute, listActorsRoute } from "./directory.ts";
 import { listConnectionEventsRoute, listEventsRoute } from "./events.ts";
+import {
+  connectGitHubRoute,
+  createGitHubManifestRoute,
+  disconnectGitHubRoute,
+  getGitHubConnectionRoute,
+  replaceGitHubPrivateKeyRoute,
+} from "./github.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
 import { JitProvisioningInput, OidcScopesInput } from "./identity-providers.ts";
 import {
@@ -443,6 +450,11 @@ export const contractRoutes = [
   deleteIdentityProviderRoute,
   listAuditEntriesRoute,
   listAuditEntryTypesRoute,
+  createGitHubManifestRoute,
+  connectGitHubRoute,
+  getGitHubConnectionRoute,
+  replaceGitHubPrivateKeyRoute,
+  disconnectGitHubRoute,
   listTeamsRoute,
   createTeamRoute,
   getTeamRoute,

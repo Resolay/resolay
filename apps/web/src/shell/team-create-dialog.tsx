@@ -7,7 +7,7 @@ import {
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
-import { api } from "../api.ts";
+import { api, meQuery, workspaceQuery } from "../api.ts";
 import { errorAt, fieldErrors } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
 import { DialogContent } from "../ui/dialog.tsx";
@@ -51,6 +51,11 @@ export function TeamCreateDialog({
       if (isProblem(error, "project-key-taken") || errorAt(errors, "/key"))
         keyRef.current?.focus();
       else if (errorAt(errors, "/name")) nameRef.current?.focus();
+      if (isProblem(error, "team-creation-restricted")) {
+        for (const { queryKey } of [meQuery, workspaceQuery]) {
+          void queryClient.invalidateQueries({ queryKey, exact: true });
+        }
+      }
     },
     onSettled: () => {
       submitting.current = false;
