@@ -1,8 +1,14 @@
-type Subscribe = { sawOwner: boolean; owner: boolean | null };
+type Subscribe = {
+  sawOwner: boolean;
+  owner: boolean | null;
+  member: boolean | null;
+  admitted: boolean | null;
+};
 
 const mutation = {};
 const subscribeOptions = {
   trustRoleBeforeWait: false,
+  decideByFreeRead: false,
   ...mutation,
 };
 
@@ -16,21 +22,36 @@ let admittedReader: boolean | null = null;
 export const beginSubscribe = () => {
   if (subscribe) return;
   admittedReader = null;
-  subscribe = { sawOwner: owner, owner: null };
+  subscribe = { sawOwner: owner, owner: null, member: null, admitted: null };
 };
 
 export const lockRole = () => {
   if (!subscribe || subscribe.owner !== null || demoting) return;
-  const { sawOwner } = subscribe;
   subscribe = {
-    sawOwner,
-    owner: subscribeOptions.trustRoleBeforeWait ? sawOwner : owner,
+    ...subscribe,
+    owner: subscribeOptions.trustRoleBeforeWait ? subscribe.sawOwner : owner,
   };
 };
 
+export const lockMembership = () => {
+  if (!subscribe || subscribe.owner === null || subscribe.member !== null) {
+    return;
+  }
+  if (removing) return;
+  subscribe = { ...subscribe, member: joined };
+};
+
+export const decide = () => {
+  if (!subscribe || subscribe.member === null || subscribe.admitted !== null) {
+    return;
+  }
+  const member = subscribeOptions.decideByFreeRead ? joined : subscribe.member;
+  subscribe = { ...subscribe, admitted: subscribe.owner || member };
+};
+
 export const commitSubscribe = () => {
-  if (!subscribe || subscribe.owner === null || removing) return;
-  if (subscribe.owner || joined) admittedReader = owner || joined;
+  if (!subscribe || subscribe.admitted === null) return;
+  if (subscribe.admitted) admittedReader = owner || joined;
   subscribe = null;
 };
 
@@ -50,7 +71,8 @@ export const join = () => {
 };
 
 export const lockMembershipForRemoval = () => {
-  if (joined && !removing) removing = true;
+  if (!joined || removing || subscribe?.member) return;
+  removing = true;
 };
 
 export const commitRemoval = () => {

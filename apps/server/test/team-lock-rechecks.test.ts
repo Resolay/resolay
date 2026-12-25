@@ -94,6 +94,47 @@ test("subscribing a workspace owner to a task in a private Team waits while they
   expect(rows).toEqual([]);
 }, 30_000);
 
+test.each([
+  [
+    "joins the Team",
+    (teamId: string, personId: string) =>
+      sql`INSERT INTO project_member (project_id, actor_id, role) VALUES (${teamId}, ${personId}, 'member')`,
+  ],
+  [
+    "can read the Team because it opens",
+    (teamId: string) =>
+      sql`UPDATE project SET visibility = 'public' WHERE id = ${teamId}`,
+  ],
+] as const)(
+  "subscribing a person who %s only after the locks are held answers actor-not-member",
+  async (_name, change) => {
+    const workspace = await setUpWorkspace();
+    const alice = await person(workspace, "alice");
+    const bob = await person(workspace, "bob");
+    const eng = await createProject(workspace, alice.credentials, "ENG");
+    const task = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Private work",
+    });
+    const subscribe = () =>
+      send(
+        workspace.app,
+        "PUT",
+        `/api/v1/tasks/${task.id}/subscribers/${bob.id}`,
+        { as: alice.credentials },
+      );
+    const subscribed = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(sql`SELECT FROM task WHERE id = ${task.id} FOR UPDATE`),
+      request: subscribe,
+      beforeCommit: (tx) => tx.execute(change(eng.id, bob.id)),
+    });
+    refused(subscribed, "actor-not-member");
+    expect((await subscribe()).status).toBe(204);
+  },
+  30_000,
+);
+
 test("adding an agent to a Team waits for its suspension and refuses the membership", async () => {
   const workspace = await setUpWorkspace();
   const alice = await person(workspace, "alice");

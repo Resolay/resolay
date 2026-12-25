@@ -29,10 +29,7 @@ import {
 } from "../../db/notifications.ts";
 import { toActorSummary } from "../../db/projects.ts";
 import { actor, appUser, taskSubscriber } from "../../db/schema.ts";
-import {
-  canReadTask,
-  readingSubscribersAfter,
-} from "../../db/subscriptions.ts";
+import { readingSubscribersAfter } from "../../db/subscriptions.ts";
 import { locateTask } from "../../db/tasks.ts";
 import { findUser } from "../../db/users.ts";
 import { effectiveSettings } from "../../domain/notification-settings.ts";
@@ -161,13 +158,15 @@ export function registerNotificationRoutes(
       const [target] = await tx
         .select({
           deactivatedAt: actor.deactivatedAt,
-          reads: canReadTask(targetId, held.id),
+          owner: appUser.owner,
         })
         .from(appUser)
         .innerJoin(actor, eq(actor.id, appUser.actorId))
         .where(eq(appUser.actorId, targetId));
       if (!target || target.deactivatedAt !== null) return "actor-not-eligible";
-      if (!target.reads) return "actor-not-member";
+      if (!held.teamIsOpen && !held.members.has(targetId) && !target.owner) {
+        return "actor-not-member";
+      }
       await tx
         .insert(taskSubscriber)
         .values({ taskId: held.id, userId: targetId })

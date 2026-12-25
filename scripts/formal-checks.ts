@@ -212,6 +212,8 @@ export const inventory = {
     actions: [
       "beginSubscribe",
       "lockRole",
+      "lockMembership",
+      "decide",
       "commitSubscribe",
       "lockRoleForChange",
       "commitRoleChange",
@@ -602,7 +604,7 @@ export const checks = {
   },
   "formal/subscribers.tla.ts": {
     inventory: inventory.subscribers,
-    minimumStates: 50,
+    minimumStates: 90,
     singleWorker: true,
   },
   "formal/content-read.tla.ts": {
@@ -1256,7 +1258,15 @@ export const checks = {
   "formal/mutants/subscribers-read-before-lock.tla.ts": mutant(
     "subscribers",
     "subscribedPersonCouldRead",
-    "beginSubscribe lockRoleForChange commitRoleChange lockRole commitSubscribe",
+    "beginSubscribe lockRoleForChange commitRoleChange lockRole lockMembership decide commitSubscribe",
+    valueIs("owner", false),
+    valueIs("joined", false),
+    valueIs("admittedReader", false),
+  ),
+  "formal/mutants/subscribers-free-read.tla.ts": mutant(
+    "subscribers",
+    "subscribedPersonCouldRead",
+    "beginSubscribe lockRoleForChange commitRoleChange lockRole lockMembership join decide lockMembershipForRemoval commitRemoval commitSubscribe",
     valueIs("owner", false),
     valueIs("joined", false),
     valueIs("admittedReader", false),
