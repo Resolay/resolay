@@ -1,8 +1,10 @@
 import {
   ActorId,
+  ActorSummary,
   ListedTask,
   type Priority,
   ProjectId,
+  ProjectMember,
   Status,
   type StatusType,
 } from "@resolay/schema";
@@ -414,4 +416,140 @@ test("dropping a card on a text or ungrouped column is refused", () => {
   if (row === undefined) return;
   expect(cardDropWrite(row, { kind: "text", label: "Other" })).toBe("refused");
   expect(cardDropWrite(row, null)).toBe("refused");
+});
+
+function actor(
+  id: ActorId,
+  displayName: string,
+  extra: Partial<ActorSummary> = {},
+): ActorSummary {
+  return ActorSummary.parse({
+    id,
+    kind: "human",
+    handle: displayName.toLowerCase().replaceAll(/\s+/g, "_"),
+    displayName,
+    ownerId: null,
+    deactivatedAt: null,
+    ...extra,
+  });
+}
+
+function member(a: ActorSummary): ProjectMember {
+  return ProjectMember.parse({ actor: a, role: "member", joinedAt: at });
+}
+
+test("assignee groups put the viewer first, others by name, and No assignee last, using assignee rather than delegate", () => {
+  const zoe = ActorId.parse("0190f6a0-0000-7000-8000-00000000000c");
+  const botId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000d");
+  const inactiveId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000e");
+  const visitorId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000f");
+  const meActor = actor(me, "Zara");
+  const ada = actor(teammate, "Ada");
+  const zoeActor = actor(zoe, "Zoe");
+  const bot = actor(botId, "Coder", { kind: "agent", ownerId: teammate });
+  const inactive = actor(inactiveId, "Deactivated", { deactivatedAt: at });
+  const visitor = actor(visitorId, "Bruno");
+  const actors = [meActor, ada, zoeActor, bot, inactive, visitor];
+  const members = [meActor, ada, zoeActor, bot, inactive].map(member);
+  const groups = groupRows(
+    rowsOf([
+      task(1, todo, { assigneeId: ada.id, delegateId: me }),
+      task(2, todo, { assigneeId: bot.id, delegateId: null }),
+      task(3, todo, { assigneeId: visitor.id, delegateId: null }),
+      task(4, todo, { assigneeId: null, delegateId: null }),
+    ]),
+    "assignee",
+    {
+      ...context,
+      assignee: { me, actors, members, visibility: "private" },
+    },
+  );
+  expect(shown(groups)).toEqual([
+    { heading: "Zara", rows: [] },
+    { heading: "Ada", rows: ["ENG-1"] },
+    { heading: "Bruno", rows: ["ENG-3"] },
+    { heading: "Coder", rows: ["ENG-2"] },
+    { heading: "Zoe", rows: [] },
+    { heading: "No assignee", rows: ["ENG-4"] },
+  ]);
+  expect(shown(withoutEmptyGroups(groups))).toEqual([
+    { heading: "Ada", rows: ["ENG-1"] },
+    { heading: "Bruno", rows: ["ENG-3"] },
+    { heading: "Coder", rows: ["ENG-2"] },
+    { heading: "No assignee", rows: ["ENG-4"] },
+  ]);
+});
+
+test("dropping a card on an assignee column sets or clears the assignee, and refuses inactive actors or outsiders of a private team", () => {
+  const visitorId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000f");
+  const inactiveId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000e");
+  const outsideAgentId = ActorId.parse("0190f6a0-0000-7000-8000-000000000010");
+  const meActor = actor(me, "Zara");
+  const ada = actor(teammate, "Ada");
+  const visitor = actor(visitorId, "Bruno");
+  const inactive = actor(inactiveId, "Deactivated", { deactivatedAt: at });
+  const outsideAgent = actor(outsideAgentId, "Helper", {
+    kind: "agent",
+    ownerId: me,
+  });
+  const actors = [meActor, ada, visitor, inactive, outsideAgent];
+  const members = [meActor, ada, inactive].map(member);
+  const rows = rowsOf([
+    task(1, todo, mine),
+    task(2, todo, { assigneeId: visitor.id, delegateId: null }),
+    task(3, todo, { assigneeId: inactive.id, delegateId: null }),
+    task(4, todo, { assigneeId: outsideAgent.id, delegateId: null }),
+  ]);
+  const [mineRow] = rows;
+  expect(mineRow).toBeDefined();
+  if (mineRow === undefined) return;
+  const headingFor = (visibility: "public" | "private", key: string) =>
+    groupRows(rows, "assignee", {
+      ...context,
+      assignee: { me, actors, members, visibility },
+    }).find((g) => g.key === key)?.heading ?? null;
+
+  expect(cardDropWrite(mineRow, headingFor("private", me))).toBe("same");
+  expect(cardDropWrite(mineRow, headingFor("private", ada.id))).toEqual({
+    assigneeId: ada.id,
+  });
+  expect(cardDropWrite(mineRow, headingFor("private", "unassigned"))).toEqual({
+    assigneeId: null,
+  });
+  expect(cardDropWrite(mineRow, headingFor("private", visitor.id))).toBe(
+    "refused",
+  );
+  expect(cardDropWrite(mineRow, headingFor("private", inactive.id))).toBe(
+    "refused",
+  );
+  expect(cardDropWrite(mineRow, headingFor("public", visitor.id))).toEqual({
+    assigneeId: visitor.id,
+  });
+  expect(cardDropWrite(mineRow, headingFor("public", outsideAgent.id))).toBe(
+    "refused",
+  );
+});
+
+test("a new task can start with an assignee only for no one or an active member", () => {
+  const visitorId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000f");
+  const ada = actor(teammate, "Ada");
+  const visitor = actor(visitorId, "Bruno");
+  const groups = groupRows(
+    rowsOf([task(1, todo, { assigneeId: visitor.id, delegateId: null })]),
+    "assignee",
+    {
+      ...context,
+      assignee: {
+        me,
+        actors: [ada, visitor],
+        members: [member(ada)],
+        visibility: "public",
+      },
+    },
+  );
+  expect(
+    groups.map(
+      ({ heading }) => heading?.kind === "assignee" && heading.startable,
+    ),
+  ).toEqual([true, false, true]);
 });
