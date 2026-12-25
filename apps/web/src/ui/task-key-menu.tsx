@@ -40,6 +40,7 @@ export function TaskKeyMenu({ groups, write }: Props) {
       .find(({ task }) => link?.pathname === `/tasks/${task.identifier}`);
     const team = row && projectById(projects, row.task.projectId);
     if (!link || !team || key === "labels" || !write.available) return;
+    if (row.task.archivedAt !== null) return;
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });

@@ -1,13 +1,16 @@
 import { randomBytes } from "node:crypto";
 import {
   type ActorId,
+  archiveTaskRoute,
   createLabelRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   createViewPreferencesRoute,
   getTaskRoute,
   type Task,
   updateTaskRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
@@ -51,7 +54,15 @@ function property(page: Page, name: string) {
 
 const focusedItem = (page: Page) => page.locator('[role="menuitem"]:focus');
 const marked = (page: Page) =>
-  page.getByRole("menuitem").filter({ hasText: "✓" });
+  page.locator('[role="menuitem"][aria-current="true"]');
+
+function patchesOf(page: Page): unknown[] {
+  const sent: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") sent.push(request.postDataJSON());
+  });
+  return sent;
+}
 
 async function runCommand(page: Page, name: string) {
   await page.keyboard.press("Control+k");
@@ -87,7 +98,7 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   await open(page, `/tasks/${taken.identifier}`);
   await property(page, "Assignee").focus();
   await page.keyboard.press("Enter");
-  await expect(focusedItem(page)).toHaveText(`${other.user.displayName}✓`);
+  await expect(focusedItem(page)).toHaveText(other.user.displayName);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(property(page, "Assignee")).toHaveText(other.user.displayName);
@@ -139,7 +150,7 @@ test("at 200% zoom the assignee menu shows a present assignee from far down the 
   await expect(page.getByText("Three long blasts.").last()).toBeAttached();
   await page.getByRole("button", { name: "Task actions" }).focus();
   await page.keyboard.press("a");
-  await expect(focusedItem(page)).toHaveText("Crew 40✓");
+  await expect(focusedItem(page)).toHaveText("Crew 40");
   await expect(focusedItem(page)).toBeInViewport({ ratio: 1 });
 });
 
@@ -158,7 +169,12 @@ test("the status, priority and assignee menus mark the present value and no othe
     ] as const) {
       await page.keyboard.press(key);
       await expect(marked(page)).toHaveCount(1);
-      await expect(marked(page)).toHaveAccessibleName(`${value} ✓`);
+      await expect(marked(page)).toHaveAccessibleName(value);
+      expect(
+        await marked(page).evaluate(
+          (item) => getComputedStyle(item, "::after").content,
+        ),
+      ).toContain("✓");
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
     }
@@ -212,7 +228,7 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
   await expect(property(page, "Labels")).toBeFocused();
 
   await runCommand(page, "Change assignee…");
-  await expect(focusedItem(page)).toHaveText(`${me.user.displayName}✓`);
+  await expect(focusedItem(page)).toHaveText(me.user.displayName);
   await page.keyboard.press("Escape");
   await expect(property(page, "Assignee")).toBeFocused();
 
@@ -259,10 +275,7 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   await expect(property(page, "Priority")).toHaveText("High");
   expect((await stored(task)).assigneeId).toBeNull();
 
-  const sent: unknown[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "PATCH") sent.push(request.postDataJSON());
-  });
+  const sent = patchesOf(page);
   await open(page, `/teams/${shed.key}`);
   await expect(page.locator("a[data-row]")).toBeVisible();
   await page.keyboard.press("j");
@@ -387,3 +400,137 @@ for (const layout of ["list", "board"] as const)
       }),
     ).toBeFocused();
   });
+
+test("on an archived task the keys do nothing, on its page and in a row, and its menus still open by mouse", async ({
+  page,
+}) => {
+  const { api, project, me, newTask } = await team();
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Harbor ${project.key}`,
+      leadTeamId: project.id,
+      teamIds: [project.id],
+    },
+  });
+  const task = await newTask("Scrap the old buoy");
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { outcomeId: outcome.id },
+  });
+  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await signIn(page, me.credentials);
+  const sent = patchesOf(page);
+  const expectNoKeys = async () => {
+    for (const key of ["i", "s", "p", "a", "l"]) {
+      await page.keyboard.press(key);
+      await expect(page.getByRole("menu")).toHaveCount(0);
+    }
+    await property(page, "Priority").click();
+    await expect(page.getByRole("menu", { name: "Priority" })).toBeVisible();
+  };
+
+  await open(page, `/tasks/${task.identifier}`);
+  await expect(page.getByText("This task is archived.")).toBeVisible();
+  await expectNoKeys();
+  await page.getByRole("menuitem", { name: "High" }).click();
+  await expect(property(page, "Priority")).toHaveText("High");
+  expect(sent).toEqual([{ priority: 2 }]);
+
+  await open(page, `/project/${outcome.id}?tasksTeam=${project.key}`);
+  const link = page.getByRole("link", { name: task.identifier });
+  await link.focus();
+  await expectNoKeys();
+  await page.getByRole("menuitem", { name: "Low" }).click();
+  await expect(property(page, "Priority")).toHaveAccessibleName(
+    "Priority: Low",
+  );
+  expect(sent).toEqual([{ priority: 2 }, { priority: 4 }]);
+});
+
+test("a quick Enter in the assignee menu changes nothing when the assignee is suspended", async ({
+  page,
+}) => {
+  const { api, project, me, other, newTask, assign } = await team();
+  const task = await newTask("Splice the cable");
+  await assign(task, other.user.id);
+  await api.request(updateUserRoute, {
+    params: { id: other.user.id },
+    body: { deactivated: true },
+  });
+  await signIn(page, me.credentials);
+  const sent = patchesOf(page);
+  const expectNoChange = async () => {
+    await page.keyboard.press("a");
+    const menu = page.getByRole("menu", { name: "Assignee" });
+    await expect(
+      menu.getByRole("menuitem", { name: me.user.displayName }),
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("searchbox", { name: "Filter people" }),
+    ).toBeFocused();
+    await expect(focusedItem(page)).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await page.keyboard.press("p");
+    await page.keyboard.type("High");
+    await expect(focusedItem(page)).toHaveText("High");
+    await page.keyboard.press("Enter");
+    await expect(property(page, "Priority")).toHaveAccessibleName(
+      "Priority: High",
+    );
+  };
+  await open(page, `/tasks/${task.identifier}`);
+  await expectNoChange();
+  expect(sent).toEqual([{ priority: 2 }]);
+  await open(page, `/teams/${project.key}`);
+  await expect(page.locator("a[data-row]")).toBeVisible();
+  await page.keyboard.press("j");
+  await expectNoChange();
+  expect(sent).not.toContainEqual(
+    expect.objectContaining({ assigneeId: expect.anything() }),
+  );
+  expect(sent).not.toContainEqual({ assigneeId: null });
+});
+
+test("offline the keys of a task page do nothing and the command menu leaves out the new changes, until the connection returns", async ({
+  page,
+  context,
+}) => {
+  const { api, project, me, newTask } = await team();
+  await api.request(createLabelRoute, {
+    body: { name: "Rust", color: "#aa5500", projectId: project.id },
+  });
+  const task = await newTask("Raise the flag");
+  await signIn(page, me.credentials);
+  await open(page, `/tasks/${task.identifier}`);
+  const changes = [
+    "Assign to me",
+    "Change assignee…",
+    "Change labels…",
+    "Delegate to…",
+    "Add sub-task",
+  ];
+  expect(await commandsOf(page, task.identifier)).toEqual(
+    expect.arrayContaining(changes),
+  );
+  await context.setOffline(true);
+  await expect(
+    page.getByRole("status").filter({ hasText: "You're offline" }),
+  ).toBeVisible();
+  for (const key of ["i", "s", "p", "a", "l"]) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  }
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const offered = await commandsOf(page, task.identifier);
+  expect(offered).toContain("Change status…");
+  expect(offered.filter((name) => changes.includes(name))).toEqual([]);
+
+  await context.setOffline(false);
+  await expect(
+    page.getByRole("status").filter({ hasText: "You're offline" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("i");
+  await expect(property(page, "Assignee")).toHaveText(me.user.displayName);
+});

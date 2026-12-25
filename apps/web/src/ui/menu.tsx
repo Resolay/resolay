@@ -25,20 +25,14 @@ export const menuItem =
 export function MenuItem({
   className = "",
   current = false,
-  children,
   ...props
 }: ComponentProps<typeof DropdownMenu.Item> & { current?: boolean }) {
   return (
-    <DropdownMenu.Item className={`${menuItem} ${className}`} {...props}>
-      {current ? (
-        <>
-          {children}
-          <span className="ml-auto pl-2">✓</span>
-        </>
-      ) : (
-        children
-      )}
-    </DropdownMenu.Item>
+    <DropdownMenu.Item
+      aria-current={current || undefined}
+      className={`${menuItem} aria-[current]:after:ml-auto aria-[current]:after:pl-2 aria-[current]:after:content-['✓'/''] ${className}`}
+      {...props}
+    />
   );
 }
 

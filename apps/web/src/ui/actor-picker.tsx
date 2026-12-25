@@ -27,8 +27,10 @@ export function ActorChoices({
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const startRef = useRef<HTMLDivElement>(null);
-  const searchable = query !== "" || actors.length + others.length > limit;
-  const duplicates = duplicateNames([...actors, ...others]);
+  const all = [...actors, ...others];
+  const gone = current && !all.some(({ id }) => id === current);
+  const searchable = query !== "" || gone || all.length > limit;
+  const duplicates = duplicateNames(all);
   useEffect(() => {
     if (searchable) return inputRef.current?.focus();
     startRef.current?.focus({ preventScroll: true });
@@ -45,9 +47,7 @@ export function ActorChoices({
   const firstId = q ? (shown[0]?.id ?? extra[0]?.id) : undefined;
   const listed = [...shown, ...extra];
   const start =
-    current === undefined
-      ? undefined
-      : (listed.find(({ id }) => id === current) ?? listed[0]);
+    current === null ? listed[0] : listed.find(({ id }) => id === current);
   const up = (e: KeyboardEvent) => {
     if (searchable && e.key === "ArrowUp") {
       e.preventDefault();

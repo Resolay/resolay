@@ -423,8 +423,11 @@ function Properties({
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const people = [...assigneeGroups.members, ...assigneeGroups.others];
+  const online = useOnline();
   const canTake =
-    task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
+    online &&
+    task.assigneeId !== me.id &&
+    people.some(({ id }) => id === me.id);
   const take = () => write.mutate(() => ({ assigneeId: me.id }));
   const openPicker = (name: Picker) => {
     flushSync(() => setExpanded(true));
@@ -437,9 +440,9 @@ function Properties({
     ["status", "Change status…", true],
     ["priority", "Change priority…", true],
     ["due", "Change due date…", true],
-    ["assignee", "Change assignee…", people.length > 0],
-    ["labels", "Change labels…", labels.length > 0],
-    ["delegate", "Delegate to…", people.some(canDelegate)],
+    ["assignee", "Change assignee…", online && people.length > 0],
+    ["labels", "Change labels…", online && labels.length > 0],
+    ["delegate", "Delegate to…", online && people.some(canDelegate)],
   ];
   usePageCommands(task.identifier, () => [
     ...choices
@@ -452,6 +455,7 @@ function Properties({
     ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
   ]);
   useTaskKeys((key, event) => {
+    if (!online || task.archivedAt !== null) return;
     event.preventDefault();
     if (key !== "take") openPicker(key);
     else if (canTake) take();
