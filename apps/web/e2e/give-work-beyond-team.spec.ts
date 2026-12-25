@@ -2,10 +2,13 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  createCommentRoute,
   createTaskRoute,
   createTeamRoute,
   getTaskRoute,
   listNotificationsRoute,
+  removeProjectMemberRoute,
+  setProjectMemberRoute,
   type TeamKey,
   type TeamVisibility,
   updateTeamRoute,
@@ -101,7 +104,7 @@ test("an unjoined person takes a public task by keyboard and creates one assigne
   );
 });
 
-test("delegating in a public team offers people outside the team by keyboard", async ({
+test("delegating in a public team offers people outside the team under Not in this team", async ({
   page,
 }) => {
   const { owner, outsider, task, stored } = await setupTeam("public");
@@ -110,22 +113,13 @@ test("delegating in a public team offers people outside the team by keyboard", a
 
   await page.getByRole("button", { name: "Delegate to…" }).click();
   const dialog = page.getByRole("dialog", { name: "Delegate to…" });
-  const trigger = dialog.getByRole("button", { name: /^Delegate: / });
-  await trigger.focus();
-  await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu");
-  await expect(menu.getByText("Not in this team")).toBeVisible();
-  await page.keyboard.type(outsider.user.displayName);
+  const select = dialog.getByLabel("Delegate");
   await expect(
-    menu.getByRole("menuitem", {
-      name: outsider.user.displayName,
-      exact: true,
+    select.locator('optgroup[label="Not in this team"] option', {
+      hasText: outsider.user.displayName,
     }),
-  ).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(trigger).toHaveAccessibleName(
-    `Delegate: ${outsider.user.displayName}`,
-  );
+  ).toHaveCount(1);
+  await select.selectOption({ label: outsider.user.displayName });
   await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect
@@ -202,6 +196,40 @@ test("mentioning an unjoined person in a public team comment suggests and notifi
     .toBe(true);
 });
 
+test("a mention of a former member still shows their name in the editor and view", async ({
+  page,
+}) => {
+  const {
+    api,
+    team,
+    owner,
+    outsider: former,
+    task,
+  } = await setupTeam("private");
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: former.user.id },
+    body: { role: "member" },
+  });
+  await owner.api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: `Handed off from @${former.user.handle}` },
+  });
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: former.user.id },
+  });
+
+  await signIn(page, owner.credentials);
+  await openTask(page, task.identifier);
+  const activity = page.getByRole("region", { name: "Activity" });
+  await expect(activity).toContainText(former.user.displayName);
+
+  await activity.getByRole("button", { name: "Comment actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
+  await expect(
+    activity.getByRole("textbox", { name: "Edit comment" }),
+  ).toContainText(former.user.displayName);
+});
+
 test.describe("at 390 pixels", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -227,13 +255,14 @@ test.describe("at 390 pixels", () => {
 
     await page.getByRole("button", { name: "Delegate to…" }).tap();
     const dialog = page.getByRole("dialog", { name: "Delegate to…" });
-    await dialog.getByRole("button", { name: /^Delegate: / }).tap();
-    const delegateMenu = page.getByRole("menu");
-    await expect(delegateMenu.getByText("Not in this team")).toBeVisible();
+    const select = dialog.getByLabel("Delegate");
+    await expect(
+      select.locator('optgroup[label="Not in this team"] option', {
+        hasText: colleague.user.displayName,
+      }),
+    ).toHaveCount(1);
     await expectNoHorizontalScroll(page);
-    await delegateMenu
-      .getByRole("menuitem", { name: colleague.user.displayName, exact: true })
-      .tap();
+    await select.selectOption({ label: colleague.user.displayName });
     await dialog.getByRole("button", { name: "Delegate", exact: true }).tap();
     await expect(dialog).toHaveCount(0);
     await expect
@@ -273,15 +302,13 @@ if (process.env.RESOLAY_CAPTURE_BEYOND_TEAM === "1") {
 
         await page.getByRole("button", { name: "Delegate to…" }).click();
         const dialog = page.getByRole("dialog", { name: "Delegate to…" });
-        await dialog.getByRole("button", { name: /^Delegate: / }).click();
         await expect(
-          page.getByRole("menu").getByText("Not in this team"),
-        ).toBeVisible();
+          dialog.locator('optgroup[label="Not in this team"]'),
+        ).toHaveCount(1);
         await page.screenshot({
           path: join(outDir, `delegate-${width}-${colorScheme}.png`),
           animations: "disabled",
         });
-        await page.keyboard.press("Escape");
         await page.keyboard.press("Escape");
 
         const comment = page.getByLabel("Comment");

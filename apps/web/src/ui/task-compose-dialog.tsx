@@ -55,7 +55,8 @@ import {
   refusedFields,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
-import { ActorChoices, useTeamActors } from "./actor-picker.tsx";
+import { useTeamActors } from "../team-actors.ts";
+import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
@@ -118,7 +119,6 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
-  const [assigneeOpen, setAssigneeOpen] = useState(false);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const projectFieldId = useId();
@@ -142,22 +142,9 @@ export function TaskComposeDialog({
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
     )?.id ?? null;
-  const needsActors =
-    sessionIsCurrent &&
-    (assigneeOpen ||
-      (draft.assigneeId !== null &&
-        !(members?.data ?? []).some(
-          ({ actor }) =>
-            actor.id === draft.assigneeId && actor.deactivatedAt === null,
-        )));
-  const { groups: assigneeGroups, loading: loadingActors } = useTeamActors(
-    project,
-    members?.data ?? [],
-    needsActors,
-  );
+  const assigneeGroups = useTeamActors(project, members?.data ?? []);
   const checkingAssignee =
-    draft.assigneeId !== null &&
-    (members?.isPending || members?.isFetching || loadingActors);
+    draft.assigneeId !== null && (members?.isPending || members?.isFetching);
   const assigneeId =
     members?.isSuccess &&
     !checkingAssignee &&
@@ -432,8 +419,6 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
-              onAssigneeOpen={setAssigneeOpen}
-              isPublic={project?.visibility === "public"}
               draft={{ ...draft, statusId }}
               problems={problems}
               edit={edit}
@@ -583,8 +568,6 @@ function DescriptionEditor({
 function PropertyRow({
   statuses,
   assigneeGroups,
-  onAssigneeOpen,
-  isPublic,
   draft,
   problems,
   edit,
@@ -594,9 +577,7 @@ function PropertyRow({
   retryMembers,
 }: {
   statuses: readonly Status[];
-  assigneeGroups: ReturnType<typeof useTeamActors>["groups"];
-  onAssigneeOpen: (open: boolean) => void;
-  isPublic: boolean;
+  assigneeGroups: ReturnType<typeof useTeamActors>;
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
@@ -661,7 +642,6 @@ function PropertyRow({
           allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
           "No assignee"
         }
-        onOpenChange={onAssigneeOpen}
         disabled={membersError}
         problem={problems.assigneeId}
         retry={membersError ? retryMembers : undefined}
@@ -670,11 +650,7 @@ function PropertyRow({
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
           emptyLabel="No assignee"
-          emptyMessage={
-            isPublic
-              ? "No active people can be assigned to this task."
-              : "No active members in this private team."
-          }
+          emptyMessage="No active people can be assigned here."
           onChoose={(assigneeId) => edit({ assigneeId })}
         />
       </PropertyChip>
@@ -687,7 +663,6 @@ function PropertyChip({
   label,
   icon,
   value,
-  onOpenChange,
   disabled = false,
   problem,
   retry,
@@ -697,7 +672,6 @@ function PropertyChip({
   label: string;
   icon: ReactNode;
   value: string;
-  onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   problem: string | undefined;
   retry?: (() => void) | undefined;
@@ -710,7 +684,7 @@ function PropertyChip({
       data-field={field}
       className="flex max-w-56 flex-col items-start gap-1"
     >
-      <Menu {...(onOpenChange ? { onOpenChange } : {})}>
+      <Menu>
         <MenuTrigger
           disabled={disabled}
           aria-label={`${label}: ${value}`}

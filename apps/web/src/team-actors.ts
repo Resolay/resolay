@@ -1,4 +1,12 @@
-import type { ActorId, ActorSummary, TeamVisibility } from "@resolay/schema";
+import type {
+  ActorId,
+  ActorSummary,
+  Project,
+  ProjectMember,
+  TeamVisibility,
+} from "@resolay/schema";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { actorsQuery, meQuery } from "./api.ts";
 
 export type EligibleActor = Pick<
   ActorSummary,
@@ -11,31 +19,41 @@ export function eligibleActors<A extends EligibleActor>(
   actors: readonly A[],
   meId?: ActorId,
   excludeIds: readonly (ActorId | null)[] = [],
-): { members: A[]; others: A[] } {
+) {
   const excluded = new Set(excludeIds);
-  const active = members.filter((a) => a.deactivatedAt === null);
-  const memberIds = new Set(active.map((a) => a.id));
-  const order = (list: A[]) =>
-    [...new Map(list.map((a) => [a.id, a])).values()].sort((a, b) =>
-      a.id === meId
-        ? -1
-        : b.id === meId
-          ? 1
-          : a.displayName.localeCompare(b.displayName) ||
-            a.handle.localeCompare(b.handle),
-    );
-  const others =
-    visibility === "public"
-      ? actors.filter(
-          (a) =>
-            a.deactivatedAt === null &&
-            a.kind === "human" &&
-            !memberIds.has(a.id) &&
-            !excluded.has(a.id),
-        )
-      : [];
+  const memberIds = new Set(
+    members.filter((a) => !a.deactivatedAt).map((a) => a.id),
+  );
+  const byName = (a: A, b: A) =>
+    a.id === meId
+      ? -1
+      : b.id === meId
+        ? 1
+        : a.displayName.localeCompare(b.displayName) ||
+          a.handle.localeCompare(b.handle);
+  const unique = (list: A[]) =>
+    [...new Map(list.map((a) => [a.id, a])).values()].sort(byName);
+  const keep = (a: A) => !a.deactivatedAt && !excluded.has(a.id);
+  const other = (a: A) => keep(a) && a.kind === "human" && !memberIds.has(a.id);
   return {
-    members: order(active.filter((a) => !excluded.has(a.id))),
-    others: order(others),
+    members: unique(members.filter(keep)),
+    others: visibility === "public" ? unique(actors.filter(other)) : [],
   };
+}
+
+export function useTeamActors(
+  project: Project | null,
+  members: readonly ProjectMember[],
+  excludeIds?: readonly (ActorId | null)[],
+) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: actors = [] } = useQuery(actorsQuery);
+  const team = members.map((m) => m.actor);
+  return eligibleActors(
+    project?.visibility ?? "private",
+    team,
+    actors,
+    me.id,
+    excludeIds,
+  );
 }
