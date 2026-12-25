@@ -456,6 +456,10 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
     title: "Move between teams",
     outcomeId: item.id,
   });
+  const loose = await newTask(workspace, admin, {
+    projectId: ids[0],
+    title: "In no project",
+  });
   const world = fc.record({
     destination: fc.constantFrom(...ids),
     member: fc.subarray(ids),
@@ -538,6 +542,14 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
         const view = outcomes(workspace, as);
         const visible = ids.filter(
           (id) => memberships.includes(id) && participating.includes(id),
+        );
+        const { data: unlinked } = await listTasks(
+          workspace,
+          as,
+          "outcome=none",
+        );
+        expect(unlinked.map((task) => task.id)).toEqual(
+          memberships.includes(loose.projectId) ? [loose.id] : [],
         );
         const entries = listed(await view.list()).data;
         const read = await view.get(item.id);

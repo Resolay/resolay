@@ -133,16 +133,17 @@ export function reachesEveryTeam(reader: TeamReader): SQL<boolean> | undefined {
     : undefined;
 }
 
-export async function publicTeams(
+export async function visitsPublicTeams(
   db: Queryable,
   reader: Reader,
-): Promise<ProjectId[]> {
-  if (reader.authority !== "full") return [];
-  const rows = await db
+): Promise<boolean> {
+  if (reader.authority !== "full" || reader.owner) return false;
+  const [open] = await db
     .select({ id: project.id })
     .from(project)
-    .where(eq(project.visibility, "public"));
-  return rows.map((row) => row.id);
+    .where(eq(project.visibility, "public"))
+    .limit(1);
+  return open !== undefined;
 }
 
 export function readsTeam(
@@ -152,15 +153,15 @@ export function readsTeam(
 ): SQL {
   const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
   if (mode === "joined") return sql`${teamId} in (${joined})`;
-  const visited =
-    !("account" in reader) && reader.visits?.length
-      ? sql` union all select ${project.id} from ${project} where ${project.visibility} = 'public' and ${inArray(project.id, [...reader.visits])}`
-      : sql``;
+  const read =
+    !("account" in reader) && reader.visits
+      ? sql`(${teamId} = any(array(${joined})) or ${teamId} = any(array(select ${project.id} from ${project} where ${project.visibility} = 'public')))`
+      : sql`${teamId} in (${joined})`;
   return or(
     reachesEveryTeam(reader),
     mode === "lock"
       ? sql`exists (${joined} and ${projectMember.projectId} = ${teamId} for key share)`
-      : sql`${teamId} in (${joined}${visited})`,
+      : read,
   ) as SQL;
 }
 

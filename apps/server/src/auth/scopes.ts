@@ -1,4 +1,4 @@
-import type { Actor, ProjectId, Scope, ScopeHolder } from "@resolay/schema";
+import type { Actor, Scope, ScopeHolder } from "@resolay/schema";
 
 export function holderOf(actor: Actor): ScopeHolder {
   return actor.kind === "agent" ? "agent" : actor.role;
@@ -14,7 +14,7 @@ export type Reader = {
   actor: Actor;
   owner: boolean;
   authority: WorkspaceAuthority;
-  visits?: readonly ProjectId[];
+  visits?: boolean;
 };
 
 export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {

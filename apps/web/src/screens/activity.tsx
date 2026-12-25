@@ -149,7 +149,9 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
         </div>
       ) : entries.length === 0 ? (
         <p className="mt-12 text-center text-ink-muted">
-          {filtered ? "No activity matches these filters" : "No activity yet"}
+          {filtered
+            ? "No activity matches these filters"
+            : "No activity in the teams you have joined. Choose Teams: All for every team you can read."}
         </p>
       ) : (
         <>

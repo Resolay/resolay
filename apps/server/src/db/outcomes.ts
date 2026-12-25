@@ -237,7 +237,7 @@ async function outcomePage(
   };
 }
 
-export async function canNameTeams(
+async function canNameTeams(
   tx: Transaction,
   caller: Caller,
   ids: Set<ProjectId>,
