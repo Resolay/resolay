@@ -67,16 +67,20 @@ const teams = ["projects"];
 const aborted = { name: "AbortError" };
 
 const expectedUser = "Resolay-Expected-User";
-const anotherPerson = {
-  type: problemType("session-user-changed"),
-  ...problemCatalog["session-user-changed"],
-};
+const refuse = (slug: "session-user-changed" | "unauthenticated") =>
+  Response.json(
+    { type: problemType(slug), ...problemCatalog[slug] },
+    {
+      status: problemCatalog[slug].status,
+      headers: { "content-type": problemMediaType },
+    },
+  );
 
 let requested: string[];
 let pagesOf: (string | null)[];
 let reported: unknown[];
 let openChannels: (BroadcastChannel & { heard: unknown[] })[];
-let signedIn: typeof ada;
+let signedIn: typeof ada | null;
 let reload: Mock;
 let replace: Mock;
 let answersMayArrive: Promise<void>;
@@ -116,9 +120,9 @@ beforeEach(() => {
         listener: EventListener,
         options?: AddEventListenerOptions,
       ) {
-        const reportErrors = (event: Event) => {
+        const reportErrors = async (event: Event) => {
           try {
-            listener(event);
+            await listener(event);
           } catch (error) {
             reported.push(error);
           }
@@ -127,19 +131,18 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal("fetch", async ({ method, url, headers }: Request) => {
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { method, url, headers, signal } = request;
+    signal.throwIfAborted();
     const { pathname } = new URL(url);
     const session = signedIn;
     const page = headers.get(expectedUser);
     requested.push(`${method} ${pathname}`);
     pagesOf.push(page);
     await answersMayArrive;
-    if (page !== null && page !== session.id) {
-      return Response.json(anotherPerson, {
-        status: 409,
-        headers: { "content-type": problemMediaType },
-      });
-    }
+    if (session === null) return refuse("unauthenticated");
+    if (page !== null && page !== session.id)
+      return refuse("session-user-changed");
     if (method !== "GET") return new Response(null, { status: 204 });
     return pathname === "/api/v1/me"
       ? answerOfMe(session)
@@ -148,6 +151,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const channel of openChannels) channel.close();
   vi.unstubAllGlobals();
 });
@@ -166,7 +170,7 @@ async function openTab() {
   vi.resetModules();
   const app = await import("./api.ts");
   const drafts = await import("./compose-draft.ts");
-  const { startOverInEveryTab } = await import("./session-tabs.ts");
+  const sessions = await import("./session-tabs.ts");
   await import("./main.tsx");
   const root = roots.at(-1);
   const channel = openChannels.at(-1);
@@ -177,7 +181,7 @@ async function openTab() {
     ...app,
     ...drafts,
     ...root,
-    startOverInEveryTab,
+    ...sessions,
     window,
     heard: channel.heard,
   };
@@ -209,17 +213,17 @@ const signOut = (tab: Tab) => tab.startOverInEveryTab("/sign-in");
 const untilHeard = (tab: Tab, messages: number) =>
   vi.waitFor(() => expect(tab.heard).toHaveLength(messages));
 
-for (const [action, act, path] of [
-  ["signing in", signIn, "/tasks/ENG-2"],
-  ["signing out", signOut, "/sign-in"],
+for (const [action, act, path, session] of [
+  ["signing in", signIn, "/tasks/ENG-2", grace],
+  ["signing out", signOut, "/sign-in", null],
 ] as const) {
-  test(`${action} in one tab reloads every other tab without its page, data and compose draft`, async () => {
-    const others = [await openTab(), await openTab()];
+  test(`${action} in one tab reloads every other tab that shows nobody yet or somebody else, without its page, data and compose draft`, async () => {
+    const others = [await openTab(), await openTabOf(ada)];
     const tab = await openTab();
+    signedIn = session;
     act(tab);
     for (const other of others) {
-      await untilHeard(other, 1);
-      expect(other.unmount).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(other.unmount).toHaveBeenCalledTimes(1));
       expect(other.client.getQueryCache().getAll()).toEqual([]);
       expect(draftTitle(other)).toBe("");
       expect(staysOpen(other)).toBe(false);
@@ -294,14 +298,17 @@ test("a request after the message is refused before it is sent", async () => {
 });
 
 test("several messages in a row reload a tab once", async () => {
-  const other = await openTab();
+  const others = [await openTab(), await openTabOf(ada)];
   const tab = await openTab();
+  signedIn = null;
+  const release = holdAnswers();
   signOut(tab);
   signIn(tab);
   signOut(tab);
-  await untilHeard(other, 3);
-  expect(other.unmount).toHaveBeenCalledTimes(1);
-  expect(reload).toHaveBeenCalledTimes(1);
+  for (const other of others) await untilHeard(other, 3);
+  release();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
+  for (const other of others) expect(other.unmount).toHaveBeenCalledTimes(1);
 });
 
 test("a document that is being replaced does not reload when it is told afterwards", async () => {
@@ -472,6 +479,213 @@ test("signing out names no person, so it ends the session that the browser holds
   expect(reload).not.toHaveBeenCalled();
 });
 
+async function openTabOf(person: typeof ada) {
+  const tab = await openTab();
+  signedIn = person;
+  await readMe(tab);
+  requested = [];
+  return tab;
+}
+
+async function readUntilTheSessionEnded(tab: Tab) {
+  signedIn = null;
+  const answer = readTeams(tab);
+  answer.catch(() => {});
+  await vi.waitFor(() => expect(tab.sessionEnded()).toBe(true));
+  return { answer };
+}
+
+const announceAChange = () =>
+  new BroadcastChannel("resolay-session").postMessage("changed");
+
+const staysAsItIs = (tab: Tab) => {
+  expect(reload).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(tab.unmount).not.toHaveBeenCalled();
+  expect(tab.client.getQueryData(teams)).toEqual(["Ada's team"]);
+  expect(draftTitle(tab)).toBe("Unsaved");
+  expect(staysOpen(tab)).toBe(true);
+};
+
+test("when the session ended, the page asks for a new sign-in and stays, a read is answered after the same person signed in again, and a refused write is not sent again", async () => {
+  const tab = await openTabOf(ada);
+  signedIn = null;
+  const read = readTeams(tab);
+  await expect(write(tab)).rejects.toMatchObject({ slug: "unauthenticated" });
+  await vi.waitFor(() => expect(tab.sessionEnded()).toBe(true));
+  staysAsItIs(tab);
+  signedIn = ada;
+  tab.signedInAgainInEveryTab();
+  await expect(read).resolves.toEqual({ data: [], nextCursor: null });
+  expect(tab.sessionEnded()).toBe(false);
+  staysAsItIs(tab);
+  expect(requested).toEqual([
+    "GET /api/v1/projects",
+    "PATCH /api/v1/workspace",
+    "GET /api/v1/me",
+    "GET /api/v1/projects",
+  ]);
+});
+
+test("a page whose background reads are refused because the session ended asks /me once by itself", async () => {
+  const tab = await openTabOf(ada);
+  signedIn = null;
+  const dropped = Promise.all([
+    expect(readTeams(tab)).rejects.toMatchObject(aborted),
+    expect(readTeams(tab)).rejects.toMatchObject(aborted),
+  ]);
+  await vi.waitFor(() => expect(tab.sessionEnded()).toBe(true));
+  await expect(write(tab)).rejects.toMatchObject({ slug: "unauthenticated" });
+  expect(requested).toEqual([
+    "GET /api/v1/projects",
+    "GET /api/v1/projects",
+    "GET /api/v1/me",
+    "PATCH /api/v1/workspace",
+  ]);
+  signOut(tab);
+  await dropped;
+});
+
+test("a sign-in of the same person outside the dialog ends the question in another tab, which keeps its page, data and compose draft", async () => {
+  const tab = await openTabOf(ada);
+  const read = await readUntilTheSessionEnded(tab);
+  signedIn = ada;
+  announceAChange();
+  await expect(read.answer).resolves.toBeDefined();
+  expect(tab.sessionEnded()).toBe(false);
+  staysAsItIs(tab);
+});
+
+test.each<[string, () => void]>([
+  [
+    "is a saved answer",
+    () => {
+      answerOfMe = (session) =>
+        Response.json(session, { headers: { [savedAnswerHeader]: "network" } });
+    },
+  ],
+  [
+    "does not come in time",
+    () => {
+      vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(AbortSignal.abort());
+    },
+  ],
+])(
+  "a tab that is told of a change starts over when the answer of /me %s",
+  async (_, arrange) => {
+    const tab = await openTabOf(ada);
+    arrange();
+    announceAChange();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(tab.unmount).toHaveBeenCalledTimes(1);
+    expect(draftTitle(tab)).toBe("");
+  },
+);
+
+test("a read of /me that is refused because the session ended is answered after the same person signed in again", async () => {
+  const tab = await openTabOf(ada);
+  signedIn = null;
+  const read = readMe(tab);
+  await vi.waitFor(() => expect(tab.sessionEnded()).toBe(true));
+  signedIn = ada;
+  await tab.checkTheSession();
+  await expect(read).resolves.toEqual(ada);
+  staysAsItIs(tab);
+});
+
+test("a new sign-in of the same person in one tab ends the question in another tab, which still starts over when another person signs in", async () => {
+  const other = await openTabOf(ada);
+  const tab = await openTabOf(ada);
+  const read = await readUntilTheSessionEnded(other);
+  signedIn = ada;
+  tab.signedInAgainInEveryTab();
+  await expect(read.answer).resolves.toBeDefined();
+  expect(other.sessionEnded()).toBe(false);
+  expect(other.heard).toEqual(["signed-in-again"]);
+  staysAsItIs(other);
+  signedIn = grace;
+  tab.startOverInEveryTab();
+  await vi.waitFor(() => expect(other.unmount).toHaveBeenCalledTimes(1));
+  expect(other.client.getQueryCache().getAll()).toEqual([]);
+  expect(draftTitle(other)).toBe("");
+  expect(reload).toHaveBeenCalledTimes(2);
+});
+
+test("a tab that shows another person than the one who signed in again starts over", async () => {
+  const other = await openTabOf(ada);
+  const tab = await openTabOf(grace);
+  tab.signedInAgainInEveryTab();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  expect(other.unmount).toHaveBeenCalledTimes(1);
+  expect(draftTitle(other)).toBe("");
+  expect(tab.unmount).not.toHaveBeenCalled();
+});
+
+test("a page that asks for a new sign-in starts over when /me names another person, and its waiting read is dropped", async () => {
+  const tab = await openTabOf(ada);
+  const read = await readUntilTheSessionEnded(tab);
+  signedIn = grace;
+  await expect(tab.checkTheSession()).rejects.toMatchObject(aborted);
+  await expect(read.answer).rejects.toMatchObject(aborted);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(tab.unmount).toHaveBeenCalledTimes(1);
+  expect(draftTitle(tab)).toBe("");
+});
+
+test("a refusal that arrives after the same person signed in again asks for nothing: the read is sent again and the write fails", async () => {
+  const tab = await openTabOf(ada);
+  signedIn = null;
+  const release = holdAnswers();
+  const read = readTeams(tab);
+  const written = expect(write(tab)).rejects.toMatchObject({
+    slug: "unauthenticated",
+  });
+  await vi.waitFor(() => expect(requested).toHaveLength(2));
+  signedIn = ada;
+  tab.signedInAgainInEveryTab();
+  release();
+  await written;
+  await expect(read).resolves.toBeDefined();
+  expect(tab.sessionEnded()).toBe(false);
+  expect(requested).toEqual([
+    "GET /api/v1/projects",
+    "PATCH /api/v1/workspace",
+    "GET /api/v1/projects",
+  ]);
+});
+
+test.each<[string, (session: typeof ada) => Response]>([
+  [
+    "a saved answer",
+    (session) =>
+      Response.json(session, { headers: { [savedAnswerHeader]: "server" } }),
+  ],
+  ["a refusal", () => refuse("unauthenticated")],
+])("%s of /me does not end the question for a new sign-in", async (_, me) => {
+  const tab = await openTabOf(ada);
+  const read = new AbortController();
+  signedIn = null;
+  const waiting = expect(
+    tab.api.request(listProjectsRoute, { signal: read.signal }),
+  ).rejects.toMatchObject(aborted);
+  await vi.waitFor(() => expect(tab.sessionEnded()).toBe(true));
+  signedIn = ada;
+  answerOfMe = me;
+  await tab.checkTheSession();
+  expect(tab.sessionEnded()).toBe(true);
+  read.abort();
+  await waiting;
+});
+
+test("a page that has shown nobody yet fails a refused read and asks for no new sign-in", async () => {
+  const tab = await openTab();
+  signedIn = null;
+  await expect(readTeams(tab)).rejects.toMatchObject({
+    slug: "unauthenticated",
+  });
+  expect(tab.sessionEnded()).toBe(false);
+});
+
 test("a tab whose cleanup throws still reloads and does not ask to stay open", async () => {
   const other = await openTab();
   const tab = await openTab();
@@ -480,8 +694,7 @@ test("a tab whose cleanup throws still reloads and does not ask to stay open", a
     throw failure;
   });
   signOut(tab);
-  await untilHeard(other, 1);
-  expect(reported).toEqual([failure]);
+  await vi.waitFor(() => expect(reported).toEqual([failure]));
   expect(reload).toHaveBeenCalledTimes(1);
   expect(staysOpen(other)).toBe(false);
 });

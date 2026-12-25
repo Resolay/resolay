@@ -1,6 +1,6 @@
 {
-  "id": "5e928f37-148e-4cdd-a867-2cd31f2cbfaf",
-  "prevId": "a22682fd-935f-41b2-8ea3-7977ae6128d9",
+  "id": "bd6862d6-7781-4ba9-af89-76f6b517c32c",
+  "prevId": "21d8601d-8714-4f6b-b0c6-9ccdaa583b7f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -6452,11 +6452,24 @@
           "notNull": true,
           "default": "''"
         },
-        "filter": {
-          "name": "filter",
+        "event_filter": {
+          "name": "event_filter",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "resource": {
+          "name": "resource",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'legacy'"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "custom_headers": {
           "name": "custom_headers",
@@ -6541,6 +6554,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
+        "webhook_subscription_team_id_project_id_fk": {
+          "name": "webhook_subscription_team_id_project_id_fk",
+          "tableFrom": "webhook_subscription",
+          "tableTo": "project",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "webhook_subscription_owner_kind": {
           "name": "webhook_subscription_owner_kind",
           "tableFrom": "webhook_subscription",
@@ -6568,6 +6594,18 @@
         "webhook_subscription_previous_secret_has_rotation_time": {
           "name": "webhook_subscription_previous_secret_has_rotation_time",
           "value": "\"webhook_subscription\".\"previous_secret\" IS NULL OR \"webhook_subscription\".\"secret_rotated_at\" IS NOT NULL"
+        },
+        "webhook_subscription_resource": {
+          "name": "webhook_subscription_resource",
+          "value": "\"webhook_subscription\".\"resource\" IN ('legacy', 'team', 'workspace')"
+        },
+        "webhook_subscription_team_resource_has_team": {
+          "name": "webhook_subscription_team_resource_has_team",
+          "value": "(\"webhook_subscription\".\"resource\" = 'team') = (\"webhook_subscription\".\"team_id\" IS NOT NULL)"
+        },
+        "webhook_subscription_agent_is_legacy": {
+          "name": "webhook_subscription_agent_is_legacy",
+          "value": "\"webhook_subscription\".\"owner_kind\" <> 'agent' OR \"webhook_subscription\".\"resource\" = 'legacy'"
         }
       },
       "isRLSEnabled": false

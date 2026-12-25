@@ -325,9 +325,16 @@
       "breakpoints": true
     },
     {
+      "idx": 46,
+      "version": "7",
+      "when": 1798155441525,
+      "tag": "0046_webhook_resource_kinds",
+      "breakpoints": true
+    },
+    {
       "idx": 48,
       "version": "7",
-      "when": 1798155989643,
+      "when": 1798156915668,
       "tag": "0048_github_connection",
       "breakpoints": true
     }
