@@ -30,20 +30,20 @@ Everyone who can read a task sees the title and state of its pull requests from 
 
 A pull request is linked to each task that it names. The link says **Added automatically**, and nothing is written on GitHub. The server looks for new names every 5 minutes, and within seconds with the [webhook](#turn-on-the-webhook). It starts with changes made after the repository came into the list, or after the upgrade to the first version with automatic links.
 
-| Where        | What names `ENG-42`                                                                                        |
-| ------------ | ---------------------------------------------------------------------------------------------------------- |
-| Branch name  | The identifier in any case, such as `eng-42` or `ada/eng-42-csv-export`                                    |
-| Title        | `ENG-42` in upper case, or the address of the task on this server                                          |
-| Description  | The same, but only after one of the words below. Comments, code, quotes and descriptions of bots are not read |
+| Where       | What names `ENG-42`                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------- |
+| Branch name | The identifier in any case, such as `eng-42` or `ada/eng-42-csv-export`                                       |
+| Title       | `ENG-42` in upper case, or the address of the task on this server                                             |
+| Description | The same, but only after one of the words below. Comments, code, quotes and descriptions of bots are not read |
 
 A word before the identifier sets the kind of the link. In the title and the branch name, an identifier without a word closes.
 
-| Kind        | Words                                                                                    |
-| ----------- | ---------------------------------------------------------------------------------------- |
-| Closes      | close, fix, resolve, complete, implement, and their other forms, such as `Fixes ENG-42`  |
-| Contributes | `ref`, `refs`, `references`, `part of`, `contributes to`, `toward`, `towards`            |
-| Relates     | `relates to`, `related to`                                                               |
-| No link     | `skip`, `ignore`                                                                         |
+| Kind        | Words                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------- |
+| Closes      | close, fix, resolve, complete, implement, and their other forms, such as `Fixes ENG-42` |
+| Contributes | `ref`, `refs`, `references`, `part of`, `contributes to`, `toward`, `towards`           |
+| Relates     | `relates to`, `related to`                                                              |
+| No link     | `skip`, `ignore`                                                                        |
 
 A word also counts for a list, as in `Fixes ENG-42, ENG-43 and ENG-44`. If a pull request names a task twice, `skip` and `ignore` win, then the higher row.
 

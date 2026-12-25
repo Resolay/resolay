@@ -54,6 +54,7 @@ async function linker() {
   await storeGitHubApp(workspace, hosted.pem);
   const pulls = new Map<number, Pull>();
   const asked: string[] = [];
+  const unchanged: string[] = [];
   let status = 200;
   const others = hosted.github.answer;
   hosted.github.answer = (request) => {
@@ -84,9 +85,11 @@ async function linker() {
         base: { repo: { id: repository.id } },
       }));
     const etag = `"${JSON.stringify(body).length}-${body[0]?.updated_at}"`;
-    return request.headers["if-none-match"] === etag
-      ? { status: 304, headers: { etag } }
-      : { status: 200, headers: { etag }, body };
+    if (request.headers["if-none-match"] === etag) {
+      unchanged.push(request.path);
+      return { status: 304, headers: { etag } };
+    }
+    return { status: 200, headers: { etag }, body };
   };
   const access = {
     db: database(workspace.pool),
@@ -138,6 +141,7 @@ async function linker() {
     reader,
     team,
     asked,
+    unchanged,
     read,
     push,
     linksOf,
@@ -451,7 +455,7 @@ test("a task of a private Team is linked, and only who can read it sees the link
 });
 
 test("changes before the repository came into the list link nothing, and every later page is read once", async () => {
-  const { task, push, read, urlsOf, asked } = await linker();
+  const { task, push, read, urlsOf, asked, unchanged } = await linker();
   const [old, first, last] = [await task(), await task(), await task()];
   push({ number: 1, title: old.identifier, updatedAt: Date.now() - 3_600_000 });
   push({ number: 2, title: last.identifier });
@@ -464,6 +468,7 @@ test("changes before the repository came into the list link nothing, and every l
   expect(asked).toHaveLength(2);
 
   await read();
+  expect(unchanged).toEqual([asked[0]]);
   push({ number: 1, title: old.identifier });
   await read();
   expect(asked).toHaveLength(4);
@@ -511,4 +516,13 @@ test("the started reader links a pull request without a row", async () => {
   await vi.waitFor(async () =>
     expect(await urlsOf(named)).toEqual([address()]),
   );
+});
+
+test("a new list of repositories does not skip a change that was not read yet", async () => {
+  const { task, push, read, urlsOf, relist } = await linker();
+  const named = await task();
+  push({ title: named.identifier, updatedAt: Date.now() });
+  await relist();
+  await read();
+  expect(await urlsOf(named)).toEqual([address()]);
 });

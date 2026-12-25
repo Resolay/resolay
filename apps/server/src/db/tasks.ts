@@ -1228,11 +1228,14 @@ export async function followName(
     by,
     new Set(),
     new Map(),
+    { handoffMentions: [], newDescriptionMentions: [] },
     undefined,
     null,
-    skipped
-      ? { stored, edits: { removePullRequests } }
-      : { stored, edits: { pullRequests: [{ url }] }, kind },
+    {
+      links: skipped
+        ? { stored, edits: { removePullRequests } }
+        : { stored, edits: { pullRequests: [{ url }] }, kind },
+    },
   );
   if ("refusal" in written) return [];
   await saveLinks(tx, written.result, by, ids);
