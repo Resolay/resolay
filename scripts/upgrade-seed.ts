@@ -166,6 +166,8 @@ const lastUseMovesWhenTheCheckCallsWithTheToken: FieldPath = [
   everyItem,
   "lastUsedAt",
 ];
+const sessionEndMovesWhenTheCheckSignsIn: FieldPath = ["session", "endsAt"];
+const passwordSessionCountGrows: FieldPath = ["passwordSessions", "sessions"];
 
 type SeededProject = {
   id: string;
@@ -363,7 +365,10 @@ const sections: Section[] = [
         snapshots: [
           read("admin", getWorkspaceRoute),
           read("admin", instanceRoute),
-          read("admin", getAuthPolicyRoute),
+          {
+            ...read("admin", getAuthPolicyRoute),
+            without: [passwordSessionCountGrows],
+          },
         ],
       };
     },
@@ -417,8 +422,14 @@ const sections: Section[] = [
       };
       return {
         snapshots: [
-          read("admin", meRoute),
-          read("member", meRoute),
+          {
+            ...read("admin", meRoute),
+            without: [sessionEndMovesWhenTheCheckSignsIn],
+          },
+          {
+            ...read("member", meRoute),
+            without: [sessionEndMovesWhenTheCheckSignsIn],
+          },
           read("admin", listUsersRoute, { query: whole }),
           read("admin", listInvitesRoute, { query: whole }),
           read("member", listActorsRoute, { query: whole }),
