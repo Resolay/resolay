@@ -122,7 +122,10 @@ export const maxAttempts = retryDelaysSeconds.length + 1;
 export const chatRetryDelaysSeconds = retryDelaysSeconds.slice(0, 3);
 export const chatMaxAttempts = chatRetryDelaysSeconds.length + 1;
 export const retryJitter = 0.2;
-const retryAfterStatuses = new Set([429, 502, 504]);
+const rateLimited = 429;
+const chatRateLimitDefaultSeconds = 30;
+const chatRateLimitMaxAgeMs = 24 * 60 * 60 * 1000;
+const retryAfterStatuses = new Set([rateLimited, 502, 504]);
 export const maxInFlightPerReceiver = 4;
 export const deliveryTimeoutMs = 15_000;
 const claimLeaseSeconds = 60;
@@ -170,6 +173,7 @@ type ClaimedDelivery = {
   key: string;
   prev_seq: string | null;
   attempt: number;
+  last_status: number | null;
   claimed_until: string;
   destination?: Record<string, unknown>;
 };
@@ -237,6 +241,7 @@ type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   prevSeqColumn: SQL;
   sendable: SQL;
   limitKey?: SQL;
+  inTurn?: SQL;
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
@@ -344,6 +349,16 @@ function ownerOfChannel(integrationId: PgColumn): SQL {
   return sql`(SELECT coalesce(i.user_id, i.project_id) FROM ${chatIntegration} i WHERE i.id = ${integrationId})`;
 }
 
+function nextOfEachChannel(
+  messages: typeof chatDelivery | typeof chatPing,
+  key: PgColumn,
+): SQL {
+  return sql`(${messages.integrationId}, ${key}) IN (
+    SELECT ${messages.integrationId}, min(${key}) FROM ${messages}
+    WHERE ${messages.state} = 'pending' GROUP BY ${messages.integrationId}
+    HAVING max(${messages.nextAttemptAt}) <= statement_timestamp())`;
+}
+
 const chatRules = {
   prevSeqColumn: sql.raw("NULL"),
   retryDelays: chatRetryDelaysSeconds,
@@ -373,6 +388,9 @@ const chatQueue: EventFedQueue = {
   keyColumn: chatDelivery.eventSeq,
   sendable: sendableToChat(chatDelivery.integrationId),
   limitKey: ownerOfChannel(chatDelivery.integrationId),
+  inTurn: sql`${nextOfEachChannel(chatDelivery, chatDelivery.eventSeq)}
+    AND ${chatDelivery.integrationId} NOT IN (
+      SELECT ${chatPing.integrationId} FROM ${chatPing} WHERE ${chatPing.state} = 'pending')`,
   prunable: finishedWithPrunedEvent(chatDelivery),
   fanOutOne: fanOutChatIntegration,
   readBatch: async (deps, claimed) => {
@@ -413,6 +431,15 @@ const chatQueue: EventFedQueue = {
         );
         return;
       }
+      if (
+        delivery.last_status === rateLimited &&
+        queued &&
+        Date.now() - queued.row.occurredAt.getTime() > chatRateLimitMaxAgeMs
+      ) {
+        const tooOld: Outcome = { kind: "dropped", error: "rate-limited" };
+        await record(deps, chatQueue, delivery, delivery.attempt, tooOld);
+        return;
+      }
       await sendChatNotice(
         deps,
         delivery,
@@ -430,6 +457,10 @@ const chatPingQueue: Queue = {
   keyColumn: chatPing.id,
   sendable: sendableToChat(chatPing.integrationId),
   limitKey: ownerOfChannel(chatPing.integrationId),
+  inTurn: sql`${nextOfEachChannel(chatPing, chatPing.id)}
+    AND ${chatPing.integrationId} NOT IN (
+      SELECT ${chatDelivery.integrationId} FROM ${chatDelivery}
+      WHERE ${chatDelivery.state} = 'pending' AND ${chatDelivery.nextAttemptAt} > statement_timestamp())`,
   prunable: sql`${chatPing.state} <> 'pending'`,
   readBatch: async (deps, claimed) => {
     const senders = await chatSendersOf(deps.db, claimed);
@@ -1008,6 +1039,7 @@ async function claimDue(
       WHERE ${queue.sendable}
         AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
         AND ${limitKey}::text <> ALL(${sql.param(busy)}::text[])
+        AND ${queue.inTurn ?? sql`true`}
     ), chosen AS (
       SELECT ${owner} AS owner_id, ${key} AS key, r.limit_key
       FROM ${queue.deliveries}
@@ -1024,7 +1056,7 @@ async function claimDue(
       AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
     RETURNING ${owner} AS owner_id, ${key} AS key, chosen.limit_key,
       ${person} AS person,
-      ${queue.prevSeqColumn} AS prev_seq, attempt,
+      ${queue.prevSeqColumn} AS prev_seq, attempt, last_status,
       next_attempt_at::text AS claimed_until`;
   const result =
     queue === emailQueue
@@ -1344,15 +1376,23 @@ async function record(
     return;
   }
   const { receiver } = queue;
-  const delay =
-    outcome.kind === "failed"
+  const limited =
+    queue.inTurn !== undefined &&
+    outcome.kind === "failed" &&
+    outcome.status === rateLimited;
+  const uncounted = limited && queue === chatQueue;
+  const delay = uncounted
+    ? 1
+    : outcome.kind === "failed"
       ? nextAttemptDelaySeconds(attempt, deps.random, queue.retryDelays)
       : null;
   const retryAfter =
-    "retryAfterSeconds" in outcome ? (outcome.retryAfterSeconds ?? 0) : 0;
+    ("retryAfterSeconds" in outcome ? outcome.retryAfterSeconds : null) ??
+    (limited ? chatRateLimitDefaultSeconds : 0);
   const reasonByOutcome: Record<typeof outcome.kind, DisabledReason | null> = {
     gone: "gone",
-    failed: delay === null && receiver?.disabledColumn ? "failing" : null,
+    failed:
+      delay === null && receiver?.disabledColumn && !limited ? "failing" : null,
     dropped: null,
     rejected: null,
   };
@@ -1374,7 +1414,7 @@ async function record(
       return { result: undefined, events: [] };
     }
     const recorded = await setDelivery(tx, queue, delivery, {
-      attempt,
+      attempt: uncounted ? delivery.attempt : attempt,
       ...last,
       ...(delay === null
         ? { state: "dead" }

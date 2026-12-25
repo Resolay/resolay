@@ -1010,7 +1010,7 @@ describe("chat delivery", () => {
     const [recorded] = await deliveriesOf(workspace, channel.id);
     expect(recorded).toMatchObject({
       state: "pending",
-      attempt: 1,
+      attempt: 0,
       lastStatus: 429,
       lastError: null,
     });
@@ -1346,8 +1346,8 @@ describe("chat delivery", () => {
         failedBefore,
       ]);
       const queued = await deliveriesOf(workspace, id);
-      before.respondWith(
-        queued.map(() => ({
+      before.respondWith([
+        {
           ...answer,
           beforeReplying: async () => {
             const moved = await patchChannel(
@@ -1358,23 +1358,23 @@ describe("chat delivery", () => {
             );
             expect(moved.status, JSON.stringify(moved.body)).toBe(200);
           },
-        })),
-      );
-      expect(await sendDue(deps)).toBe(queued.length);
-      expect(before.received).toHaveLength(queued.length);
+        },
+      ]);
+      expect(await sendDue(deps)).toBe(1);
+      expect(before.received).toHaveLength(1);
       expect(await disabledReason()).toBeNull();
       expect(await deliveriesOf(workspace, id)).toMatchObject(
-        queued.map(() => ({
+        queued.map((_, index) => ({
           state: "pending",
           attempt: failedBefore,
-          lastStatus: answer.status,
+          lastStatus: index === 0 ? answer.status : null,
         })),
       );
 
       await makeDue(workspace);
       await assignToAda("Update the changelog");
       await dispatchOnce(deps);
-      expect(before.received).toHaveLength(queued.length);
+      expect(before.received).toHaveLength(1);
       const lines = spoken(after);
       expect(lines.some((line) => line.includes("Add CSV export"))).toBe(true);
       expect(lines.some((line) => line.includes("Update the changelog"))).toBe(
