@@ -669,6 +669,53 @@ test("a read that began while a team was public answers as for a private team on
   expect(late.status).toBe(404);
 }, 60_000);
 
+test("a read for managers of a team that began for a joined workspace admin answers as for a member once the admin role is gone", async () => {
+  const { workspace, app, mia, ben } = await privateTeam();
+  const read = (as = ben.credentials) =>
+    send(app, "GET", "/api/v1/teams/OPS/chat-integrations", { as });
+  expect((await read()).status).toBe(200);
+  const late = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE project IN ACCESS EXCLUSIVE MODE`),
+    request: read,
+    beforeCommit: (tx) =>
+      tx.execute(
+        sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${ben.id}`,
+      ),
+  });
+  expect(late.status).toBe(403);
+  expect((await read(mia.credentials)).status).toBe(403);
+}, 60_000);
+
+test("the event log and a webhook show a person who has not joined a public team no event of that team", async () => {
+  const { workspace, app, mia, ops, task, outsider } = await teamEvents();
+  await makePublic(workspace, "OPS");
+  await commentOn(workspace, mia.credentials, task.id, "Rotated.");
+  const db = database(workspace.pool);
+  const { id: noahId } = User.parse(
+    (await send(app, "GET", "/api/v1/me", outsider)).body,
+  );
+  const webhook = {
+    id: randomUUID(),
+    filter: { types: [], projectIds: [] },
+    resource: "legacy" as const,
+    owner: await viewerOf(db, noahId),
+  };
+  const ofTeam = await db
+    .select(matchableColumns)
+    .from(event)
+    .where(eq(event.projectId, ops.id));
+  expect(ofTeam.length).toBeGreaterThan(5);
+  expect(ofTeam.filter((row) => subscriptionMatches(webhook, row))).toEqual([]);
+  const read = await send(app, "GET", `/api/v1/tasks/${task.id}`, outsider);
+  expect(read.status).toBe(200);
+  const logged = await send(app, "GET", "/api/v1/events?limit=500", outsider);
+  expect(
+    EventsPage.parse(logged.body).data.filter(
+      (each) => each.projectId === ops.id,
+    ),
+  ).toEqual([]);
+}, 60_000);
+
 test("a workspace admin who is not an owner manages a private team only after joining it", async () => {
   const { workspace, app, lead, ada, noah } = await privateTeam();
   const manage: Request[] = [
