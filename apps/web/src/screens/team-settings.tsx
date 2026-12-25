@@ -184,6 +184,8 @@ function useSettingsWrite<Input>(
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ["projects", project.key] }),
         queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+        queryClient.invalidateQueries({ queryKey: ["projects"], exact: true }),
+        queryClient.invalidateQueries({ queryKey: ["joinable-teams"] }),
       ]),
   });
 }
