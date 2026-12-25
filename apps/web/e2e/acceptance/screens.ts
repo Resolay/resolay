@@ -362,7 +362,7 @@ async function openVisibilityDialog(
 }
 
 async function showAsPublicTeam(page: Page, world: World) {
-  await page.route(
+  await page.context().route(
     (url) => url.pathname === "/api/v1/projects",
     async (route) => {
       const response = await fetchFromItsOwnAddress(route, page.context());
@@ -375,7 +375,7 @@ async function showAsPublicTeam(page: Page, world: World) {
       await route.fulfill({ response, json: { ...teams, data } });
     },
   );
-  await page.route(
+  await page.context().route(
     (url) => url.pathname === `/api/v1/projects/${world.project.key}/members`,
     async (route) => {
       const response = await fetchFromItsOwnAddress(route, page.context());
