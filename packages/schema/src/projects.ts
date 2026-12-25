@@ -183,7 +183,7 @@ export const createProjectRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+      "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match. `team-creation-restricted`: the workspace setting `teamCreation` is `admins`, and the caller is not a workspace admin or uses a token without the `admin` scope.",
     ),
     409: keyTaken,
   },

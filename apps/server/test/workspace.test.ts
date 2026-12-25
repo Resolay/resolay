@@ -28,6 +28,7 @@ describe("workspace settings", () => {
       eventRetentionDays: 90,
       auditRetentionDays: 90,
       passwordSignIn: true,
+      teamCreation: "everyone",
     });
 
     const changed = await send(app, "PATCH", "/api/v1/workspace", {
@@ -42,6 +43,7 @@ describe("workspace settings", () => {
         eventRetentionDays: 90,
         auditRetentionDays: 90,
         passwordSignIn: true,
+        teamCreation: "everyone",
       },
     ]);
     expect(
@@ -52,6 +54,7 @@ describe("workspace settings", () => {
       eventRetentionDays: 90,
       auditRetentionDays: 90,
       passwordSignIn: true,
+      teamCreation: "everyone",
     });
 
     const cleared = await send(app, "PATCH", "/api/v1/workspace", {
@@ -64,6 +67,7 @@ describe("workspace settings", () => {
       eventRetentionDays: 90,
       auditRetentionDays: 90,
       passwordSignIn: true,
+      teamCreation: "everyone",
     });
   });
 
@@ -96,6 +100,7 @@ describe("workspace settings", () => {
       eventRetentionDays: 90,
       auditRetentionDays: 90,
       passwordSignIn: true,
+      teamCreation: "everyone",
     });
   });
 
@@ -147,6 +152,7 @@ describe("workspace settings", () => {
         eventRetentionDays: 30,
         auditRetentionDays: 60,
         passwordSignIn: true,
+        teamCreation: "everyone",
       },
     ]);
     expect(
@@ -157,6 +163,7 @@ describe("workspace settings", () => {
       eventRetentionDays: 30,
       auditRetentionDays: 60,
       passwordSignIn: true,
+      teamCreation: "everyone",
     });
   });
 

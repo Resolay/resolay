@@ -32,10 +32,11 @@ import {
   ViewPreferences,
   WebhookWithSecret,
 } from "@resolay/schema";
-import { expect } from "vitest";
+import { afterAll, expect } from "vitest";
 import { z } from "zod";
 import { issueSignInLink } from "../src/auth/sign-in-link.ts";
 import { database, one } from "../src/db/client.ts";
+import { deleteGitHubApp, findGitHubApp } from "../src/db/github.ts";
 import { userIdentity } from "../src/db/schema.ts";
 import { emailUnsubscribeToken } from "../src/email/unsubscribe-token.ts";
 import { fanOut } from "../src/events/dispatcher.ts";
@@ -65,6 +66,11 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  manifestFor,
+  startGitHubWithApp,
+  storeGitHubApp,
+} from "./github-fixtures.ts";
 import {
   approvedCode,
   consentRequest,
@@ -542,6 +548,23 @@ export const accessContract = defineAccessContract({
   listConnectionEvents: operation("get /api/v1/connection-events", admin),
   listAuditEntries: operation("get /api/v1/audit-entries", admin),
   listAuditEntryTypes: operation("get /api/v1/audit-entry-types", admin),
+  createGitHubManifest: operation(
+    "post /api/v1/admin/github/manifest",
+    sessionAdmin,
+  ),
+  connectGitHub: operation(
+    "post /api/v1/admin/github/connection",
+    sessionAdmin,
+  ),
+  getGitHubConnection: operation("get /api/v1/admin/github/connection", admin),
+  replaceGitHubPrivateKey: operation(
+    "put /api/v1/admin/github/connection/private-key",
+    sessionAdmin,
+  ),
+  disconnectGitHub: operation(
+    "delete /api/v1/admin/github/connection",
+    sessionAdmin,
+  ),
 });
 
 export type OperationId = keyof typeof accessContract;
@@ -683,6 +706,11 @@ export const validBodies = {
   listConnectionEvents: undefined,
   listAuditEntries: undefined,
   listAuditEntryTypes: undefined,
+  createGitHubManifest: {},
+  connectGitHub: { code: "first-code", state: "state" },
+  getGitHubConnection: undefined,
+  replaceGitHubPrivateKey: { privateKey: "key" },
+  disconnectGitHub: undefined,
 } satisfies {
   [K in AdministrativeOperationId]: RequestFixtures[K]["body"];
 };
@@ -1185,6 +1213,11 @@ async function seedAccessResources(
   };
 }
 
+const servers: (() => void)[] = [];
+afterAll(() => {
+  for (const close of servers.splice(0)) close();
+});
+
 export async function accessWorkspace(
   oidc: FakeOidcProvider,
   receiver: Receiver,
@@ -1192,11 +1225,22 @@ export async function accessWorkspace(
   const base = await setUpWorkspace();
   const operator = await addUser(base, "operator", "admin", probeEmail);
   const clock = { now: new Date() };
+  const hosted = await startGitHubWithApp({
+    now: () => clock.now.getTime(),
+    finish: (close) => servers.push(close),
+  });
   const workspace = {
     ...base,
     admin: operator.credentials,
-    app: appFor(base, { now: () => clock.now }),
+    app: appFor(base, {
+      now: () => clock.now,
+      githubApiUrl: hosted.github.url,
+    }),
     clock,
+  };
+  const db = database(base.pool);
+  const connected = async () => {
+    if (!(await findGitHubApp(db))) await storeGitHubApp(base, hosted.pem);
   };
   const resources = await seedAccessResources(
     workspace,
@@ -1330,6 +1374,11 @@ export async function accessWorkspace(
       code: codeAt(enrolledForRecovery.secret, clock.now),
     },
     disableTotp: { code: codeAt(enrolledForDisable.secret, clock.now) },
+    connectGitHub: {
+      code: validBodies.connectGitHub.code,
+      state: (await manifestFor(workspace.app, workspace.admin)).state,
+    },
+    replaceGitHubPrivateKey: { privateKey: hosted.pem },
   });
   const probeSessions: Partial<Record<OperationId, Credentials>> = {
     enableTotp: enableSession,
@@ -1345,7 +1394,15 @@ export async function accessWorkspace(
     missing,
     fixtures,
     probeSessions,
-    preparePreview,
+    prepare: {
+      previewOAuthClientApproval: preparePreview,
+      connectGitHub: async () => {
+        await deleteGitHubApp(db);
+        hosted.codes.add(validBodies.connectGitHub.code);
+      },
+      getGitHubConnection: connected,
+      replaceGitHubPrivateKey: connected,
+    } as Partial<Record<OperationId, () => unknown>>,
     probeTokens: {
       readAllNotifications: resources.readAllNotification.credentials,
       archiveReadNotifications: resources.archiveReadNotification.credentials,
@@ -1363,6 +1420,8 @@ function requestFixtures(
     enableTotp,
     disableTotp,
     regenerateRecoveryCodes,
+    connectGitHub,
+    replaceGitHubPrivateKey,
   }: {
     approval: OAuthClientApproval;
     approvalToDisable: OAuthClientApproval;
@@ -1371,6 +1430,8 @@ function requestFixtures(
     enableTotp: RequestFixtures["enableTotp"]["body"];
     disableTotp: RequestFixtures["disableTotp"]["body"];
     regenerateRecoveryCodes: RequestFixtures["regenerateRecoveryCodes"]["body"];
+    connectGitHub: RequestFixtures["connectGitHub"]["body"];
+    replaceGitHubPrivateKey: RequestFixtures["replaceGitHubPrivateKey"]["body"];
   },
 ) {
   const key = r.project.key;
@@ -1669,6 +1730,11 @@ function requestFixtures(
     listConnectionEvents: { query: {} },
     listAuditEntries: { query: {} },
     listAuditEntryTypes: {},
+    createGitHubManifest: { body: validBodies.createGitHubManifest },
+    connectGitHub: { body: connectGitHub },
+    getGitHubConnection: {},
+    replaceGitHubPrivateKey: { body: replaceGitHubPrivateKey },
+    disconnectGitHub: {},
   } satisfies RequestFixtures;
 }
 
