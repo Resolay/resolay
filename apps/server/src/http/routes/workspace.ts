@@ -56,7 +56,7 @@ export function registerWorkspaceRoutes(
     const { eventRetentionDays, auditRetentionDays, teamCreation, ...columns } =
       change;
     const updated = await db.transaction(async (tx) => {
-      await readWorkspace(tx, { lock: "update" });
+      const current = await readWorkspace(tx, { lock: "update" });
       await holdScope(tx, auth.caller);
       if (Object.keys(columns).length > 0) {
         await tx.update(workspace).set(columns);
@@ -67,7 +67,6 @@ export function registerWorkspaceRoutes(
       for (const [setting, action] of auditedSettings) {
         const to = change[setting];
         if (to === undefined) continue;
-        const current = await readWorkspace(tx, { lock: "update" });
         const from = current?.settings[setting];
         if (from === to) continue;
         await updateWorkspaceSettings(tx, { [setting]: to });

@@ -4,11 +4,10 @@ import {
   knownBrowserLifetimeDays,
   knownBrowsersPerAccount,
 } from "../src/auth/known-browsers.ts";
-import { sha256 } from "../src/auth/secrets.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
 import { issueSignInLink } from "../src/auth/sign-in-link.ts";
 import { lockAccountFailureLimit } from "../src/auth/throttle.ts";
-import { database } from "../src/db/client.ts";
+import { database, one } from "../src/db/client.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { appFor, type Sent, send } from "./client.ts";
@@ -40,7 +39,19 @@ function issuedValue(sent: Sent, userId: string): string {
   return value;
 }
 
-const hashOf = (value: string) => sha256(value).toString("hex");
+const boundHash = "sha256(convert_to($1 || '.' || password_hash, 'UTF8'))";
+
+async function hashOf(
+  { pool }: TestDatabase,
+  userId: string,
+  value: string,
+): Promise<string> {
+  const { rows } = await pool.query<{ hash: string }>(
+    `SELECT encode(${boundHash}, 'hex') AS hash FROM app_user WHERE actor_id = $2`,
+    [value, userId],
+  );
+  return one(rows).hash;
+}
 
 async function storedHashes(
   { pool }: TestDatabase,
@@ -95,7 +106,7 @@ async function signInWithLink(workspace: Workspace, userId: string) {
 }
 
 describe("the known browser cookie of a password sign-in", () => {
-  test(`is named after the account, holds 32 random bytes, is HttpOnly, Secure and SameSite=Strict, is sent only to the sign-in route, lasts ${knownBrowserLifetimeDays} days, and is stored only as its SHA-256 hash`, async () => {
+  test(`is named after the account, holds 32 random bytes, is HttpOnly, Secure and SameSite=Strict, is sent only to the sign-in route, lasts ${knownBrowserLifetimeDays} days, and is stored only as a SHA-256 hash of it and the account's password hash`, async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const sent = await miasSignIn(workspace);
@@ -120,7 +131,7 @@ describe("the known browser cookie of a password sign-in", () => {
     const value = issuedValue(sent, mia.id);
     expect(rows).toEqual([
       {
-        hash: hashOf(value),
+        hash: await hashOf(workspace, mia.id, value),
         days: knownBrowserLifetimeDays,
         failures: 0,
         row: expect.not.stringContaining(value),
@@ -138,8 +149,9 @@ describe("the known browser cookie of a password sign-in", () => {
       [rootId, "of another account"],
     ]) {
       await workspace.pool.query(
-        "INSERT INTO known_browser (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '1 day')",
-        [sha256(value ?? ""), userId],
+        `INSERT INTO known_browser (token_hash, user_id, expires_at)
+         SELECT ${boundHash}, actor_id, now() + interval '1 day' FROM app_user WHERE actor_id = $2`,
+        [value, userId],
       );
     }
     const roots = await storedHashes(workspace, rootId);
@@ -148,7 +160,10 @@ describe("the known browser cookie of a password sign-in", () => {
       userId: mia.id,
       value: "sent by the browser",
     });
-    const afterReplacing = [atInvite, hashOf(issuedValue(replaced, mia.id))];
+    const afterReplacing = [
+      atInvite,
+      await hashOf(workspace, mia.id, issuedValue(replaced, mia.id)),
+    ];
     expect(await storedHashes(workspace, mia.id)).toEqual(afterReplacing);
 
     const added = await miasSignIn(workspace, {
@@ -157,7 +172,7 @@ describe("the known browser cookie of a password sign-in", () => {
     });
     expect(await storedHashes(workspace, mia.id)).toEqual([
       ...afterReplacing,
-      hashOf(issuedValue(added, mia.id)),
+      await hashOf(workspace, mia.id, issuedValue(added, mia.id)),
     ]);
     expect(await storedHashes(workspace, rootId)).toEqual(roots);
   });
@@ -170,7 +185,10 @@ describe("the known browser cookie of a password sign-in", () => {
     expect(full).toHaveLength(knownBrowsersPerAccount);
 
     const eleventh = issuedValue(await miasSignIn(workspace), mia.id);
-    const afterEleventh = [...full.slice(1), hashOf(eleventh)];
+    const afterEleventh = [
+      ...full.slice(1),
+      await hashOf(workspace, mia.id, eleventh),
+    ];
     expect(await storedHashes(workspace, mia.id)).toEqual(afterEleventh);
 
     await workspace.pool.query(
@@ -180,13 +198,13 @@ describe("the known browser cookie of a password sign-in", () => {
     const twelfth = issuedValue(await miasSignIn(workspace), mia.id);
     expect(await storedHashes(workspace, mia.id)).toEqual([
       ...afterEleventh,
-      hashOf(twelfth),
+      await hashOf(workspace, mia.id, twelfth),
     ]);
 
     await pruneExpired(database(workspace.pool));
     expect(await storedHashes(workspace, mia.id)).toEqual([
       ...afterEleventh.slice(2),
-      hashOf(twelfth),
+      await hashOf(workspace, mia.id, twelfth),
     ]);
   });
 
@@ -212,7 +230,9 @@ describe("the known browser cookie of a password sign-in", () => {
     expect(withLink.status).toBe(200);
     const stored = await storedHashes(workspace, rootId);
     expect(stored).toHaveLength(knownBrowsersPerAccount);
-    expect(stored).toContain(hashOf(issuedValue(withPassword, rootId)));
+    expect(stored).toContain(
+      await hashOf(workspace, rootId, issuedValue(withPassword, rootId)),
+    );
   });
 });
 
@@ -233,7 +253,7 @@ describe("the known browser cookie of the other ways to sign in", () => {
     });
     const { id } = sent.body as { id: string };
     expect(await storedHashes(testDatabase, id)).toEqual([
-      hashOf(issuedValue(sent, id)),
+      await hashOf(testDatabase, id, issuedValue(sent, id)),
     ]);
   });
 
@@ -248,7 +268,7 @@ describe("the known browser cookie of the other ways to sign in", () => {
     );
     const { id } = sent.body as { id: string };
     expect(await storedHashes(workspace, id)).toEqual([
-      hashOf(issuedValue(sent, id)),
+      await hashOf(workspace, id, issuedValue(sent, id)),
     ]);
   });
 
@@ -259,7 +279,7 @@ describe("the known browser cookie of the other ways to sign in", () => {
     const first = await signInWithLink(workspace, rootId);
     expect(await storedHashes(workspace, rootId)).toEqual([
       atSetup,
-      hashOf(issuedValue(first, rootId)),
+      await hashOf(workspace, rootId, issuedValue(first, rootId)),
     ]);
 
     await storeBrowsers(workspace, rootId, 1, true);
@@ -267,7 +287,9 @@ describe("the known browser cookie of the other ways to sign in", () => {
     const tenth = await signInWithLink(workspace, rootId);
     const full = await storedHashes(workspace, rootId);
     expect(full).toHaveLength(knownBrowsersPerAccount + 1);
-    expect(full).toContain(hashOf(issuedValue(tenth, rootId)));
+    expect(full).toContain(
+      await hashOf(workspace, rootId, issuedValue(tenth, rootId)),
+    );
 
     const refused = await signInWithLink(workspace, rootId);
     expect(refused.status).toBe(200);

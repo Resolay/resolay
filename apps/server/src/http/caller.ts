@@ -31,7 +31,7 @@ import {
 } from "../auth/tokens.ts";
 import { findAgent } from "../db/agents.ts";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
-import { holdCallerRole } from "../db/locks.ts";
+import { lockUserAccount } from "../db/locks.ts";
 import type { EventConnection } from "../db/schema.ts";
 import { findUserRow, toUser } from "../db/users.ts";
 import { requestConnection } from "../events/log.ts";
@@ -309,9 +309,13 @@ export function authorizeOwner(c: Context<AppEnv>) {
 export async function holdScope(
   tx: Transaction,
   caller: Caller,
-): Promise<void> {
-  const held = await holdCallerRole(tx, { ...caller, authority: "full" });
-  if (held.authority !== "full") throw new HTTPException(403);
+): Promise<Caller> {
+  await lockUserAccount(tx, caller.actor.id, "share");
+  const row = await findUserRow(tx, caller.actor.id);
+  if (row?.role !== "admin" || row.deactivatedAt !== null) {
+    throw new HTTPException(403);
+  }
+  return { ...caller, actor: toUser(row), owner: row.owner };
 }
 
 export function clientInfo(c: Context<AppEnv>): ClientInfo {

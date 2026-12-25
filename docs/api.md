@@ -10,7 +10,7 @@
 
 A sign-in can set a second cookie, the [known browser cookie](sign-in/password.md#the-known-browser-cookie) `resolay_browser_<account ID>`. A script that signs in with a password keeps `resolay_session` by its name.
 
-Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password. Client authentications at `/oauth/token` and `/oauth/revoke` have the same three limits for a client ID, counted apart from sign-ins. The limits count and refuse failed client authentication. A client that authenticates successfully skips them. A deactivated agent, or an MCP client that uses another method than its registered one, fails even with the right secret.
+Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited to 10 for one email within any hour, from all addresses together, and to 100 from one address within any 15 minutes, across all emails. A sign-in that sends the [known browser cookie](sign-in/password.md#the-known-browser-cookie) of its account has a limit of its own instead, 10 failures within any hour for that cookie: failures elsewhere do not refuse it, and its failures count neither for the email nor for the address. For these limits, an IPv6 address stands for its whole /64. Past a limit the server answers `429` with `Retry-After`, at most 3,600 seconds, until the oldest counted failure has left its window, without checking the password, and the `detail` of the problem says how many minutes that is. Client authentications at `/oauth/token` and `/oauth/revoke` are limited within any 15 minutes: 10 for one client ID from one address, 30 for one client ID from any address, and 100 from one address, counted apart from sign-ins. The limits count and refuse failed client authentication. A client that authenticates successfully skips them. A deactivated agent, or an MCP client that uses another method than its registered one, fails even with the right secret.
 
 ### The person a page shows
 
@@ -34,6 +34,7 @@ These administrative actions require a signed-in browser session and answer `403
 - Rotate an agent's client secret with `POST /api/v1/agents/{id}/rotate-secret`.
 - Revoke an agent's access token with `DELETE /api/v1/agents/{id}/tokens/{tokenId}`.
 - List the app connections that act as an agent with `GET /api/v1/agents/{id}/oauth-grants`, which takes `cursor` and `limit`, and revoke one with `DELETE /api/v1/agents/{id}/oauth-grants/{grantId}`.
+- Connect the server to a GitHub App with `POST /api/v1/admin/github/manifest` and `POST /api/v1/admin/github/connection`, replace the app's key with `PUT /api/v1/admin/github/connection/private-key`, and disconnect with `DELETE /api/v1/admin/github/connection`. `GET /api/v1/admin/github/connection` also answers a workspace owner's key that holds `admin`.
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
 
@@ -107,6 +108,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | ---------------------------- | ------ | ---------------------------------------------------------------------------- |
 | `validation`                 | 400    | Request validation failed                                                    |
 | `sso-flow-missing`           | 400    | No single sign-on is in progress in this browser, or it expired              |
+| `github-state-invalid`       | 400    | The GitHub setup was started in another session, or it expired               |
 | `unauthenticated`            | 401    | Authentication required                                                      |
 | `invalid-credentials`        | 401    | Invalid email or password                                                    |
 | `sso-failed`                 | 401    | The identity provider's answer was rejected                                  |
@@ -140,9 +142,11 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
 | `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
 | `outcome-team-has-tasks`     | 409    | The team still has tasks in the project                                      |
+| `github-already-connected`   | 409    | GitHub is already connected                                                  |
 | `events-pruned`              | 410    | Retention already pruned the requested events                                |
 | `precondition-failed`        | 412    | The task changed since the version in If-Match                               |
 | `egress-blocked`             | 422    | The URL is not an allowed destination                                        |
+| `github-refused`             | 422    | GitHub did not accept the code or the key                                    |
 | `actor-not-eligible`         | 422    | The actor does not exist, is deactivated, or cannot take this role           |
 | `invalid-move-target`        | 422    | Tasks can only move to another status of the same project                    |
 | `label-scope-mismatch`       | 422    | A label belongs to the same project as its group                             |
@@ -163,6 +167,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `rate-limited`               | 429    | Too many requests                                                            |
 | `internal`                   | 500    | Internal server error                                                        |
 | `sso-provider-unavailable`   | 502    | The identity provider could not be reached                                   |
+| `github-unavailable`         | 502    | GitHub could not be reached                                                  |
 | `database-unavailable`       | 503    | Database unavailable                                                         |
 | `migrations-pending`         | 503    | Database migrations pending                                                  |
 
