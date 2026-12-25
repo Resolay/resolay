@@ -501,7 +501,7 @@ test("the page says that it is loading, that a read failed and that GitHub did n
   await expect(shown.repositories.last()).toBeInViewport();
 });
 
-test("a new secret that GitHub does not take says why, and that the old one stays valid", async ({
+test("a new secret that GitHub does not take says why, and can be tried again", async ({
   page,
   github,
 }) => {
@@ -517,7 +517,7 @@ test("a new secret that GitHub does not take says why, and that the old one stay
   github.newKey();
   await page.keyboard.press("Enter");
   await expect(shown.alert).toHaveText(
-    "GitHub did not accept the app's key, or this server cannot open it. The old secret stays valid. Replace the key below, then try again.",
+    "GitHub did not accept the app's key, or this server cannot open it, so the secret was not replaced. Replace the key below, then try again.",
   );
   await expect(shown.newSecret).toBeFocused();
   expect(github.hosted.webhooks).toEqual([]);

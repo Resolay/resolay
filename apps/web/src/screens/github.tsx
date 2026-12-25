@@ -316,8 +316,8 @@ function Webhook({ lastDeliveryAt }: Pick<GitHubConnection, "lastDeliveryAt">) {
       </p>
       {isProblem(replace.error, "github-refused") ? (
         <FormAlert>
-          GitHub did not accept the app's key, or this server cannot open it.
-          The old secret stays valid. Replace the key below, then try again.
+          GitHub did not accept the app's key, or this server cannot open it, so
+          the secret was not replaced. Replace the key below, then try again.
         </FormAlert>
       ) : (
         <ErrorAlert error={replace.error} />

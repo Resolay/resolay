@@ -588,7 +588,13 @@ test("a fifth delivery beside four in work answers 503 while other requests are 
   four.forEach(settledBeforeTeardown);
   await untilWaitingOnALock(workspace, { waiters: four, atLeast: 4 });
 
-  expect(await statusOf()).toBe(503);
+  const fifth = statusOf();
+  settledBeforeTeardown(fifth);
+  const waits = untilWaitingOnALock(workspace, {
+    waiters: [fifth],
+    atLeast: 5,
+  }).then(() => "waits");
+  expect(await Promise.race([fifth, waits])).toBe(503);
   expect((await send(app, "GET", "/api/v1/me", { as: owner })).status).toBe(
     200,
   );
