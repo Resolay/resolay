@@ -125,12 +125,16 @@ export async function holdCallerRole<Caller extends Reader>(
     .where(inArray(appUser.actorId, ids))
     .orderBy(asc(appUser.actorId))
     .for("share");
-  await tx
-    .select({ id: actor.id })
-    .from(actor)
-    .where(inArray(actor.id, ids))
-    .orderBy(asc(actor.id))
-    .for("share");
+  const heldUsers = new Set(held.map(({ id }) => id));
+  const nonUsers = ids.filter((id) => !heldUsers.has(id.toLowerCase()));
+  if (nonUsers.length > 0) {
+    await tx
+      .select({ id: actor.id })
+      .from(actor)
+      .where(inArray(actor.id, nonUsers))
+      .orderBy(asc(actor.id))
+      .for("share");
+  }
   return narrowed(
     caller,
     held.find(({ id }) => id === me),
