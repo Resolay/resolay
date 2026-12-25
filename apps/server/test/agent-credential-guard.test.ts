@@ -2,6 +2,7 @@ import {
   Agent,
   AgentOAuthGrant,
   AgentToken,
+  OAuthConsent,
   page,
   problemType,
   WebhookSubscription,
@@ -161,10 +162,22 @@ test("an admin who is not an owner reads and changes no secret and no webhook of
   expect((await onAgent(olga, "POST", "/rotate-secret")).status).toBe(200);
 }, 30_000);
 
-test("an admin who is not an owner connects no app as an agent while the agent is in a private team they have not joined, and an owner connects one without joining", async () => {
-  const { app, olga, ada, coder, grants, ...team } =
+test("an admin who is not an owner is offered no agent that is in a private team they have not joined and connects no app as it, and an owner is offered it and connects one without joining", async () => {
+  const { workspace, app, olga, ada, coder, grants, ...team } =
     await agentInAPrivateAndAPublicTeam();
+  await addAgent(workspace, "writer");
+  await setMember(workspace, "OPS", (await addAgent(workspace, "tester")).id);
   const client = await registered(app);
+  const offered = async (as: Credentials) => {
+    const { request } = await consentRequest(app, as, client.client_id);
+    const sent = await send(
+      app,
+      "GET",
+      `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+      { as },
+    );
+    return OAuthConsent.parse(sent.body).agents?.map(({ handle }) => handle);
+  };
   const answer = async () => {
     const { request } = await consentRequest(
       app,
@@ -179,6 +192,8 @@ test("an admin who is not an owner connects no app as an agent while the agent i
     });
   };
 
+  expect(await offered(ada.credentials)).toEqual(["tester", "writer"]);
+  expect(await offered(olga)).toEqual(["coder", "tester", "writer"]);
   const refused = await answer();
   expect(refused.status).toBe(403);
   expect(refused.headers.get("location")).toBeNull();
@@ -188,10 +203,12 @@ test("an admin who is not an owner connects no app as an agent while the agent i
   expect(await grants()).toBe(1);
 
   await team.join("ENG");
+  expect(await offered(ada.credentials)).toEqual(["coder", "tester", "writer"]);
   expect((await answer()).status).toBe(302);
   expect(await grants()).toBe(2);
 
   await team.setVisibility("OPS", "private");
+  expect(await offered(ada.credentials)).toEqual(["writer"]);
   expect((await answer()).status).toBe(403);
   expect(await grants()).toBe(2);
 }, 30_000);

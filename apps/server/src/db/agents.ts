@@ -104,7 +104,13 @@ export async function connectableAgents(
     .innerJoin(actor, eq(actor.id, agent.actorId))
     .leftJoin(projectMember, eq(projectMember.actorId, agent.actorId))
     .leftJoin(project, eq(project.id, projectMember.projectId))
-    .rightJoin(appUser, isNull(actor.deactivatedAt))
+    .rightJoin(
+      appUser,
+      and(
+        isNull(actor.deactivatedAt),
+        credentialsOpenTo({ account: approverId }, actor.id),
+      ),
+    )
     .where(and(eq(appUser.actorId, approverId), eq(appUser.role, "admin")))
     .orderBy(asc(actor.handle), asc(project.key));
   if (rows.length === 0) return undefined;
