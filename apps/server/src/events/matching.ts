@@ -24,6 +24,7 @@ export type Viewer = {
   isOwner: boolean;
   isAgent: boolean;
   projectIds: ReadonlySet<string>;
+  publicProjectIds: ReadonlySet<string>;
 };
 
 export type VisibleEvent = {
@@ -31,11 +32,11 @@ export type VisibleEvent = {
   subject: { type: string; id: string };
   projectId: string | null;
   removedActorId: string | null;
+  teamPublic: boolean;
 };
 
 export type MatchableEvent = VisibleEvent & {
   involvedActorIds: readonly string[];
-  teamPublic: boolean;
 };
 
 export type ChatMatchableEvent = VisibleEvent & {
@@ -53,12 +54,12 @@ export const visibleColumns = {
   subject: { type: event.subjectType, id: event.subjectId },
   projectId: event.projectId,
   removedActorId,
+  teamPublic: event.teamPublic,
 };
 
 export const matchableColumns = {
   ...visibleColumns,
   involvedActorIds: event.involvedActorIds,
-  teamPublic: event.teamPublic,
 };
 
 export const chatMatchableColumns = {
@@ -71,8 +72,10 @@ function removesViewer(viewer: Viewer, event: VisibleEvent): boolean {
   return event.removedActorId === viewer.id;
 }
 
+const noTeams: ReadonlySet<string> = new Set();
+
 export function shownTo(
-  viewer: Pick<Viewer, "isOwner" | "projectIds">,
+  viewer: Pick<Viewer, "isOwner" | "projectIds" | "publicProjectIds">,
   event: Event,
   visibleOutcome: OutcomeVisibility,
 ): Event {
@@ -116,7 +119,9 @@ export function shownTo(
   ): Listed | HiddenTask =>
     "hidden" in task
       ? task
-      : viewer.isOwner || viewer.projectIds.has(task.projectId)
+      : viewer.isOwner ||
+          viewer.projectIds.has(task.projectId) ||
+          viewer.publicProjectIds.has(task.projectId)
         ? showTaskOutcome(task, visibleOutcome)
         : { id: task.id, hidden: true };
   const hideGraph = <
@@ -190,7 +195,11 @@ export function shownToOwnTeam(
 ): Event {
   const teamId = event.projectId;
   const shown = shownTo(
-    { isOwner: false, projectIds: new Set(teamId ? [teamId] : []) },
+    {
+      isOwner: false,
+      projectIds: new Set(teamId ? [teamId] : []),
+      publicProjectIds: noTeams,
+    },
     event,
     visibleOutcome,
   );
@@ -280,7 +289,9 @@ export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
       (viewer.isAdmin && event.projectId === null) ||
       (event.subject.type === "actor" && event.subject.id === viewer.id) ||
       removesViewer(viewer, event) ||
-      (event.projectId !== null && viewer.projectIds.has(event.projectId)))
+      (event.projectId !== null &&
+        (viewer.projectIds.has(event.projectId) ||
+          (event.teamPublic && viewer.publicProjectIds.has(event.projectId)))))
   );
 }
 
@@ -296,6 +307,12 @@ export function visibleCondition(viewer: Viewer): SQL | undefined {
     viewer.projectIds.size === 0
       ? undefined
       : inArray(event.projectId, [...viewer.projectIds]),
+    viewer.publicProjectIds.size === 0
+      ? undefined
+      : and(
+          eq(event.teamPublic, true),
+          inArray(event.projectId, [...viewer.publicProjectIds]),
+        ),
   );
 }
 

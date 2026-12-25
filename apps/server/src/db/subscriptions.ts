@@ -9,7 +9,7 @@ export function canReadTask(userId: SQL | ActorId, taskId: SQL | TaskId): SQL {
     SELECT 1 FROM ${appUser} u JOIN ${actor} a ON a.id = u.actor_id
     JOIN ${task} t ON t.id = ${taskId}
     WHERE u.actor_id = ${userId} AND a.deactivated_at IS NULL
-      AND ${readsTeam({ account: sql`u.actor_id` }, sql`t.project_id`)})`;
+      AND ${readsTeam({ account: sql`u.actor_id`, visits: true }, sql`t.project_id`)})`;
 }
 
 export async function subscribeReaders(
