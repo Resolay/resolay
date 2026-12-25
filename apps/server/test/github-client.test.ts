@@ -399,7 +399,7 @@ describe("the GitHub client", () => {
     expect(await reading).toEqual({ kind: "failed", error: "timeout" });
   });
 
-  test("once half of an installation's hourly limit is used, its requests wait for the reset, and the app's own requests still leave", async () => {
+  test("once half of an installation's hourly limit is used, its requests for one repository wait for the reset, and its list and the app's own requests still leave", async () => {
     const { clock, github, client } = await connected();
     const reset = start + 20 * minute;
     let remaining = 2502;
@@ -414,8 +414,8 @@ describe("the GitHub client", () => {
     const sent = github.requests.length;
     const waiting = { kind: "limited", until: new Date(reset) };
     expect(await client(repository, pull)).toEqual(waiting);
-    expect(await client(list, repositories)).toEqual(waiting);
     expect(github.requests).toHaveLength(sent);
+    expect(await client(list, repositories)).toMatchObject(ok);
     expect(await client(asApp, { path: "/app" })).toMatchObject(ok);
 
     clock.now = reset - 1;

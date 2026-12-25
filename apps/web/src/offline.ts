@@ -1,4 +1,4 @@
-export const apiCacheName = "resolay-api";
+export const apiCacheName = "resolay-api-2";
 
 export const offlineTaskLimit = 50;
 

@@ -54,7 +54,7 @@ A webhook can send up to 20 secret headers with every delivery, such as the `Aut
 
 ## Pull request updates
 
-`pull_request.updated` is sent when the server reads another `state`, `draft`, `review` or `checks` value for a [linked pull request](guide/tasks.md) than it had stored. Its subject is the task, and it reaches whoever reads that task's `task.updated`. `data.object` is `{ url, state, draft, review, checks }` and `data.previous` holds the old value of each one that changed. The event never carries the pull request's title. A pull request that several tasks link sends one event for each task, in each Team for the 50 links that were added first. The first read of a pull request, and the first after its details were gone, sends no event. A receiver or poller built on an SDK that does not know the type reads it as the [SDK guide](sdk.md) describes.
+`pull_request.updated` is sent when the server reads another `state`, `draft`, `review` or `checks` value for a [linked pull request](guide/tasks.md) than it had stored. Its subject is the task, and it reaches whoever reads that task's `task.updated`. `data.object` is `{ url, state, draft, review, checks }` and `data.previous` holds the old value of each one that changed. The event never carries the pull request's title, and a change of the title alone sends no event. A pull request that several tasks link sends one event for each task, in each Team for the 50 links that were added first. The first read of a pull request, and the first after its details were gone, sends no event. A receiver or poller built on an SDK that does not know the type reads it as the [SDK guide](sdk.md) describes.
 
 ## Outbound address rule
 
