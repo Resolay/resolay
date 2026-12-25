@@ -28,7 +28,11 @@ import {
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
 import { callerInSnapshot } from "../../db/outcomes.ts";
-import { linksOf, pullRequestStateOf } from "../../db/pull-requests.ts";
+import {
+  linksOf,
+  pullRequestStateOf,
+  splitDraft,
+} from "../../db/pull-requests.ts";
 import {
   createTask,
   findTask,
@@ -83,10 +87,12 @@ async function showWriteResult(
   replayed: boolean,
 ): Promise<TaskWriteResult | null> {
   const [shown] = await pullRequestStateOf(db, stored.task.id);
-  const pullRequestState = shown?.state ?? null;
   const body = {
     ...stored,
-    task: { ...withTeamId(stored.task), pullRequestState },
+    task: {
+      ...withTeamId(stored.task),
+      ...splitDraft(shown?.state ?? null),
+    },
   };
   const projectReferences =
     body.task.outcomeId || body.change?.change.changes.outcomeId;

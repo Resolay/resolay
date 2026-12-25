@@ -63,13 +63,14 @@ import {
   timelineQuery,
   usersQuery,
 } from "../api.ts";
-import { describeChange, type Names } from "../changes.ts";
+import { describeChange, moveReason, type Names } from "../changes.ts";
 import {
   keepCommentDraft,
   keptCommentDraft,
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { textOf } from "../forms.ts";
+import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import {
   focusPageHeading,
@@ -1041,11 +1042,29 @@ function ChangeLine({
   item: ChangeTimelineItem;
   names: Names;
 }) {
+  const { byServer, actorId, changes } = item.change;
+  const reason = moveReason(changes);
   return (
     <p>
-      <span className="font-medium">{names.actor(item.change.actorId)}</span>{" "}
+      <span className="font-medium">
+        {byServer ? serverName : names.actor(actorId)}
+      </span>{" "}
       <span className="text-ink-muted">
-        {describeChange(item.change.changes, names).join(", ")}
+        {describeChange(changes, names).join(", ")}
+        {reason && (
+          <>
+            {` ${reason.lead} `}
+            <a
+              href={reason.url}
+              target="_blank"
+              rel="noreferrer"
+              className="underline hover:text-ink"
+            >
+              {reason.name}
+            </a>{" "}
+            {reason.words}
+          </>
+        )}
       </span>{" "}
       <When at={item.change.createdAt} />
     </p>
