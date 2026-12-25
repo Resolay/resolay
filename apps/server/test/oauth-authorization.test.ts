@@ -241,6 +241,24 @@ describe("client registration", () => {
     },
   );
 
+  test.each([
+    ["an https", "https://client.example.test/a\0b"],
+    ["a loopback", "http://127.0.0.1:33418/a\0b"],
+    ["a private-use", "com.example.client:/a\0b"],
+    ["a query", "https://client.example.test/callback?a=\0b"],
+  ])(
+    "%s redirect URI with a NUL character is refused with invalid_redirect_uri and no client is stored",
+    async (_form, uri) => {
+      const { workspace, app } = await team();
+      const sent = await register(app, { redirect_uris: [redirectUri, uri] });
+      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
+        400,
+        "invalid_redirect_uri",
+      ]);
+      expect(await count(workspace, "oauth_client")).toBe(0);
+    },
+  );
+
   test.each(responseParameters)(
     "a redirect URI whose query already holds %s, which Resolay adds when it sends the browser back, is refused with invalid_redirect_uri and no client is stored",
     async (name) => {
@@ -273,11 +291,12 @@ describe("client registration", () => {
     expect(sent.status).toBe(201);
   });
 
-  test("no redirect URI or no client name is refused, as is a grant type or authentication method Resolay does not serve", async () => {
+  test("no redirect URI, no client name, or a client name with a NUL character is refused, as is a grant type or authentication method Resolay does not serve", async () => {
     const { app } = await team();
     const answers = [
       await register(app, { redirect_uris: [] }),
       await register(app, { client_name: " " }),
+      await register(app, { client_name: "Test\0client" }),
       await register(app, { grant_types: ["client_credentials"] }),
       await register(app, { token_endpoint_auth_method: "private_key_jwt" }),
     ];
@@ -285,6 +304,7 @@ describe("client registration", () => {
       answers.map((sent) => [sent.status, (sent.body as OAuthError).error]),
     ).toEqual([
       [400, "invalid_redirect_uri"],
+      [400, "invalid_client_metadata"],
       [400, "invalid_client_metadata"],
       [400, "invalid_client_metadata"],
       [400, "invalid_client_metadata"],
@@ -1149,6 +1169,24 @@ describe("an authorization end to end", () => {
       egress: undefined,
     },
     {
+      case: "a document with a NUL in client_name",
+      document: (url: string) => ({
+        client_id: url,
+        client_name: "Test\0client",
+        redirect_uris: [redirectUri],
+      }),
+      egress: undefined,
+    },
+    {
+      case: "a document with a NUL in redirect_uris",
+      document: (url: string) => ({
+        client_id: url,
+        client_name: "Test client",
+        redirect_uris: [redirectUri, "https://client.example.test/a\0b"],
+      }),
+      egress: undefined,
+    },
+    {
       case: "a document on a private address, refused by the outbound rule",
       document: (url: string) => ({
         client_id: url,
@@ -1489,6 +1527,74 @@ describe("the code grant", () => {
       const sent = await exchangeAs(client, how);
       oauthRefused(sent, 401, "invalid_client");
     }
+  });
+});
+
+describe("HTTP Basic with the client_id in the form", () => {
+  test("a confidential client that repeats its client_id exchanges a code, refreshes, and revokes, and another client_id or a client_secret in the form gets invalid_request", async () => {
+    const { app, mia } = await team();
+    const client = await registered(app, "client_secret_basic");
+    const other = await registered(app, "client_secret_basic");
+    const client_secret = client.client_secret ?? "";
+    const post = (path: string, fields: Record<string, string>) =>
+      sendForm(app, path, fields, {
+        authorization: basicAuthorization({
+          clientId: client.client_id,
+          clientSecret: client_secret,
+        }),
+      });
+    const accepted = async (path: string, fields: Record<string, string>) => {
+      for (const beside of [
+        { client_id: other.client_id },
+        { client_secret },
+      ]) {
+        oauthRefused(
+          await post(path, { ...fields, ...beside }),
+          400,
+          "invalid_request",
+        );
+      }
+      return post(path, fields);
+    };
+    const { code, verifier } = await approvedCode(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+    const resource = `${issuer}/mcp`;
+    const first = issued(
+      await accepted("/oauth/token", {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: client.client_id,
+        code_verifier: verifier,
+        resource,
+      }),
+    );
+    const second = issued(
+      await accepted("/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: first.refresh_token,
+        client_id: client.client_id,
+        resource,
+      }),
+    );
+    const revoked = await accepted("/oauth/revoke", {
+      token: second.refresh_token,
+      client_id: client.client_id,
+    });
+    expect(revoked.status).toBe(200);
+    oauthRefused(
+      await post("/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: second.refresh_token,
+        client_id: client.client_id,
+        resource,
+      }),
+      400,
+      "invalid_grant",
+    );
   });
 });
 

@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import { HTTPException } from "hono/http-exception";
 import type pg from "pg";
-import type { Database } from "../db/client.ts";
+import { type Database, isUnstorableText } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
 import { queryFailure } from "../db/query-failure.ts";
 import { type EgressAllowList, NameTimeoutError } from "../events/egress.ts";
@@ -89,6 +89,13 @@ export function createApp(dependencies: AppDependencies) {
     if (error instanceof NameTimeoutError) {
       return problem(c, "egress-blocked", {
         detail: "The name in the URL did not resolve in time.",
+      });
+    }
+    if (isUnstorableText(error)) {
+      const part = c.req.url.includes("%00") ? "query" : "body";
+      const detail = "Text cannot hold a NUL character.";
+      return problem(c, "validation", {
+        errors: [{ in: part, pointer: "", detail }],
       });
     }
     process.stderr.write(`${queryFailure(error) ?? error.stack ?? error}\n`);
