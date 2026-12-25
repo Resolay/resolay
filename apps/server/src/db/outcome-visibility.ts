@@ -4,9 +4,7 @@ import type { Queryable } from "./client.ts";
 import { accountOf, reachesEveryTeam, type TeamReader } from "./projects.ts";
 import { actor, outcomeTeam, projectMember, task } from "./schema.ts";
 
-export type OutcomeReader = TeamReader;
-
-function activeActor(db: Queryable, reader: OutcomeReader) {
+function activeActor(db: Queryable, reader: TeamReader) {
   return exists(
     db
       .select({ id: actor.id })
@@ -17,7 +15,7 @@ function activeActor(db: Queryable, reader: OutcomeReader) {
 
 function outcomeMemberships(
   db: Queryable,
-  reader: OutcomeReader,
+  reader: TeamReader,
   id?: typeof task.outcomeId,
 ) {
   return db
@@ -32,7 +30,7 @@ function outcomeMemberships(
     );
 }
 
-export function shownTaskOutcome(db: Queryable, reader: OutcomeReader) {
+export function shownTaskOutcome(db: Queryable, reader: TeamReader) {
   const visible = and(
     activeActor(db, reader),
     or(
@@ -43,7 +41,7 @@ export function shownTaskOutcome(db: Queryable, reader: OutcomeReader) {
   return sql<OutcomeId | null>`case when ${visible} then ${task.outcomeId} end`;
 }
 
-export async function outcomeVisibility(db: Queryable, reader: OutcomeReader) {
+export async function outcomeVisibility(db: Queryable, reader: TeamReader) {
   const [access] = await db
     .select({
       all: sql<boolean>`${reachesEveryTeam(reader) ?? sql`false`}`,

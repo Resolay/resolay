@@ -82,7 +82,7 @@ import {
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
 import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
-import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
+import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
   projectFor,
@@ -158,7 +158,7 @@ const taskColumns = {
 function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
   db: Queryable,
   extra?: Extra,
-  reader?: OutcomeReader,
+  reader?: TeamReader,
 ) {
   return db
     .select({

@@ -123,9 +123,7 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
 
 export type ProjectAccess = "none" | "read" | "manage";
 
-export type TeamReader =
-  | (Pick<Reader, "owner" | "authority"> & { actor: { id: string } })
-  | { account: string | SQL };
+export type TeamReader = Reader | { account: string | SQL };
 
 export function accountOf(reader: TeamReader): string | SQL {
   return "account" in reader ? reader.account : reader.actor.id;

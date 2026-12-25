@@ -16,17 +16,11 @@ export type Reader = {
   authority: WorkspaceAuthority;
 };
 
-export function actsAsWorkspaceAdmin({
-  actor,
-  authority,
-}: Pick<Reader, "actor" | "authority">): boolean {
+export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {
   return authority === "full" && isWorkspaceAdmin(actor);
 }
 
-export function actsAsWorkspaceOwner({
-  owner,
-  authority,
-}: Pick<Reader, "owner" | "authority">): boolean {
+export function actsAsWorkspaceOwner({ owner, authority }: Reader): boolean {
   return authority === "full" && owner;
 }
 
