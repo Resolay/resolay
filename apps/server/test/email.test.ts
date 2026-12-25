@@ -2901,6 +2901,33 @@ describe("the digest's HTML part", () => {
   });
 });
 
+test("the query that reads task summaries for an email digest checks the recipient", async () => {
+  const team = await emailTeam();
+  const { workspace, project, bob, receiver, dispatcher } = team;
+  await assignToBob(team, "Alpha");
+  const deps = dispatcher();
+  await fanOut(deps.db);
+  expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+  const gate = await heldTransaction(workspace);
+  await gate.query("LOCK TABLE status IN ACCESS EXCLUSIVE MODE");
+  const sending = sendDue(deps);
+  settledBeforeTeardown(sending);
+  await untilWaitingOnALock(workspace, {
+    waiters: [sending],
+    blockedBy: gate.pid,
+  });
+  await gate.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [project.id, bob.id],
+  );
+  await gate.end("COMMIT");
+  expect(await sending).toBe(1);
+  expect(receiver.received).toEqual([]);
+  expect(await digestRows(workspace)).toMatchObject([
+    { state: "dead", attempt: 1, lastError: "nothing-to-send" },
+  ]);
+});
+
 function emailOf(deps: DispatcherDependencies): EmailDelivery {
   if (!deps.email) throw new Error("The dispatcher has no email delivery");
   return deps.email;

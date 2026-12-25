@@ -189,6 +189,16 @@ export const inventory = {
     ],
     invariants: ["delegateCanReadTeam"],
   },
+  "content-read": {
+    actions: [
+      "checkAccess",
+      "readContent",
+      "moveTask",
+      "removeMember",
+      "makePrivate",
+    ],
+    invariants: ["contentOnlyReadWithAccess"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -546,6 +556,11 @@ export const checks = {
   "formal/team-writes.tla.ts": {
     inventory: inventory["team-writes"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/content-read.tla.ts": {
+    inventory: inventory["content-read"],
+    minimumStates: 20,
     singleWorker: true,
   },
 
@@ -1148,6 +1163,14 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("joined", false),
     valueIs("delegated", true),
+  ),
+  "formal/mutants/content-read-unchecked.tla.ts": mutant(
+    "content-read",
+    "contentOnlyReadWithAccess",
+    "checkAccess moveTask readContent",
+    valueIs("team", "b"),
+    valueIs("delivered", true),
+    valueIs("deliveredWithAccess", false),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
