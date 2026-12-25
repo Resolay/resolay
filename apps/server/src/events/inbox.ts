@@ -2,8 +2,14 @@ import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { and, asc, gt, inArray, lte, max, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
 import { archivedNow, updateInIdOrder } from "../db/notifications.ts";
-import { event, notification, notificationFanout } from "../db/schema.ts";
+import {
+  event,
+  notification,
+  notificationFanout,
+  pullRequest,
+} from "../db/schema.ts";
 import { lockTaskRows } from "../db/tasks.ts";
+import { addressOf } from "../domain/pull-requests.ts";
 import { type NewNotification, queuePushDeliveries } from "../push/fan-out.ts";
 import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
 import { viewerOf } from "./viewer.ts";
@@ -19,7 +25,33 @@ const inboxColumns = {
   actorKind: event.actorKind,
   occurredAt: event.occurredAt,
   notifications: event.notifications,
+  pullRequestUrl: sql<
+    string | null
+  >`CASE WHEN ${event.type} = 'pull_request.updated' THEN ${event.data} -> 'object' ->> 'url' END`,
 };
+
+async function checksFailureState(
+  tx: Transaction,
+  userId: ActorId,
+  taskId: TaskId,
+  url: string,
+) {
+  const { owner, name, number } = addressOf(url);
+  const { rows } = await tx.execute<{ head_sha: string | null; skip: boolean }>(
+    sql`WITH pr AS (
+      SELECT head_sha FROM ${pullRequest}
+      WHERE owner = ${owner} AND name = ${name} AND number = ${number}
+    )
+    SELECT (SELECT head_sha FROM pr) AS head_sha, EXISTS (
+      SELECT 1 FROM ${notification}
+      WHERE user_id = ${userId} AND task_id = ${taskId}
+        AND type = 'pullRequestChecksFailed' AND pull_request_url = ${url}
+        AND ((read_at IS NULL AND archived_at IS NULL AND emailed_at IS NULL)
+          OR pull_request_head_sha = (SELECT head_sha FROM pr))
+    ) AS skip`,
+  );
+  return { skip: rows[0]?.skip ?? false, headSha: rows[0]?.head_sha ?? null };
+}
 
 export async function fanOutNotifications(db: Database): Promise<number> {
   return db.transaction(async (tx) => {
@@ -63,21 +95,38 @@ export async function fanOutEventsAfter(
     return known;
   };
   const rows: (typeof notification.$inferInsert)[] = [];
+  const seenChecks = new Set<string>();
   for (const row of events) {
     if (row.taskId === null) continue;
+    const taskId = TaskId.parse(row.taskId);
     for (const { userId, type } of row.notifications) {
-      const recipient = await viewer(userId);
-      if (!visibleTo(recipient, row)) continue;
+      if (!visibleTo(await viewer(userId), row)) continue;
+      let headSha: string | null = null;
+      if (type === "pullRequestChecksFailed" && row.pullRequestUrl) {
+        const key = `${userId} ${taskId} ${row.pullRequestUrl}`;
+        if (seenChecks.has(key)) continue;
+        const state = await checksFailureState(
+          tx,
+          userId,
+          taskId,
+          row.pullRequestUrl,
+        );
+        if (state.skip) continue;
+        seenChecks.add(key);
+        headSha = state.headSha;
+      }
       rows.push({
         userId,
         eventSeq: row.seq,
         type,
-        taskId: TaskId.parse(row.taskId),
+        taskId,
         commentId:
           row.subject.type === "comment"
             ? CommentId.parse(row.subject.id)
             : null,
         actorId: row.actorKind === "system" ? null : ActorId.parse(row.actorId),
+        pullRequestUrl: row.pullRequestUrl,
+        pullRequestHeadSha: headSha,
         createdAt: row.occurredAt,
       });
     }

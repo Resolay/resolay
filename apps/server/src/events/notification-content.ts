@@ -15,6 +15,7 @@ import {
 import type { Queryable } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
 import { actorRefs } from "../db/tasks.ts";
+import { addressOf } from "../domain/pull-requests.ts";
 import { toEvent } from "./log.ts";
 import { messageEventsOf, withCurrentText } from "./message-events.ts";
 
@@ -44,6 +45,12 @@ const handoffNote = ({
   data,
 }: EventOf<"task.assigned" | "task.delegated">): string | null =>
   data.handoff?.body ?? null;
+
+const prPhrase = (text: (pr: string) => string): NotificationPhrasing =>
+  from(["pull_request.updated"], ({ data }) => {
+    const { owner, name, number } = addressOf(data.object.url);
+    return { around: [text(`${owner}/${name}#${number}`), ""], body: null };
+  });
 
 const notificationPhrasings: Record<NotificationType, NotificationPhrasing> = {
   taskAssignedToYou: from(["task.assigned"], (event, writer) => ({
@@ -88,6 +95,13 @@ const notificationPhrasings: Record<NotificationType, NotificationPhrasing> = {
     around: ["", " is unblocked"],
     body: null,
   })),
+  pullRequestMerged: prPhrase((pr) => `${pr} was merged on`),
+  pullRequestClosed: prPhrase((pr) => `${pr} was closed on`),
+  pullRequestChecksFailed: prPhrase((pr) => `Checks failed on ${pr} for`),
+  pullRequestChangesRequested: prPhrase(
+    (pr) => `Changes were requested on ${pr} for`,
+  ),
+  pullRequestApproved: prPhrase((pr) => `${pr} was approved on`),
 };
 
 export function notificationContent({

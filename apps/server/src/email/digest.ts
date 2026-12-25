@@ -155,7 +155,7 @@ const emailable = and(
   awake(notification.snoozedUntilAt),
   sql`coalesce((
     SELECT (preferences.channel_preferences ->> 'email')::boolean
-      AND (preferences.category_preferences -> (${categoryOfType}::jsonb ->> ${notification.type}) ->> 'email')::boolean
+      AND coalesce((preferences.category_preferences -> (${categoryOfType}::jsonb ->> ${notification.type}) ->> 'email')::boolean, true)
     FROM ${notificationSettings} preferences
     WHERE preferences.user_id = ${notification.userId}), true)`,
 );

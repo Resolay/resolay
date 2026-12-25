@@ -152,7 +152,11 @@ async function taskHolders(
   const taskIds = [
     ...new Set(
       events.flatMap((each) =>
-        each.type === "comment.created" && each.taskId ? [each.taskId] : [],
+        (each.type === "comment.created" ||
+          each.type === "pull_request.updated") &&
+        each.taskId
+          ? [each.taskId]
+          : [],
       ),
     ),
   ];
@@ -169,12 +173,14 @@ async function taskHolders(
 async function inboxRecipientsPerEvent(
   tx: Transaction,
   events: readonly NewEvent[],
+  holders: ReadonlyMap<TaskId | null, ActorId | null>,
 ): Promise<NotificationRecipient[][]> {
   await subscribeReaders(tx, subscriptionsOf(events));
   const taskIds = events.flatMap((each) => (each.taskId ? [each.taskId] : []));
   const drafted = notificationsPerEvent(
     events,
     await subscribersOf(tx, taskIds),
+    holders,
   );
   const people = await peopleAmong(
     tx,
@@ -205,7 +211,7 @@ async function appendEvents(
   const firstSeq = head.lastSeq - events.length + 1;
   const seqs = events.map((_, index) => firstSeq + index);
   const notified = notifiedActorIdsPerEvent(events);
-  const notifications = await inboxRecipientsPerEvent(tx, events);
+  const notifications = await inboxRecipientsPerEvent(tx, events, holders);
   const inserted = await tx
     .insert(event)
     .values(

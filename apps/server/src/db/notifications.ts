@@ -36,6 +36,7 @@ import {
   defaultNotificationSettings,
   mergedSettings,
 } from "../domain/notification-settings.ts";
+import { addressOf } from "../domain/pull-requests.ts";
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
@@ -55,6 +56,7 @@ const InboxRow = z.object({
   task_id: TaskId,
   comment_id: CommentId.nullable(),
   actor_id: ActorId.nullable(),
+  pull_request_url: z.string().nullable(),
   created_at: z.coerce.date(),
   archived_at: z.coerce.date().nullable(),
   emailed_at: z.coerce.date().nullable(),
@@ -168,7 +170,7 @@ export async function inboxGroups(
       SELECT g.*, CASE WHEN g.snoozed THEN g.unread_any ELSE g.unread_awake END AS unread
       FROM grouped g
     )
-    SELECT a.id, a.type, s.inbox_tab, a.task_id, a.comment_id, a.actor_id, a.created_at,
+    SELECT a.id, a.type, s.inbox_tab, a.task_id, a.comment_id, a.actor_id, a.pull_request_url, a.created_at,
       a.archived_at, a.emailed_at, s.unread, s.last_read_at,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
@@ -240,6 +242,13 @@ async function shownNotifications(
       task,
       comment: row.comment_id
         ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
+        : null,
+      pullRequest: row.pull_request_url
+        ? (({ owner, name, number }) => ({
+            url: row.pull_request_url,
+            repository: `${owner}/${name}`,
+            number,
+          }))(addressOf(row.pull_request_url))
         : null,
     });
     return { id: row.id, shown: { ...notice, task: withTeamId(notice.task) } };
@@ -400,10 +409,10 @@ export async function storedSettings(
     .where(eq(notificationSettings.userId, userId));
   const [row] = lock ? await query.for(lock) : await query;
   return row
-    ? {
+    ? mergedSettings(defaultNotificationSettings, {
         notificationCategoryPreferences: row.categoryPreferences,
         notificationChannelPreferences: row.channelPreferences,
-      }
+      })
     : defaultNotificationSettings;
 }
 

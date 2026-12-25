@@ -2233,3 +2233,95 @@ test("the team views migration keeps every stored record as it was, takes a reco
     ["myTasksActivity", "list"],
   ]);
 });
+
+test("the pull request notifications migration adds pullRequests on by default to stored settings, keeps existing settings and notifications, and accepts every new notification type", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0053_workspace_roles"),
+  });
+  const {
+    rows: [person],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [person?.id],
+  );
+  const existingCategories = {
+    assignments: { desktop: false, mobile: true, email: false },
+    mentions: { desktop: true, mobile: true, email: true },
+    commentsAndReplies: { desktop: true, mobile: false, email: true },
+    statusChanges: { desktop: false, mobile: false, email: false },
+  };
+  await pool.query(
+    "INSERT INTO notification_settings (user_id, category_preferences, channel_preferences) VALUES ($1, $2, $3)",
+    [
+      person?.id,
+      JSON.stringify(existingCategories),
+      JSON.stringify({ desktop: true, mobile: true, email: true }),
+    ],
+  );
+  const {
+    rows: [project],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name, next_number) VALUES ($1, 'ENG', 'Eng', 1)",
+    [project?.id],
+  );
+  const {
+    rows: [status],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Todo', 'unstarted', '#82868e', 0) RETURNING id",
+    [project?.id],
+  );
+  const {
+    rows: [task],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO task_alias (project_id, number, task_id) VALUES ($1, 1, uuidv7()) RETURNING task_id AS id",
+    [project?.id],
+  );
+  await pool.query(
+    "INSERT INTO task (id, project_id, number, title, status_id, creator_id) VALUES ($1, $2, 1, 'One', $3, $4)",
+    [task?.id, project?.id, status?.id, person?.id],
+  );
+  await pool.query(
+    "INSERT INTO notification (user_id, event_seq, type, task_id, created_at) VALUES ($1, 1, 'taskAssignedToYou', $2, now())",
+    [person?.id, task?.id],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows: settings } = await pool.query<{
+    category_preferences: unknown;
+  }>("SELECT category_preferences FROM notification_settings");
+  expect(settings).toEqual([
+    {
+      category_preferences: {
+        ...existingCategories,
+        pullRequests: { desktop: true, mobile: true, email: true },
+      },
+    },
+  ]);
+  for (const [index, type] of [
+    "pullRequestMerged",
+    "pullRequestClosed",
+    "pullRequestChecksFailed",
+    "pullRequestChangesRequested",
+    "pullRequestApproved",
+  ].entries()) {
+    await pool.query(
+      "INSERT INTO notification (user_id, event_seq, type, task_id, pull_request_url, created_at) VALUES ($1, $2, $3, $4, 'https://github.com/acme/web/pull/7', now())",
+      [person?.id, index + 2, type, task?.id],
+    );
+  }
+  await expect(
+    pool.query(
+      "INSERT INTO notification (user_id, event_seq, type, task_id, created_at) VALUES ($1, 99, 'unknownType', $2, now())",
+      [person?.id, task?.id],
+    ),
+  ).rejects.toMatchObject({ code: "23514", constraint: "notification_type" });
+});
