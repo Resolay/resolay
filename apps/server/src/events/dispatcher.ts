@@ -47,6 +47,7 @@ import {
 import { queryFailure } from "../db/query-failure.ts";
 import {
   actor,
+  agent,
   authAudit,
   chatDelivery,
   chatIntegration,
@@ -87,7 +88,7 @@ import {
 import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
 import { open, openedOrNull, type SecretKey } from "../secret-box.ts";
-import type { EgressAllowList } from "./egress.ts";
+import { type EgressAllowList, personAsking } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
 import {
@@ -121,7 +122,10 @@ export const maxAttempts = retryDelaysSeconds.length + 1;
 export const chatRetryDelaysSeconds = retryDelaysSeconds.slice(0, 3);
 export const chatMaxAttempts = chatRetryDelaysSeconds.length + 1;
 export const retryJitter = 0.2;
-const retryAfterStatuses = new Set([429, 502, 504]);
+const rateLimited = 429;
+const chatRateLimitDefaultSeconds = 30;
+const chatRateLimitMaxAgeMs = 24 * 60 * 60 * 1000;
+const retryAfterStatuses = new Set([rateLimited, 502, 504]);
 export const maxInFlightPerReceiver = 4;
 export const deliveryTimeoutMs = 15_000;
 const claimLeaseSeconds = 60;
@@ -165,9 +169,11 @@ export function nextAttemptDelaySeconds(
 type ClaimedDelivery = {
   owner_id: string;
   limit_key: string;
+  person: string | null;
   key: string;
   prev_seq: string | null;
   attempt: number;
+  last_status: number | null;
   claimed_until: string;
   destination?: Record<string, unknown>;
 };
@@ -218,6 +224,7 @@ function hiddenFrom(reader: Viewer, queued: QueuedEvent): boolean {
 
 type Receiver = {
   table: PgTable & { id: PgColumn };
+  accountColumn: PgColumn;
   disabledColumn: PgColumn | null;
   destination?: Record<string, PgColumn>;
   disable(
@@ -234,6 +241,7 @@ type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   prevSeqColumn: SQL;
   sendable: SQL;
   limitKey?: SQL;
+  inTurn?: SQL;
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
@@ -286,6 +294,7 @@ const webhookQueue: EventFedQueue = {
   },
   receiver: {
     table: webhookSubscription,
+    accountColumn: webhookSubscription.ownerId,
     disabledColumn: webhookSubscription.disabledReason,
     destination: {
       url: webhookSubscription.url,
@@ -340,6 +349,16 @@ function ownerOfChannel(integrationId: PgColumn): SQL {
   return sql`(SELECT coalesce(i.user_id, i.project_id) FROM ${chatIntegration} i WHERE i.id = ${integrationId})`;
 }
 
+function nextOfEachChannel(
+  messages: typeof chatDelivery | typeof chatPing,
+  key: PgColumn,
+): SQL {
+  return sql`(${messages.integrationId}, ${key}) IN (
+    SELECT ${messages.integrationId}, min(${key}) FROM ${messages}
+    WHERE ${messages.state} = 'pending' GROUP BY ${messages.integrationId}
+    HAVING max(${messages.nextAttemptAt}) <= statement_timestamp())`;
+}
+
 const chatRules = {
   prevSeqColumn: sql.raw("NULL"),
   retryDelays: chatRetryDelaysSeconds,
@@ -347,6 +366,7 @@ const chatRules = {
   prepare: everyPass,
   receiver: {
     table: chatIntegration,
+    accountColumn: chatIntegration.createdById,
     disabledColumn: chatIntegration.disabledReason,
     destination: { url: chatIntegration.url },
     disable: async (tx, ownerId, reason) => {
@@ -368,6 +388,9 @@ const chatQueue: EventFedQueue = {
   keyColumn: chatDelivery.eventSeq,
   sendable: sendableToChat(chatDelivery.integrationId),
   limitKey: ownerOfChannel(chatDelivery.integrationId),
+  inTurn: sql`${nextOfEachChannel(chatDelivery, chatDelivery.eventSeq)}
+    AND ${chatDelivery.integrationId} NOT IN (
+      SELECT ${chatPing.integrationId} FROM ${chatPing} WHERE ${chatPing.state} = 'pending')`,
   prunable: finishedWithPrunedEvent(chatDelivery),
   fanOutOne: fanOutChatIntegration,
   readBatch: async (deps, claimed) => {
@@ -408,6 +431,15 @@ const chatQueue: EventFedQueue = {
         );
         return;
       }
+      if (
+        delivery.last_status === rateLimited &&
+        queued &&
+        Date.now() - queued.row.occurredAt.getTime() > chatRateLimitMaxAgeMs
+      ) {
+        const tooOld: Outcome = { kind: "dropped", error: "rate-limited" };
+        await record(deps, chatQueue, delivery, delivery.attempt, tooOld);
+        return;
+      }
       await sendChatNotice(
         deps,
         delivery,
@@ -425,6 +457,10 @@ const chatPingQueue: Queue = {
   keyColumn: chatPing.id,
   sendable: sendableToChat(chatPing.integrationId),
   limitKey: ownerOfChannel(chatPing.integrationId),
+  inTurn: sql`${nextOfEachChannel(chatPing, chatPing.id)}
+    AND ${chatPing.integrationId} NOT IN (
+      SELECT ${chatDelivery.integrationId} FROM ${chatDelivery}
+      WHERE ${chatDelivery.state} = 'pending' AND ${chatDelivery.nextAttemptAt} > statement_timestamp())`,
   prunable: sql`${chatPing.state} <> 'pending'`,
   readBatch: async (deps, claimed) => {
     const senders = await chatSendersOf(deps.db, claimed);
@@ -702,6 +738,7 @@ const pushRules = {
   },
   receiver: {
     table: pushSubscription,
+    accountColumn: pushSubscription.userId,
     disabledColumn: null,
     disable: async (tx, subscriptionId) => {
       await tx
@@ -986,6 +1023,13 @@ async function claimDue(
   const key = queue.keyColumn;
   const state = queue.deliveries.state;
   const limitKey = queue.limitKey ?? sql`${owner}`;
+  const { receiver } = queue;
+  const person = receiver
+    ? sql`(SELECT coalesce(${agent.ownerId}, ${receiver.accountColumn})
+        FROM ${receiver.table}
+        LEFT JOIN ${agent} ON ${agent.actorId} = ${receiver.accountColumn}
+        WHERE ${receiver.table.id} = ${owner})`
+    : sql`NULL`;
   const claim = sql`
     WITH ranked AS (
       SELECT ${owner} AS owner_id, ${key} AS key, next_attempt_at,
@@ -995,6 +1039,7 @@ async function claimDue(
       WHERE ${queue.sendable}
         AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
         AND ${limitKey}::text <> ALL(${sql.param(busy)}::text[])
+        AND ${queue.inTurn ?? sql`true`}
     ), chosen AS (
       SELECT ${owner} AS owner_id, ${key} AS key, r.limit_key
       FROM ${queue.deliveries}
@@ -1010,7 +1055,8 @@ async function claimDue(
     WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
       AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
     RETURNING ${owner} AS owner_id, ${key} AS key, chosen.limit_key,
-      ${queue.prevSeqColumn} AS prev_seq, attempt,
+      ${person} AS person,
+      ${queue.prevSeqColumn} AS prev_seq, attempt, last_status,
       next_attempt_at::text AS claimed_until`;
   const result =
     queue === emailQueue
@@ -1075,7 +1121,9 @@ async function startDueOf(
   const batch = queue.readBatch(pass, claimed);
   for (const delivery of claimed) {
     const sent = batch
-      .then((send) => send(delivery))
+      .then((send) =>
+        personAsking.run(delivery.person ?? undefined, () => send(delivery)),
+      )
       .catch(async (error: unknown) => {
         if (queue === webhookQueue) {
           process.stderr.write(
@@ -1328,15 +1376,23 @@ async function record(
     return;
   }
   const { receiver } = queue;
-  const delay =
-    outcome.kind === "failed"
+  const limited =
+    queue.inTurn !== undefined &&
+    outcome.kind === "failed" &&
+    outcome.status === rateLimited;
+  const uncounted = limited && queue === chatQueue;
+  const delay = uncounted
+    ? 1
+    : outcome.kind === "failed"
       ? nextAttemptDelaySeconds(attempt, deps.random, queue.retryDelays)
       : null;
   const retryAfter =
-    "retryAfterSeconds" in outcome ? (outcome.retryAfterSeconds ?? 0) : 0;
+    ("retryAfterSeconds" in outcome ? outcome.retryAfterSeconds : null) ??
+    (limited ? chatRateLimitDefaultSeconds : 0);
   const reasonByOutcome: Record<typeof outcome.kind, DisabledReason | null> = {
     gone: "gone",
-    failed: delay === null && receiver?.disabledColumn ? "failing" : null,
+    failed:
+      delay === null && receiver?.disabledColumn && !limited ? "failing" : null,
     dropped: null,
     rejected: null,
   };
@@ -1358,7 +1414,7 @@ async function record(
       return { result: undefined, events: [] };
     }
     const recorded = await setDelivery(tx, queue, delivery, {
-      attempt,
+      attempt: uncounted ? delivery.attempt : attempt,
       ...last,
       ...(delay === null
         ? { state: "dead" }

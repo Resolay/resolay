@@ -106,10 +106,10 @@ A workspace admin first chooses under **Connect as**: **Yourself**, or one of th
 
 The person chooses the access:
 
-| Choice          | Scopes                                  | The client can                                                                                                                                                  |
-| --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
-| **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                         |
+| Choice          | Scopes                                  | The client can                                                                                                                                                             |
+| --------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks, projects, and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
+| **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                                    |
 
 **Read only** is selected at the start. The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp` and the client’s maximum allows write access, the page offers both choices. The page offers **Read only** alone when the client asks only for `read`, connects to `/mcp/readonly`, or an admin limits the client to Read only. When the admin sets that limit, the page also shows “A workspace admin allows this app to read only.” An OAuth token never holds `webhooks:manage` or `admin`.
 

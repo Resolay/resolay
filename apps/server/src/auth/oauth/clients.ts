@@ -5,7 +5,7 @@ import {
   type CreatedAdminOAuthClient,
   clientIdPattern,
   mcpClientGrantTypes,
-  type OAuthClientRegistration,
+  OAuthClientRegistration,
   type OAuthClientSummary,
   type OAuthRegisteredClient,
   type RegisterAdminOAuthClient,
@@ -72,7 +72,7 @@ const documentLifetimeAtMostSeconds = 24 * 60 * 60;
 
 const ClientIdDocument = z.object({
   client_id: z.string(),
-  client_name: z.string().trim().min(1).max(200),
+  client_name: OAuthClientRegistration.shape.client_name,
   redirect_uris: z.array(z.string()).min(1).max(20),
   token_endpoint_auth_method: z.literal("none").optional(),
 });
