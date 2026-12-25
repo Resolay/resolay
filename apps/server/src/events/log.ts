@@ -209,6 +209,16 @@ async function inboxRecipientsPerEvent(
   });
 }
 
+function changesVisibility({ type, data }: NewEvent): boolean {
+  return (
+    type === "project.updated" &&
+    "previous" in data &&
+    "visibility" in data.previous
+  );
+}
+
+const insertBatch = 1000;
+
 async function appendEvents(
   tx: Transaction,
   written: readonly NewEvent[],
@@ -230,45 +240,47 @@ async function appendEvents(
   const seqs = events.map((_, index) => firstSeq + index);
   const notified = notifiedActorIdsPerEvent(events);
   const notifications = await inboxRecipientsPerEvent(tx, events, holders);
-  const inserted = await tx
-    .insert(event)
-    .values(
-      events.map((newEvent, index) => ({
-        seq: firstSeq + index,
-        type: newEvent.type,
-        actorId: newEvent.actor.id,
-        actorKind: newEvent.actor.kind,
-        subjectType: newEvent.subject.type,
-        subjectId: newEvent.subject.id,
-        taskId: newEvent.taskId,
-        projectId: newEvent.projectId,
-        data: newEvent.data,
-        involvedActorIds: involvedActorIds(
-          newEvent,
-          holders.get(newEvent.taskId) ?? null,
-        ),
-        notifiesChannel: notifiesChannel(newEvent),
-        notifiedActorIds: notified[index],
-        notifications: notifications[index],
-        teamPublic:
-          sql<boolean>`coalesce((select ${project.visibility} = 'public' from ${project} where ${project.id} = ${newEvent.projectId}), false)`.inlineParams(),
-      })),
-    )
-    .returning({
-      seq: event.seq,
-      eventId: event.id,
-      type: event.type,
-      actorId: event.actorId,
-      actorKind: event.actorKind,
-      subjectType: event.subjectType,
-      subjectId: event.subjectId,
-      taskId: event.taskId,
-    });
+  const rows = events.map((newEvent, index) => ({
+    seq: firstSeq + index,
+    type: newEvent.type,
+    actorId: newEvent.actor.id,
+    actorKind: newEvent.actor.kind,
+    subjectType: newEvent.subject.type,
+    subjectId: newEvent.subject.id,
+    taskId: newEvent.taskId,
+    projectId: newEvent.projectId,
+    data: newEvent.data,
+    involvedActorIds: involvedActorIds(
+      newEvent,
+      holders.get(newEvent.taskId) ?? null,
+    ),
+    notifiesChannel: notifiesChannel(newEvent),
+    notifiedActorIds: notified[index],
+    notifications: notifications[index],
+    teamPublic:
+      changesVisibility(newEvent) ||
+      sql<boolean>`coalesce((select ${project.visibility} = 'public' from ${project} where ${project.id} = ${newEvent.projectId}), false)`.inlineParams(),
+  }));
   const connection = requestConnection.getStore();
-  if (connection) {
-    await tx
-      .insert(connectionEvent)
-      .values(inserted.map((row) => ({ ...row, connection })));
+  for (let start = 0; start < rows.length; start += insertBatch) {
+    const inserted = await tx
+      .insert(event)
+      .values(rows.slice(start, start + insertBatch))
+      .returning({
+        seq: event.seq,
+        eventId: event.id,
+        type: event.type,
+        actorId: event.actorId,
+        actorKind: event.actorKind,
+        subjectType: event.subjectType,
+        subjectId: event.subjectId,
+        taskId: event.taskId,
+      });
+    if (connection) {
+      await tx
+        .insert(connectionEvent)
+        .values(inserted.map((row) => ({ ...row, connection })));
+    }
   }
   await notifyEvents(tx);
   return seqs;

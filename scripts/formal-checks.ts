@@ -174,7 +174,10 @@ export const inventory = {
       "resumeWebhook",
       "replay",
     ],
-    invariants: ["teamPublicMatchesLogOrder", "webhookQueuesPublicTimeEvents"],
+    invariants: [
+      "teamPublicMatchesLogOrder",
+      "webhookQueuesPublicTimeAndChanges",
+    ],
   },
   "team-writes": {
     actions: [
@@ -582,6 +585,13 @@ export const checks = {
     "handoff",
     "departedDelegateCleared",
     'requestPatch(*,"delegate-with-note") commitPatch(*) beginDeparture("left") commitDeparture',
+    valueIs("delegate", 2),
+  ),
+  "formal/mutants/handoff-close-without-lock.tla.ts": mutant(
+    "handoff",
+    "departedDelegateCleared",
+    'lockPatchMembers(*) beginDeparture("closed") commitPatch(*)',
+    valueIs("membership", "closed"),
     valueIs("delegate", 2),
   ),
   "formal/mutants/handoff-drop-note.tla.ts": mutant(
@@ -1147,10 +1157,18 @@ export const checks = {
   ),
   "formal/mutants/visibility-match-current-visibility.tla.ts": mutant(
     "visibility",
-    "webhookQueuesPublicTimeEvents",
+    "webhookQueuesPublicTimeAndChanges",
     "lockHead(*) readVisibility(*) commitWrite(*) beginChange lockHeadForChange commitChange fanOut",
     valueIs("visibility", "public"),
     valueIs("log", false, 0, "teamPublic"),
+    valueIs("queued", [0]),
+  ),
+  "formal/mutants/visibility-hide-closing.tla.ts": mutant(
+    "visibility",
+    "webhookQueuesPublicTimeAndChanges",
+    "commitChange beginChange lockHeadForChange commitChange fanOut fanOut",
+    valueIs("visibility", "private"),
+    valueIs("log", false, 1, "teamPublic"),
     valueIs("queued", [0]),
   ),
   "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(

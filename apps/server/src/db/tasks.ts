@@ -1280,21 +1280,42 @@ export async function setTaskArchived(
   return { result: after, events };
 }
 
+export function delegatesNotJoined(tx: Transaction, team: SQL) {
+  return tx
+    .selectDistinct({ id: actor.id, handle: actor.handle })
+    .from(task)
+    .innerJoin(project, eq(project.id, task.projectId))
+    .innerJoin(actor, eq(actor.id, task.delegateId))
+    .leftJoin(
+      projectMember,
+      and(
+        eq(projectMember.projectId, task.projectId),
+        eq(projectMember.actorId, task.delegateId),
+      ),
+    )
+    .where(and(team, isNull(projectMember.actorId)));
+}
+
 export async function returnDelegatedTasks(
   tx: Transaction,
-  departed: { id: string; handle: string },
+  departed: readonly { id: string; handle: string }[],
   departure: Departure,
   projectId: ProjectId | null,
 ): Promise<NewEvent[]> {
   const system = await systemActor(tx);
-  const patch = departurePatch(departure, departed.handle);
+  const patches = new Map(
+    departed.map(({ id, handle }) => [
+      ActorId.parse(id),
+      departurePatch(departure, handle),
+    ]),
+  );
   return writeEachTask(
     tx,
     and(
-      eq(task.delegateId, ActorId.parse(departed.id)),
+      inArray(task.delegateId, [...patches.keys()]),
       projectId === null ? undefined : eq(task.projectId, projectId),
     ) as SQL,
-    () => patch,
+    ({ delegateId }) => (delegateId && patches.get(delegateId)) || {},
     { id: ActorId.parse(system.id), kind: system.kind },
   );
 }

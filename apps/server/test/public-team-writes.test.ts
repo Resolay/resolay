@@ -8,6 +8,7 @@ import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   addUser,
+  changeVisibility,
   createProject,
   personalToken,
   setMember,
@@ -282,37 +283,168 @@ test("an admin who is not an owner writes in a team they have not joined only wh
   ]);
 }, 30_000);
 
-test("a change to private waits for a delegation to a person who has not joined, and then sees it", async () => {
+test("a change to private returns a delegation to a person who has not joined that came first, and refuses one that comes later", async () => {
+  for (const delegationFirst of [true, false]) {
+    const { workspace, lead, vera, shared } = await openTeam();
+    const head = await heldTransaction(workspace);
+    await head.query("SELECT FROM event_log_head FOR UPDATE");
+    const delegate = () =>
+      patchTask(workspace, lead.credentials, shared.id, {
+        delegateId: vera.id,
+      });
+    const close = () =>
+      changeVisibility(workspace, lead.credentials, "OPS", "private");
+    const [first, second] = delegationFirst
+      ? await runInLockOrder(workspace, head, delegate, close)
+      : await runInLockOrder(workspace, head, close, delegate);
+    expect(first.status, first.text).toBe(200);
+    if (delegationFirst) expect(second.status, second.text).toBe(200);
+    else refused(second, "actor-not-member");
+    expect(
+      await readTask(workspace, lead.credentials, shared.id),
+    ).toMatchObject({ delegateId: null, version: delegationFirst ? 3 : 1 });
+  }
+}, 30_000);
+
+test("a change of the visibility holds the caller's role in the team until it commits", async () => {
   const { workspace, lead, vera, ops, shared } = await openTeam();
+  written(
+    await patchTask(workspace, lead.credentials, shared.id, {
+      delegateId: vera.id,
+    }),
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM task WHERE id = $1 FOR UPDATE", [shared.id]);
+  const change = changeVisibility(
+    workspace,
+    lead.credentials,
+    "OPS",
+    "private",
+  );
+  settledBeforeTeardown(change);
+  await untilWaitingOnALock(workspace, {
+    waiters: [change],
+    blockedBy: gate.pid,
+  });
+  await expect(
+    workspace.pool.query(
+      "SELECT FROM project_member WHERE project_id = $1 AND actor_id = $2 FOR NO KEY UPDATE NOWAIT",
+      [ops.id, lead.id],
+    ),
+  ).rejects.toMatchObject({ code: "55P03" });
+  await gate.end("COMMIT");
+  expect((await change).status).toBe(200);
+}, 30_000);
+
+test("a change to private that returns a task of an owner who unsubscribed and a break-glass transfer to that owner both finish, whichever comes first", async () => {
+  for (const closeFirst of [true, false]) {
+    const { workspace, lead, shared } = await openTeam();
+    const mia = await addUser(workspace, "mia", "admin", "mia@example.test");
+    written(
+      await patchTask(workspace, lead.credentials, shared.id, {
+        delegateId: mia.id,
+      }),
+    );
+    await act(
+      workspace,
+      mia.credentials,
+      "DELETE",
+      `/api/v1/tasks/${shared.id}/subscribers/me`,
+    );
+    const head = await heldTransaction(workspace);
+    await head.query("SELECT FROM event_log_head FOR UPDATE");
+    const close = () =>
+      changeVisibility(workspace, lead.credentials, "OPS", "private").then(
+        ({ status }) => status,
+      );
+    const transfer = () => changes["break-glass transfer"](workspace);
+    expect(
+      closeFirst
+        ? await runInLockOrder(workspace, head, close, transfer)
+        : await runInLockOrder(workspace, head, transfer, close),
+    ).toEqual([200, 200]);
+    expect(
+      await readTask(workspace, lead.credentials, shared.id),
+    ).toMatchObject({ delegateId: null });
+  }
+}, 30_000);
+
+test("a change to private holds the account of a person who gets a delegation while it waits, and returns that task", async () => {
+  const { workspace, lead, vera, shared } = await openTeam();
+  const graph = await heldTransaction(workspace);
+  await graph.query("SELECT pg_advisory_xact_lock(1, 0)");
+  const change = changeVisibility(
+    workspace,
+    lead.credentials,
+    "OPS",
+    "private",
+  );
+  settledBeforeTeardown(change);
+  await untilWaitingOnALock(workspace, {
+    waiters: [change],
+    blockedBy: graph.pid,
+  });
+  written(
+    await patchTask(workspace, lead.credentials, shared.id, {
+      delegateId: vera.id,
+    }),
+  );
   const head = await heldTransaction(workspace);
   await head.query("SELECT FROM event_log_head FOR UPDATE");
-  const delegation = patchTask(workspace, lead.credentials, shared.id, {
-    delegateId: vera.id,
-  });
-  settledBeforeTeardown(delegation);
+  await graph.end("COMMIT");
   await untilWaitingOnALock(workspace, {
-    waiters: [delegation],
+    waiters: [change],
     blockedBy: head.pid,
   });
-  const change = await heldTransaction(workspace);
-  const locked = change.query("SELECT FROM project WHERE id = $1 FOR UPDATE", [
-    ops.id,
-  ]);
-  settledBeforeTeardown(locked);
-  await untilWaitingOnALock(workspace, {
-    waiters: [delegation, locked],
-    atLeast: 2,
-  });
+  await expect(
+    workspace.pool.query(
+      "SELECT FROM app_user WHERE actor_id = $1 FOR UPDATE NOWAIT",
+      [vera.id],
+    ),
+  ).rejects.toMatchObject({ code: "55P03" });
   await head.end("COMMIT");
-  await locked;
-  const seen = await change.query(
-    "SELECT delegate_id FROM task WHERE id = $1",
-    [shared.id],
-  );
-  expect(seen).toMatchObject({ rows: [{ delegate_id: vera.id }] });
-  await change.end("COMMIT");
-  written(await delegation);
+  expect((await change).status).toBe(200);
+  expect(await readTask(workspace, lead.credentials, shared.id)).toMatchObject({
+    delegateId: null,
+  });
 }, 30_000);
+
+test("a team owner whose suspension commits while a change of the team waits gets 404, as for a task, and changes nothing", async () => {
+  const manage: ((
+    team: Awaited<ReturnType<typeof openTeam>>,
+  ) => Promise<Sent>)[] = [
+    ({ workspace, lead }) =>
+      changeVisibility(workspace, lead.credentials, "OPS", "private"),
+    ({ workspace, lead }) =>
+      send(workspace.app, "PATCH", "/api/v1/teams/OPS", {
+        as: lead.credentials,
+        body: { name: "Renamed" },
+      }),
+    ({ workspace, lead, shared }) =>
+      patchTask(workspace, lead.credentials, shared.id, { title: "Renamed" }),
+  ];
+  for (const request of manage) {
+    const team = await openTeam();
+    const { workspace, lead, ops, shared } = team;
+    const head = await heldTransaction(workspace);
+    await head.query("SELECT FROM event_log_head FOR UPDATE");
+    const [suspended, sent] = await runInLockOrder<number | Sent>(
+      workspace,
+      head,
+      () => changes.suspension(workspace, lead.id),
+      () => request(team),
+    );
+    expect(suspended).toBe(200);
+    expect(slugOf(sent as Sent)).toEqual(answer("not-found"));
+    const { rows } = await workspace.pool.query(
+      "SELECT p.name, p.visibility, t.title FROM project p JOIN task t ON t.project_id = p.id WHERE t.id = $1",
+      [shared.id],
+    );
+    expect(rows).toEqual([
+      { name: ops.name, visibility: "public", title: "Shared" },
+    ]);
+  }
+}, 60_000);
 
 test("a public team takes any active person as assignee, delegate, lead, subscriber and mention, and a private team only its members", async () => {
   const { workspace, lead, vera, ops, shared } = await openTeam();

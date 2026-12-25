@@ -52,7 +52,7 @@ export const TeamVisibility = z
   .enum(["public", "private"])
   .openapi("TeamVisibility", {
     description:
-      "Whether the team is public or private. Every team is `private`, and no request changes that.",
+      "Everyone in the workspace can open a `public` team and work in it. Only its members and workspace owners can open a `private` team.",
   });
 export type TeamVisibility = z.infer<typeof TeamVisibility>;
 
@@ -111,6 +111,9 @@ export const CreateProject = z
     key: ProjectKey,
     name: ProjectName,
     agentGuidance: AgentGuidance.nullable().default(null),
+    visibility: TeamVisibility.default("private").openapi({
+      description: "The project is private when this is absent.",
+    }),
   })
   .openapi("CreateProject");
 export type CreateProject = z.infer<typeof CreateProject>;
@@ -123,8 +126,20 @@ export const UpdateProject = z
     }),
     name: ProjectName,
     agentGuidance: AgentGuidance.nullable(),
+    visibility: TeamVisibility.openapi({
+      description:
+        "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined, except workspace owners, and returns the tasks delegated to people who have not joined to their assignees.",
+    }),
   })
   .partial()
+  .refine(
+    ({ visibility, ...others }) =>
+      visibility === undefined || Object.keys(others).length === 0,
+    {
+      error: "Send the visibility without any other field.",
+      path: ["visibility"],
+    },
+  )
   .openapi("UpdateProject");
 export type UpdateProject = z.infer<typeof UpdateProject>;
 
@@ -178,7 +193,7 @@ export const listProjectsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
+        "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
       ...json(page(Project)),
     },
     400: validationResponse,
@@ -236,7 +251,9 @@ export const updateProjectRoute = createRoute({
     200: { description: "The updated project.", ...json(Project) },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: settingsForbiddenResponse,
+    403: problemResponse(
+      `${settingsForbiddenResponse.description} An agent and an MCP client cannot change the visibility.`,
+    ),
     404: projectNotFoundResponse,
     409: keyTaken,
   },
