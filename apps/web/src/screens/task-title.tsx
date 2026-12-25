@@ -1,50 +1,63 @@
-import type { TaskDetail } from "@resolay/schema";
+import type { TaskDetail, TaskId } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
+import { taskQuery } from "../api.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { useTaskWrite } from "./task.tsx";
 
-type Draft = { text: string; known: string[]; error?: Error };
+type Draft = { text: string; base: string; saving?: true; error?: Error };
+
+const drafts = new Map<TaskId, Draft>();
+const watchers = new Set<() => void>();
+const watch = (changed: () => void) => {
+  watchers.add(changed);
+  return () => watchers.delete(changed);
+};
+function keep(id: TaskId, draft: Draft | null) {
+  if (draft) drafts.set(id, draft);
+  else drafts.delete(id);
+  for (const changed of watchers) changed();
+}
 
 export function TaskTitle({ task }: { task: TaskDetail }) {
-  const { title } = task;
+  const { id, title } = task;
+  const queryClient = useQueryClient();
   const field = useRef<HTMLTextAreaElement>(null);
-  const write = useTaskWrite(task);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const { mutateAsync } = useTaskWrite(task);
+  const draft = useSyncExternalStore(watch, () => drafts.get(id));
   const shown = draft?.text ?? title;
-  const conflict = draft && title !== shown && !draft.known.includes(title);
+  const conflict =
+    draft && !draft.saving && ![draft.base, draft.text.trim()].includes(title);
   usePageCommands(task.identifier, () => [
     { id: "rename", label: "Rename task", run: () => field.current?.focus() },
   ]);
-  const send = (text: string, known: string[], again = false) =>
-    write.mutate(
-      (seen) => {
-        if (!known.includes(seen.title))
+  const save = async (base: string) => {
+    const text = shown.trim();
+    if (text === "" || text === title) return keep(id, null);
+    keep(id, { text, base, saving: true });
+    const send = () =>
+      mutateAsync((seen) => {
+        if (![base, text].includes(seen.title))
           throw new Error("The title changed while you were editing.");
         return { title: text };
-      },
-      {
-        onSuccess: () =>
-          setDraft((now) => (now?.text.trim() === text ? null : now)),
-        onError: (error) => {
-          if (!again && isProblem(error, "precondition-failed"))
-            send(text, known, true);
-          else setDraft((now) => now && { ...now, error });
-        },
-      },
-    );
-  const save = (base: string[]) => {
-    const text = shown.trim();
-    if (text === "" || text === title) return setDraft(null);
-    const known = [...base, text];
-    setDraft({ text, known });
-    send(text, known);
+      });
+    try {
+      await send().catch(async (error) => {
+        if (!isProblem(error, "precondition-failed")) throw error;
+        await queryClient.fetchQuery(taskQuery(task.identifier));
+        await send();
+      });
+      keep(id, null);
+    } catch (error) {
+      keep(id, { text, base, error: error as Error });
+    }
   };
   const leave = () => {
-    if (draft && !conflict) save(draft.known);
+    if (draft && !draft.saving && !conflict) void save(draft.base);
   };
   const leaveThePage = useEffectEvent(leave);
   useEffect(() => () => leaveThePage(), []);
@@ -61,14 +74,15 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           aria-label="Task title"
           className="resize-none overflow-hidden rounded-md outline-offset-2 hover:bg-hover focus:bg-hover"
           value={shown}
+          readOnly={draft?.saving}
           onChange={({ target }) => {
             const text = target.value.replace(/\s*\n\s*/g, " ");
-            setDraft({ known: draft?.known ?? [title], text });
+            keep(id, { base: draft?.base ?? title, text });
           }}
           onBlur={leave}
           onKeyDown={(event) => {
             if (composing(event.nativeEvent)) return;
-            if (event.key === "Escape") setDraft(null);
+            if (event.key === "Escape" && !draft?.saving) keep(id, null);
             if (event.key !== "Enter") return;
             event.preventDefault();
             event.currentTarget.blur();
@@ -80,8 +94,8 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           The title changed while you were editing. Your text is still in the
           title. The newer title: {title}
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button onClick={() => setDraft(null)}>Use the newer title</Button>
-            <Button variant="primary" onClick={() => save([title])}>
+            <Button onClick={() => keep(id, null)}>Use the newer title</Button>
+            <Button variant="primary" onClick={() => save(title)}>
               Keep my title
             </Button>
           </div>

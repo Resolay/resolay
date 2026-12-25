@@ -259,7 +259,8 @@ export function useTaskWrite(task: TaskDetail, project?: Project) {
       return queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
-  return { mutate: write.mutate, isPending: write.isPending, error };
+  const { mutate, mutateAsync, isPending } = write;
+  return { mutate, mutateAsync, isPending, error };
 }
 
 type TaskWrite = ReturnType<typeof useTaskWrite>;
@@ -350,7 +351,7 @@ function TaskHeader({
       <TaskTitle task={task} />
       {task.archivedAt === null ? null : (
         <div className="flex items-center gap-3 rounded-md border border-line bg-hover px-3 py-1.5">
-          <p className="flex-1">This task is archived. Lists leave it out.</p>
+          <p className="flex-1">This task is archived.</p>
           <Button
             onClick={() => {
               focusPageHeading();
@@ -1133,6 +1134,7 @@ function Activity({
                 comment={row.comment}
                 names={names}
                 mentions={mentions}
+                identifier={identifier}
               />
             ) : (
               <ProgressRun comments={row.comments} names={names} />
@@ -1275,10 +1277,12 @@ function CommentCard({
   comment,
   names,
   mentions,
+  identifier,
 }: {
   comment: DiscussionComment;
   names: Names;
   mentions?: MentionSource;
+  identifier?: string;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const live = comment.deletedAt === null;
@@ -1297,8 +1301,12 @@ function CommentCard({
       tabIndex={-1}
       className="scroll-mt-16 rounded-lg border border-line bg-surface px-3 py-2.5 [&>.markdown]:mt-1"
     >
-      {live && mentions && comment.authorId === me.id ? (
-        <OwnComment comment={comment} mentions={mentions}>
+      {live && mentions && identifier && comment.authorId === me.id ? (
+        <OwnComment
+          comment={comment}
+          mentions={mentions}
+          identifier={identifier}
+        >
           {head}
         </OwnComment>
       ) : (
@@ -1318,10 +1326,12 @@ function CommentCard({
 function OwnComment({
   comment,
   mentions,
+  identifier,
   children,
 }: {
   comment: DiscussionComment;
   mentions: MentionSource;
+  identifier: string;
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
@@ -1332,17 +1342,25 @@ function OwnComment({
   const form = useRef<HTMLFormElement>(null);
   const close = () => {
     setOpen(null);
+    const focused = document.activeElement ?? document.body;
+    if (focused !== document.body && !form.current?.contains(focused)) return;
     (opener.current?.isConnected ? opener : card).current?.focus();
   };
   const write = useMutation({
-    mutationFn: async (action: "edit" | "delete") => {
+    mutationFn: async (text: string | null) => {
+      const session = captureSession(queryClient);
       const params = { id: comment.id };
-      if (action === "delete")
-        await api.request(deleteCommentRoute, { params });
-      else await api.request(updateCommentRoute, { params, body: { body } });
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      if (text === null) await api.request(deleteCommentRoute, { params });
+      else
+        await api.request(updateCommentRoute, { params, body: { body: text } });
+      if (session?.isCurrent())
+        await queryClient.invalidateQueries({
+          queryKey: ["tasks", identifier],
+        });
     },
-    onSuccess: close,
+    onSuccess: (_, text) => {
+      if (text === null || text === body) close();
+    },
   });
   const start = (action: "edit" | "delete") => (trigger: HTMLElement) => {
     opener.current = trigger;
@@ -1351,10 +1369,6 @@ function OwnComment({
     setBody(comment.body);
     setOpen(action);
   };
-  useEffect(() => {
-    if (open === "edit")
-      form.current?.querySelector<HTMLElement>("[role=textbox]")?.focus();
-  }, [open]);
   const blocked = write.isPending || body.trim() === "";
   return (
     <>
@@ -1373,10 +1387,11 @@ function OwnComment({
           className="mt-1 grid gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!blocked) write.mutate("edit");
+            if (!blocked) write.mutate(body);
           }}
         >
           <MarkdownField
+            focusOnMount
             label="Edit comment"
             defaultValue={comment.body}
             onChange={setBody}
@@ -1385,7 +1400,9 @@ function OwnComment({
           />
           <ErrorAlert error={write.error} />
           <div className="flex justify-end gap-2">
-            <Button onClick={close}>Cancel</Button>
+            <Button disabled={write.isPending} onClick={close}>
+              Cancel
+            </Button>
             <Button type="submit" variant="primary" disabled={blocked}>
               Save
             </Button>
@@ -1409,7 +1426,7 @@ function OwnComment({
             <Button
               variant="primary"
               disabled={write.isPending}
-              onClick={() => write.mutate("delete")}
+              onClick={() => write.mutate(null)}
             >
               Delete
             </Button>

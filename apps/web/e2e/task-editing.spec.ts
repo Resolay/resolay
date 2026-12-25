@@ -61,12 +61,47 @@ const newComment = (page: Page) =>
 const storedTask = ({ api }: Reader, { id }: Task) =>
   api.request(getTaskRoute, { params: { ref: id }, query: {} });
 
+async function holdFirst(page: Page, method: string, path: string) {
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  let first = true;
+  await page.route(path, async (route) => {
+    if (route.request().method() === method && first) {
+      first = false;
+      arrived.resolve();
+      await held.promise;
+    }
+    await route.fallback();
+  });
+  return { arrived: arrived.promise, release: held.resolve };
+}
+
+const refuseTitles = (page: Page, task: Task) =>
+  page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: {
+            type: "urn:resolay:problem:forbidden",
+            title: "Not allowed here",
+            status: 403,
+          },
+        })
+      : route.fallback(),
+  );
+
 async function chooseFrom(page: Page, menu: string, item: string) {
   await page.getByRole("button", { name: menu }).click();
   await page
     .getByRole("menu", { name: menu })
     .getByRole("menuitem", { name: item })
     .click();
+}
+
+async function editComment(page: Page) {
+  await chooseFrom(page, "Comment actions", "Edit…");
+  await expect(commentEditor(page)).toBeFocused();
 }
 
 test("the title is edited in place: Enter and leaving the field save it, Escape restores it, and an empty title is not saved", async ({
@@ -126,19 +161,7 @@ test("a title that is refused or cannot be sent stays in the field with the reas
 }) => {
   const { reader, task } = await openedTask(page, "Sweep the yard");
   const title = titleField(page);
-  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
-    route.request().method() === "PATCH"
-      ? route.fulfill({
-          status: 403,
-          contentType: "application/problem+json",
-          json: {
-            type: "urn:resolay:problem:forbidden",
-            title: "Not allowed here",
-            status: 403,
-          },
-        })
-      : route.fallback(),
-  );
+  await refuseTitles(page, task);
   await title.fill("Sweep the back yard");
   await title.press("Enter");
   await expect(page.getByRole("alert")).toContainText("Not allowed here");
@@ -207,8 +230,7 @@ test("at 390 pixels a person edits and deletes their own comment, has no menu on
   await newComment(page).click();
   await page.keyboard.type("An unsent draft");
 
-  await chooseFrom(page, "Comment actions", "Edit…");
-  await expect(commentEditor(page)).toBeFocused();
+  await editComment(page);
   await expect(commentEditor(page).locator("strong")).toHaveText("low");
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" branches");
@@ -217,7 +239,7 @@ test("at 390 pixels a person edits and deletes their own comment, has no menu on
   await expect(articles(page).last()).toContainText("Cut the low");
   await expect(articles(page).last()).not.toContainText("branches");
 
-  await chooseFrom(page, "Comment actions", "Edit…");
+  await editComment(page);
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" branches");
   await page.getByRole("button", { name: "Save" }).click();
@@ -253,7 +275,7 @@ test("a comment edit that cannot be sent keeps its text with the reason", async 
   context,
 }) => {
   await openedTask(page, "Rake", "Rake leaves");
-  await chooseFrom(page, "Comment actions", "Edit…");
+  await editComment(page);
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" today");
   await context.setOffline(true);
@@ -339,4 +361,172 @@ test("Archive task takes the task out of lists, its page still opens and says th
   await expect(notice).toBeVisible();
   await chooseFrom(page, "Task actions", "Restore task");
   await expect(notice).toHaveCount(0);
+});
+
+test("while a title is being saved the field takes no other text and Escape does not take the title back", async ({
+  page,
+}) => {
+  const { reader, task } = await openedTask(page, "Sow peas");
+  const title = titleField(page);
+  const save = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  await title.fill("Sow early peas");
+  await title.press("Enter");
+  await save.arrived;
+  await title.focus();
+  await expect(title).not.toBeEditable();
+  await title.press("Escape");
+  await expect(title).toHaveValue("Sow early peas");
+  save.release();
+  await expect(title).toBeEditable();
+  await expect(title).toHaveValue("Sow early peas");
+  expect((await storedTask(reader, task)).title).toBe("Sow early peas");
+});
+
+test("a title is saved after the page was left, also when another change to the task came first", async ({
+  page,
+}) => {
+  const { api, reader, task, params, project } = await openedTask(
+    page,
+    "Pick pears",
+  );
+  const save = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  await titleField(page).fill("Pick ripe pears");
+  await titleField(page).press("Enter");
+  await save.arrived;
+  await api.request(updateTaskRoute, { params, body: { priority: 1 } });
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: project.name })
+    .click();
+  await expect(page).toHaveURL(`/teams/${project.key}`);
+  await expect(titleField(page)).toHaveCount(0);
+  save.release();
+  await expect
+    .poll(async () => (await storedTask(reader, task)).title)
+    .toBe("Pick ripe pears");
+});
+
+test("a refused or conflicting title is there again with its message after leaving the task and coming back, until it is given up", async ({
+  page,
+}) => {
+  const { api, task, params, project } = await openedTask(page, "Dry herbs");
+  const title = titleField(page);
+  const alert = page.getByRole("alert");
+  const leaveAndReturn = async () => {
+    await page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: project.name })
+      .click();
+    await expect(page).toHaveURL(`/teams/${project.key}`);
+    await page.getByRole("link", { name: task.identifier }).click();
+  };
+  await refuseTitles(page, task);
+  await title.fill("Dry the herbs");
+  await leaveAndReturn();
+  await expect(title).toHaveValue("Dry the herbs");
+  await expect(alert).toContainText("Not allowed here");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+
+  await api.request(updateTaskRoute, { params, body: { title: "Sell herbs" } });
+  await title.press("Enter");
+  await expect(alert).toContainText("The newer title: Sell herbs");
+  await leaveAndReturn();
+  await expect(title).toHaveValue("Dry the herbs");
+  await expect(alert).toContainText("The newer title: Sell herbs");
+  await title.press("Escape");
+  await leaveAndReturn();
+  await expect(title).toHaveValue("Sell herbs");
+  await expect(alert).toHaveCount(0);
+});
+
+test("a title that was refused does not count as known when someone else sets it", async ({
+  page,
+}) => {
+  const { api, reader, task, params } = await openedTask(page, "Trim roses");
+  const title = titleField(page);
+  await refuseTitles(page, task);
+  await title.fill("Trim all roses");
+  await title.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Not allowed here");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await title.fill("Trim old roses");
+  await api.request(updateTaskRoute, {
+    params,
+    body: { title: "Trim all roses" },
+  });
+  await title.press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "The newer title: Trim all roses",
+  );
+  expect((await storedTask(reader, task)).title).toBe("Trim all roses");
+});
+
+test("text typed while a comment edit is being saved stays in the open editor", async ({
+  page,
+}) => {
+  await openedTask(page, "Feed hens", "Feed");
+  const save = await holdFirst(page, "PATCH", "**/api/v1/comments/*");
+  await editComment(page);
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" corn");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await save.arrived;
+  await page.keyboard.type(" and oats");
+  const saveButton = page.getByRole("button", { name: "Save" });
+  await expect(saveButton).toBeDisabled();
+  save.release();
+  await expect(articles(page).last()).toContainText("Edited");
+  await expect(saveButton).toBeEnabled();
+  await expect(commentEditor(page)).toHaveText("Feed corn and oats");
+  await saveButton.click();
+  await expect(commentEditor(page)).toHaveCount(0);
+  await expect(articles(page).last()).toContainText("Feed corn and oats");
+});
+
+test("a finished comment save leaves the focus in the comment box that the person went on to", async ({
+  page,
+}) => {
+  await openedTask(page, "Wash pots", "Wash");
+  const save = await holdFirst(page, "PATCH", "**/api/v1/comments/*");
+  await editComment(page);
+  await page.keyboard.type("Rinse, ");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await save.arrived;
+  await newComment(page).click();
+  await page.keyboard.type("Then");
+  save.release();
+  await expect(commentEditor(page)).toHaveCount(0);
+  await expect(newComment(page)).toBeFocused();
+  await page.keyboard.type(" dry");
+  await expect(newComment(page)).toHaveText("Then dry");
+});
+
+test.describe("without the service worker", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a comment editor that loads late takes the focus when it appears", async ({
+    page,
+  }) => {
+    await openedTask(page, "Coil hose", "Coil it");
+    const chunk = await holdFirst(
+      page,
+      "GET",
+      "**/assets/markdown-editor-*.js",
+    );
+    await page.reload({ waitUntil: "commit" });
+    await chunk.arrived;
+    await chooseFrom(page, "Comment actions", "Edit…");
+    await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+    await expect(commentEditor(page)).toHaveCount(0);
+    chunk.release();
+    await expect(commentEditor(page)).toBeFocused();
+  });
 });
