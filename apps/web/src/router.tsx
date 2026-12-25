@@ -44,6 +44,7 @@ import {
 import { ApiKeysScreen, loadApiKeys } from "./screens/api-keys.tsx";
 import { AuditLogScreen, loadAuditLog } from "./screens/audit-log.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
+import { GitHubScreen } from "./screens/github.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { loadMembers, MembersScreen } from "./screens/members.tsx";
@@ -186,10 +187,14 @@ const emailUnsubscribeRoute = createRoute({
   },
 });
 
-function signInRedirect(location: ParsedLocation) {
+function signInRedirect({ href, pathname, search }: ParsedLocation) {
+  const back =
+    pathname === "/settings/admin/github" && "code" in search
+      ? `${pathname}?code=unused&state=unused`
+      : href;
   return redirect({
     to: "/sign-in",
-    search: location.href === "/" ? {} : { redirect: location.href },
+    search: back === "/" ? {} : { redirect: back },
   });
 }
 
@@ -561,6 +566,19 @@ const webhooksRoute = createRoute({
   component: WebhooksScreen,
 });
 
+const githubRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/admin/github",
+  ...adminScreen,
+  validateSearch: ({ code, state }: Record<string, unknown>) =>
+    typeof code === "string" && typeof state === "string"
+      ? { code, state }
+      : {},
+  component: function GitHubRoute() {
+    return <GitHubScreen returned={githubRoute.useSearch()} />;
+  },
+});
+
 const webhookRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/webhooks/$id",
@@ -636,6 +654,7 @@ const routeTree = rootRoute.addChildren([
       ]),
       webhooksRoute,
       webhookRoute,
+      githubRoute,
       agentsRoute,
       agentRoute,
       auditLogRoute,
