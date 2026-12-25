@@ -13,7 +13,7 @@ import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
 import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
-import { comment, task, taskChange } from "./schema.ts";
+import { actor, comment, task, taskChange } from "./schema.ts";
 import { visibleTo } from "./tasks.ts";
 
 export async function changeItemsOf(
@@ -34,7 +34,7 @@ export async function changeItemsOf(
   reader?: TeamReader,
 ): Promise<ChangeTimelineItem[] | null> {
   const rows = await db
-    .select({ change: taskChange, handoff: comment })
+    .select({ change: taskChange, handoff: comment, by: actor.kind })
     .from(task)
     .leftJoin(
       taskChange,
@@ -43,21 +43,23 @@ export async function changeItemsOf(
         relayOnly ? eq(taskChange.relay, true) : undefined,
       ),
     )
+    .leftJoin(actor, eq(actor.id, taskChange.actorId))
     .leftJoin(comment, eq(comment.changeId, taskChange.id))
     .where(and(eq(task.id, taskId), reader && visibleTo(reader)))
     .orderBy(asc(taskChange.createdAt), asc(taskChange.id));
   if (reader && rows.length === 0) return null;
-  const changes = rows.flatMap(({ change, handoff }) =>
-    change ? [{ change, handoff }] : [],
+  const changes = rows.flatMap(({ change, handoff, by }) =>
+    change ? [{ change, handoff, by }] : [],
   );
   const visible =
     reader && changes.some(({ change }) => change.changes.outcomeId)
       ? await outcomeVisibility(db, reader)
       : undefined;
-  return changes.map(({ change, handoff }) => {
+  return changes.map(({ change, handoff, by }) => {
     const stored = TaskChange.parse({
       ...change,
       createdAt: change.createdAt.toISOString(),
+      byServer: by === "system",
     });
     return {
       kind: "change",

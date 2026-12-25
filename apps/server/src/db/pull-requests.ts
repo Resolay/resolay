@@ -2,6 +2,7 @@ import type {
   CreateTask,
   ProjectId,
   PullRequestStage,
+  Task,
   TaskId,
 } from "@resolay/schema";
 import {
@@ -378,14 +379,24 @@ export async function linksOf(
   }));
 }
 
+export function splitDraft(shown: string | null | undefined) {
+  if (shown === undefined) return {};
+  const draft = shown === "draft";
+  const state = draft ? "open" : (shown as Task["pullRequestState"]);
+  return { pullRequestState: state, pullRequestDraft: draft };
+}
+
 export function pullRequestStateOf(db: Queryable, taskId: TaskId | AnyColumn) {
-  const { id, state } = pullRequest;
+  const { id, state, draft } = pullRequest;
+  const shown = sql<string>`CASE WHEN ${state} = 'open' AND ${draft} THEN 'draft' ELSE ${state} END`;
   return db
-    .select({ state })
+    .select({ state: shown })
     .from(taskPullRequest)
     .innerJoin(pullRequest, eq(id, taskPullRequest.pullRequestId))
     .where(and(eq(taskPullRequest.taskId, taskId), listed))
-    .orderBy(sql`array_position(array['open', 'merged', 'closed'], ${state})`)
+    .orderBy(
+      sql`array_position(array['open', 'draft', 'merged', 'closed'], ${shown})`,
+    )
     .limit(1);
 }
 

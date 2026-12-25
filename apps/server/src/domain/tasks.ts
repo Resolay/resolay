@@ -97,7 +97,7 @@ export type TaskContext = {
   visitors?: ReadonlySet<ActorId>;
   graph: TaskGraphContext;
   links?: LinkEdits | undefined;
-  movedBy?: string;
+  movedBy?: TaskChanges["pullRequest"];
   at: string;
   ids: { change: TaskChangeId; comment: CommentId };
 };
@@ -418,9 +418,7 @@ export function applyTaskPatch(
       projectId: { from: before.projectId, to: place.projectId },
       identifier: { from: before.identifier, to: place.identifier },
     }),
-    ...(context.movedBy && {
-      pullRequest: { from: context.movedBy, to: context.movedBy },
-    }),
+    ...(context.movedBy && { pullRequest: context.movedBy }),
   });
   const relay = handOffFields.some((field) => changes[field] !== undefined);
   if (handoffNote !== undefined && !relay) {

@@ -4,6 +4,7 @@ import type {
   NotificationId,
   NotificationType,
 } from "@resolay/schema";
+import { serverName } from "./changes.ts";
 import { insideKeyOwner } from "./shell-keys.ts";
 
 const inboxPhrases: Partial<Record<NotificationType, string>> = {
@@ -37,7 +38,7 @@ export function inboxSentence({
     : "A pull request";
   return (
     prPhrases[type]?.(pr) ??
-    `${actor?.displayName ?? "Resolay"} ${inboxPhrases[type] ?? ""}`
+    `${actor?.displayName ?? serverName} ${inboxPhrases[type] ?? ""}`
   );
 }
 

@@ -210,6 +210,34 @@ test.each([
   );
 });
 
+test.each([
+  [true, { [privateOne]: true }],
+  [true, { [privateOne]: true, [publicOne]: true }],
+  [false, { [privateOne]: true, [publicOne]: false }],
+])("draft is %s when the open links are drafts %j", async (shown, drafts) => {
+  const { workspace, linking, found } = await teamWithGitHub();
+  const task = await linking(
+    Object.fromEntries(Object.keys(drafts).map((url) => [url, "open"])),
+  );
+  for (const [url, draft] of Object.entries(drafts)) {
+    await workspace.pool.query(
+      "UPDATE pull_request SET draft = $2 WHERE number = $1",
+      [Number(url.split("/").at(-1)), draft],
+    );
+  }
+  const { data } = await listTasks(workspace, workspace.admin);
+  for (const answer of [
+    await readTask(workspace, workspace.admin, task.id),
+    data.find(({ id }) => id === task.id),
+  ]) {
+    expect(answer).toMatchObject({
+      pullRequestState: "open",
+      pullRequestDraft: shown,
+    });
+  }
+  expect((await found(workspace.admin)).open).toHaveLength(1);
+});
+
 test("a write answers the state of now, also when it is replayed after the app lost the repository, and neither its event nor the stored answer holds a state", async () => {
   const { workspace, hosted, list, linking } = await teamWithGitHub();
   const { pool, admin } = workspace;

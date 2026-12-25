@@ -5,6 +5,7 @@ import {
   type PullRequestStatuses,
   type StatusId,
   type Task,
+  type TaskChange,
 } from "@resolay/schema";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
@@ -171,11 +172,26 @@ test("by default an open pull request starts its task and the merge completes it
   );
   expect(rows[0].changes).toEqual({
     statusId: { from: named("Todo"), to: named("In Progress") },
-    pullRequest: { from: address(1), to: address(1) },
+    pullRequest: { from: address(1), to: address(1), stage: "opened" },
   });
 
   await read(1, merged());
   expect(await statusOf(one)).toBe("Done");
+
+  const history = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/tasks/${one.id}/timeline`,
+    { as: workspace.admin },
+  );
+  const changes = Object(history.body)
+    .data.map(Object)
+    .map(({ change }: { change: TaskChange }) => [
+      change.byServer,
+      change.changes.pullRequest?.stage,
+    ]);
+  expect(changes).toContainEqual([true, "merged"]);
+  expect(changes).toContainEqual([false, undefined]);
 });
 
 test("each stage uses the status that the team chose, a stage without one uses the stage before it, and a merge without one changes nothing", async () => {
