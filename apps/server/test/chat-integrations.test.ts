@@ -254,6 +254,12 @@ function spoken(receiver: Receiver): string[] {
     .toSorted();
 }
 
+function excerpts(receiver: Receiver): (string | undefined)[] {
+  return posted(receiver).map(
+    ({ embeds }) => (embeds as { description?: string }[])[0]?.description,
+  );
+}
+
 async function comment(
   workspace: Workspace,
   as: Credentials,
@@ -682,6 +688,51 @@ describe("what a project channel posts", () => {
     );
     expect(bodies.filter((body) => /OPS|reorg/.test(body))).toEqual([]);
   });
+
+  test.each([
+    ["with its note while nobody changed it", undefined, "At first this"],
+    ["without its note once it was edited", "Now this", undefined],
+    ["without its note once it was deleted", null, undefined],
+  ])(
+    "an assignment of a task moved before the send is posted %s",
+    async (_, changed, shown) => {
+      const { workspace, project, ada, mia } = await teamWithProject();
+      const channel = await startReceiver();
+      const personal = await startReceiver();
+      const other = await projectWithStatuses(
+        workspace,
+        ada.credentials,
+        "OPS",
+      );
+      await connectProjectChannel(workspace, "ENG", channel.url, {
+        types: ["task.assigned"],
+      });
+      await connectMyChannel(workspace, mia.credentials, personal.url);
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+      const changeText = await writeText(
+        workspace,
+        ada.credentials,
+        task,
+        mia.id,
+        "assigneeId",
+        "At first this",
+      );
+      written(
+        await patchTask(workspace, ada.credentials, task.id, {
+          projectId: other.id,
+        }),
+      );
+      if (changed !== undefined) await changeText(changed);
+      await dispatchOnce(dispatcherFor(workspace));
+      for (const receiver of [channel, personal]) {
+        expect(spoken(receiver)).toEqual(["ada assigned ENG-1 Export to mia"]);
+        expect(excerpts(receiver)).toEqual([shown]);
+      }
+    },
+  );
 
   test("an event about a task moved before the send that carries no snapshot of it is dropped", async () => {
     const { workspace, project, ada } = await teamWithProject();
@@ -1190,12 +1241,10 @@ describe("chat delivery", () => {
         comment: "ada commented on ENG-1 Export",
       }[on];
       expect(spoken(receiver)).toEqual([line, line]);
-      expect(
-        posted(receiver).map(
-          ({ embeds }) =>
-            (embeds as { description?: string }[])[0]?.description,
-        ),
-      ).toEqual(["At first this", changed ?? undefined]);
+      expect(excerpts(receiver)).toEqual([
+        "At first this",
+        changed ?? undefined,
+      ]);
     },
   );
 

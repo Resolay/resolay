@@ -208,7 +208,7 @@ type QueuedEvent = VisibleEvent & { row: EventRow };
 
 const notVisible: Outcome = { kind: "dropped", error: "not-visible" };
 
-function hiddenFrom(reader: Viewer, queued: VisibleEvent): boolean {
+function hiddenFrom(reader: Viewer, queued: QueuedEvent): boolean {
   return (
     reader.active &&
     queued.type !== "webhook.ping" &&

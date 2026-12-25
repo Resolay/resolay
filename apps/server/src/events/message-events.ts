@@ -2,7 +2,7 @@ import type { Event } from "@resolay/schema";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Queryable } from "../db/client.ts";
 import { comment, event } from "../db/schema.ts";
-import { type EventRow, toEvent } from "./log.ts";
+import type { EventRow } from "./log.ts";
 import { type VisibleEvent, visibleColumns } from "./matching.ts";
 
 export type MessageEvent = VisibleEvent & {
@@ -23,7 +23,7 @@ export async function messageEventsOf(
       comment,
       and(eq(comment.id, commentId), isNull(comment.deletedAt)),
     )
-    .where(inArray(event.seq, [...seqs]));
+    .where(inArray(event.seq, [...new Set(seqs)]));
   return new Map(rows.map((found) => [found.seq, found]));
 }
 
@@ -39,9 +39,14 @@ function commentIn(event: Event): { body: string } | null {
   }
 }
 
-export function withCurrentText({ row, currentText }: MessageEvent): Event {
-  const event = toEvent(row);
+export function withCurrentText<Told extends Event>(
+  event: Told,
+  currentText: string | null,
+  taskMoved = false,
+): Told {
   const written = commentIn(event);
-  if (written) written.body = currentText ?? "";
+  if (written && written.body !== currentText) {
+    written.body = taskMoved ? "" : (currentText ?? "");
+  }
   return event;
 }

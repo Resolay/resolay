@@ -15,6 +15,7 @@ import {
 import type { Queryable } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
 import { actorRefs } from "../db/tasks.ts";
+import { toEvent } from "./log.ts";
 import { messageEventsOf, withCurrentText } from "./message-events.ts";
 
 const systemWriter = "Resolay";
@@ -143,7 +144,7 @@ export async function notificationRenderer(
     };
     const content = notificationContent({
       type,
-      event: withCurrentText(event),
+      event: withCurrentText(toEvent(event.row), event.currentText),
       writer: (actorId && writers.get(actorId)?.displayName) ?? systemWriter,
       ...linked,
     });
