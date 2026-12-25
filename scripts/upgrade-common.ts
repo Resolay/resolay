@@ -606,6 +606,17 @@ export function differencesFromSeeded(
   return seeded === current ? [] : [{ path, seeded, current }];
 }
 
+export function memberAccountSince(
+  me: Json,
+  startPoint: string | undefined,
+): Json {
+  if (startPoint === undefined || compareVersions(startPoint, "0.8.0") >= 0) {
+    return me;
+  }
+  const scopes = [...itemsAt(me, "scopes"), "webhooks:manage"];
+  return { ...(me as Record<string, Json>), scopes };
+}
+
 export type WrittenComment = {
   what: string;
   id: string;

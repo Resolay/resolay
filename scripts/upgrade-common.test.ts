@@ -15,6 +15,7 @@ import {
   type Json,
   type Manifest,
   manifestGaps,
+  memberAccountSince,
   planSection,
   readBackProblems,
   redacted,
@@ -118,6 +119,26 @@ test("a nested volatile field drops only that field and ignores bodies without i
   ).toEqual({ passwordSessions: { people: 2 } });
   const before = { passwordSignIn: true };
   expect(withoutField(before, field)).toStrictEqual(before);
+});
+
+test("a member's account from before 0.8.0 is expected to gain only the webhook scope", () => {
+  const seeded = { id: "m1", scopes: ["read"] };
+  const gained = { id: "m1", scopes: ["read", "webhooks:manage"] };
+  for (const startPoint of ["0.1.0", "0.7.9"]) {
+    const expected = memberAccountSince(seeded, startPoint);
+    expect(differencesFromSeeded(expected, gained)).toEqual([]);
+    for (const other of [
+      seeded,
+      { ...gained, id: "m2" },
+      { ...gained, scopes: ["read", "admin"] },
+      { ...gained, scopes: ["read", "webhooks:manage", "admin"] },
+    ]) {
+      expect(differencesFromSeeded(expected, other)).not.toEqual([]);
+    }
+  }
+  for (const startPoint of ["0.8.0", "1.0.0", undefined]) {
+    expect(memberAccountSince(seeded, startPoint)).toBe(seeded);
+  }
 });
 
 test("every secret a response can carry is redacted by its key", () => {

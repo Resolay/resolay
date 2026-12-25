@@ -634,7 +634,7 @@ describe("agents in projects", () => {
     const owner = Me.parse((await me(workspace, mia.credentials)).body);
     expect([owner.kind, owner.scopes, owner.projects.length]).toEqual([
       "human",
-      ["read", "tasks:write", "comments:write"],
+      ["read", "tasks:write", "comments:write", "webhooks:manage"],
       2,
     ]);
   });
