@@ -24,12 +24,13 @@ const projectIdsDescription =
 const webhookFilter = (
   types: z.ZodArray<typeof EventTypePattern>,
   projectIds: z.ZodArray<typeof ProjectId>,
+  teams: { description: string; deprecated?: true } = {
+    description: projectIdsDescription,
+  },
 ) =>
   z.strictObject({
     types: types.default([]).openapi({ description: eventTypesDescription }),
-    projectIds: projectIds.default([]).openapi({
-      description: projectIdsDescription,
-    }),
+    projectIds: projectIds.default([]).openapi(teams),
   });
 
 export const WebhookFilter = webhookFilter(
@@ -49,6 +50,14 @@ export const WebhookFilterInput = webhookFilter(
   z.array(WebhookEventTypePattern).max(100),
   z.array(ProjectId).max(100),
 ).openapi("WebhookFilterInput");
+
+export const teamFilterDeprecation = `${deprecationPrefix} use \`resource\` and \`teamId\` instead. A later release refuses a list that is not empty.`;
+
+const CreateWebhookFilter = webhookFilter(
+  z.array(WebhookEventTypePattern).max(100),
+  z.array(ProjectId).max(100),
+  { deprecated: true, description: teamFilterDeprecation },
+).openapi("CreateWebhookFilter");
 
 export const SubscriptionFilter = WebhookFilter.extend({
   involvesOwner: z.boolean().openapi({
@@ -136,9 +145,22 @@ export type WebhookCustomHeadersInput = z.infer<
   typeof WebhookCustomHeadersInput
 >;
 
+export const WebhookResource = z
+  .enum(["team", "workspace", "agent", "legacy"])
+  .openapi("WebhookResource", {
+    description:
+      "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` was created without `resource` and sends what its owner may read.",
+  });
+export type WebhookResource = z.infer<typeof WebhookResource>;
+
 export const WebhookSubscription = z
   .object({
     id: WebhookId,
+    resource: WebhookResource,
+    teamId: z.nullable(ProjectId).openapi({
+      description:
+        "The Team of a `team` webhook, which `filter.projectIds` repeats. Null on every other kind.",
+    }),
     ownerId: ActorId,
     url: z.url(),
     description: z.string(),
@@ -160,10 +182,35 @@ export const WebhookUrl = z.url({ protocol: /^https?$/ }).max(2048);
 
 export const CreateWebhook = z
   .object({
+    resource: WebhookResource.extract(["team", "workspace"])
+      .optional()
+      .openapi({
+        description:
+          "The kind to create. A request without it creates a `legacy` webhook.",
+      }),
+    teamId: ProjectId.optional().openapi({
+      description: "The Team of a `team` webhook. No other kind takes it.",
+    }),
     url: WebhookUrl,
     description: z.string().max(500).default(""),
-    filter: WebhookFilterInput.default({ types: [], projectIds: [] }),
+    filter: CreateWebhookFilter.default({ types: [], projectIds: [] }),
     customHeaders: WebhookCustomHeadersInput.optional(),
+  })
+  .superRefine(({ resource, teamId, filter }, context) => {
+    if ((resource === "team") !== (teamId !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        message: 'Send teamId together with resource "team".',
+        path: ["teamId"],
+      });
+    }
+    if (resource !== undefined && filter.projectIds.length > 0) {
+      context.addIssue({
+        code: "custom",
+        message: "A team or workspace webhook takes no team filter.",
+        path: ["filter", "projectIds"],
+      });
+    }
   })
   .openapi("CreateWebhook");
 export type CreateWebhook = z.infer<typeof CreateWebhook>;
@@ -247,7 +294,7 @@ export const egressBlockedResponse = problemResponse(
 );
 
 const teamOwnerKeys =
-  "A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.";
+  "A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.";
 const deprecatedKeys = `${deprecationPrefix} access with a key that lacks \`read\`, or with a key that lacks \`admin\` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. ${teamOwnerKeys}`;
 
 export const listWebhooksRoute = createRoute({
@@ -274,7 +321,7 @@ export const createWebhookRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks",
   operationId: "createWebhook",
-  description: deprecatedKeys,
+  description: `${deprecationPrefix} a request without \`resource\`, which a later release refuses. ${deprecatedKeys}`,
   security: authenticated,
   request: { body: { required: true, ...json(CreateWebhook) } },
   responses: {
@@ -284,7 +331,10 @@ export const createWebhookRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: forbidden,
+    403: problemResponse(
+      "The credentials lack `webhooks:manage`, or `read` for a `team` or `workspace` webhook, the caller may not manage the Team or the workspace's webhooks, or the origin does not match.",
+    ),
+    404: problemResponse("The caller cannot read the Team in `teamId`."),
     422: egressBlockedResponse,
   },
 });
