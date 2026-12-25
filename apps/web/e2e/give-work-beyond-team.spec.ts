@@ -286,11 +286,13 @@ test("a kept draft keeps an unjoined assignee while workspace people are still l
 }) => {
   const { team, outsider } = await setupTeam("public");
   await signIn(page, outsider.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await page.clock.install();
+  await page.goto("/my-tasks/assigned");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
   await page.keyboard.press("c");
   const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByLabel("Team").selectOption(team.id);
   await dialog.getByLabel("Title").fill("Kept outside assignee");
   const chip = propertyChip(dialog, "Assignee");
   const chipMenu = await openChip(chip);
@@ -321,12 +323,16 @@ test("a kept draft keeps an unjoined assignee while workspace people are still l
     await route.fallback();
   });
 
-  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.clock.fastForward(6 * 60_000);
+  const membersLoaded = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/projects/${team.key}/members`) &&
+      response.status() === 200,
+  );
   await page.keyboard.press("c");
   const reopened = page.getByRole("dialog", { name: "New task" });
   await expect(reopened).toBeVisible();
-  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
-  await sawActorsRequest;
+  await Promise.all([sawActorsRequest, membersLoaded]);
   await expect(
     reopened.getByRole("button", { name: "Create task" }),
   ).toBeDisabled();

@@ -443,7 +443,8 @@ export function TaskComposeDialog({
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}
-              membersError={(members?.isError ?? false) || actorsFailed}
+              membersError={members?.isError ?? false}
+              actorsError={actorsFailed}
               retryStatuses={() => void statuses?.refetch()}
               retryMembers={() => {
                 if (members?.isError) void members.refetch();
@@ -601,6 +602,7 @@ function PropertyRow({
   edit,
   statusError,
   membersError,
+  actorsError,
   retryStatuses,
   retryMembers,
 }: {
@@ -611,6 +613,7 @@ function PropertyRow({
   edit: Edit;
   statusError: boolean;
   membersError: boolean;
+  actorsError: boolean;
   retryStatuses: () => void;
   retryMembers: () => void;
 }) {
@@ -672,7 +675,7 @@ function PropertyRow({
         }
         disabled={membersError}
         problem={problems.assigneeId}
-        retry={membersError ? retryMembers : undefined}
+        retry={membersError || actorsError ? retryMembers : undefined}
       >
         <ActorChoices
           actors={assigneeGroups.members}

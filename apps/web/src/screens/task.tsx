@@ -1031,6 +1031,9 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
+  useEffect(() => {
+    if (selectedId !== "" && chosenId === "") setSelectedId("");
+  }, [selectedId, chosenId]);
   const optionLabel = (actor: { displayName: string; handle: string }) =>
     duplicates.has(actor.displayName)
       ? `${actor.displayName} (@${actor.handle})`
