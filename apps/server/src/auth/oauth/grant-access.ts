@@ -38,6 +38,7 @@ export function liveConnections(
     | string
     | typeof oauthClient.id
     | typeof oauthClientApproval.clientId,
+  only?: SQL,
 ) {
   return db
     .select({
@@ -52,7 +53,7 @@ export function liveConnections(
           .as("writable_people"),
     })
     .from(oauthGrant)
-    .where(and(eq(oauthGrant.clientId, clientId), liveGrant));
+    .where(and(eq(oauthGrant.clientId, clientId), liveGrant, only));
 }
 
 export function describeConnections({

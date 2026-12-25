@@ -2,6 +2,7 @@ import type { HttpBindings } from "@hono/node-server";
 import {
   type Agent,
   type McpEndpoint,
+  type OAuthAccess,
   type OAuthError,
   type Scope,
   samlAcsRoute,
@@ -57,7 +58,12 @@ export type Caller = {
   credential:
     | { kind: "session"; sessionId: string; endsAt: Date }
     | { kind: "token" }
-    | { kind: "oauth"; connection: EventConnection; endpoint: McpEndpoint };
+    | {
+        kind: "oauth";
+        connection: EventConnection;
+        endpoint: McpEndpoint;
+        maximumAccess: OAuthAccess;
+      };
 };
 
 const mcpScopes = new Set<Scope>(["read", "tasks:write", "comments:write"]);
@@ -75,6 +81,7 @@ function credentialOf(bearer: TokenBearer): Caller["credential"] {
         kind: "oauth",
         connection: bearer.connection,
         endpoint: bearer.endpoint,
+        maximumAccess: bearer.maximumAccess,
       }
     : { kind: "token" };
 }

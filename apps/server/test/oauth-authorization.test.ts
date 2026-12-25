@@ -2471,7 +2471,7 @@ describe.each(maximumClientKinds)("%s maximum access", (kind) => {
       if (endpoint === "/mcp") {
         expect(write.status).toBe(403);
         expect(write.headers.get("www-authenticate")).toContain(
-          'error="insufficient_scope"',
+          'error="insufficient_scope", scope="read", resource_metadata=',
         );
       } else {
         expect(await write.json()).toMatchObject({

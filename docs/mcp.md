@@ -196,7 +196,7 @@ An empty allow list blocks every MCP client from signing in with OAuth. Turning 
 
 In **Settings > Administration > OAuth clients**, a workspace owner can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. No maximum applies to a client that registered itself or to a metadata document without an enabled approval, so anyone who approves it can choose **Full access**. To hold every client to a maximum, turn on [**Only OAuth clients allowed by an admin**](#only-clients-allowed-by-an-admin). Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
 
-To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
+To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. For a disabled approval, it narrows the connections present when you enable the approval again. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
 
 ### Tokens
 
@@ -248,7 +248,7 @@ The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `ma
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
 ```
 
-An OAuth client can then ask the person again for **Full access** unless a workspace owner has set its [maximum access](#maximum-access) to **Read only**. In that case, signing in again still grants only read access. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
+An OAuth client can then ask the person again for **Full access**. When a workspace owner has set the client's [maximum access](#maximum-access) to **Read only**, the header names `scope="read"`, and signing in again grants only read access. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
 
 No answer carries a CORS header, so a web page on another site cannot call `/mcp`.
 

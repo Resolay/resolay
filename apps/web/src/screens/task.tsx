@@ -1088,10 +1088,16 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
     enabled: open,
   });
   const { data: users = [] } = useQuery({ ...usersQuery, enabled: open });
-  const { data: agents = [] } = useQuery({ ...agentsQuery, enabled: open });
-  const nameOf = (id: ActorId) =>
+  const { data: agents = [], error: agentsError } = useQuery({
+    ...agentsQuery,
+    enabled: open,
+  });
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const nameOf = (id: ActorId, agentId: ActorId | null) =>
     [...users, ...agents].find((actor) => actor.id === id)?.displayName ??
-    names.actor(id);
+    (id === agentId && !actors.some((actor) => actor.id === id)
+      ? id
+      : names.actor(id));
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);
@@ -1103,7 +1109,7 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
       <summary className="cursor-pointer text-ink-muted">
         App connections
       </summary>
-      <ErrorAlert error={list.error} />
+      <ErrorAlert error={list.error ?? agentsError} />
       {list.isLoading && (
         <p role="status" className="mt-2 text-ink-muted">
           Loading…
@@ -1119,14 +1125,18 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
           {events.map(({ id, type, occurredAt, actor, connection }) => (
             <li key={id} className="wrap-anywhere">
               <p>
-                <span className="font-medium">{nameOf(actor.id)}</span>{" "}
+                <span className="font-medium">
+                  {nameOf(actor.id, connection.agentId)}
+                </span>{" "}
                 <code className="font-mono text-xs">{type}</code>{" "}
                 <When at={occurredAt} />
               </p>
               <p>
                 {connection.clientName}
-                {connection.agentId && ` as ${nameOf(connection.agentId)}`},
-                approved by {nameOf(connection.approvedBy)}
+                {connection.agentId &&
+                  ` as ${nameOf(connection.agentId, connection.agentId)}`}
+                , approved by{" "}
+                {nameOf(connection.approvedBy, connection.agentId)}
                 {!connection.active && " (ended)"}
               </p>
               <p className="text-ink-muted text-xs">

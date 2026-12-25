@@ -10,6 +10,7 @@ import { mcpEndpoints, mcpReadOnlyRoute, type Scope } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { Context } from "hono";
 import { z } from "zod";
+import { scopeAnswerOf } from "../../auth/oauth/access.ts";
 import {
   resourceMetadataUrl,
   scopeChallengeOf,
@@ -317,9 +318,10 @@ export function registerMcpRoutes(
     const metadata = oauthSignIn
       ? `, resource_metadata="${resourceMetadataUrl(publicUrl, endpoint)}"`
       : "";
-    const scope = oauthSignIn ? `, scope="${scopeChallengeOf(endpoint)}"` : "";
+    const scopeOf = (asked: string) =>
+      oauthSignIn ? `, scope="${asked}"` : "";
+    const scope = scopeOf(scopeChallengeOf(endpoint));
     const challenge = `Bearer realm="resolay"${metadata}${scope}`;
-    const insufficientScopeChallenge = `Bearer error="insufficient_scope"${scope}${metadata}`;
     app.all(endpoint, async (c) => {
       const origin = c.req.header("origin");
       if (origin !== undefined && origin !== publicUrl.origin) {
@@ -340,7 +342,14 @@ export function registerMcpRoutes(
       if ("refused" in body) return body.refused;
       const needed = readOnly ? null : writeScopeOfCall(body.message);
       if (needed !== null && !caller.scopes.has(needed)) {
-        c.header("www-authenticate", insufficientScopeChallenge);
+        const { credential } = caller;
+        const readAtMost =
+          credential.kind === "oauth" && credential.maximumAccess === "read";
+        const asked = readAtMost ? scopeOf(scopeAnswerOf("read")) : scope;
+        c.header(
+          "www-authenticate",
+          `Bearer error="insufficient_scope"${asked}${metadata}`,
+        );
         return problem(c, "forbidden");
       }
       const client = createClient({

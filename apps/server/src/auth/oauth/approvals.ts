@@ -3,7 +3,7 @@ import {
   type OAuthClientApproval,
   type OAuthClientDocumentPreview,
 } from "@resolay/schema";
-import { and, desc, eq, max, sql } from "drizzle-orm";
+import { and, desc, eq, max, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { one, type Queryable, type Transaction } from "../../db/client.ts";
 import { toActorSummary } from "../../db/projects.ts";
@@ -116,11 +116,17 @@ export async function previewApproval(
     ? []
     : await db
         .select({
+          id: oauthGrant.id,
           userId: oauthGrant.userId,
           redirectUri: oauthGrant.redirectUri,
         })
         .from(oauthGrant)
         .where(and(eq(oauthGrant.clientId, clientId), liveGrant));
+  const ending = grantsOutside(grants, redirectUris);
+  const staying = notInArray(
+    oauthGrant.id,
+    ending.map(({ id }) => id),
+  );
   const preview: Preview = {
     userId: admin.userId,
     sessionHash: admin.sessionHash,
@@ -142,8 +148,10 @@ export async function previewApproval(
     dropped: previous
       ? urisAbsentFrom(previous.redirectUris, redirectUris)
       : [],
-    grantsEnding: connectionsOf(grantsOutside(grants, redirectUris)),
-    connections: describeConnections(one(await liveConnections(db, clientId))),
+    grantsEnding: connectionsOf(ending),
+    connections: describeConnections(
+      one(await liveConnections(db, clientId, staying)),
+    ),
     maximumAccess: previous?.maximumAccess ?? "full",
   };
 }
@@ -340,6 +348,10 @@ export async function approveDocument(
       tx,
       grantsOutside(grants, redirectUris),
     );
+    const { grantsNarrowed } =
+      current.disabledAt !== null && !accessChanged && next === "read"
+        ? await narrowGrants(tx, eq(oauthGrant.clientId, clientId))
+        : { grantsNarrowed: 0 };
     await audit(tx, {
       action: "oauthClientDocumentApprove",
       outcome: "success",
@@ -358,6 +370,7 @@ export async function approveDocument(
             ),
         wasDisabled: current.disabledAt !== null,
         ...ended,
+        ...(grantsNarrowed > 0 && { grantsNarrowed }),
       },
     });
   }
@@ -368,24 +381,6 @@ export async function approveDocument(
       next,
       admin,
     );
-  } else if (current.disabledAt !== null && next === "read") {
-    const narrowed = await narrowGrants(tx, eq(oauthGrant.clientId, clientId));
-    if (narrowed.grantsNarrowed > 0) {
-      await audit(tx, {
-        action: "oauthClientAccessChange",
-        outcome: "success",
-        actorId: admin.userId,
-        userId: admin.userId,
-        client: admin.client,
-        detail: {
-          approvalId: current.id,
-          clientId,
-          name,
-          maximumAccess: { from: "full", to: "read" },
-          ...narrowed,
-        },
-      });
-    }
   }
   return {
     created: inserted !== undefined,

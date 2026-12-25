@@ -222,8 +222,9 @@ export function useRevokeGrant(
       }),
     onSuccess: () => {
       onRevoked();
-      queryClient.setQueryData<Listed[]>(listKey, (listed) =>
-        listed?.filter((grant) => grant.id !== id),
+      queryClient.setQueriesData<Listed[]>(
+        { predicate: ({ queryKey }) => queryKey.at(-1) === "oauth-grants" },
+        (listed) => listed?.filter((grant) => grant.id !== id),
       );
       return queryClient.invalidateQueries({ queryKey: listKey, exact: true });
     },
