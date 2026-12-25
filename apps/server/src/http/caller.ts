@@ -34,6 +34,7 @@ import type { Database, Queryable, Transaction } from "../db/client.ts";
 import { lockUserAccount } from "../db/locks.ts";
 import type { EventConnection } from "../db/schema.ts";
 import { findUserRow, toUser } from "../db/users.ts";
+import { personAsking } from "../events/egress.ts";
 import { requestConnection } from "../events/log.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
@@ -172,9 +173,11 @@ export function resolveCaller(
     c.set("caller", caller);
     c.set("credentialsRefused", presented === "refused");
     const credential = caller?.credential;
+    const person =
+      caller?.actor.kind === "agent" ? caller.actor.ownerId : caller?.actor.id;
     return requestConnection.run(
       credential?.kind === "oauth" ? credential.connection : null,
-      next,
+      () => personAsking.run(person, next),
     );
   };
 }
