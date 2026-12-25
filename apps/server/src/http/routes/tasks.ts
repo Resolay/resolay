@@ -28,6 +28,7 @@ import {
   showChangeOutcome,
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
+import { linksOf } from "../../db/pull-requests.ts";
 import {
   createTask,
   findTask,
@@ -42,6 +43,7 @@ import {
   latestDiscussion,
   timelineOf,
 } from "../../db/timeline.ts";
+import { linksInOrder } from "../../domain/pull-requests.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
@@ -148,6 +150,9 @@ export function registerTaskRoutes(
         : {}),
       ...(include.has("comments")
         ? { comments: await latestDiscussion(db, found.id) }
+        : {}),
+      ...(include.has("pullRequests")
+        ? { pullRequests: linksInOrder(await linksOf(db, found.id)) }
         : {}),
     };
     return c.json(detail, 200, { ETag: etag(found.version) });

@@ -1,0 +1,103 @@
+import {
+  type ActorId,
+  type PullRequestLink,
+  pullRequestsPerTask,
+  pullRequestUrlPattern,
+  type TaskChanges,
+  type UpdateTask,
+} from "@resolay/schema";
+
+export type PullRequestField = "pullRequests" | "removePullRequests";
+export type PullRequestEdits = Pick<UpdateTask, PullRequestField>;
+
+export type StoredLink = {
+  url: string;
+  title: string | null;
+  createdBy: ActorId;
+  createdAt: string;
+};
+
+export type LinkEdits = {
+  stored: readonly StoredLink[];
+  edits: PullRequestEdits;
+};
+
+export type LinkPlan = {
+  removed: string[];
+  saved: StoredLink[];
+  history: TaskChanges[];
+  live: Pick<PullRequestLink, "url" | "title">[];
+};
+
+export function addressOf(url: string) {
+  const [, owner = "", name = "", number] =
+    pullRequestUrlPattern.exec(url) ?? [];
+  return {
+    owner: owner.toLowerCase(),
+    name: name.toLowerCase(),
+    number: Number(number),
+  };
+}
+
+export const urlOf = ({ owner, name, number }: ReturnType<typeof addressOf>) =>
+  `https://github.com/${owner}/${name}/pull/${number}`;
+
+export const canonical = (url: string) => urlOf(addressOf(url));
+
+export function linksInOrder(stored: readonly StoredLink[]): PullRequestLink[] {
+  const order = (link: StoredLink) => link.createdAt + link.url;
+  return stored
+    .toSorted((a, b) => (order(a) < order(b) ? -1 : 1))
+    .map((link) => {
+      const { owner, name, number } = addressOf(link.url);
+      return {
+        url: link.url,
+        repository: `${owner}/${name}`,
+        number,
+        title: link.title,
+        addedById: link.createdBy,
+        addedAt: link.createdAt,
+      };
+    });
+}
+
+export function editLinks(
+  { stored, edits }: LinkEdits,
+  by: ActorId,
+  at: string,
+): LinkPlan | { problem: "too-many-pull-requests" } {
+  const before = new Map(stored.map((link) => [link.url, link]));
+  const links = new Map(before);
+  const dropped = (edits.removePullRequests ?? [])
+    .map(canonical)
+    .filter((url) => links.delete(url));
+  for (const { url: given, title } of edits.pullRequests ?? []) {
+    const url = canonical(given);
+    const link = links.get(url) ?? {
+      url,
+      title: null,
+      createdBy: by,
+      createdAt: at,
+    };
+    links.set(url, title === undefined ? link : { ...link, title });
+  }
+  const live = linksInOrder([...links.values()]);
+  if (live.length > pullRequestsPerTask) {
+    return { problem: "too-many-pull-requests" };
+  }
+  const added = (url: string) => dropped.includes(url) || !before.has(url);
+  const saved = [...links.values()].filter(
+    (link) => added(link.url) || before.get(link.url)?.title !== link.title,
+  );
+  return {
+    removed: dropped,
+    saved,
+    history: [
+      ...dropped.map((url) => ({ from: url, to: null })),
+      ...saved
+        .filter((link) => added(link.url))
+        .map((link) => ({ from: null, to: link.url })),
+    ].map((pullRequest) => ({ pullRequest })),
+    live: live.map(({ url, title }) => ({ url, title })),
+  };
+}

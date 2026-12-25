@@ -6,7 +6,11 @@ type Entry =
   | { by: "change"; to: Visibility };
 
 const mutation = {};
-const visibilityOptions = { readBeforeHeadLock: false, ...mutation };
+const visibilityOptions = {
+  readBeforeHeadLock: false,
+  matchCurrentVisibility: false,
+  ...mutation,
+};
 
 let visibility: Visibility = "private";
 let headHolder: Writer | "change" | null = null;
@@ -16,6 +20,8 @@ const writes: Record<Writer, Write> = {
 };
 let change: { to: Visibility; holdsHead: boolean } | null = null;
 const log: Entry[] = [];
+let webhook = { paused: false, fanoutThrough: 0 };
+const queued: number[] = [];
 
 export const lockHead = (writer: Writer) => {
   const write = writes[writer];
@@ -61,6 +67,37 @@ export const commitChange = () => {
   change = null;
 };
 
+const selects = (entry: Entry) =>
+  entry.by !== "change" &&
+  (visibilityOptions.matchCurrentVisibility
+    ? visibility === "public"
+    : entry.teamPublic);
+
+const queue = (position: number) => {
+  if (!queued.includes(position)) queued.push(position);
+};
+
+export const fanOut = () => {
+  const entry = log[webhook.fanoutThrough];
+  if (webhook.paused || !entry) return;
+  if (selects(entry)) queue(webhook.fanoutThrough);
+  webhook = { ...webhook, fanoutThrough: webhook.fanoutThrough + 1 };
+};
+
+export const pauseWebhook = () => {
+  if (!webhook.paused) webhook = { ...webhook, paused: true };
+};
+
+export const resumeWebhook = () => {
+  if (webhook.paused) webhook = { ...webhook, paused: false };
+};
+
+export const replay = () => {
+  log.forEach((entry, position) => {
+    if (selects(entry)) queue(position);
+  });
+};
+
 export const teamPublicMatchesLogOrder = () => {
   let current: Visibility = "private";
   return log.every((entry) => {
@@ -69,5 +106,16 @@ export const teamPublicMatchesLogOrder = () => {
       return true;
     }
     return entry.teamPublic === (current === "public");
+  });
+};
+
+export const webhookQueuesPublicTimeEvents = () => {
+  let current: Visibility = "private";
+  return log.every((entry, position) => {
+    if (entry.by === "change") current = entry.to;
+    const isQueued = queued.includes(position);
+    return entry.by !== "change" && current === "public"
+      ? isQueued || position >= webhook.fanoutThrough
+      : !isQueued;
   });
 };
