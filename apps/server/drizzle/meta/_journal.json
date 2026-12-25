@@ -344,6 +344,13 @@
       "when": 1798157140122,
       "tag": "0048_known_browser",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798158739680,
+      "tag": "0050_github_connection",
+      "breakpoints": true
     }
   ]
 }

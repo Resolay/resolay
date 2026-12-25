@@ -644,13 +644,13 @@ test("no key in either form, secret or token is in an answer, an error, an audit
   ]);
   expect(tokens).toHaveLength(2);
   expect(secrets.length).toBeGreaterThan(140);
+  const shown = [...answers.map(({ text }) => text), ...lines].join("\n");
+  expect(secrets.filter((secret) => shown.includes(secret))).toEqual([]);
   expect(lines).toEqual([
     "github key: refused\n",
     "github list: no answer\n",
     "github key: no answer\n",
   ]);
-  const shown = [...answers.map(({ text }) => text), ...lines].join("\n");
-  expect(secrets.filter((secret) => shown.includes(secret))).toEqual([]);
   expect(audit.text).toContain("githubSecretChange");
   if (!row) throw new Error("Expected a stored app");
   const kept = Object.values(row)
