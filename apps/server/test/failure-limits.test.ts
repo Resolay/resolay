@@ -284,6 +284,21 @@ describe("password sign-in failure limits", () => {
     },
   );
 
+  test(`${signInFailureLimit + 6} parallel wrong passwords for one email, each from an address of its own, get ${signInFailureLimit} answers 401 and 6 answers 429`, async () => {
+    const workspace = await workspaceAtOneInstant();
+    const burst = await Promise.all(
+      spread(signInFailureLimit + 6, (n) =>
+        signIn(workspace.app, rootEmail, "wrong password", {
+          peer: visitor(n),
+        }),
+      ),
+    );
+    expect(burst.map((sent) => sent.status).sort()).toEqual([
+      ...spread(signInFailureLimit, () => 401),
+      ...spread(6, () => 429),
+    ]);
+  });
+
   test(
     `after ${failureLimits.ip} failures across many emails from one address, that address is refused while another address signs in`,
     slow,
@@ -600,32 +615,49 @@ describe("a browser that holds the known browser cookie of the account", () => {
   });
 
   test(
-    "counts as any other browser once the password of the account has changed, also while its row is still stored",
+    "is known while the email is refused, and counts as any other browser once the password of the account has changed, also while its row is still stored",
     slow,
     async () => {
       const { workspace, rootId, known, browser } =
         await workspaceWithAKnownBrowser();
+      await failSignIns(workspace.app, [
+        ...spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
+        { email: rootEmail, peer, headers: known },
+      ]);
       const newPassword = "a new password for root";
       await workspace.pool.query(
         "UPDATE app_user SET password_hash = $1 WHERE actor_id = $2",
         [await hashPassword(newPassword), rootId],
       );
-      await failSignIns(
-        workspace.app,
-        spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
-      );
-      const { rows } = await workspace.pool.query(
-        "SELECT failures FROM known_browser WHERE id = $1",
-        [browser],
-      );
-      expect(rows).toEqual([{ failures: 0 }]);
       const sent = await signIn(workspace.app, rootEmail, newPassword, {
         peer,
         headers: known,
       });
       expect(sent.status).toBe(429);
+      const { rows } = await workspace.pool.query(
+        "SELECT failures FROM known_browser WHERE id = $1",
+        [browser],
+      );
+      expect(rows).toEqual([{ failures: 1 }]);
     },
   );
+
+  test("counts as any other browser once the time of its cookie is over", async () => {
+    const { workspace, known, browser } = await workspaceWithAKnownBrowser();
+    await workspace.pool.query(
+      "UPDATE known_browser SET expires_at = now() WHERE id = $1",
+      [browser],
+    );
+    await failSignIns(
+      workspace.app,
+      spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
+    );
+    const sent = await signIn(workspace.app, rootEmail, adminPassword, {
+      peer,
+      headers: known,
+    });
+    expect(sent.status).toBe(429);
+  });
 });
 
 describe("token endpoint failure limits", () => {
