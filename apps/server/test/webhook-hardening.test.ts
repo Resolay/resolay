@@ -669,6 +669,28 @@ describe("webhook hardening", () => {
     expect(await fanOut(deps.db)).toEqual({ queued: 0, more: false });
   });
 
+  test("a slow webhook has one batch of its backlog queued while another webhook reads its own to the end", async () => {
+    const { workspace, hook } = await backlogWithoutMatches(1);
+    const slow = await subscribe(workspace, (await startReceiver()).url);
+    await appendEvents(workspace, 4 * 500);
+    const deps = dispatcherFor(workspace);
+    const sendsNothingYet = async () => 0;
+    while (await dispatchOnce(deps, sendsNothingYet));
+    const { rows } = await workspace.pool.query(
+      `SELECT s.id, s.fanout_seq = (SELECT max(seq) FROM event) AS "atTheEnd",
+         (SELECT count(*)::integer FROM webhook_delivery WHERE subscription_id = s.id) AS queued
+       FROM webhook_subscription s ORDER BY s.id`,
+    );
+    expect(rows).toEqual([
+      { id: hook.id, atTheEnd: true, queued: 0 },
+      { id: slow.id, atTheEnd: false, queued: 500 },
+    ]);
+    await workspace.pool.query(
+      "UPDATE webhook_delivery SET state = 'succeeded'",
+    );
+    expect(await fanOut(deps.db)).toEqual({ queued: 500, more: true });
+  });
+
   test("an empty PATCH returns the subscription unchanged", async () => {
     const workspace = await setUpWorkspace();
     const hook = await subscribe(workspace, (await startReceiver()).url);

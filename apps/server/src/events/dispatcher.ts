@@ -783,7 +783,17 @@ async function sendingOwnerIds(
   const rows = await db
     .select({ id: queue.receiver.table.id })
     .from(queue.receiver.table)
-    .where(isNull(queue.receiver.disabledColumn));
+    .where(
+      and(
+        isNull(queue.receiver.disabledColumn),
+        sql`NOT EXISTS (
+          SELECT 1 FROM ${queue.deliveries}
+          WHERE ${queue.ownerIdColumn} = ${queue.receiver.table.id}
+            AND ${queue.deliveries.state} = 'pending'
+            AND ${queue.deliveries.nextAttemptAt} <= now()
+          OFFSET ${fanOutBatch - 1})`,
+      ),
+    );
   return rows.map(({ id }) => String(id));
 }
 
@@ -847,7 +857,7 @@ export async function fanOut(db: Database): Promise<FannedOut> {
 }
 
 function fannedOut(read: number, queued: number): FannedOut {
-  return { queued, more: queued === 0 && read === fanOutBatch };
+  return { queued, more: read === fanOutBatch };
 }
 
 async function fanOutSubscription(
@@ -1314,59 +1324,43 @@ async function record(
     return;
   }
   const { receiver } = queue;
-  const last = {
-    lastStatus: "status" in outcome ? outcome.status : null,
-    lastError: "error" in outcome ? outcome.error : null,
-  };
-  const uncounted = { attempt: delivery.attempt, ...last };
-  if (outcome.kind === "failed") {
-    const delay = nextAttemptDelaySeconds(
-      attempt,
-      deps.random,
-      queue.retryDelays,
-    );
-    if (delay !== null) {
-      if (
-        queue !== webhookQueue &&
-        receiver &&
-        delivery.destination &&
-        (await destinationReplaced(deps.db, receiver, delivery))
-      ) {
-        await setDelivery(deps.db, queue, delivery, uncounted);
-        return;
-      }
-      const wait = Math.max(
-        delay,
-        Math.min(outcome.retryAfterSeconds ?? 0, queue.retryAfterCapSeconds),
-      );
-      await setDelivery(deps.db, queue, delivery, {
-        attempt,
-        ...last,
-        nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${wait})`,
-      });
-      return;
-    }
-  }
+  const delay =
+    outcome.kind === "failed"
+      ? nextAttemptDelaySeconds(attempt, deps.random, queue.retryDelays)
+      : null;
+  const retryAfter =
+    "retryAfterSeconds" in outcome ? (outcome.retryAfterSeconds ?? 0) : 0;
   const reasonByOutcome: Record<typeof outcome.kind, DisabledReason | null> = {
     gone: "gone",
-    failed: receiver?.disabledColumn ? "failing" : null,
+    failed: delay === null && receiver?.disabledColumn ? "failing" : null,
     dropped: null,
     rejected: null,
   };
   const reason = reasonByOutcome[outcome.kind];
+  const last = {
+    lastStatus: "status" in outcome ? outcome.status : null,
+    lastError: "error" in outcome ? outcome.error : null,
+  };
   await transactWithEvents(deps.db, async (tx) => {
     if (
-      reason &&
       receiver &&
+      (reason || (queue !== webhookQueue && delivery.destination)) &&
       (await destinationReplaced(tx, receiver, delivery))
     ) {
-      await setDelivery(tx, queue, delivery, uncounted);
+      await setDelivery(tx, queue, delivery, {
+        attempt: delivery.attempt,
+        ...last,
+      });
       return { result: undefined, events: [] };
     }
     const recorded = await setDelivery(tx, queue, delivery, {
-      state: "dead",
       attempt,
       ...last,
+      ...(delay === null
+        ? { state: "dead" }
+        : {
+            nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${Math.max(delay, Math.min(retryAfter, queue.retryAfterCapSeconds))})`,
+          }),
     });
     return {
       result: undefined,
