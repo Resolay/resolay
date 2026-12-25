@@ -72,6 +72,7 @@ test("suggests and validates a key, retains input on reserved keys, and opens th
   }
   await keyInput.fill(fresh);
   await name.fill(`Garden ${fresh}`);
+  await dialog.getByRole("radio", { name: "Private" }).check();
   await expect(keyInput).toHaveValue(fresh);
   const response = page.waitForResponse(
     (result) =>
@@ -123,6 +124,7 @@ test("keeps the dialog locked until creation settles and creates one team", asyn
   const keyInput = dialog.getByLabel("Key");
   await name.fill("Held team");
   await keyInput.fill(fresh);
+  await dialog.getByRole("radio", { name: "Private" }).check();
   await dialog.getByRole("button", { name: "Create team" }).click();
   await requestReceived;
   await expect(name).toHaveJSProperty("readOnly", true);
@@ -177,6 +179,7 @@ test("opens the created team when its list refresh fails", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Create team" });
   await dialog.getByLabel("Name").fill("Refresh team");
   await dialog.getByLabel("Key").fill(fresh);
+  await dialog.getByRole("radio", { name: "Private" }).check();
   const response = page.waitForResponse(
     (result) =>
       result.request().method() === "POST" &&
@@ -221,6 +224,7 @@ test("a member without teams can create the first team and then create tasks", a
   const fresh = key();
   await dialog.getByLabel("Name").fill("First team");
   await dialog.getByLabel("Key").fill(fresh);
+  await dialog.getByRole("radio", { name: "Private" }).check();
   const response = page.waitForResponse(
     (result) =>
       result.request().method() === "POST" &&
@@ -270,6 +274,9 @@ test("creates a team using the keyboard from the command menu", async ({
   await page.keyboard.press("Control+a");
   const fresh = key();
   await page.keyboard.type(fresh);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowDown");
+  await expect(dialog.getByRole("radio", { name: "Private" })).toBeChecked();
   const response = page.waitForResponse(
     (result) =>
       result.request().method() === "POST" &&
@@ -291,6 +298,7 @@ test("opens team creation from the narrow navigation drawer", async ({
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Name").fill("Narrow team");
   await dialog.getByLabel("Key").fill(key());
+  await dialog.getByRole("radio", { name: "Private" }).check();
   const response = page.waitForResponse(
     (result) =>
       result.request().method() === "POST" &&

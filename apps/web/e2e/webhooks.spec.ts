@@ -237,7 +237,7 @@ test("the form creates a workspace webhook without a team, and the list names it
   const ofWorkspace = form.getByRole("radio", { name: "The workspace" });
   await ofWorkspace.check();
   await expect(ofWorkspace).toHaveAccessibleDescription(
-    "The events of public teams, and events outside teams, such as labels and people.",
+    "The events of public teams, and events outside teams, such as labels and people. Private teams send nothing.",
   );
   await expect(form.getByRole("combobox", { name: "Team" })).toHaveCount(0);
   await form

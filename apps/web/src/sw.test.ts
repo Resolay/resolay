@@ -246,7 +246,7 @@ async function browser(
       if (server.signedIn === null) return new Response(null, { status: 401 });
       return Response.json({ id: server.signedIn, kind: "human" });
     }
-    if (pathname === "/api/v1/projects") return Response.json({ items: [] });
+    if (pathname === "/api/v1/projects") return Response.json({ data: [] });
     if (pathname === "/api/v1/instance") {
       const instance: Instance = {
         setupComplete: true,
@@ -353,6 +353,7 @@ async function browser(
     previewTheSignInLink: (method: string, path: string) =>
       send(path, { method }),
     openTheApp: () => send("/api/v1/me"),
+    open: (path: string) => send(path),
     openProjects: () => send("/api/v1/projects?limit=200"),
     personShownOffline: async (): Promise<string | null> =>
       (await shownOffline("/api/v1/me"))?.id ?? null,
@@ -954,7 +955,7 @@ test("a restarted worker shows the person and their saved answers offline", asyn
   const restarted = await restartTheWorker(device);
 
   expect(await restarted.personShownOffline()).toBe("ada");
-  expect(await restarted.projectsShownOffline()).toEqual({ items: [] });
+  expect(await restarted.projectsShownOffline()).toEqual({ data: [] });
 });
 
 test.each([
@@ -966,7 +967,7 @@ test.each([
   {
     answer: "another answer",
     open: (device: Device) => device.openProjects(),
-    body: { items: [] },
+    body: { data: [] },
   },
 ])(
   "$answer whose body has not ended does not hold up a saved answer",
@@ -1019,10 +1020,10 @@ test("the person's own answer whose body ends after a later one does not replace
 
 test("an answer whose body ends after a later answer to the same request does not replace it", async () => {
   const device = await adaSignedIn();
-  const earlier = bodyThatEndsLater(JSON.stringify({ items: ["earlier"] }));
+  const earlier = bodyThatEndsLater(JSON.stringify({ data: ["earlier"] }));
   device.answer.mockResolvedValueOnce(new Response(earlier.body));
   await device.openProjects();
-  device.answer.mockResolvedValueOnce(Response.json({ items: ["later"] }));
+  device.answer.mockResolvedValueOnce(Response.json({ data: ["later"] }));
   await device.openProjects();
   await vi.waitFor(() =>
     expect(device.cache.savedOfThePerson()).toContain("/api/v1/projects"),
@@ -1031,7 +1032,93 @@ test("an answer whose body ends after a later answer to the same request does no
   earlier.end();
 
   expect(await device.failures()).toEqual([]);
-  expect(await device.projectsShownOffline()).toEqual({ items: ["later"] });
+  expect(await device.projectsShownOffline()).toEqual({ data: ["later"] });
+});
+
+test.each([
+  {
+    teams: "a team is missing from the team list",
+    now: [{ id: "orchard" }],
+    kept: ["/api/v1/me", "/api/v1/projects"],
+  },
+  {
+    teams: "the team list gains a team",
+    now: [{ id: "orchard" }, { id: "garden" }, { id: "meadow" }],
+    kept: [
+      "/api/v1/me",
+      "/api/v1/projects",
+      "/api/v1/projects/GAR/members",
+      "/api/v1/tasks/GAR-1",
+      "/offline/opened-tasks",
+    ],
+  },
+])("when $teams, the saved answers are $kept", async ({ now, kept }) => {
+  const device = await adaSignedIn();
+  const before = [{ id: "orchard" }, { id: "garden" }];
+  device.answer.mockResolvedValueOnce(Response.json({ data: before }));
+  await device.openProjects();
+  for (const path of ["/api/v1/projects/GAR/members", "/api/v1/tasks/GAR-1"]) {
+    device.answer.mockResolvedValueOnce(Response.json({}));
+    await device.open(path);
+  }
+  await device.failures();
+
+  device.answer.mockResolvedValueOnce(Response.json({ data: now }));
+  await device.openProjects();
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson().sort()).toEqual(kept);
+  expect(await device.projectsShownOffline()).toEqual({ data: now });
+});
+
+test("an answer that was on its way when a team left the list is not saved", async () => {
+  const device = await adaSignedIn();
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data: [{ id: "orchard" }, { id: "garden" }] }),
+  );
+  await device.openProjects();
+  await device.failures();
+  const task = holdNext(device.answer, async () => Response.json({}));
+  const opened = device.open("/api/v1/tasks/GAR-1");
+  await task.reached;
+  const now = { data: [{ id: "orchard" }] };
+  device.answer.mockResolvedValueOnce(Response.json(now));
+  await device.openProjects();
+  await device.failures();
+
+  task.release();
+  await opened;
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson().sort()).toEqual([
+    "/api/v1/me",
+    "/api/v1/projects",
+  ]);
+  expect(await device.projectsShownOffline()).toEqual(now);
+});
+
+test("a team list that no longer has a next page deletes the other saved answers", async () => {
+  const device = await adaSignedIn();
+  const data = [{ id: "orchard" }];
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data, nextCursor: "next" }),
+  );
+  await device.openProjects();
+  device.answer.mockResolvedValueOnce(Response.json({}));
+  await device.open("/api/v1/tasks/GAR-1");
+  await device.failures();
+  expect(device.cache.savedOfThePerson()).toContain("/api/v1/tasks/GAR-1");
+
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data, nextCursor: null }),
+  );
+  await device.openProjects();
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson().sort()).toEqual([
+    "/api/v1/me",
+    "/api/v1/projects",
+  ]);
 });
 
 describe.each([

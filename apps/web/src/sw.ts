@@ -35,9 +35,11 @@ const precachedPaths = new Set(precache.urls);
 const appShell = "/index.html";
 const openedTasksKey = "/offline/opened-tasks";
 const ownerKey = "/api/v1/me";
+const teamsPath = "/api/v1/projects";
 const latestAnswers = new Map<string, Response>();
 
 let session = 0;
+let deletions = 0;
 let cleanupPending = true;
 let personUnknown = false;
 let pendingWrites: Promise<unknown> = caches
@@ -209,6 +211,7 @@ async function networkFirst(
 ): Promise<Response> {
   const { request } = event;
   const startedIn = session;
+  const deletionsAtStart = deletions;
   const { response, savable } = await answerNetworkFirst(
     () => fetch(request),
     (reason) =>
@@ -227,7 +230,7 @@ async function networkFirst(
       const answer = response.clone();
       event.waitUntil(
         asLatestAnswer(request, answer, () =>
-          save(request, answer, rule, startedIn),
+          save(request, answer, rule, startedIn, deletionsAtStart),
         ),
       );
     } else if (response.status === 401) {
@@ -244,12 +247,21 @@ async function save(
   response: Response,
   rule: OfflineRule,
   startedIn: number,
+  deletionsAtStart: number,
 ): Promise<void> {
   await response.clone().blob();
   await afterPendingWrites(async () => {
     const cache = await openSavedAnswers();
     if (startedIn !== session || personUnknown || !response.ok) return;
+    if (deletionsAtStart !== deletions) return;
     if (latestAnswers.get(request.url) !== response) return;
+    if (await losesATeam(cache, request, response)) {
+      deletions += 1;
+      await forgetWhere(
+        cache,
+        (saved) => saved?.kind !== "owner" && saved?.kind !== "public",
+      );
+    }
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
     await cache.put(request, await withoutPullRequestDetails(response));
   });
@@ -311,6 +323,29 @@ async function forgetThePerson(): Promise<Cache> {
   cleanupPending = false;
   personUnknown = false;
   return cache;
+}
+
+async function losesATeam(
+  cache: Cache,
+  request: Request,
+  response: Response,
+): Promise<boolean> {
+  if (new URL(request.url).pathname !== teamsPath) return false;
+  const saved = await cache.match(request);
+  if (saved === undefined) return false;
+  const [before, now] = await Promise.all([
+    teamPageOf(saved),
+    teamPageOf(response.clone()),
+  ]);
+  if (before.nextCursor && !now.nextCursor) return true;
+  const kept = new Set(now.data.map(({ id }) => id));
+  return before.data.some(({ id }) => !kept.has(id));
+}
+
+type TeamPage = { data: { id: string }[]; nextCursor: string | null };
+
+function teamPageOf(answer: Response): Promise<TeamPage> {
+  return answer.json();
 }
 
 async function forgetWhere(

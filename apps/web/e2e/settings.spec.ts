@@ -41,6 +41,7 @@ const administrationLabels = administrationPages.map(([label]) => label);
 const teamSections = [
   "Name and key",
   "Members",
+  "Access",
   "Statuses",
   "Labels",
   "Chat channels",
@@ -413,7 +414,7 @@ test("the Team settings link to their sections in page order, and with the keybo
     "new Promise((scrolled) => { addEventListener('scroll', scrolled, { once: true }); scrollTo(0, 40); }).then(() => {})",
   );
   await links.first().focus();
-  for (const _ of ["Members", "Statuses", "Labels"]) {
+  for (const _ of ["Members", "Access", "Statuses", "Labels"]) {
     await page.keyboard.press("Tab");
   }
   const link = links.filter({ hasText: "Labels" });

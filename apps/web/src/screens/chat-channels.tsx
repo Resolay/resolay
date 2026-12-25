@@ -27,7 +27,7 @@ import { TextField } from "../ui/text-field.tsx";
 
 type NewChannel = { target: ChatTarget; url: string };
 
-const targetNames: Record<ChatTarget, string> = {
+export const targetNames: Record<ChatTarget, string> = {
   discord: "Discord",
   slack: "Slack",
 };
