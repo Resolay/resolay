@@ -143,7 +143,6 @@ test("a team owner chooses the status for each stage of a pull request with the 
   await merged.focus();
   await page.keyboard.press("Home");
   await expect(merged.locator("option:checked")).toHaveText("No change");
-  await expect(merged).toBeEnabled();
   await section
     .getByRole("combobox", { name: "Draft" })
     .selectOption({ label: "Todo" });

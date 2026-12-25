@@ -129,7 +129,7 @@ test("the events of a new and of a renamed team carry its visibility, and an eve
     body: { name: "Engineering" },
   });
   expect(renamed.status).toBe(200);
-  const { myRole: _, ...snapshot } = team;
+  const { myRole: _, pullRequestStatuses: ___, ...snapshot } = team;
   const current = [
     { type: "project.created", object: snapshot },
     {

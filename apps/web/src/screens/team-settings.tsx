@@ -568,7 +568,6 @@ function PullRequestStatusFields({ project }: { project: Project }) {
             key={stage}
             label={label}
             value={project.pullRequestStatuses?.[stage] ?? ""}
-            disabled={save.isPending}
             onChange={({ target }) => {
               const chosen = statuses.find(({ id }) => id === target.value);
               save.mutate({ [stage]: chosen?.id ?? null });
