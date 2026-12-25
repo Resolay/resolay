@@ -653,7 +653,8 @@ describe("turning password sign-in off ends the sessions that a password opened"
     const sent = await requestDuringChange(workspace, {
       lock: (tx) => holdPasswordSignIn(tx),
       request: () => setPolicy(workspace, ona.credentials),
-      beforeCommit: (tx) => startSession(tx, mia.id, noClient, "password"),
+      beforeCommit: (tx) =>
+        startSession(tx, mia.id, noClient, "password", null),
     });
     expect(sent.body).toMatchObject({
       passwordSignIn: false,
