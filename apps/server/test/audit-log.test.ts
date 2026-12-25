@@ -382,7 +382,11 @@ describe("each audit entry type is written by its action", () => {
         {
           type: "setPolicy",
           actor: rootId,
-          metadata: { passwordSignIn: true, outcome: "success" },
+          metadata: {
+            passwordSignIn: true,
+            sessionsEnded: 0,
+            outcome: "success",
+          },
         },
       ]);
       const retentions = await recorded(workspace, async () => {

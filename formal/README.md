@@ -341,6 +341,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [oauth-grant.tla.ts](oauth-grant.tla.ts)                                                                               | PASS                                                     |             468 |    9.22 |
 | [saved-answers.tla.ts](saved-answers.tla.ts)                                                                           | PASS                                                     |           3,431 |    4.98 |
 | [visibility.tla.ts](visibility.tla.ts)                                                                                 | PASS                                                     |             980 |   17.21 |
+| [password-switch.tla.ts](password-switch.tla.ts)                                                                       | PASS                                                     |             123 |    2.39 |
 | [searches/inbox-alpha-beta.tla.ts](searches/inbox-alpha-beta.tla.ts)                                                   | PASS                                                     |           2,395 |   56.48 |
 | [searches/inbox-beta-alpha.tla.ts](searches/inbox-beta-alpha.tla.ts)                                                   | PASS                                                     |           3,116 |   79.81 |
 | [searches/inbox-beta-beta.tla.ts](searches/inbox-beta-beta.tla.ts)                                                     | PASS                                                     |           3,116 |   79.06 |
@@ -413,6 +414,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [mutants/saved-answers-no-latest-check.tla.ts](mutants/saved-answers-no-latest-check.tla.ts)                           | REJECTED (exit 12, laterAnswerIsNotReplaced)             |             250 |    1.07 |
 | [mutants/visibility-read-before-head-lock.tla.ts](mutants/visibility-read-before-head-lock.tla.ts)                     | REJECTED (exit 12, teamPublicMatchesLogOrder)            |             171 |    4.58 |
 | [mutants/visibility-match-current-visibility.tla.ts](mutants/visibility-match-current-visibility.tla.ts)               | REJECTED (exit 12, webhookQueuesPublicTimeEvents)        |             116 |    5.00 |
+| [mutants/password-switch-delete-before-lock.tla.ts](mutants/password-switch-delete-before-lock.tla.ts)                 | REJECTED (exit 12, noPasswordSessionWhileOff)            |              77 |    2.37 |
 | [coverage/event-log-poll-full-page.tla.ts](coverage/event-log-poll-full-page.tla.ts)                                   | REACHED (exit 12, notFullPollReached)                    |             449 |    8.01 |
 | [coverage/event-log-poll-short-page.tla.ts](coverage/event-log-poll-short-page.tla.ts)                                 | REACHED (exit 12, notShortPollReached)                   |             451 |    8.56 |
 | [coverage/event-log-poll-empty-page.tla.ts](coverage/event-log-poll-empty-page.tla.ts)                                 | REACHED (exit 12, notEmptyPollReached)                   |           1,095 |   21.67 |
@@ -441,7 +443,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [coverage/oauth-grant-two-agents.tla.ts](coverage/oauth-grant-two-agents.tla.ts)                                       | REACHED (exit 12, notTwoAgentsReached)                   |             435 |    8.45 |
 | [counterexamples/event-log-pause-after-budget-check.tla.ts](counterexamples/event-log-pause-after-budget-check.tla.ts) | KNOWN VIOLATION (exit 12, deliveredOnlyWithRetry)        |           2,222 |   20.58 |
 
-The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. So do the four `in-flight` entries, the three `saved-answers` entries and the three `visibility` entries. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
+The combined run completed all 99 checks in 820.83 seconds. It includes 13 safety searches, 50 mutant files, 10 additional recording witnesses, 25 coverage probes, and the known violation. The four `headers` entries come from a separate run. So do the four `in-flight` entries, the three `saved-answers` entries, the three `visibility` entries and the two `password-switch` entries. The 22 `event-log` entries whose counts changed, including two new mutants, come from a later run that completed all 102 checks in 730.29 seconds.
 
 The previous combined run reached the 180-second limit in both replay safety searches. The baseline below uses their completed isolated reruns. The current figures come from the single-worker replay searches within the combined run.
 

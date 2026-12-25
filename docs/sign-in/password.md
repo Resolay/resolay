@@ -8,7 +8,7 @@ Turning the switch off needs an active workspace owner with an identity at an en
 
 Turning it off ends, in the same request, every session that was opened with a password: by password sign-in, by setup, or by an invite accepted with a password. It also ends every session that does not record how it was opened, which a session from before 0.7.0 does not. Sessions from single sign-on and from a break-glass link stay. Each ended session takes its push subscription with it. API keys and app connections stay, and `resolay-server admin reset-password` ends those of one person. Turning the switch on again brings no session back, and turning it off while it is already off ends none.
 
-The web app asks first, and names how many sessions of how many people end and whether yours is one of them. `GET /api/v1/admin/auth-policy` answers the same numbers as `passwordSessions`, and `canTurnOffPasswordSignIn`. The `PATCH` answers how many sessions it ended as `sessionsEnded`, and the `setPolicy` entry of the audit log records the same number.
+`GET /api/v1/admin/auth-policy` answers as `passwordSessions` how many sessions of how many people would end and whether the caller's is one of them. The `PATCH` answers how many sessions it ended as `sessionsEnded`, and the `setPolicy` entry of the audit log records the same number.
 
 ## Two-factor authentication
 
