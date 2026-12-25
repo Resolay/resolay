@@ -13,6 +13,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -86,6 +87,19 @@ function focusAfterTheListMoves(
   });
   listUpdated.observe(container, { childList: true, subtree: true });
   return listUpdated;
+}
+
+function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
+  const row = document.activeElement?.closest("li") ?? null;
+  const focused =
+    region.current?.contains(row) &&
+    row?.querySelector("a[data-row]")?.getAttribute("href");
+  useLayoutEffect(() => {
+    if (focused && focusIsLost())
+      region.current
+        ?.querySelector<HTMLElement>(`a[href="${focused}"]`)
+        ?.focus({ preventScroll: true });
+  });
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
@@ -499,6 +513,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   const listRef = useRowNavigation<HTMLDivElement>();
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
+  useFocusOnTheMovedRow(listRef);
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
     <ul className={rowsStyle}>
       {group.rows.map((row) => (
@@ -548,6 +563,7 @@ export function TaskBoard({
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
   const write = useTaskWrite(boardRef);
+  useFocusOnTheMovedRow(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   useEffect(() => {
     const board = boardRef.current;
