@@ -1156,10 +1156,7 @@ async function sendWebhook(
       ? shownTo(
           owner,
           occurred,
-          await outcomeVisibility(db, {
-            actor: { id: subscription.ownerId },
-            authority: "full",
-          }),
+          await outcomeVisibility(db, { account: subscription.ownerId }),
         )
       : shownToOwnTeam(
           occurred,
