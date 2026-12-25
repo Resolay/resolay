@@ -942,3 +942,81 @@ test("readingSubscribersAfter returns no rows when the reader cannot read the ta
   );
   expect(open.map(({ handle }) => handle)).toEqual(["lead"]);
 }, 60_000);
+
+test("an admin who is not an owner sees unjoined public team events and inbox items and none from an unjoined private team", async () => {
+  const workspace = await setUpWorkspace();
+  const lead = await addUser(workspace, "lead");
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+  const priv = await createProject(workspace, lead.credentials, "PRV");
+  const pub = await createProject(workspace, lead.credentials, "PUB");
+  const privTask = await newTask(workspace, lead.credentials, {
+    projectId: priv.id,
+    title: "Private admin task",
+  });
+  await commentOn(
+    workspace,
+    lead.credentials,
+    privTask.id,
+    "Private mention @ada",
+  );
+  await setVisibility(workspace, pub.id, lead.id, "public");
+  const pubTask = await newTask(workspace, lead.credentials, {
+    projectId: pub.id,
+    title: "Public admin task",
+  });
+  await commentOn(
+    workspace,
+    lead.credentials,
+    pubTask.id,
+    "Public mention @ada",
+  );
+  await fanOut(database(workspace.pool));
+
+  const adaSession: Access = { as: ada.credentials };
+  const adaAdminToken: Access = {
+    as: await personalToken(workspace, ada.credentials, adminScopes),
+  };
+  const adaMemberToken: Access = {
+    as: await personalToken(workspace, ada.credentials, memberScopes),
+  };
+  const adaMcp: Access = { as: ada.credentials, headers: mcpHeaders };
+
+  for (const access of [adaSession, adaAdminToken]) {
+    expect(await teamEventSeqs(workspace, access, priv.id)).toEqual([]);
+    expect(
+      (await teamEventSeqs(workspace, access, pub.id)).length,
+    ).toBeGreaterThan(0);
+    const inboxRes = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/notifications",
+      access,
+    );
+    expect(inboxRes.status).toBe(200);
+    expect(
+      page(Notification)
+        .parse(inboxRes.body)
+        .data.map(({ task }) => task.id),
+    ).toEqual([pubTask.id]);
+  }
+
+  for (const access of [adaMemberToken, adaMcp]) {
+    expect(await teamEventSeqs(workspace, access, priv.id)).toEqual([]);
+    expect(await teamEventSeqs(workspace, access, pub.id)).toEqual([]);
+    const inboxRes = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/notifications",
+      access,
+    );
+    expect(inboxRes.status).toBe(200);
+    expect(page(Notification).parse(inboxRes.body).data).toEqual([]);
+  }
+
+  expect(
+    (await teamEventSeqs(workspace, { as: workspace.admin }, priv.id)).length,
+  ).toBeGreaterThan(0);
+  expect(
+    (await teamEventSeqs(workspace, { as: workspace.admin }, pub.id)).length,
+  ).toBeGreaterThan(0);
+}, 60_000);
