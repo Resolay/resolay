@@ -13307,6 +13307,15 @@
             "format": "date-time",
             "description": "When the last list that GitHub answered began. Null before the first one."
           },
+          "lastDeliveryAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null,
+            "description": "When the last webhook delivery with a valid signature came, up to a minute late. Null before the first one."
+          },
           "repositories": {
             "type": "array",
             "items": {
@@ -29067,6 +29076,74 @@
           },
           "422": {
             "description": "github-refused: GitHub did not accept the key for the connected app.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "description": "GitHub could not be reached.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/github/connection/webhook-secret": {
+      "post": {
+        "operationId": "replaceGitHubWebhookSecret",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "GitHub has a new webhook secret, and the address of this server's webhook. The server accepts the old secret for one more hour. After any other answer the old secret stays valid, and the request can be sent again."
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "GitHub is not connected.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "github-refused: GitHub did not accept the app's key, or the server cannot open it. With `detail`, GitHub refused to change the webhook for a reason other than the key.",
             "content": {
               "application/problem+json": {
                 "schema": {

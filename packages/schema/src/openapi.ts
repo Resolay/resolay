@@ -56,6 +56,7 @@ import {
   disconnectGitHubRoute,
   getGitHubConnectionRoute,
   replaceGitHubPrivateKeyRoute,
+  replaceGitHubWebhookSecretRoute,
 } from "./github.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
 import { JitProvisioningInput, OidcScopesInput } from "./identity-providers.ts";
@@ -454,6 +455,7 @@ export const contractRoutes = [
   connectGitHubRoute,
   getGitHubConnectionRoute,
   replaceGitHubPrivateKeyRoute,
+  replaceGitHubWebhookSecretRoute,
   disconnectGitHubRoute,
   listTeamsRoute,
   createTeamRoute,

@@ -31,6 +31,10 @@ export const GitHubConnection = z
       description:
         "When the last list that GitHub answered began. Null before the first one.",
     }),
+    lastDeliveryAt: z.iso.datetime().nullable().default(null).openapi({
+      description:
+        "When the last webhook delivery with a valid signature came, up to a minute late. Null before the first one.",
+    }),
     repositories: z.array(GitHubRepository).openapi({
       description:
         "The repositories of the last list, with owner and name in lower case.",
@@ -165,6 +169,25 @@ export const replaceGitHubPrivateKeyRoute = createRoute({
     ...refusals,
     404: notConnectedResponse,
     422: refusedResponse("key for the connected app"),
+    502: unavailableResponse,
+  },
+});
+
+export const replaceGitHubWebhookSecretRoute = createRoute({
+  method: "post",
+  path: `${connectionPath}/webhook-secret`,
+  operationId: "replaceGitHubWebhookSecret",
+  security: sessionOnly,
+  responses: {
+    204: {
+      description:
+        "GitHub has a new webhook secret, and the address of this server's webhook. The server accepts the old secret for one more hour. After any other answer the old secret stays valid, and the request can be sent again.",
+    },
+    ...refusals,
+    404: notConnectedResponse,
+    422: refusedResponse(
+      "app's key, or the server cannot open it. With `detail`, GitHub refused to change the webhook for a reason other than the key",
+    ),
     502: unavailableResponse,
   },
 });

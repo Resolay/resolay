@@ -1238,31 +1238,51 @@ test.each([
   30000,
 );
 
-test("inviting a person waits for the suspension of its caller and then answers 403 and stores nothing", async () => {
-  const context = await administrator();
-  const { workspace, eve } = context;
-  const before = await storedIn(workspace, ["invite"]);
-  const gate = await heldTransaction(workspace);
-  await gate.query("SELECT 1 FROM actor WHERE id = $1 FOR UPDATE", [eve.id]);
-  const [suspended, invited] = await runInLockOrder(
-    workspace,
-    gate,
-    () =>
-      send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
-        as: workspace.admin,
-        body: { deactivated: true },
-      }),
-    () =>
-      sending(context, {
-        method: "POST",
-        path: "invites",
-        body: { email: "new@example.com", role: "member" },
-      }),
-  );
-  expect(suspended.status, suspended.text).toBe(200);
-  expect(invited.status, invited.text).toBe(403);
-  expect(await storedIn(workspace, ["invite"])).toEqual(before);
-}, 30000);
+test.each<[string, string, AdministrativeWrite[1]]>([
+  [
+    "inviting a person",
+    "invite",
+    () => ({
+      method: "POST",
+      path: "invites",
+      body: { email: "new@example.com", role: "member" },
+    }),
+  ],
+  [
+    "rotating a Team webhook secret",
+    "webhook_subscription",
+    async (administrator) => {
+      const { added } = await teamWebhook(administrator);
+      const { workspace, eve } = administrator;
+      await setMember(workspace, "ENG", eve.id, "admin");
+      return { method: "POST", path: `webhooks/${added.id}/rotate-secret` };
+    },
+  ],
+])(
+  "%s waits for the suspension of its caller and then answers 403 and stores nothing",
+  async (_name, table, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const prepared = await prepare(context);
+    const before = await storedIn(workspace, [table]);
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT 1 FROM actor WHERE id = $1 FOR UPDATE", [eve.id]);
+    const [suspended, written] = await runInLockOrder(
+      workspace,
+      gate,
+      () =>
+        send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
+          as: workspace.admin,
+          body: { deactivated: true },
+        }),
+      () => sending(context, prepared),
+    );
+    expect(suspended.status, suspended.text).toBe(200);
+    expect(written.status, written.text).toBe(403);
+    expect(await storedIn(workspace, [table])).toEqual(before);
+  },
+  30000,
+);
 
 test("deleting an identity provider and a change of its caller by a linked person with a lower ID are both answered", async () => {
   const context = await administrator();

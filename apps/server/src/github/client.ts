@@ -35,6 +35,10 @@ export type GitHubClient = {
 
 export type GitHubLink = {
   convert: (code: string) => Promise<GitHubAnswer>;
+  setWebhook: (
+    app: GitHubApp,
+    webhook: { url: string; secret: string },
+  ) => Promise<GitHubAnswer>;
   as: (app: GitHubApp) => GitHubClient;
   paused: (installationId: number) => boolean;
 };
@@ -80,7 +84,7 @@ function limitOf(
   return { refused, until: refused || remaining === 0 ? soon : null, half };
 }
 
-function jsonOf(body: Buffer): unknown {
+export function jsonOf(body: Buffer): unknown {
   try {
     return JSON.parse(body.toString("utf8"));
   } catch {
@@ -100,14 +104,18 @@ function transport(api: URL, allow: EgressAllowList, now: () => number) {
     budget: string,
     credential: string | null,
     path: string,
-    { etag, post }: { etag?: string | null | undefined; post?: unknown },
+    {
+      etag,
+      post,
+      method = post === undefined ? "GET" : "POST",
+    }: { etag?: string | null | undefined; post?: unknown; method?: string },
   ): Promise<GitHubAnswer> {
     const waiting = limited(budget);
     if (waiting) return waiting;
     const result = await checkedRequest(
       new URL(path, api),
       {
-        method: post === undefined ? "GET" : "POST",
+        method,
         headers: {
           accept: "application/vnd.github+json",
           "x-github-api-version": "2026-03-10",
@@ -166,6 +174,11 @@ export function githubLink(
       const path = `/app-manifests/${encodeURIComponent(code)}/conversions`;
       return shared.send("manifest", null, path, { post: {} });
     },
+    setWebhook: (app, { url, secret }) =>
+      shared.send("app", appToken(app, now()), "/app/hook/config", {
+        method: "PATCH",
+        post: { url, secret, content_type: "json", insecure_ssl: "0" },
+      }),
     as: (app) => {
       const { clientId, privateKey } = held?.app ?? {};
       if (clientId !== app.clientId || !privateKey?.equals(app.privateKey)) {

@@ -17,7 +17,7 @@ function refuseBodiesOver(maxBytes: number): MiddlewareHandler {
   });
 }
 
-const withinDefaultLimit = refuseBodiesOver(defaultRequestBodyMaxBytes);
+export const withinDefaultLimit = refuseBodiesOver(defaultRequestBodyMaxBytes);
 const withinOAuthFormLimit = refuseBodiesOver(oauthFormBodyMaxBytes);
 const withinSamlAcsLimit = refuseBodiesOver(samlAcsBodyMaxBytes);
 

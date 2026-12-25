@@ -81,6 +81,7 @@ const ownerOnly: OperationId[] = [
   "connectGitHub",
   "getGitHubConnection",
   "replaceGitHubPrivateKey",
+  "replaceGitHubWebhookSecret",
   "disconnectGitHub",
 ];
 
@@ -92,6 +93,7 @@ const ownerAnswers: Partial<Record<OperationId, number>> = {
   connectGitHub: 400,
   getGitHubConnection: 404,
   replaceGitHubPrivateKey: 404,
+  replaceGitHubWebhookSecret: 404,
 };
 
 const adminAnswers: Partial<Record<OperationId, number>> = {

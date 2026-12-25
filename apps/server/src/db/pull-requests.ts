@@ -129,6 +129,28 @@ export async function claimPullRequest(db: Database, { paused }: GitHubLink) {
   });
 }
 
+export type ReadHint = { repositoryId: number } & (
+  | { number: number }
+  | { headSha: string }
+);
+
+export async function wantReads(db: Queryable, hint: ReadHint): Promise<void> {
+  const { repositoryId } = hint;
+  const { nextReadAt, readAt } = pullRequest;
+  const affected =
+    "number" in hint
+      ? eq(pullRequest.number, hint.number)
+      : sql`(${pullRequest.headSha} = ${hint.headSha} OR ${nextReadAt} <= now())`;
+  const hinted = sql`${pullRequest.githubRepositoryId} = ${repositoryId} AND EXISTS (SELECT 1 FROM ${githubRepository} WHERE ${githubRepository.githubId} = ${repositoryId}) AND ${linked} AND ${affected}`;
+  await db
+    .update(pullRequest)
+    .set({
+      readsWanted: sql`${pullRequest.readsWanted} + 1`,
+      nextReadAt: sql`least(${nextReadAt}, greatest(now() + interval '2 seconds', ${readAt} + interval '10 seconds'))`,
+    })
+    .where(inOrder(db, hinted));
+}
+
 export async function storeRead(
   db: Database,
   row: PullRequestRow,

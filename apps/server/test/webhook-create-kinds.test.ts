@@ -154,11 +154,14 @@ test("an admin who is not an owner creates and manages the webhooks of a team on
   stubAccessDns();
   const byOwner = await created(workspace, owner, ofTeam);
 
-  for (const visibility of ["private", "public"]) {
+  for (const [visibility, status, problem] of [
+    ["private", 404, "not-found"],
+    ["public", 403, "forbidden"],
+  ] as const) {
     expectProblem(
       await create(workspace, ada.credentials, ofTeam),
-      404,
-      "not-found",
+      status,
+      problem,
     );
     expect(await listed(workspace, ada.credentials), visibility).toEqual([]);
     expect(
@@ -666,6 +669,30 @@ test("a team owner manages their own team's webhooks on every route by session a
     403,
     "forbidden",
   );
+});
+
+test("a session that reads a public team without joining it is refused a webhook as forbidden, and for a private team as not found", async () => {
+  const workspace = await setUpWorkspace();
+  const mia = await addUser(workspace, "mia");
+  const leo = await addUser(workspace, "leo");
+  const open = await createProject(workspace, leo.credentials, "PUB");
+  const closed = await createProject(workspace, leo.credentials, "SEC");
+  await publish(workspace, open.id);
+  stubAccessDns();
+
+  for (const [team, status, problem] of [
+    [open, 403, "forbidden"],
+    [closed, 404, "not-found"],
+  ] as const) {
+    expectProblem(
+      await create(workspace, mia.credentials, {
+        resource: "team",
+        teamId: team.id,
+      }),
+      status,
+      problem,
+    );
+  }
 });
 
 test("a demoted admin's older webhook is hidden from them as a member, while their team webhook stays manageable if they own the team", async () => {

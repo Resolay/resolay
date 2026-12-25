@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
-import type { Database, Queryable } from "./client.ts";
+import type { Database, Queryable, Transaction } from "./client.ts";
 import { bindPullRequests } from "./pull-requests.ts";
 import { githubApp, githubRepository } from "./schema.ts";
 
@@ -56,6 +56,29 @@ export async function replacePrivateKey(
     .where(eq(githubApp.appId, appId))
     .returning({ id: githubApp.id });
   return replaced.length > 0;
+}
+
+export async function changeWebhookSecrets(
+  tx: Transaction,
+  appId: number,
+  change: (sealed: Buffer) => Buffer,
+): Promise<boolean> {
+  const ofApp = eq(githubApp.appId, appId);
+  const [app] = await tx.select().from(githubApp).where(ofApp).for("update");
+  if (!app) return false;
+  const webhookSecrets = change(app.webhookSecrets);
+  await tx.update(githubApp).set({ webhookSecrets }).where(ofApp);
+  return true;
+}
+
+export async function noteDelivery(db: Queryable, appId: number) {
+  const { webhookSeenAt } = githubApp;
+  await db
+    .update(githubApp)
+    .set({ webhookSeenAt: sql`now()` })
+    .where(
+      sql`${githubApp.appId} = ${appId} AND coalesce(${webhookSeenAt} < now() - interval '1 minute', true)`,
+    );
 }
 
 export async function saveRepositoryList(

@@ -22,7 +22,11 @@ import { credentialsOpenTo } from "../../db/agents.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import { lockUserAccount } from "../../db/locks.ts";
-import { projectFor, reachesEveryTeam } from "../../db/projects.ts";
+import {
+  projectFor,
+  reachesEveryTeam,
+  visitsPublicTeams,
+} from "../../db/projects.ts";
 import {
   event,
   project,
@@ -272,9 +276,12 @@ export function registerWebhookRoutes(
         resource === "team"
           ? await holdWebhookCaller(tx, caller)
           : await holdScope(tx, caller);
+      const reader = teamId
+        ? { ...held, visits: await visitsPublicTeams(tx, caller) }
+        : held;
       const team =
         teamId &&
-        (await projectFor(tx, held, eq(project.id, teamId), "manage"));
+        (await projectFor(tx, reader, eq(project.id, teamId), "manage"));
       if (team && "problem" in team) return team;
       return insertSubscription(tx, secretKey, {
         ...request,

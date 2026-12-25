@@ -80,11 +80,11 @@ The admin is the actor in each entry. A maximum access change counts the grants 
 
 ## GitHub connection
 
-| Type                 | Records                                                                                                          | Metadata                                           |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `githubConnect`      | A workspace owner connected the server to a GitHub App.                                                          | `appId`, `slug`, `account`.                        |
-| `githubDisconnect`   | A workspace owner disconnected the server from its GitHub App, which deleted its key, secrets, and repositories. | `appId`, `slug`, `account`.                        |
-| `githubSecretChange` | A workspace owner replaced the GitHub App's private key.                                                         | `appId`, and `secret` with the value `privateKey`. |
+| Type                 | Records                                                                                                          | Metadata                                                              |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `githubConnect`      | A workspace owner connected the server to a GitHub App.                                                          | `appId`, `slug`, `account`.                                           |
+| `githubDisconnect`   | A workspace owner disconnected the server from its GitHub App, which deleted its key, secrets, and repositories. | `appId`, `slug`, `account`.                                           |
+| `githubSecretChange` | A workspace owner replaced the GitHub App's private key or webhook secret.                                       | `appId`, and `secret` with the value `privateKey` or `webhookSecret`. |
 
 The owner is the actor in each entry. No entry holds a key or a secret.
 

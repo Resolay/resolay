@@ -42,6 +42,7 @@ const adminSessionOperations = new Set([
   "disconnectGitHub",
   "listAgentOAuthGrants",
   "replaceGitHubPrivateKey",
+  "replaceGitHubWebhookSecret",
   "resetUserTotp",
   "revokeAgentOAuthGrant",
   "revokeAgentToken",
