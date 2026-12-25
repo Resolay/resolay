@@ -2236,6 +2236,14 @@
           "passwordSignIn": {
             "type": "boolean",
             "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
+          },
+          "teamCreation": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "admins"
+            ],
+            "description": "Who creates teams. `everyone`: any person with the `tasks:write` scope. `admins`: only workspace admins, whose token also needs the `admin` scope."
           }
         },
         "required": [
@@ -2243,7 +2251,8 @@
           "agentGuidance",
           "eventRetentionDays",
           "auditRetentionDays",
-          "passwordSignIn"
+          "passwordSignIn",
+          "teamCreation"
         ]
       },
       "UpdateWorkspace": {
@@ -2273,6 +2282,14 @@
             "minimum": 1,
             "maximum": 3650,
             "description": "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them."
+          },
+          "teamCreation": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "admins"
+            ],
+            "description": "Who creates teams. `everyone`: any person with the `tasks:write` scope. `admins`: only workspace admins, whose token also needs the `admin` scope."
           }
         },
         "additionalProperties": false
@@ -19095,7 +19112,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match. `team-creation-restricted`: the workspace setting `teamCreation` is `admins`, and the caller is not a workspace admin or uses a token without the `admin` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27923,7 +27940,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match. `team-creation-restricted`: the workspace setting `teamCreation` is `admins`, and the caller is not a workspace admin or uses a token without the `admin` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {
