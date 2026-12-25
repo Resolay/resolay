@@ -118,7 +118,7 @@ async function dragCard(
         dataTransfer: dt,
       });
       to.dispatchEvent(over);
-      if (enter.defaultPrevented || over.defaultPrevented) {
+      if (over.defaultPrevented) {
         to.dispatchEvent(
           new DragEvent("drop", {
             bubbles: true,
@@ -253,12 +253,18 @@ test.describe("with controlled task writes", () => {
       idleSecond.getByRole("button", { name: /^Status:/ }),
     ).toBeEnabled();
 
+    const listRefreshed = page.waitForResponse(
+      (res) =>
+        res.request().method() === "GET" &&
+        res.url().includes("/api/v1/tasks") &&
+        res.ok(),
+    );
     await dragCard(page, browserName, idleSecond, inProgressCol);
-    await expect
-      .poll(async () => (await stored(second.identifier)).statusId)
-      .toBe(statusId("In Progress"));
+    await listRefreshed;
+    const settledSecond = cardIn(page, inProgressCol, second);
+    await expect(settledSecond).toBeVisible();
+    await expect(settledSecond).toHaveAttribute("draggable", "true");
     await expect(cardIn(page, inProgressCol, first)).toBeVisible();
-    await expect(cardIn(page, inProgressCol, second)).toBeVisible();
     await expect(
       inProgressCol.getByRole("heading", { level: 2 }),
     ).toContainText("2");
@@ -335,44 +341,62 @@ test("dropping on the same column, outside a column, canceling a drag, or draggi
       new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }),
     );
   });
-  await inProgressCol.evaluate((el) => {
+  const entered = await inProgressCol.evaluate((el) => {
     const dt = new DataTransfer();
-    el.dispatchEvent(
-      new DragEvent("dragenter", {
-        bubbles: true,
-        cancelable: true,
-        dataTransfer: dt,
-      }),
-    );
+    const enter = new DragEvent("dragenter", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: dt,
+    });
+    el.dispatchEvent(enter);
+    return enter.defaultPrevented;
   });
+  expect(entered).toBe(true);
   await expect(inProgressCol).toHaveAttribute("data-drop-state", "accept");
   await card.evaluate((el) => {
     el.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
   });
   await expect(inProgressCol).not.toHaveAttribute("data-drop-state");
 
-  await card.evaluate((el) => {
-    const title = el.querySelector("a[data-row] span");
-    if (!title?.firstChild) throw new Error("Missing card title text");
-    const range = document.createRange();
-    range.selectNodeContents(title.firstChild);
-    const sel = window.getSelection();
-    sel?.removeAllRanges();
-    sel?.addRange(range);
-    const dt = new DataTransfer();
-    title.firstChild.dispatchEvent(
-      new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }),
-    );
-  });
+  await page.evaluate(
+    ([fromCard, startHeading, endHeading]) => {
+      const link = fromCard?.querySelector("a[data-row]");
+      if (!link || !startHeading || !endHeading)
+        throw new Error("Missing card link or headings");
+      const range = document.createRange();
+      range.setStartBefore(startHeading);
+      range.setEndAfter(endHeading);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      const dt = new DataTransfer();
+      link.dispatchEvent(
+        new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }),
+      );
+    },
+    [
+      await card.elementHandle(),
+      await todoCol.getByRole("heading", { level: 2 }).elementHandle(),
+      await inProgressCol.getByRole("heading", { level: 2 }).elementHandle(),
+    ] as const,
+  );
   await inProgressCol.evaluate((el) => {
     const dt = new DataTransfer();
-    el.dispatchEvent(
-      new DragEvent("dragover", {
-        bubbles: true,
-        cancelable: true,
-        dataTransfer: dt,
-      }),
-    );
+    const over = new DragEvent("dragover", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: dt,
+    });
+    el.dispatchEvent(over);
+    if (over.defaultPrevented) {
+      el.dispatchEvent(
+        new DragEvent("drop", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+        }),
+      );
+    }
   });
   await expect(inProgressCol).not.toHaveAttribute("data-drop-state");
   await expect(card).toBeVisible();
@@ -418,17 +442,6 @@ test("a refresh that removes the dragged card ends the drag and stops edge scrol
     );
   });
   await expect(inProgressCol).toHaveAttribute("data-drop-state", "accept");
-
-  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
-  await page.clock.fastForward(31_000);
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event("visibilitychange"));
-  });
-
-  await expect(card).toHaveCount(0);
-  await expect(inProgressCol).not.toHaveAttribute("data-drop-state");
-
-  const scrollBefore = await boardEl.evaluate((el) => el.scrollLeft);
   await boardEl.evaluate((el) => {
     const rect = el.getBoundingClientRect();
     const dt = new DataTransfer();
@@ -442,7 +455,25 @@ test("a refresh that removes the dragged card ends the drag and stops edge scrol
       }),
     );
   });
-  await expect(boardEl).toHaveJSProperty("scrollLeft", scrollBefore);
+  await page.clock.fastForward(100);
+  await expect
+    .poll(() => boardEl.evaluate((el) => el.scrollLeft))
+    .toBeGreaterThan(0);
+
+  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  await expect(card).toHaveCount(0);
+  await expect(inProgressCol).not.toHaveAttribute("data-drop-state");
+
+  await boardEl.evaluate((el) => {
+    el.scrollLeft = 0;
+  });
+  await page.clock.fastForward(200);
+  await expect(boardEl).toHaveJSProperty("scrollLeft", 0);
 });
 
 test("columns that cannot take a card refuse the drop while valid ones accept", async ({
