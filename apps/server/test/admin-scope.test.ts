@@ -373,7 +373,7 @@ test("lists, totals, related tasks and the inbox leave out projects a workspace 
   }
 }, 60_000);
 
-test("a public team opens its reads to the session of a person who has not joined, and changes no other answer of a session, a token without the admin scope, an MCP client or an agent", async () => {
+test("a public team opens its reads and its writes to the session of a person who has not joined, and changes no other answer of a session, a token without the admin scope, an MCP client or an agent", async () => {
   const setup = await hiddenProject();
   const { workspace, app, mia, ada, ops, task, blocked } = setup;
   const noah = setup.outsider.as;
@@ -409,9 +409,10 @@ test("a public team opens its reads to the session of a person who has not joine
     ["notifications", "GET", "/api/v1/notifications"],
     ["events", "GET", "/api/v1/events?limit=500"],
   ];
-  const answers = async (access: Access) => {
+  const sentReads = sent.filter(([, method]) => method === "GET");
+  const answers = async (access: Access, requests = sent) => {
     const all: [request: string, status: number, body: unknown][] = [];
-    for (const [kind, method, path, body] of sent) {
+    for (const [kind, method, path, body] of requests) {
       const answer = await send(app, method, path, { ...access, body });
       all.push([`${kind} ${method}`, answer.status, answer.body]);
     }
@@ -454,6 +455,7 @@ test("a public team opens its reads to the session of a person who has not joine
     "statuses GET",
     "labels GET",
     "label groups GET",
+    "view preferences GET",
     "tasks GET",
     "tasks GET",
     "tasks GET",
@@ -472,8 +474,10 @@ test("a public team opens its reads to the session of a person who has not joine
     "related task GET",
   ];
   for (const [name, access] of Object.entries(visitors)) {
-    const closed = before.get(name) ?? [];
-    const opened = (await answers(access)).filter(
+    const closed = (before.get(name) ?? []).filter(([request]) =>
+      request.endsWith(" GET"),
+    );
+    const opened = (await answers(access, sentReads)).filter(
       (answer, index) => !isDeepStrictEqual(answer, closed[index]),
     );
     const expected =
@@ -488,6 +492,19 @@ test("a public team opens its reads to the session of a person who has not joine
     const listCount = access === setup.outsider ? 7 : 6;
     for (const [request, , body] of opened.slice(-listCount)) {
       expect(JSON.stringify(body), `${name}: ${request}`).toContain(ops.id);
+    }
+  }
+  for (const [name, access] of Object.entries(visitors)) {
+    for (const [kind, method, path, body] of await setup.requests()) {
+      if (method === "GET") continue;
+      const { status, text } = await send(app, method, path, {
+        ...access,
+        body,
+      });
+      const label = `${name}: ${kind} ${method} ${text}`;
+      if (path === `/api/v1/comments/${setup.comment}`) {
+        expect(status, label).toBe(403);
+      } else expect(accepted, label).toContain(status);
     }
   }
 }, 120_000);

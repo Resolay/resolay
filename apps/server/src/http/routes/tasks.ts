@@ -20,14 +20,14 @@ import {
   withTeamId,
 } from "@resolay/schema";
 import { type Database, readSnapshot } from "../../db/client.ts";
-import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
+import { editPair, linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
-import { holdCallerRole } from "../../db/locks.ts";
 import {
   outcomeVisibility,
   showChangeOutcome,
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
+import { callerInSnapshot } from "../../db/outcomes.ts";
 import { linksOf, pullRequestStateOf } from "../../db/pull-requests.ts";
 import {
   createTask,
@@ -48,8 +48,8 @@ import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
-  authorize,
   authorizeVisit,
+  authorizeWrite,
   type Caller,
 } from "../caller.ts";
 import {
@@ -92,10 +92,11 @@ async function showWriteResult(
     body.task.outcomeId || body.change?.change.changes.outcomeId;
   if (!replayed && !projectReferences) return body;
   return db.transaction(async (tx) => {
-    if (replayed && !(await locateCurrentTask(tx, caller, body.task.id)))
-      return null;
+    const reader = replayed ? await callerInSnapshot(tx, caller) : caller;
+    if (!reader) return null;
+    if (replayed && !(await locateTask(tx, reader, body.task.id))) return null;
     if (!projectReferences) return body;
-    const visible = await outcomeVisibility(tx, caller);
+    const visible = await outcomeVisibility(tx, reader);
     return {
       task: showTaskOutcome(body.task, visible),
       change: body.change && {
@@ -181,7 +182,7 @@ export function registerTaskRoutes(
 
   const createWithTeam = withTeamBody(createTaskRoute, "projectId", "teamId");
   app.openapi(createWithTeam, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const request = c.req.valid("json");
@@ -209,7 +210,7 @@ export function registerTaskRoutes(
 
   const updateWithTeam = withTeamBody(updateTaskRoute, "projectId", "teamId");
   app.openapi(updateWithTeam, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
@@ -244,7 +245,7 @@ export function registerTaskRoutes(
     [restoreTaskRoute, false],
   ] as const) {
     app.openapi(route, async (c) => {
-      const auth = authorize(c, "tasks:write");
+      const auth = authorizeWrite(c, "tasks:write");
       if ("denied" in auth) return auth.denied;
       const { actor } = auth.caller;
       const { ref } = c.req.valid("param");
@@ -286,7 +287,7 @@ export function registerTaskRoutes(
   });
 
   app.openapi(createDependencyRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
@@ -299,10 +300,7 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      async (tx) => {
-        await holdCallerRole(tx, auth.caller);
-        return linkTasks(tx, auth.caller, ref, request.blockerId);
-      },
+      (tx) => editPair(tx, auth.caller, ref, request.blockerId, linkTasks),
       ({ dependency, created }) => ({
         status: created ? 201 : 200,
         body: dependency,
@@ -328,7 +326,7 @@ export function registerTaskRoutes(
   });
 
   app.openapi(deleteDependencyRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref, blockerRef } = c.req.valid("param");
@@ -340,10 +338,7 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         null,
       ),
-      async (tx) => {
-        await holdCallerRole(tx, auth.caller);
-        return unlinkTasks(tx, auth.caller, ref, blockerRef);
-      },
+      (tx) => editPair(tx, auth.caller, ref, blockerRef, unlinkTasks),
       () => ({ status: 204, body: null }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);

@@ -7,9 +7,9 @@ import {
   viewPreferencesOf,
 } from "@resolay/schema";
 import { z } from "zod";
-import { holdCallerRole } from "../../db/locks.ts";
 import {
   deleteViewPreferences,
+  holdView,
   namedViewPreferences,
   replacePreferences,
   saveViewPreferences,
@@ -18,7 +18,7 @@ import {
   visibleTo,
 } from "../../db/view-preferences.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeHuman } from "../caller.ts";
+import { type AppEnv, authorizeHuman, visiting } from "../caller.ts";
 import { problem, validationProblem } from "../problem.ts";
 import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
@@ -27,7 +27,7 @@ export function registerViewPreferencesRoutes(
   { db }: AppDependencies,
 ): void {
   app.openapi(withTeamQuery(listViewPreferencesRoute), async (c) => {
-    const auth = authorizeHuman(c, "read");
+    const auth = visiting(authorizeHuman(c, "read"));
     if ("denied" in auth) return auth.denied;
     const { viewType, project: key } = c.req.valid("query");
     const scope = await visibleProjectId(db, auth.caller, key);
@@ -45,31 +45,33 @@ export function registerViewPreferencesRoutes(
     "team",
   );
   app.openapi(createWithTeam, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = visiting(authorizeHuman(c, "tasks:write"));
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
     const saved = await db.transaction(async (tx) => {
-      await holdCallerRole(tx, auth.caller);
       const scope = await visibleProjectId(
         tx,
         auth.caller,
         "project" in request ? request.project : undefined,
       );
       if ("problem" in scope) return scope;
-      return saveViewPreferences(tx, {
+      const view = {
         type: request.type,
         viewType: request.viewType,
         projectId: scope.projectId,
         userId: request.type === "user" ? auth.user.id : null,
         preferences: request.preferences,
-      });
+      };
+      return (await holdView(tx, auth.caller, view))
+        ? saveViewPreferences(tx, view)
+        : { problem: "not-found" as const };
     });
     if ("problem" in saved) return problem(c, saved.problem);
     return c.json(saved, 201);
   });
 
   app.openapi(updateViewPreferencesRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = visiting(authorizeHuman(c, "tasks:write"));
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const row = await namedViewPreferences(db, id);
@@ -84,8 +86,7 @@ export function registerViewPreferencesRoutes(
       return problem(c, "validation", { errors });
     }
     const updated = await db.transaction(async (tx) => {
-      await holdCallerRole(tx, auth.caller);
-      return (await visibleTo(tx, auth.caller, row))
+      return (await holdView(tx, auth.caller, row))
         ? replacePreferences(tx, id, change.data.preferences)
         : undefined;
     });
@@ -94,7 +95,7 @@ export function registerViewPreferencesRoutes(
   });
 
   app.openapi(deleteViewPreferencesRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = visiting(authorizeHuman(c, "tasks:write"));
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const row = await namedViewPreferences(db, id);
