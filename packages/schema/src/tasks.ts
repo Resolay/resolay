@@ -10,7 +10,8 @@ import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
-import { StatusId, StatusType } from "./statuses.ts";
+import { StatusId } from "./status-id.ts";
+import { StatusType } from "./statuses.ts";
 import { teamAlias } from "./team-input.ts";
 
 export const TaskId = z.uuid().brand<"TaskId">().openapi("TaskId");
@@ -315,7 +316,7 @@ export const TaskChanges = z
     }),
     pullRequest: fieldChange(z.nullable(z.string())).openapi({
       description:
-        "The address of a pull request that was linked, as `to`, or unlinked, as `from`. The other side is null.",
+        "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status.",
     }),
   })
   .openapi("TaskChanges", {

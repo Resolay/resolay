@@ -24,7 +24,7 @@ When GitHub does not answer a read, the page keeps the last list and its time, a
 
 ## Who sees what
 
-Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them. Anyone who can open a pull request between branches of these repositories can link it to tasks of every Team by naming them, even without an account here: people who can push, members of the organization, and readers of a private repository. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see. In an organization, a repository's admin can add it too, unless an owner turned that off in step 5. To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
+Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them. Anyone who can open a pull request between branches of these repositories can link it to tasks of every Team by naming them, and so change their status, even without an account here: people who can push, members of the organization, and readers of a private repository. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see. In an organization, a repository's admin can add it too, unless an owner turned that off in step 5. To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
 
 ## Links that pull requests add
 
@@ -54,6 +54,28 @@ A word also counts for a list, as in `Fixes ENG-42, ENG-43 and ENG-44`. If a pul
 - A link that a person or an agent removed does not come back by itself, also after the repository was renamed. There is one exception: the link was removed while the repository was missing from the list, and the repository came back under a new name while another repository had its old one.
 
 The server keeps none of the branch names and descriptions that it reads.
+
+## Status changes
+
+A task moves to another status when its linked pull requests reach a new stage. Each Team chooses the statuses in its settings, under **Pull requests**.
+
+| Stage     | Reached when                                                         | Default                        |
+| --------- | -------------------------------------------------------------------- | ------------------------------ |
+| Draft     | The pull request is a draft                                          | No change                      |
+| Opened    | It is open and no draft                                              | The first **Started** status   |
+| In review | A review is requested, or its review is approved or asks for changes | No change                      |
+| Merged    | It is merged                                                         | The first **Completed** status |
+
+A stage with **No change** uses the status of the stage above it, except **Merged**, which then leaves the task as it is.
+
+- **Several pull requests.** The stage is **Merged** when every link that closes the task is merged. Until then, the open pull request with the lowest stage counts. A pull request that was closed without a merge does not count. A link that someone added closes the task.
+- **Kinds.** A link that contributes moves the task at every stage except **Merged**. A link that relates never does.
+- **Only forward.** A task moves to a status that comes later in the order of its Team, and never out of a completed or canceled status. An archived task does not move.
+- **Statuses set by hand.** Someone who changes the status keeps it until the pull requests reach a stage with another status. If a stage leads to the same status as the one before, the task stays where the person put it.
+- **Old merges.** A merge from before the repository came into the list, or from before someone added the link, changes nothing.
+- **Waiting.** The task stays as it is until the server has read each of its pull requests once. One that GitHub answers with `403` or `404` does not count.
+
+The server's own actor makes the change, and the history names the pull request. When a merge also moves the task to a completed status, a subscriber gets one notification, the one for the status.
 
 ## What the app may do
 

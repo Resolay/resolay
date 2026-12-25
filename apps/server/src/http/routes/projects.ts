@@ -39,8 +39,12 @@ import {
   type ProjectRefusal,
   projectFor,
   projectKeyIs,
+  pullRequestStatusesColumn,
+  pullRequestStatusesOf,
   readsTeam,
   reserveProjectKey,
+  savePullRequestStatuses,
+  statusesOf,
   toActorSummary,
   toProject,
   toProjectMember,
@@ -111,7 +115,12 @@ export function registerProjectRoutes(
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const rows = await db
-      .select({ id: project.id, row: project, myRole: projectMember.role })
+      .select({
+        id: project.id,
+        row: project,
+        myRole: projectMember.role,
+        pullRequestStatuses: pullRequestStatusesColumn,
+      })
       .from(project)
       .leftJoin(
         projectMember,
@@ -174,7 +183,7 @@ export function registerProjectRoutes(
   });
 
   registerTeamRoute(app, [updateProjectRoute, updateTeamRoute], async (c) => {
-    const change = c.req.valid("json");
+    const { pullRequestStatuses: chosen = {}, ...change } = c.req.valid("json");
     const { visibility } = change;
     const auth =
       visibility === undefined
@@ -184,7 +193,9 @@ export function registerProjectRoutes(
     const { actor: me } = auth.caller;
     const team = projectKeyIs(c.req.valid("param").key);
     const { result } = await transactWithEvents<
-      ProjectRefusal | { problem: "project-key-taken" } | Project
+      | ProjectRefusal
+      | { problem: "project-key-taken" | "status-not-in-project" }
+      | Project
     >(db, async (tx) => {
       const delegates =
         visibility === undefined
@@ -196,12 +207,21 @@ export function registerProjectRoutes(
       });
       if ("problem" in lookup) return { result: lookup, events: [] };
       const { row: before, myRole } = lookup.found;
+      const own = await statusesOf(tx, before.id);
+      if (
+        Object.values(chosen).some(
+          (id) => id && !own.some((status) => status.id === id),
+        )
+      ) {
+        return { result: { problem: "status-not-in-project" }, events: [] };
+      }
       if (
         change.key !== undefined &&
         !(await reserveProjectKey(tx, change.key, before.id))
       ) {
         return { result: { problem: "project-key-taken" }, events: [] };
       }
+      await savePullRequestStatuses(tx, before.id, chosen);
       const row =
         Object.keys(change).length === 0
           ? before
@@ -233,7 +253,11 @@ export function registerProjectRoutes(
           ? await returnDelegatedTasks(tx, delegates, "closed", row.id)
           : [];
       return {
-        result: toProject({ row, myRole }),
+        result: toProject({
+          row,
+          myRole,
+          pullRequestStatuses: await pullRequestStatusesOf(tx, row.id),
+        }),
         events:
           Object.keys(previous).length === 0
             ? []

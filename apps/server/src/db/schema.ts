@@ -26,6 +26,7 @@ import {
   ProjectRole,
   type PullRequestDetails,
   type PullRequestLinkKind,
+  type PullRequestStage,
   PushChannel,
   type PushSubscriptionId,
   projectKeyPattern,
@@ -1070,6 +1071,26 @@ export const status = pgTable(
   ],
 );
 
+export const teamPullRequestStatus = pgTable(
+  "team_pull_request_status",
+  {
+    projectId: uuid()
+      .notNull()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    stage: text().notNull().$type<PullRequestStage>(),
+    statusId: uuid().$type<StatusId>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.stage] }),
+    foreignKey({
+      name: "team_pull_request_status_in_project",
+      columns: [table.statusId, table.projectId],
+      foreignColumns: [status.id, status.projectId],
+    }).onDelete("cascade"),
+  ],
+);
+
 export const labelGroup = pgTable(
   "label_group",
   {
@@ -1222,6 +1243,7 @@ export const task = pgTable(
     completedAt: instant(),
     canceledAt: instant(),
     archivedAt: instant(),
+    pullRequestStage: text().$type<PullRequestStage>(),
   },
   (table) => [
     foreignKey({
@@ -1806,6 +1828,7 @@ export const githubRepository = pgTable(
     owner: text().notNull(),
     name: text().notNull(),
     private: boolean().notNull(),
+    connectedAt: instant().notNull().defaultNow(),
     pullsReadUntil: instant().notNull().defaultNow(),
     pullsDueAt: instant().notNull().defaultNow(),
     pullsEtag: text(),
@@ -1815,6 +1838,7 @@ export const githubRepository = pgTable(
       "github_repository_lower_case",
       sql`${table.owner} = lower(${table.owner}) AND ${table.name} = lower(${table.name})`,
     ),
+    index("github_repository_owner_name").on(table.owner, table.name),
   ],
 );
 

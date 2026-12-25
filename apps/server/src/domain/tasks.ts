@@ -9,6 +9,8 @@ import {
   type LabelId,
   type OutcomeId,
   type ProjectId,
+  type PullRequestStage,
+  type PullRequestStatuses,
   type StatusId,
   StatusType,
   type Task,
@@ -39,6 +41,7 @@ import {
   type LinkEdits,
   type LinkPlan,
   type PullRequestField,
+  statusAtStage,
 } from "./pull-requests.ts";
 
 export type TaskPatch = Omit<
@@ -94,6 +97,7 @@ export type TaskContext = {
   visitors?: ReadonlySet<ActorId>;
   graph: TaskGraphContext;
   links?: LinkEdits | undefined;
+  movedBy?: string;
   at: string;
   ids: { change: TaskChangeId; comment: CommentId };
 };
@@ -164,6 +168,22 @@ function closestStatus(
       (a, b) => distance(a) - distance(b) || rank(a.type) - rank(b.type),
     )[0]
   );
+}
+
+export function statusForStage(
+  { statusId, archivedAt }: Pick<Task, "statusId" | "archivedAt">,
+  from: PullRequestStage | null,
+  to: PullRequestStage | null,
+  chosen: PullRequestStatuses,
+  statuses: readonly { id: string; type: StatusType }[],
+): StatusId | null {
+  const target = statusAtStage(to, chosen);
+  const at = statuses.findIndex((status) => status.id === statusId);
+  const current = statuses[at];
+  if (!current || archivedAt || isResolved(current.type)) return null;
+  if (target === statusAtStage(from, chosen)) return null;
+  const forward = statuses.findIndex((status) => status.id === target) > at;
+  return forward ? target : null;
 }
 
 export type Mover = "member" | "outsider";
@@ -397,6 +417,9 @@ export function applyTaskPatch(
     ...(moved && {
       projectId: { from: before.projectId, to: place.projectId },
       identifier: { from: before.identifier, to: place.identifier },
+    }),
+    ...(context.movedBy && {
+      pullRequest: { from: context.movedBy, to: context.movedBy },
     }),
   });
   const relay = handOffFields.some((field) => changes[field] !== undefined);

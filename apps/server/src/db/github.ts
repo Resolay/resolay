@@ -1,7 +1,10 @@
 import { and, asc, eq, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { transactWithEvents } from "../events/log.ts";
 import type { Database, Queryable, Transaction } from "./client.ts";
-import { bindPullRequests } from "./pull-requests.ts";
+import { lockTaskGraph } from "./locks.ts";
+import { bindPullRequests, oldestLinked } from "./pull-requests.ts";
 import { githubApp, githubRepository } from "./schema.ts";
+import { followStages } from "./tasks.ts";
 
 export type StoredGitHubApp = typeof githubApp.$inferSelect;
 
@@ -87,7 +90,8 @@ export async function saveRepositoryList(
   startedAt: Date,
   { installation, repositories }: RepositoryList,
 ): Promise<void> {
-  await db.transaction(async (tx) => {
+  await transactWithEvents(db, async (tx) => {
+    await lockTaskGraph(tx);
     const current = await tx
       .update(githubApp)
       .set({
@@ -102,7 +106,7 @@ export async function saveRepositoryList(
         ),
       )
       .returning({ id: githubApp.id });
-    if (current.length === 0) return;
+    if (current.length === 0) return { result: null, events: [] };
     const { githubId } = githubRepository;
     const ids = repositories.map((repository) => repository.githubId);
     await tx.delete(githubRepository).where(notInArray(githubId, ids));
@@ -119,7 +123,9 @@ export async function saveRepositoryList(
           },
         });
     }
-    await bindPullRequests(tx);
+    const changed = await bindPullRequests(tx);
+    const linked = await oldestLinked(tx, changed);
+    return { result: null, events: await followStages(tx, linked) };
   });
 }
 

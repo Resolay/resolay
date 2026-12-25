@@ -288,6 +288,9 @@ async function setUpAllChannels() {
 test("subscriber pull request notifications reach Inbox Other, email, and push without GitHub's title", async () => {
   const ctx = await setUpAllChannels();
   const { workspace, team, holder, subscriber, outsider } = ctx;
+  await act(workspace, workspace.admin, "PATCH", `/api/v1/teams/${team.key}`, {
+    pullRequestStatuses: { opened: null, merged: null },
+  });
   const task = await newTask(workspace, subscriber.credentials, {
     projectId: team.id,
     title: "Ship CSV export",
