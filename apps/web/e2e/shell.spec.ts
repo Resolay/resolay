@@ -3,9 +3,10 @@ import {
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
+  setProjectMemberRoute,
 } from "@resolay/schema";
 import { admin } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn, signInElsewhere } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -77,6 +78,37 @@ test("the sidebar lists Inbox, My tasks, Activity and the teams the person has j
   await expect(
     page.getByRole("heading", { name: "Notifications", exact: true }),
   ).toBeVisible();
+});
+
+test("long team names end in an ellipsis in the sidebar and in the settings menu, and neither scrolls sideways", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会";
+  const team = await api.request(createProjectRoute, {
+    body: { key: `L${suffix()}`, name },
+  });
+  const reader = await newReader(api, team);
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: reader.user.id },
+    body: { role: "admin" },
+  });
+  await signIn(page, reader.credentials);
+  for (const [path, menu] of [
+    ["/inbox", "Main"],
+    ["/settings/account/notifications", "Settings"],
+  ] as const) {
+    await page.goto(path);
+    const nav = page.getByRole("navigation", { name: menu });
+    await expectEllipsis(nav.getByText(team.name, { exact: true }));
+    expect(
+      await nav.evaluate((element) =>
+        [element, ...element.querySelectorAll("div")].every(
+          (region) => region.scrollWidth <= region.clientWidth,
+        ),
+      ),
+    ).toBe(true);
+  }
 });
 
 test("/ replaces its history entry with /my-tasks/assigned, which lists the open tasks the person holds under My tasks with the Assigned tab", async ({
@@ -280,11 +312,15 @@ function questionsBeforeLeaving(page: Page): string[] {
 async function signOut(page: Page) {
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(({ pathname }) => pathname === "/sign-in");
 }
 
 async function loseTheSession(page: Page) {
   await page.context().clearCookies();
   await page.getByRole("link", { name: "Inbox" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Sign in again" }),
+  ).toBeVisible();
 }
 
 async function signInOnThePage(page: Page, { credentials }: Reader) {
@@ -296,6 +332,11 @@ async function signInOnThePage(page: Page, { credentials }: Reader) {
 async function signInElsewhereAndGoBack(page: Page, { credentials }: Reader) {
   await signInElsewhere(page, credentials);
   await page.goBack();
+}
+
+async function signInElsewhereAndFocus(page: Page, { credentials }: Reader) {
+  await signInElsewhere(page, credentials);
+  await page.evaluate('window.dispatchEvent(new Event("focus"))');
 }
 
 for (const [how, leave, arrive] of [
@@ -315,9 +356,9 @@ for (const [how, leave, arrive] of [
     signInElsewhereAndGoBack,
   ],
   [
-    "loses the session, the next person, who signed in elsewhere and goes back,",
+    "loses the session, the next person, who signed in elsewhere and focuses the page,",
     loseTheSession,
-    signInElsewhereAndGoBack,
+    signInElsewhereAndFocus,
   ],
 ] as const) {
   test(`after a person with a description that could not be saved ${how} opens the task without that text, and none of it is saved`, async ({
@@ -339,7 +380,6 @@ for (const [how, leave, arrive] of [
 
     const asked = questionsBeforeLeaving(page);
     await leave(page);
-    await expect(page).toHaveURL(({ pathname }) => pathname === "/sign-in");
     await page.unroute(`**/api/v1${path}`);
     await arrive(page, second);
     await page.getByRole("link", { name: "My tasks" }).click();

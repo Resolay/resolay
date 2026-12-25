@@ -6,6 +6,7 @@ import type {
   TaskChanges,
   TaskId,
 } from "@resolay/schema";
+import { pullRequestUrlPattern } from "@resolay/schema";
 import { priorityOf } from "./ui/priority.tsx";
 
 export type Names = {
@@ -25,6 +26,16 @@ function listDifference<Id>(change: ListChange<Id>) {
     added: [...after].filter((id) => !before.has(id)),
     removed: [...before].filter((id) => !after.has(id)),
   };
+}
+
+export function pullRequestSentence({
+  from,
+  to,
+}: NonNullable<TaskChanges["pullRequest"]>): string {
+  const [, owner, name, number] =
+    pullRequestUrlPattern.exec(to ?? from ?? "") ?? [];
+  const linked = owner ? `${owner}/${name}#${number}` : "a pull request";
+  return `${to === null ? "unlinked" : "linked"} ${linked}`;
 }
 
 export function describeChange(changes: TaskChanges, names: Names): string[] {
@@ -120,6 +131,9 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
         ? "restored the task"
         : "archived the task",
     );
+  }
+  if (changes.pullRequest) {
+    sentences.push(pullRequestSentence(changes.pullRequest));
   }
   const blockers = listDifference(changes.blockerIds);
   for (const id of blockers.added) {
