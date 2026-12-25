@@ -1281,6 +1281,7 @@ test("a click on a disabled button does nothing, not even to a control below it"
         .getByRole("button", { name: /^Move .* up$/ })
         .first();
       await expect(disabled).toBeDisabled();
+      await disabled.scrollIntoViewIfNeeded();
       await disabled.evaluate((button) => {
         const below = document.createElement("button");
         below.textContent = "Below";

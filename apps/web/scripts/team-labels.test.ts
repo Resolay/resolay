@@ -19,6 +19,11 @@ const allowedLabels: Record<string, readonly string[]> = {
   ],
   "/oauth-consent.ts": ["create and update tasks, projects, and task labels"],
   "/screens/team.tsx": ["Projects"],
+  "/screens/team-access.tsx": [
+    "Everyone in the workspace can then read every task, comment and history entry of this team, older ones included, and every project it takes part in.",
+    "Projects everyone can then read",
+    "This team takes part in no project.",
+  ],
   "/screens/task.tsx": ["Project", "Project:", "No project"],
   "/ui/task-compose-dialog.tsx": ["Project", "No project"],
   "/shell/app-shell.tsx": ["Projects"],

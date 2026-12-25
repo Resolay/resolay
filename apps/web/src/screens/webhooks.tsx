@@ -465,7 +465,7 @@ const kinds = [
   {
     resource: "workspace",
     label: "The workspace",
-    hint: "The events of public teams, and events outside teams, such as labels and people.",
+    hint: "The events of public teams, and events outside teams, such as labels and people. Private teams send nothing.",
   },
 ] as const;
 
