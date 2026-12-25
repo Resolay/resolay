@@ -601,7 +601,7 @@ describe("the push payload", () => {
     for (const body of [
       "**Done**, see [the\nnotes](https://a.example)\n\n- `one`\n- two",
       "<!-- hidden -->",
-      `One\n\n[Notes](https://a.example/${"b".repeat(3000)})`,
+      `One\n\n[Notes](https://a.example/${"b".repeat(1800)})`,
     ]) {
       await commentOn(workspace, ada.credentials, exported.id, body);
       await dispatchOnce(deps);

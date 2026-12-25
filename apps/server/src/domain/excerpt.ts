@@ -1,7 +1,7 @@
 import { activityExcerptLength } from "@resolay/schema";
 import MarkdownIt from "markdown-it";
 
-const parsedLength = 4_000;
+const parsedLength = 2_000;
 const tableTokenLimit = 2_000;
 const quoteLineLimit = 1_000;
 const commentOrTag =

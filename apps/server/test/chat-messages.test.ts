@@ -460,7 +460,7 @@ describe("excerpts", () => {
   });
 
   test("a note cut inside a link shows the link's text without its address", () => {
-    const body = `One\n\n${"a".repeat(480)}\n\n[Notes about the release](https://a.example/${"b".repeat(3000)})`;
+    const body = `One\n\n${"a".repeat(480)}\n\n[Notes about the release](https://a.example/${"b".repeat(1000)})`;
     const text = `One\n${"a".repeat(480)}\nNotes about th`;
     expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
       `${text}[…](${taskUrl})`,

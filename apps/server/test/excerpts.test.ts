@@ -29,15 +29,15 @@ test.each([
 
 const hidden = (length: number) => `<!--${"-".repeat(length - 7)}-->`;
 
-test("a body of 4,000 characters is read to its end", () => {
-  expect(excerpt(`${hidden(3997)}\n\na`)).toBe("a");
-  expect(excerpt(`${hidden(3997)}\n\n😀`)).toBe("😀");
+test("a body of 2,000 characters is read to its end", () => {
+  expect(excerpt(`${hidden(1997)}\n\na`)).toBe("a");
+  expect(excerpt(`${hidden(1997)}\n\n😀`)).toBe("😀");
 });
 
 test.each(["a", "😀"])(
-  "%s after the first 4,000 characters does not change the excerpt",
+  "%s after the first 2,000 characters does not change the excerpt",
   (character) => {
-    const start = `one${hidden(3997)}`;
+    const start = `one${hidden(1997)}`;
     expect(excerpt(`${start}${character}`)).toBe("one…");
     expect(excerpt(`${start}${character}${"\n\n[b](c)".repeat(1000)}`)).toBe(
       "one…",
@@ -46,29 +46,29 @@ test.each(["a", "😀"])(
 );
 
 test("the cut keeps a character of two code units whole", () => {
-  const start = `${hidden(3997)}\n\n`;
+  const start = `${hidden(1997)}\n\n`;
   expect(excerpt(`${start}😀b`)).toBe("😀…");
-  expect(excerpt("😀".repeat(4001))).toBe(`${"😀".repeat(199)}…`);
+  expect(excerpt("😀".repeat(2001))).toBe(`${"😀".repeat(199)}…`);
 });
 
 test("a shortened body with a text of 200 characters ends with an ellipsis", () => {
   const text = "a".repeat(200);
-  expect(excerpt(`${text}${hidden(3800)}`)).toBe(text);
-  expect(excerpt(`${text}${hidden(3800)}b`)).toBe(`${"a".repeat(199)}…`);
+  expect(excerpt(`${text}${hidden(1800)}`)).toBe(text);
+  expect(excerpt(`${text}${hidden(1800)}b`)).toBe(`${"a".repeat(199)}…`);
 });
 
-const wideTable = `${"|a".repeat(650)}|\n${"|-".repeat(650)}|\n${"b\n".repeat(690)}`;
+const wideTable = `${"|a".repeat(325)}|\n${"|-".repeat(325)}|\n${"b\n".repeat(345)}`;
 
 test("the excerpt of a table with many columns starts with its cells", () => {
   expect(excerpt(wideTable)).toBe(`${"a ".repeat(99)}a…`);
 });
 
 test.each([
-  ["wide spaces in a tag", `<a b=${"\u3000".repeat(3995)}`],
+  ["wide spaces in a tag", `<a b=${"\u3000".repeat(1995)}`],
   ["a table with many columns", wideTable],
-  ["4,000 open brackets", "[".repeat(4001)],
-  ["4,000 characters of empty links", "[](".repeat(1334)],
-  ["4,000 characters of star markers", "*a ".repeat(1334)],
+  ["2,000 open brackets", "[".repeat(2001)],
+  ["2,000 characters of empty links", "[](".repeat(668)],
+  ["2,000 characters of star markers", "*a ".repeat(668)],
   [
     "link openings before many wide spaces",
     `${"\\[](".repeat(166)}${"\u00a0".repeat(1313)})x`.padEnd(20_000, "x"),
@@ -82,7 +82,7 @@ test.each([
         return performance.now() - start;
       }),
     );
-  const small = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(398)}`);
+  const small = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(198)}`);
   expect(fastest(body) / small).toBeLessThan(16);
 });
 
@@ -99,18 +99,18 @@ test("an image without a description shows as Image", () => {
   );
 });
 
-const address = `https://a.example/${"x".repeat(3000)}`;
+const address = `https://a.example/${"x".repeat(1800)}`;
 
 test.each([
   ["a link", `[**Bold** Notes](${address})`, "Bold Notes"],
   [
     "a link with backticks",
-    `[Go](https://a.example/\`FIRST\`/${"x".repeat(3000)})`,
+    `[Go](https://a.example/\`FIRST\`/${"x".repeat(1800)})`,
     "Go",
   ],
   [
     "a link with an entity",
-    `[Go](https://a.example/&#9;/${"x".repeat(3000)})`,
+    `[Go](https://a.example/&#9;/${"x".repeat(1800)})`,
     "Go",
   ],
   [
@@ -129,15 +129,15 @@ test.each([
     "Use grep '*critical' logs. [foo](bar Notes",
   ],
 ])(
-  "%s keeps its text next to a 3,000-character address",
+  "%s keeps its text next to a 1,800-character address",
   (_name, body, text) => {
     expect(excerpt(body)).toBe(text);
     expect(emailed(body).quoted.join(" ").replaceAll("> ", "")).toBe(text);
   },
 );
 
-test("a link that is open after 4,000 characters shows as it was written", () => {
-  const body = `[Notes](https://a.example/${"x".repeat(4000)})`;
+test("a link that is open after 2,000 characters shows as it was written", () => {
+  const body = `[Notes](https://a.example/${"x".repeat(2000)})`;
   expect(excerpt(body)).toBe(`${body.slice(0, 199)}…`);
 });
 
@@ -225,7 +225,7 @@ test.each([
 );
 
 test("an email quote cut inside a link has at most 500 characters and no part of the link's address", () => {
-  const body = `One\n\n${"a".repeat(480)}\n\n[Notes about the release](${address})`;
+  const body = `One\n\n${"a".repeat(480)}\n\n[Notes about the release](https://a.example/${"x".repeat(1000)})`;
   const { quoted, html } = emailed(body);
   expect(quoted).toEqual([
     "> One",
