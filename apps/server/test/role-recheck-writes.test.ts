@@ -1,10 +1,28 @@
 import { ChatIntegration, Label, LabelGroup, User } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { send } from "./client.ts";
+import { database } from "../src/db/client.ts";
+import { newEvent, transactWithEvents } from "../src/events/log.ts";
+import { type Credentials, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
-import { addUser, createProject, setUpWorkspace } from "./fixtures.ts";
-import { heldTransaction, runInLockOrder } from "./held-locks.ts";
+import { fakeSamlIdp } from "./fake-saml-idp.ts";
+import {
+  addUser,
+  agentToken,
+  createProject,
+  personalToken,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { storeGitHubApp } from "./github-fixtures.ts";
+import {
+  heldTransaction,
+  runInLockOrder,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
+import { trustLoopbackCertificate } from "./loopback-tls.ts";
+import { startReceiver } from "./receiver.ts";
 import {
   act,
   addStatus,
@@ -363,4 +381,781 @@ test("a write that holds the role of its caller commits before a role change tha
     [fixtures.team],
   );
   expect(rows).toEqual([{ name: "Led" }]);
+}, 30000);
+
+const administrativeTables = [
+  "workspace",
+  "invite",
+  "actor",
+  "agent",
+  "api_token",
+  "oauth_client",
+  "oauth_client_approval",
+  "oauth_grant",
+  "identity_provider",
+  "webhook_subscription",
+  "webhook_delivery",
+  "user_totp",
+  "github_app",
+  "auth_audit",
+  "event",
+];
+
+type Administrator = {
+  workspace: Workspace;
+  eve: { credentials: Credentials; id: string };
+};
+type Sending = {
+  method: string;
+  path: string;
+  body?: unknown;
+  as?: Credentials;
+};
+type AdministrativeWrite = [
+  name: string,
+  prepare: (administrator: Administrator) => Sending | Promise<Sending>,
+  lockedFirst?: "workspace" | "identity_provider",
+];
+
+async function administrator(): Promise<Administrator> {
+  const workspace = await setUpWorkspace();
+  return { workspace, eve: await addUser(workspace, "eve", "admin") };
+}
+
+function sending({ workspace, eve }: Administrator, sent: Sending) {
+  return send(workspace.app, sent.method, `/api/v1/${sent.path}`, {
+    as: sent.as ?? eve.credentials,
+    body: sent.body,
+  });
+}
+
+async function made<Body = { id: string }>(
+  administrator: Administrator,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Body> {
+  const sent = await sending(administrator, { method, path, body });
+  expect(sent.status, sent.text).toBeLessThan(300);
+  return sent.body as Body;
+}
+
+const bot = { handle: "bot", displayName: "Bot" };
+const hook = { url: "http://127.0.0.1/hook" };
+const client = {
+  name: "Desk",
+  redirectUris: ["https://client.example.test/callback"],
+  tokenEndpointAuthMethod: "client_secret_basic",
+};
+const provider = {
+  preset: "generic-oidc",
+  slug: "corp",
+  displayName: "Corp",
+  passwordSignIn: true,
+  fields: {
+    issuer: "https://203.0.113.20/corp/",
+    clientId: "resolay-client",
+    clientSecret: "client-secret-value",
+  },
+};
+const providers = "admin/identity-providers";
+const clients = "admin/oauth-clients";
+const approvals = "admin/oauth-client-approvals";
+
+async function personWithSecondFactor({ workspace }: Administrator) {
+  const mia = await addUser(workspace, "mia");
+  await workspace.pool.query(
+    "INSERT INTO user_totp (user_id, secret, last_used_step) VALUES ($1, '\\x00', 1)",
+    [mia.id],
+  );
+  return mia;
+}
+
+async function previewOf(administrator: Administrator): Promise<string> {
+  const receiver = await startReceiver(trustLoopbackCertificate());
+  const clientId = new URL("/client.json", receiver.url).href;
+  receiver.respondWith([
+    {
+      status: 200,
+      headers: { "cache-control": "max-age=3600" },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_name: "Metadata client",
+        redirect_uris: ["http://127.0.0.1:33418/callback"],
+      }),
+    },
+  ]);
+  const shown = await made<{ preview: string }>(
+    administrator,
+    "POST",
+    `${approvals}/preview`,
+    { clientId },
+  );
+  return shown.preview;
+}
+
+const administrativeWrites: AdministrativeWrite[] = [
+  [
+    "changing the workspace",
+    () => ({
+      method: "PATCH",
+      path: "workspace",
+      body: { name: "Other", auditRetentionDays: 30 },
+    }),
+    "workspace",
+  ],
+  [
+    "inviting a person",
+    () => ({
+      method: "POST",
+      path: "invites",
+      body: { email: "new@example.com", role: "member" },
+    }),
+  ],
+  [
+    "withdrawing an invite",
+    async (administrator) => {
+      const invite = await made(administrator, "POST", "invites", {
+        email: "new@example.com",
+        role: "member",
+      });
+      return { method: "DELETE", path: `invites/${invite.id}` };
+    },
+  ],
+  [
+    "changing the sign-in policy",
+    () => ({
+      method: "PATCH",
+      path: "admin/auth-policy",
+      body: { passwordSignIn: true },
+    }),
+    "workspace",
+  ],
+  ["creating an agent", () => ({ method: "POST", path: "agents", body: bot })],
+  [
+    "changing an agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      return {
+        method: "PATCH",
+        path: `agents/${agent.id}`,
+        body: { displayName: "Robot" },
+      };
+    },
+  ],
+  [
+    "rotating the secret of an agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      return { method: "POST", path: `agents/${agent.id}/rotate-secret` };
+    },
+  ],
+  [
+    "revoking a token of an agent",
+    async (administrator) => {
+      const agent = await made<{
+        id: string;
+        clientId: string;
+        clientSecret: string;
+      }>(administrator, "POST", "agents", bot);
+      await agentToken(administrator.workspace, agent);
+      const { rows } = await administrator.workspace.pool.query(
+        "SELECT id FROM api_token WHERE actor_id = $1",
+        [agent.id],
+      );
+      return {
+        method: "DELETE",
+        path: `agents/${agent.id}/tokens/${rows[0].id}`,
+      };
+    },
+  ],
+  [
+    "revoking an OAuth grant of an agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      const registered = await made(administrator, "POST", clients, client);
+      const { rows } = await administrator.workspace.pool.query<{ id: string }>(
+        `WITH granted AS (
+           INSERT INTO oauth_grant (id, user_id, agent_id, client_id, resource, scopes)
+           VALUES (gen_random_uuid(), $1, $2, $3, '/mcp', '{read}') RETURNING id
+         )
+         INSERT INTO oauth_refresh_token (hash, grant_id, expires_at)
+         SELECT '\\x00', id, now() + interval '1 day' FROM granted
+         RETURNING grant_id AS id`,
+        [administrator.eve.id, agent.id, registered.id],
+      );
+      return {
+        method: "DELETE",
+        path: `agents/${agent.id}/oauth-grants/${rows[0]?.id}`,
+      };
+    },
+  ],
+  [
+    "setting the webhook of an agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      return { method: "PUT", path: `agents/${agent.id}/webhook`, body: hook };
+    },
+  ],
+  [
+    "deleting the webhook of an agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      const path = `agents/${agent.id}/webhook`;
+      await made(administrator, "PUT", path, hook);
+      return { method: "DELETE", path };
+    },
+  ],
+  [
+    "changing the OAuth client policy",
+    () => ({
+      method: "PATCH",
+      path: "admin/oauth-client-policy",
+      body: { registeredClientsOnly: true },
+    }),
+    "workspace",
+  ],
+  [
+    "registering an OAuth client",
+    () => ({ method: "POST", path: clients, body: client }),
+  ],
+  [
+    "disabling an OAuth client",
+    async (administrator) => {
+      const registered = await made(administrator, "POST", clients, client);
+      return {
+        method: "PATCH",
+        path: `${clients}/${registered.id}`,
+        body: { disabled: true },
+      };
+    },
+  ],
+  [
+    "rotating the secret of an OAuth client",
+    async (administrator) => {
+      const registered = await made(administrator, "POST", clients, client);
+      return {
+        method: "POST",
+        path: `${clients}/${registered.id}/rotate-secret`,
+      };
+    },
+  ],
+  [
+    "approving an OAuth client document",
+    async (administrator) => ({
+      method: "POST",
+      path: approvals,
+      body: { preview: await previewOf(administrator) },
+    }),
+  ],
+  [
+    "disabling an OAuth client approval",
+    async (administrator) => {
+      const approval = await made(administrator, "POST", approvals, {
+        preview: await previewOf(administrator),
+      });
+      return {
+        method: "PATCH",
+        path: `${approvals}/${approval.id}`,
+        body: { disabled: true },
+      };
+    },
+  ],
+  [
+    "adding an identity provider",
+    () => ({ method: "POST", path: providers, body: provider }),
+    "workspace",
+  ],
+  [
+    "changing an identity provider",
+    async (administrator) => {
+      const added = await made(administrator, "POST", providers, provider);
+      return {
+        method: "PATCH",
+        path: `${providers}/${added.id}`,
+        body: { displayName: "Company" },
+      };
+    },
+    "workspace",
+  ],
+  [
+    "refreshing the metadata of an identity provider",
+    async (administrator) => {
+      const idp = fakeSamlIdp({
+        acsUrl: "https://resolay.test/acs",
+        entityId: "https://resolay.test/sp",
+      });
+      const added = await made(administrator, "POST", providers, {
+        preset: "generic-saml",
+        slug: "corp",
+        displayName: "Corp",
+        fields: { metadata: idp.metadata() },
+      });
+      return {
+        method: "POST",
+        path: `${providers}/${added.id}/refresh-metadata`,
+      };
+    },
+    "identity_provider",
+  ],
+  [
+    "deleting an identity provider",
+    async (administrator) => {
+      const added = await made(administrator, "POST", providers, provider);
+      return { method: "DELETE", path: `${providers}/${added.id}` };
+    },
+    "workspace",
+  ],
+  [
+    "disconnecting GitHub",
+    async ({ workspace }) => {
+      await storeGitHubApp(workspace, "a private key");
+      return { method: "DELETE", path: "admin/github/connection" };
+    },
+  ],
+  [
+    "adding a webhook",
+    () => ({ method: "POST", path: "webhooks", body: hook }),
+  ],
+  [
+    "adding a webhook with a token limited to webhooks",
+    async (administrator) => {
+      const { workspace, eve } = administrator;
+      const as = await personalToken(workspace, eve.credentials, [
+        "webhooks:manage",
+      ]);
+      expect(
+        (await send(workspace.app, "GET", "/api/v1/webhooks", { as })).status,
+      ).toBe(200);
+      return { method: "POST", path: "webhooks", body: hook, as };
+    },
+  ],
+  [
+    "changing a webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", hook);
+      return {
+        method: "PATCH",
+        path: `webhooks/${added.id}`,
+        body: { description: "Build" },
+      };
+    },
+  ],
+  [
+    "deleting a webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", hook);
+      return { method: "DELETE", path: `webhooks/${added.id}` };
+    },
+  ],
+  [
+    "rotating the secret of a webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", hook);
+      return { method: "POST", path: `webhooks/${added.id}/rotate-secret` };
+    },
+  ],
+  [
+    "replaying events to a webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", hook);
+      const ping = await made<{ seq: number }>(
+        administrator,
+        "POST",
+        `webhooks/${added.id}/ping`,
+      );
+      return {
+        method: "POST",
+        path: `webhooks/${added.id}/replay`,
+        body: { fromSeq: ping.seq },
+      };
+    },
+  ],
+  [
+    "pinging a webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", hook);
+      return { method: "POST", path: `webhooks/${added.id}/ping` };
+    },
+  ],
+  [
+    "changing a webhook of another person with a token limited to webhooks",
+    async ({ workspace, eve }) => {
+      const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
+        as: workspace.admin,
+        body: hook,
+      });
+      const as = await personalToken(workspace, eve.credentials, [
+        "webhooks:manage",
+      ]);
+      expect(
+        (await send(workspace.app, "GET", "/api/v1/webhooks", { as })).status,
+      ).toBe(200);
+      return {
+        method: "PATCH",
+        path: `webhooks/${(sent.body as { id: string }).id}`,
+        body: { description: "Build" },
+        as,
+      };
+    },
+  ],
+  [
+    "changing the role of a person",
+    async ({ workspace }) => {
+      const mia = await addUser(workspace, "mia");
+      return {
+        method: "PATCH",
+        path: `users/${mia.id}`,
+        body: { role: "admin" },
+      };
+    },
+  ],
+  [
+    "resetting the second factor of a person",
+    async (administrator) => {
+      const mia = await personWithSecondFactor(administrator);
+      return { method: "DELETE", path: `users/${mia.id}/totp` };
+    },
+  ],
+];
+
+async function storedIn({ pool }: Workspace, tables: string[]) {
+  const { rows } = await pool.query(
+    tables
+      .map(
+        (table) =>
+          `SELECT '${table}' AS name, json_agg(stored ORDER BY stored::text) AS rows FROM ${table} stored`,
+      )
+      .join(" UNION ALL "),
+  );
+  return rows;
+}
+
+test.each(administrativeWrites)(
+  "%s holds the role of its caller from its first write until it commits",
+  async (_name, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const prepared = await prepare(context);
+    const before = await storedIn(workspace, administrativeTables);
+    const gate = await heldTransaction(workspace);
+    const writtenAtSignIn = prepared.as
+      ? "'api_token', 'rate_limit_bucket'"
+      : "'web_session'";
+    await gate.query(
+      `DO $$ BEGIN EXECUTE (
+         SELECT 'LOCK TABLE ' || string_agg(quote_ident(tablename), ', ') || ' IN SHARE MODE'
+         FROM pg_tables
+         WHERE schemaname = 'public' AND tablename NOT IN (${writtenAtSignIn})
+       ); END $$`,
+    );
+    const sent = sending(context, prepared);
+    settledBeforeTeardown(sent);
+    await untilWaitingOnALock(workspace, {
+      waiters: [sent],
+      blockedBy: gate.pid,
+    });
+    const change = await heldTransaction(workspace);
+    const changed = change.query(
+      "SELECT 1 FROM app_user WHERE actor_id = $1 FOR NO KEY UPDATE",
+      [eve.id],
+    );
+    settledBeforeTeardown(changed);
+    await untilWaitingOnALock(workspace, {
+      waiters: [sent, changed],
+      atLeast: 2,
+    });
+    const writers = await workspace.pool.query(
+      "SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND pid = ANY(pg_blocking_pids($2))",
+      [gate.pid, change.pid],
+    );
+    expect(writers.rowCount).toBe(1);
+    await gate.end("ROLLBACK");
+    await changed;
+    expect(await storedIn(workspace, administrativeTables)).not.toEqual(before);
+    expect((await sent).status).toBeLessThan(300);
+  },
+  30000,
+);
+
+test.each(administrativeWrites)(
+  "%s waits for a role change of its caller and then answers 403 and stores nothing",
+  async (_name, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const prepared = await prepare(context);
+    const before = await storedIn(workspace, administrativeTables);
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
+        ),
+      request: () => sending(context, prepared),
+    });
+    expect(sent.status, sent.text).toBe(403);
+    expect(sent.body).toMatchObject({
+      type: expect.stringMatching(/forbidden$/),
+    });
+    expect(await storedIn(workspace, administrativeTables)).toEqual(before);
+  },
+  30000,
+);
+
+test.each([
+  ...administrativeWrites.flatMap(([name, prepare, lockedFirst]) =>
+    lockedFirst ? [[name, lockedFirst, prepare] as const] : [],
+  ),
+  [
+    "creating a Team",
+    "workspace",
+    () => ({
+      method: "POST",
+      path: "teams",
+      body: { key: "NEW", name: "New" },
+    }),
+  ] as const,
+])(
+  "%s locks the %s row before it holds the role of its caller",
+  async (_name, lockedFirst, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const prepared = await prepare(context);
+    const gate = await heldTransaction(workspace);
+    await gate.query(`SELECT 1 FROM ${lockedFirst} FOR UPDATE`);
+    const sent = sending(context, prepared);
+    settledBeforeTeardown(sent);
+    await untilWaitingOnALock(workspace, {
+      waiters: [sent],
+      blockedBy: gate.pid,
+    });
+    await workspace.pool.query(
+      "SELECT 1 FROM app_user WHERE actor_id = $1 FOR NO KEY UPDATE NOWAIT",
+      [eve.id],
+    );
+    await gate.end("ROLLBACK");
+    expect((await sent).status).toBeLessThan(300);
+  },
+  30000,
+);
+
+type Gated = { sent: Sending; gate: string; row: string };
+const heldFirst: [
+  name: string,
+  (administrator: Administrator) => Promise<Gated>,
+][] = [
+  [
+    "rotating the secret of a webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", hook);
+      return {
+        sent: { method: "POST", path: `webhooks/${added.id}/rotate-secret` },
+        gate: "SELECT 1 FROM webhook_subscription WHERE id = $1 FOR UPDATE",
+        row: added.id,
+      };
+    },
+  ],
+  [
+    "changing the role of a person",
+    async ({ workspace }) => {
+      const mia = await addUser(workspace, "mia");
+      return {
+        sent: {
+          method: "PATCH",
+          path: `users/${mia.id}`,
+          body: { role: "admin" },
+        },
+        gate: "SELECT 1 FROM actor WHERE id = $1 FOR UPDATE",
+        row: mia.id,
+      };
+    },
+  ],
+  [
+    "resetting the second factor of a person",
+    async (administrator) => {
+      const mia = await personWithSecondFactor(administrator);
+      return {
+        sent: { method: "DELETE", path: `users/${mia.id}/totp` },
+        gate: "SELECT 1 FROM user_totp WHERE user_id = $1 FOR UPDATE",
+        row: mia.id,
+      };
+    },
+  ],
+];
+
+test.each(heldFirst)(
+  "%s holds the role of its caller and commits before a role change that began later",
+  async (_name, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const { sent, gate: lock, row } = await prepare(context);
+    const gate = await heldTransaction(workspace);
+    await gate.query(lock, [row]);
+    const [written, demoted] = await runInLockOrder(
+      workspace,
+      gate,
+      () => sending(context, sent),
+      () =>
+        send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
+          as: workspace.admin,
+          body: { role: "member" },
+        }),
+    );
+    expect(written.status, written.text).toBeLessThan(300);
+    expect(User.parse(demoted.body).role).toBe("member");
+  },
+  30000,
+);
+
+test.each([
+  ["change the role", "PATCH", "", { role: "member" }, [200, 403]],
+  ["reset the second factor", "DELETE", "/totp", undefined, [204, 204]],
+] as const)(
+  "two admins who %s of each other at the same time are both answered",
+  async (_name, method, suffix, body, statuses) => {
+    const { workspace, eve } = await administrator();
+    const zoe = await addUser(workspace, "zoe", "admin");
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT 1 FROM app_user FOR UPDATE");
+    const changes = [
+      { by: eve, target: zoe },
+      { by: zoe, target: eve },
+    ].map(({ by, target }) =>
+      send(workspace.app, method, `/api/v1/users/${target.id}${suffix}`, {
+        as: by.credentials,
+        body,
+      }),
+    );
+    changes.forEach(settledBeforeTeardown);
+    await untilWaitingOnALock(workspace, { waiters: changes, atLeast: 2 });
+    await gate.end("ROLLBACK");
+    const sent = await Promise.all(changes);
+    expect(sent.map(({ status }) => status).toSorted()).toEqual(statuses);
+  },
+  30000,
+);
+
+test("inviting a person waits for the suspension of its caller and then answers 403 and stores nothing", async () => {
+  const context = await administrator();
+  const { workspace, eve } = context;
+  const before = await storedIn(workspace, ["invite"]);
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT 1 FROM actor WHERE id = $1 FOR UPDATE", [eve.id]);
+  const [suspended, invited] = await runInLockOrder(
+    workspace,
+    gate,
+    () =>
+      send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
+        as: workspace.admin,
+        body: { deactivated: true },
+      }),
+    () =>
+      sending(context, {
+        method: "POST",
+        path: "invites",
+        body: { email: "new@example.com", role: "member" },
+      }),
+  );
+  expect(suspended.status, suspended.text).toBe(200);
+  expect(invited.status, invited.text).toBe(403);
+  expect(await storedIn(workspace, ["invite"])).toEqual(before);
+}, 30000);
+
+test("deleting an identity provider and a change of its caller by a linked person with a lower ID are both answered", async () => {
+  const context = await administrator();
+  const { workspace, eve } = context;
+  const added = await made(context, "POST", providers, provider);
+  const zoe = await addUser(workspace, "zoe", "admin");
+  const [linked, caller] = zoe.id < eve.id ? [zoe, eve] : [eve, zoe];
+  await workspace.pool.query(
+    "INSERT INTO user_identity (id, user_id, provider_id, subject) VALUES (gen_random_uuid(), $1, $2, 'linked')",
+    [linked.id, added.id],
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT 1 FROM app_user FOR UPDATE");
+  const racing = [
+    send(workspace.app, "DELETE", `/api/v1/${providers}/${added.id}`, {
+      as: caller.credentials,
+    }),
+    send(workspace.app, "PATCH", `/api/v1/users/${caller.id}`, {
+      as: linked.credentials,
+      body: { role: "admin" },
+    }),
+  ];
+  racing.forEach(settledBeforeTeardown);
+  await untilWaitingOnALock(workspace, { waiters: racing, atLeast: 2 });
+  await gate.end("ROLLBACK");
+  const sent = await Promise.all(racing);
+  expect(sent.map(({ status }) => status)).toEqual([204, 200]);
+}, 30000);
+
+test("deleting an identity provider does not count a caller who is not linked to it", async () => {
+  const context = await administrator();
+  await made(context, "POST", providers, {
+    ...provider,
+    passwordSignIn: false,
+  });
+  const unused = await made(context, "POST", providers, {
+    ...provider,
+    slug: "unused",
+    passwordSignIn: undefined,
+  });
+  const sent = await sending(context, {
+    method: "DELETE",
+    path: `${providers}/${unused.id}`,
+  });
+  expect(sent.status, sent.text).toBe(204);
+});
+
+test("a replay checks the role of its caller again for each batch", async () => {
+  const context = await administrator();
+  const { workspace, eve } = context;
+  const added = await made(context, "POST", "webhooks", hook);
+  const { seqs } = await transactWithEvents(
+    database(workspace.pool),
+    async () => ({
+      result: undefined,
+      events: Array.from({ length: 1001 }, () =>
+        newEvent(
+          "webhook.ping",
+          { id: eve.id, kind: "human" },
+          { type: "webhook", id: added.id },
+          { object: { id: added.id } },
+        ),
+      ),
+    }),
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT 1 FROM webhook_subscription FOR UPDATE");
+  const replay = sending(context, {
+    method: "POST",
+    path: `webhooks/${added.id}/replay`,
+    body: { fromSeq: seqs[0] },
+  });
+  settledBeforeTeardown(replay);
+  await untilWaitingOnALock(workspace, {
+    waiters: [replay],
+    blockedBy: gate.pid,
+  });
+  const change = await heldTransaction(workspace);
+  const demoted = change.query(
+    "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
+    [eve.id],
+  );
+  settledBeforeTeardown(demoted);
+  await untilWaitingOnALock(workspace, {
+    waiters: [replay, demoted],
+    atLeast: 2,
+  });
+  await gate.end("ROLLBACK");
+  await demoted;
+  await untilWaitingOnALock(workspace, {
+    waiters: [replay],
+    blockedBy: change.pid,
+  });
+  await change.end("COMMIT");
+  expect((await replay).status).toBe(403);
+  const { rows } = await workspace.pool.query(
+    "SELECT count(*)::int AS queued FROM webhook_delivery",
+  );
+  expect(rows).toEqual([{ queued: 1000 }]);
 }, 30000);

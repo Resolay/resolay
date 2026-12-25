@@ -13837,7 +13837,7 @@
             }
           },
           "429": {
-            "description": "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "description": "Too many failed sign-ins for this email, from this address, or with this known browser cookie. Retry after the `Retry-After` header. `detail` says how many minutes that is. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds to wait before retrying.",

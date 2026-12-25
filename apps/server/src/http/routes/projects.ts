@@ -135,9 +135,9 @@ export function registerProjectRoutes(
     const { result } = await transactWithEvents<
       { problem: "project-key-taken" | "team-creation-restricted" } | Project
     >(db, async (tx) => {
+      const workspace = await readWorkspace(tx, { lock: "share" });
       const caller = await holdCallerRole(tx, auth.caller);
       if (!actsAsWorkspaceAdmin(caller)) {
-        const workspace = await readWorkspace(tx, { lock: "share" });
         if (workspace?.settings.teamCreation === "admins") {
           return {
             result: { problem: "team-creation-restricted" },

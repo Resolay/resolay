@@ -6,6 +6,7 @@ import {
   getAgentRoute,
   getAgentWebhookRoute,
   getAuthPolicyRoute,
+  getGitHubConnectionRoute,
   getNotificationSettingsRoute,
   getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
@@ -613,6 +614,18 @@ export const identityProviderPresetsQuery = queryOptions({
   queryKey: ["admin", "identity-provider-presets"],
   queryFn: async ({ signal }) =>
     (await api.request(listIdentityProviderPresetsRoute, { signal })).data,
+});
+
+export const githubConnectionQuery = queryOptions({
+  queryKey: ["admin", "github-connection"],
+  queryFn: ({ signal }) =>
+    api
+      .request(getGitHubConnectionRoute, { signal })
+      .catch((error: unknown) => {
+        if (isProblem(error, "not-found")) return null;
+        throw error;
+      }),
+  staleTime: 0,
 });
 
 export const webhooksQuery = queryOptions({

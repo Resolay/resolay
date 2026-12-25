@@ -39,6 +39,7 @@ const sidebar = [
       { text: "Agents", link: "/agents" },
       { text: "Events and webhooks", link: "/webhooks" },
       { text: "Chat notifications", link: "/chat-notifications" },
+      { text: "GitHub", link: "/integrations/github" },
       { text: "MCP", link: "/mcp" },
       { text: "SDK", link: "/sdk" },
       { text: "CLI", link: "/cli" },

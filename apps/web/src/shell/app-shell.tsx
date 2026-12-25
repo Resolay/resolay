@@ -519,6 +519,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               </Link>
             </li>
             <li>
+              <Link to="/settings/admin/github" className={sidebarItem}>
+                GitHub
+              </Link>
+            </li>
+            <li>
               <Link to="/settings/admin/oauth-clients" className={sidebarItem}>
                 OAuth clients
               </Link>
