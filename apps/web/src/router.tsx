@@ -19,6 +19,7 @@ import {
   findProject,
   inboxQuery,
   instanceQuery,
+  joinableTeamsQuery,
   meQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
@@ -86,6 +87,7 @@ import {
   loadProjectSettings,
   ProjectSettingsScreen,
 } from "./screens/team-settings.tsx";
+import { TeamsScreen } from "./screens/teams.tsx";
 import {
   loadWebhook,
   loadWebhooks,
@@ -314,6 +316,14 @@ const outcomeRoute = createRoute({
   component: function OutcomeRoute() {
     return <OutcomeScreen id={outcomeRoute.useParams().id} />;
   },
+});
+
+const teamsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/teams",
+  loader: ({ context: { queryClient } }) =>
+    queryClient.ensureQueryData(joinableTeamsQuery),
+  component: TeamsScreen,
 });
 
 const projectRoute = createRoute({
@@ -633,6 +643,7 @@ const routeTree = rootRoute.addChildren([
     activityRoute,
     outcomesRoute,
     outcomeRoute,
+    teamsRoute,
     projectRoute.addChildren([
       teamViewRoute("/", "allTasks"),
       teamViewRoute("/active", "activeTasks"),
