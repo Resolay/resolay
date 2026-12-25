@@ -1,6 +1,8 @@
 import { ChatIntegration, Label, LabelGroup, User } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
+import { database } from "../src/db/client.ts";
+import { newEvent, transactWithEvents } from "../src/events/log.ts";
 import { type Credentials, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import { fakeSamlIdp } from "./fake-saml-idp.ts";
@@ -132,13 +134,6 @@ const writes: Write[] = [
     "PATCH",
     () => "teams/LEAD",
     () => ({ name: "Led" }),
-  ],
-  [
-    "adding a Team member",
-    404,
-    "PUT",
-    ({ eve }) => `teams/LEAD/members/${eve}`,
-    () => ({ role: "member" }),
   ],
   [
     "removing a Team member",
@@ -288,6 +283,25 @@ const writes: Write[] = [
     ({ view }) => `view-preferences/${view}`,
     () => ({ preferences: { layout: "list" } }),
   ],
+  [
+    "saving shared view preferences of a Team",
+    404,
+    "POST",
+    () => "view-preferences",
+    () => ({
+      type: "workspace",
+      viewType: "allTasks",
+      team: "LEAD",
+      preferences: { layout: "list" },
+    }),
+  ],
+  [
+    "adding a Team member",
+    404,
+    "PUT",
+    ({ eve }) => `teams/LEAD/members/${eve}`,
+    () => ({ role: "member" }),
+  ],
 ];
 
 function requestOf(
@@ -321,12 +335,6 @@ test.each(writes)(
           sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
         ),
       request: requestOf(context, write),
-      beforeCommit: async (tx, waitingPid) => {
-        const { rows } = await tx.execute(
-          sql`SELECT 1 FROM pg_locks WHERE pid = ${waitingPid} AND locktype = 'tuple' AND relation = 'app_user'::regclass`,
-        );
-        expect(rows).toHaveLength(1);
-      },
     });
     expect(sent.status, sent.text).toBe(write[1]);
     expect(await stored()).toEqual(before);
@@ -375,6 +383,7 @@ const administrativeTables = [
   "identity_provider",
   "webhook_subscription",
   "webhook_delivery",
+  "user_totp",
   "auth_audit",
   "event",
 ];
@@ -439,6 +448,15 @@ const provider = {
 const providers = "admin/identity-providers";
 const clients = "admin/oauth-clients";
 const approvals = "admin/oauth-client-approvals";
+
+async function personWithSecondFactor({ workspace }: Administrator) {
+  const mia = await addUser(workspace, "mia");
+  await workspace.pool.query(
+    "INSERT INTO user_totp (user_id, secret, last_used_step) VALUES ($1, '\\x00', 1)",
+    [mia.id],
+  );
+  return mia;
+}
 
 async function previewOf(administrator: Administrator): Promise<string> {
   const receiver = await startReceiver(trustLoopbackCertificate());
@@ -719,6 +737,45 @@ const administrativeWrites: AdministrativeWrite[] = [
       return { method: "POST", path: `webhooks/${added.id}/ping` };
     },
   ],
+  [
+    "changing a webhook of another person with a token limited to webhooks",
+    async ({ workspace, eve }) => {
+      const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
+        as: workspace.admin,
+        body: hook,
+      });
+      const as = await personalToken(workspace, eve.credentials, [
+        "webhooks:manage",
+      ]);
+      expect(
+        (await send(workspace.app, "GET", "/api/v1/webhooks", { as })).status,
+      ).toBe(200);
+      return {
+        method: "PATCH",
+        path: `webhooks/${(sent.body as { id: string }).id}`,
+        body: { description: "Build" },
+        as,
+      };
+    },
+  ],
+  [
+    "changing the role of a person",
+    async ({ workspace }) => {
+      const mia = await addUser(workspace, "mia");
+      return {
+        method: "PATCH",
+        path: `users/${mia.id}`,
+        body: { role: "admin" },
+      };
+    },
+  ],
+  [
+    "resetting the second factor of a person",
+    async (administrator) => {
+      const mia = await personWithSecondFactor(administrator);
+      return { method: "DELETE", path: `users/${mia.id}/totp` };
+    },
+  ],
 ];
 
 async function storedIn({ pool }: Workspace, tables: string[]) {
@@ -754,12 +811,6 @@ test.each(administrativeWrites)(
           sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
         ),
       request: () => sending(context, prepared),
-      beforeCommit: async (tx, waitingPid) => {
-        const { rows } = await tx.execute(
-          sql`SELECT 1 FROM pg_locks WHERE pid = ${waitingPid} AND locktype = 'tuple' AND relation = 'app_user'::regclass`,
-        );
-        expect(rows).toHaveLength(1);
-      },
     });
     expect(sent.status, sent.text).toBe(403);
     expect(sent.body).toMatchObject({
@@ -798,30 +849,152 @@ test.each(
   30000,
 );
 
-test("an administrative write that holds the role of its caller commits before a role change that began later", async () => {
+type Gated = { sent: Sending; gate: string; row: string };
+const heldFirst: [
+  name: string,
+  (administrator: Administrator) => Promise<Gated>,
+][] = [
+  [
+    "rotating the secret of a webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", hook);
+      return {
+        sent: { method: "POST", path: `webhooks/${added.id}/rotate-secret` },
+        gate: "SELECT 1 FROM webhook_subscription WHERE id = $1 FOR UPDATE",
+        row: added.id,
+      };
+    },
+  ],
+  [
+    "changing the role of a person",
+    async ({ workspace }) => {
+      const mia = await addUser(workspace, "mia");
+      return {
+        sent: {
+          method: "PATCH",
+          path: `users/${mia.id}`,
+          body: { role: "admin" },
+        },
+        gate: "SELECT 1 FROM actor WHERE id = $1 FOR UPDATE",
+        row: mia.id,
+      };
+    },
+  ],
+  [
+    "resetting the second factor of a person",
+    async (administrator) => {
+      const mia = await personWithSecondFactor(administrator);
+      return {
+        sent: { method: "DELETE", path: `users/${mia.id}/totp` },
+        gate: "SELECT 1 FROM user_totp WHERE user_id = $1 FOR UPDATE",
+        row: mia.id,
+      };
+    },
+  ],
+];
+
+test.each(heldFirst)(
+  "%s holds the role of its caller and commits before a role change that began later",
+  async (_name, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const { sent, gate: lock, row } = await prepare(context);
+    const gate = await heldTransaction(workspace);
+    await gate.query(lock, [row]);
+    const [written, demoted] = await runInLockOrder(
+      workspace,
+      gate,
+      () => sending(context, sent),
+      () =>
+        send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
+          as: workspace.admin,
+          body: { role: "member" },
+        }),
+    );
+    expect(written.status, written.text).toBeLessThan(300);
+    expect(User.parse(demoted.body).role).toBe("member");
+  },
+  30000,
+);
+
+test.each([
+  ["change the role", "PATCH", "", { role: "member" }, [200, 403]],
+  ["reset the second factor", "DELETE", "/totp", undefined, [204, 204]],
+] as const)(
+  "two admins who %s of each other at the same time are both answered",
+  async (_name, method, suffix, body, statuses) => {
+    const { workspace, eve } = await administrator();
+    const zoe = await addUser(workspace, "zoe", "admin");
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT 1 FROM app_user FOR UPDATE");
+    const changes = [
+      { by: eve, target: zoe },
+      { by: zoe, target: eve },
+    ].map(({ by, target }) =>
+      send(workspace.app, method, `/api/v1/users/${target.id}${suffix}`, {
+        as: by.credentials,
+        body,
+      }),
+    );
+    changes.forEach(settledBeforeTeardown);
+    await untilWaitingOnALock(workspace, { waiters: changes, atLeast: 2 });
+    await gate.end("ROLLBACK");
+    const sent = await Promise.all(changes);
+    expect(sent.map(({ status }) => status).toSorted()).toEqual(statuses);
+  },
+  30000,
+);
+
+test("a replay checks the role of its caller again for each batch", async () => {
   const context = await administrator();
   const { workspace, eve } = context;
   const added = await made(context, "POST", "webhooks", hook);
+  const { seqs } = await transactWithEvents(
+    database(workspace.pool),
+    async () => ({
+      result: undefined,
+      events: Array.from({ length: 1001 }, () =>
+        newEvent(
+          "webhook.ping",
+          { id: eve.id, kind: "human" },
+          { type: "webhook", id: added.id },
+          { object: { id: added.id } },
+        ),
+      ),
+    }),
+  );
   const gate = await heldTransaction(workspace);
   await gate.query("SELECT 1 FROM webhook_subscription FOR UPDATE");
-  const [rotated, demoted] = await runInLockOrder(
-    workspace,
-    gate,
-    () =>
-      sending(context, {
-        method: "POST",
-        path: `webhooks/${added.id}/rotate-secret`,
-      }),
-    () =>
-      send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
-        as: workspace.admin,
-        body: { role: "member" },
-      }),
+  const replay = sending(context, {
+    method: "POST",
+    path: `webhooks/${added.id}/replay`,
+    body: { fromSeq: seqs[0] },
+  });
+  settledBeforeTeardown(replay);
+  await untilWaitingOnALock(workspace, {
+    waiters: [replay],
+    blockedBy: gate.pid,
+  });
+  const change = await heldTransaction(workspace);
+  const demoted = change.query(
+    "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
+    [eve.id],
   );
-  expect(rotated.status, rotated.text).toBe(200);
-  expect(User.parse(demoted.body).role).toBe("member");
+  settledBeforeTeardown(demoted);
+  await untilWaitingOnALock(workspace, {
+    waiters: [replay, demoted],
+    atLeast: 2,
+  });
+  await gate.end("ROLLBACK");
+  await demoted;
+  await untilWaitingOnALock(workspace, {
+    waiters: [replay],
+    blockedBy: change.pid,
+  });
+  await change.end("COMMIT");
+  expect((await replay).status).toBe(403);
   const { rows } = await workspace.pool.query(
-    "SELECT secret_rotated_at IS NOT NULL AS rotated FROM webhook_subscription",
+    "SELECT count(*)::int AS queued FROM webhook_delivery",
   );
-  expect(rows).toEqual([{ rotated: true }]);
+  expect(rows).toEqual([{ queued: 1000 }]);
 }, 30000);

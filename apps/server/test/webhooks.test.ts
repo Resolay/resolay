@@ -30,6 +30,7 @@ import {
   expectLeaseExpiresWhileBlocked,
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
+  expectNoRequestAfterReceiverChange,
   expectReceiverLockedFirst,
   expectRefusedSendsExhaustRetries,
   expectStalledWorkerLeavesLaterDeliveryIntact,
@@ -230,6 +231,45 @@ describe("webhook delivery", () => {
     await addUser(workspace, "mia");
     await expectLostClaimBeforeSend(workspace, "webhook_delivery", receiver);
   });
+
+  test.each(["it is paused", "its owner is deactivated"] as const)(
+    "a webhook gets no request when %s after its delivery was claimed, and gets the delivery once that is undone",
+    async (change) => {
+      const workspace = await setUpWorkspace();
+      const ada = await addUser(workspace, "ada", "admin");
+      const receiver = await startReceiver();
+      const hook = await subscribe(
+        workspace,
+        receiver.url,
+        [],
+        ada.credentials,
+      );
+      await addUser(workspace, "mia");
+      const set = (undone: boolean) =>
+        change === "it is paused"
+          ? send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
+              as: workspace.admin,
+              body: { disabledReason: undone ? null : "paused" },
+            })
+          : send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
+              as: workspace.admin,
+              body: { deactivated: !undone },
+            });
+      await expectNoRequestAfterReceiverChange(workspace, receiver, async () =>
+        expect((await set(false)).status).toBe(200),
+      );
+      expect(await deliveries(workspace, hook.id)).toMatchObject([
+        { state: "pending", attempt: 0, lastError: null },
+      ]);
+      expect((await set(true)).status).toBe(200);
+      await makeDue(workspace);
+      await dispatchOnce(dispatcherFor(workspace));
+      const [claimedFirst] = (await deliveries(workspace, hook.id)).sort(
+        (earlier, later) => earlier.eventSeq - later.eventSeq,
+      );
+      expect(claimedFirst).toMatchObject({ state: "succeeded", attempt: 1 });
+    },
+  );
 
   test("a webhook worker stalled past its renewed lease writes no request and preserves the later claim's success", async () => {
     const workspace = await setUpWorkspace();

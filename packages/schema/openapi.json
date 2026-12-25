@@ -2676,6 +2676,9 @@
             "type": "string",
             "format": "date-time"
           },
+          "visibility": {
+            "$ref": "#/components/schemas/TeamVisibility"
+          },
           "myRole": {
             "type": [
               "string",
@@ -2695,8 +2698,17 @@
           "name",
           "agentGuidance",
           "createdAt",
+          "visibility",
           "myRole"
         ]
+      },
+      "TeamVisibility": {
+        "type": "string",
+        "enum": [
+          "public",
+          "private"
+        ],
+        "description": "Whether the team is public or private. Every team is `private`, and no request changes that."
       },
       "CreateProject": {
         "type": "object",
@@ -3559,6 +3571,12 @@
           "childCounts": {
             "$ref": "#/components/schemas/ChildCounts"
           },
+          "pullRequestCount": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "The number of pull requests linked to the task."
+          },
           "version": {
             "type": "integer",
             "minimum": 1,
@@ -3745,7 +3763,7 @@
               "change",
               "handoff"
             ],
-            "description": "The write's history entry for the task's fields, with its handoff comment, or null when no field changed. Each dependency that the write adds or removes records its own history entries on both of its tasks, so a write that only edits dependencies answers null."
+            "description": "The write's history entry for the task's fields, with its handoff comment, or null when no field changed. Each dependency that the write adds or removes records its own history entries on both of its tasks, so a write that only edits dependencies answers null. Each pull request that the write links or unlinks records its own history entry too."
           }
         },
         "required": [
@@ -4193,6 +4211,28 @@
               "to"
             ],
             "description": "The tasks that wait for this task, before and after a dependency was added or removed."
+          },
+          "pullRequest": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "The address of a pull request that was linked, as `to`, or unlinked, as `from`. The other side is null."
           }
         },
         "description": "The changed fields only. `from` is null for every field of a new task. A task another reader cannot read is named by its ID only."
@@ -4316,6 +4356,28 @@
             },
             "maxItems": 50,
             "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "pullRequests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "$ref": "#/components/schemas/PullRequestUrl"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 20,
+            "description": "Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. More than 20 in one request answer `400`, and a write that would leave more than 20 on the task answers `422 too-many-pull-requests`."
           }
         },
         "required": [
@@ -4324,6 +4386,12 @@
         ],
         "additionalProperties": false,
         "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
+      },
+      "PullRequestUrl": {
+        "type": "string",
+        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
+        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
+        "example": "https://github.com/acme/web/pull/128"
       },
       "TaskDetail": {
         "allOf": [
@@ -4349,6 +4417,13 @@
                   "$ref": "#/components/schemas/DiscussionComment"
                 },
                 "description": "With `include=comments`: the latest 20 comments that are not hand-off notes, oldest first."
+              },
+              "pullRequests": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PullRequestLink"
+                },
+                "description": "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address."
               }
             }
           }
@@ -4763,6 +4838,44 @@
         ],
         "description": "A comment that is not a hand-off note."
       },
+      "PullRequestLink": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string",
+            "example": "acme/web"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "addedById": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "addedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "repository",
+          "number",
+          "title",
+          "addedById",
+          "addedAt"
+        ],
+        "description": "A pull request linked to the task. The server does not ask GitHub whether it exists."
+      },
       "UpdateTask": {
         "type": "object",
         "properties": {
@@ -4919,6 +5032,36 @@
             },
             "maxItems": 50,
             "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "pullRequests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "$ref": "#/components/schemas/PullRequestUrl"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 20,
+            "description": "Pull requests to link, each with an optional title. Linking a linked address again changes nothing without a title and replaces the title with one. More than 20 in one request answer `400`, and a write that would leave more than 20 on the task answers `422 too-many-pull-requests`."
+          },
+          "removePullRequests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PullRequestUrl"
+            },
+            "maxItems": 20,
+            "description": "Pull requests to unlink, by address. Removals apply before additions. An address that is linked again afterwards is a new link without the earlier title."
           },
           "teamId": {
             "$ref": "#/components/schemas/ProjectId",
@@ -7348,6 +7491,16 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "visibility": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamVisibility"
+              },
+              {
+                "description": "Absent from an event that was stored before teams had a visibility."
+              }
+            ]
           }
         },
         "required": [
@@ -7468,6 +7621,16 @@
                   "createdAt": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "visibility": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/TeamVisibility"
+                      },
+                      {
+                        "description": "Absent from an event that was stored before teams had a visibility."
+                      }
+                    ]
                   }
                 }
               }
@@ -8999,6 +9162,28 @@
                   "$ref": "#/components/schemas/ActorId"
                 },
                 "description": "Actors the description mentions as `@handle` that the description before this write did not mention. Present on `task.created`, and on a `task.updated` that changes the description."
+              },
+              "pullRequests": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "title"
+                  ]
+                },
+                "description": "The task's linked pull requests after the write. Present when the write linked or unlinked one, or replaced a title."
               }
             },
             "required": [
@@ -9251,6 +9436,10 @@
                       }
                     ]
                   },
+                  "pullRequestCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
                   "teamId": {
                     "$ref": "#/components/schemas/ProjectId"
                   }
@@ -9262,6 +9451,28 @@
                   "$ref": "#/components/schemas/ActorId"
                 },
                 "description": "Actors the description mentions as `@handle` that the description before this write did not mention. Present on `task.created`, and on a `task.updated` that changes the description."
+              },
+              "pullRequests": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "title"
+                  ]
+                },
+                "description": "The task's linked pull requests after the write. Present when the write linked or unlinked one, or replaced a title."
               }
             },
             "required": [
@@ -12249,7 +12460,9 @@
           "oauthClientDisable",
           "oauthClientEnable",
           "oauthClientSecretRotate",
-          "oauthRevoke"
+          "oauthRevoke",
+          "teamCreationChange",
+          "teamVisibilityChange"
         ]
       },
       "AuditEntryTypeDescription": {
@@ -21497,10 +21710,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
+              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
             },
             "required": false,
-            "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
+            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
             "name": "q",
             "in": "query"
           },
@@ -21739,7 +21952,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21785,11 +21998,11 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+              "description": "Comma-separated parts to embed: `relay`, `graph`, `comments`, and `pullRequests`.",
               "example": "relay,graph,comments"
             },
             "required": false,
-            "description": "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+            "description": "Comma-separated parts to embed: `relay`, `graph`, `comments`, and `pullRequests`.",
             "name": "include",
             "in": "query"
           }
@@ -22009,7 +22222,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -39,7 +39,10 @@ import {
   holdEmailStartup,
   lockEmailOfPerson,
 } from "../db/locks.ts";
-import { outcomeVisibility } from "../db/outcome-visibility.ts";
+import {
+  outcomeVisibility,
+  outcomeVisibilityOfTeam,
+} from "../db/outcome-visibility.ts";
 import { queryFailure } from "../db/query-failure.ts";
 import {
   actor,
@@ -99,9 +102,14 @@ import {
   chatScopeMatches,
   matchableColumns,
   shownTo,
+  shownToOwnTeam,
   subscriptionMatches,
+  type Viewer,
+  type VisibleEvent,
+  visibleColumns,
+  visibleTo,
 } from "./matching.ts";
-import { viewerOf } from "./viewer.ts";
+import { matchableOf, viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
   5, 300, 1800, 7200, 18000, 36000, 50400, 72000, 86400,
@@ -186,7 +194,23 @@ export type InFlight = Map<Promise<void>, { queue: Queue; limitKey: string }>;
 
 type Started = (sent: Promise<void>) => void;
 
-type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
+type ChatSender = {
+  target: ChatTarget;
+  sealedUrl: Buffer;
+  userId: string | null;
+};
+
+type QueuedEvent = VisibleEvent & { row: EventRow };
+
+const notVisible: Outcome = { kind: "dropped", error: "not-visible" };
+
+function hiddenFrom(reader: Viewer, queued: QueuedEvent): boolean {
+  return (
+    reader.active &&
+    queued.type !== "webhook.ping" &&
+    !visibleTo(reader, queued)
+  );
+}
 
 type Receiver = {
   table: PgTable & { id: PgColumn };
@@ -239,9 +263,11 @@ const webhookQueue: EventFedQueue = {
   prevSeqColumn: sql`${webhookDelivery.prevSeq}`,
   sendable: sql`EXISTS (
       SELECT 1 FROM ${webhookSubscription} s
-      JOIN ${actor} owner ON owner.id = s.owner_id
       WHERE s.id = ${webhookDelivery.subscriptionId}
-        AND s.disabled_reason IS NULL AND owner.deactivated_at IS NULL)`,
+        AND s.disabled_reason IS NULL
+        AND (s.resource <> 'legacy' OR EXISTS (
+          SELECT 1 FROM ${actor} owner
+          WHERE owner.id = s.owner_id AND owner.deactivated_at IS NULL)))`,
   prunable: finishedWithPrunedEvent(webhookDelivery),
   retryDelays: retryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
@@ -273,6 +299,7 @@ const webhookQueue: EventFedQueue = {
         .returning({
           id: webhookSubscription.id,
           ownerId: webhookSubscription.ownerId,
+          teamId: webhookSubscription.teamId,
         });
       if (!disabled) return [];
       return [
@@ -287,6 +314,7 @@ const webhookQueue: EventFedQueue = {
               disabledReason: reason,
             },
           },
+          disabled.teamId,
         ),
       ];
     },
@@ -340,20 +368,43 @@ const chatQueue: EventFedQueue = {
     const senders = await chatSendersOf(deps.db, claimed);
     const notices = new Map<number, Promise<ChatNotice | null>>();
     const noticeOf = (seq: number): Promise<ChatNotice | null> | undefined => {
-      const row = events.get(seq);
+      const row = events.get(seq)?.row;
       if (!row) return undefined;
       const notice =
         notices.get(seq) ?? chatNoticeOf(deps.db, deps.publicUrl, row);
       notices.set(seq, notice);
       return notice;
     };
-    return async (delivery) =>
-      sendChatNotice(
+    const readers = new Map<string, Promise<Viewer>>();
+    const readerOf = (userId: string): Promise<Viewer> => {
+      const reader = readers.get(userId) ?? viewerOf(deps.db, userId);
+      readers.set(userId, reader);
+      return reader;
+    };
+    return async (delivery) => {
+      const sender = senders.get(delivery.owner_id);
+      const queued = events.get(Number(delivery.key));
+      if (
+        sender?.userId &&
+        queued &&
+        hiddenFrom(await readerOf(sender.userId), queued)
+      ) {
+        await record(
+          deps,
+          chatQueue,
+          delivery,
+          delivery.attempt + 1,
+          notVisible,
+        );
+        return;
+      }
+      await sendChatNotice(
         deps,
         delivery,
-        senders.get(delivery.owner_id),
+        sender,
         await noticeOf(Number(delivery.key)),
       );
+    };
   },
 };
 
@@ -434,7 +485,7 @@ async function renewClaimForSend(
       .set({
         nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${claimLeaseSeconds})`,
       })
-      .where(stillClaimedBy(queue, delivery))
+      .where(and(stillClaimedBy(queue, delivery), queue.sendable))
       .returning({
         until: sql<string>`${queue.deliveries.nextAttemptAt}::text`,
       }),
@@ -751,10 +802,13 @@ async function setDelivery(
 async function eventsOf(
   db: Database,
   claimed: readonly ClaimedDelivery[],
-): Promise<Map<number, EventRow>> {
+): Promise<Map<number, QueuedEvent>> {
   const seqs = [...new Set(claimed.map((delivery) => Number(delivery.key)))];
-  const rows = await db.select().from(event).where(inArray(event.seq, seqs));
-  return new Map(rows.map((row) => [row.seq, row]));
+  const rows = await db
+    .select({ ...visibleColumns, row: event })
+    .from(event)
+    .where(inArray(event.seq, seqs));
+  return new Map(rows.map((queued) => [queued.seq, queued]));
 }
 
 async function chatSendersOf(
@@ -767,6 +821,7 @@ async function chatSendersOf(
       id: chatIntegration.id,
       target: chatIntegration.target,
       sealedUrl: chatIntegration.url,
+      userId: chatIntegration.userId,
     })
     .from(chatIntegration)
     .where(inArray(chatIntegration.id, ids as ChatIntegrationId[]));
@@ -793,6 +848,8 @@ async function fanOutSubscription(
         id: webhookSubscription.id,
         ownerId: webhookSubscription.ownerId,
         filter: webhookSubscription.filter,
+        resource: webhookSubscription.resource,
+        teamId: webhookSubscription.teamId,
         fanoutSeq: webhookSubscription.fanoutSeq,
         lastMatchedSeq: webhookSubscription.lastMatchedSeq,
       })
@@ -813,11 +870,7 @@ async function fanOutSubscription(
       .limit(fanOutBatch);
     const [first] = events;
     if (!first) return 0;
-    const matchable = {
-      id: subscription.id,
-      filter: subscription.filter,
-      owner: await viewerOf(tx, subscription.ownerId),
-    };
+    const matchable = await matchableOf(tx, subscription);
     const skippedPrunedEvents = first.seq > subscription.fanoutSeq + 1;
     let lastMatched = skippedPrunedEvents ? null : subscription.lastMatchedSeq;
     let lastRead = first.seq;
@@ -1040,7 +1093,7 @@ function openedHeadersOrNull(
 async function sendWebhook(
   deps: DispatcherDependencies,
   delivery: ClaimedDelivery,
-  row: EventRow | undefined,
+  queued: QueuedEvent | undefined,
 ): Promise<void> {
   const { db } = deps;
   const [subscription] = await db
@@ -1049,11 +1102,20 @@ async function sendWebhook(
     .where(eq(webhookSubscription.id, delivery.owner_id));
   if (!subscription) return;
   const attempt = delivery.attempt + 1;
-  if (!row) {
+  if (!queued) {
     await record(deps, webhookQueue, delivery, attempt, {
       kind: "dropped",
       error: "event-pruned",
     });
+    return;
+  }
+  const { row } = queued;
+  const owner =
+    subscription.resource === "legacy"
+      ? await viewerOf(db, subscription.ownerId)
+      : null;
+  if (owner && hiddenFrom(owner, queued)) {
+    await record(deps, webhookQueue, delivery, attempt, notVisible);
     return;
   }
   const destination = {
@@ -1088,15 +1150,21 @@ async function sendWebhook(
     );
     return;
   }
+  const occurred = toEvent(row);
   const body = JSON.stringify(
-    shownTo(
-      await viewerOf(db, subscription.ownerId),
-      toEvent(row),
-      await outcomeVisibility(db, {
-        actor: { id: subscription.ownerId },
-        authority: "full",
-      }),
-    ),
+    owner
+      ? shownTo(
+          owner,
+          occurred,
+          await outcomeVisibility(db, {
+            actor: { id: subscription.ownerId },
+            authority: "full",
+          }),
+        )
+      : shownToOwnTeam(
+          occurred,
+          await outcomeVisibilityOfTeam(db, occurred.projectId),
+        ),
   );
   const sentAt = new Date();
   const previousStillSigns =

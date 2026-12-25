@@ -51,12 +51,18 @@ const rateLimitBucketTable = readFileSync(
   "utf8",
 );
 
+const pullRequestTables = readFileSync(
+  join(migrationsFolder, "0045_pull_request_links.sql"),
+  "utf8",
+);
+
 async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   const previous = await createDatabase("empty");
   await migrate(drizzle({ client: previous.pool }), {
     migrationsFolder: migrationsUpTo(lastTag),
   });
   await previous.pool.query(rateLimitBucketTable);
+  await previous.pool.query(pullRequestTables);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
@@ -64,19 +70,42 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(
     "ALTER TABLE web_session ADD COLUMN opened_with text",
   );
+  await previous.pool.query(
+    "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private'",
+  );
+  await previous.pool.query(
+    "ALTER TABLE event ADD COLUMN team_public boolean NOT NULL DEFAULT false",
+  );
+  await previous.pool.query(
+    "ALTER TABLE webhook_subscription RENAME COLUMN filter TO event_filter",
+  );
+  await previous.pool.query(
+    "ALTER TABLE webhook_subscription ADD COLUMN resource text NOT NULL DEFAULT 'legacy', ADD COLUMN team_id uuid",
+  );
   return previous;
 }
 
-async function migrateToThisRelease({
-  pool,
-}: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
+async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
+  await pool.query("DROP TABLE task_pull_request, pull_request");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
   await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
-  await migrate(drizzle({ client: pool }), { migrationsFolder });
+  await pool.query("ALTER TABLE project DROP COLUMN visibility");
+  await pool.query("ALTER TABLE event DROP COLUMN team_public");
+  await pool.query(
+    "ALTER TABLE webhook_subscription DROP COLUMN resource, DROP COLUMN team_id",
+  );
+  await pool.query(
+    "ALTER TABLE webhook_subscription RENAME COLUMN event_filter TO filter",
+  );
+}
+
+async function migrateToThisRelease(previous: TestDatabase): Promise<void> {
+  await dropTheColumnsOfLaterReleases(previous);
+  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
 }
 
 async function acceptAuditRowsOfThisRelease({ pool }: TestDatabase) {
@@ -1346,12 +1375,12 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     title: "Keep the number",
     projectId: team.id,
   });
-  await pool.query("DROP TABLE rate_limit_bucket");
-  await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
+  await dropTheColumnsOfLaterReleases(workspace);
   await pool.query(
-    "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
+    `INSERT INTO webhook_subscription (owner_id, owner_kind, url, filter, signing_secret, fanout_seq)
+     VALUES ($1, 'human', 'https://hooks.example.test/', '{"types": ["task.*"], "projectIds": []}', '\\x00', 0)`,
+    [member.id],
   );
-  await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1364,6 +1393,10 @@ test("the outcomes migration preserves every stored row and leaves every task wi
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
     task: `'{"outcome_id":null}'::jsonb`,
     web_session: `'{"opened_with":null}'::jsonb`,
+    project: `'{"visibility":"private"}'::jsonb`,
+    event: `'{"team_public":false}'::jsonb`,
+    webhook_subscription:
+      "jsonb_build_object('event_filter', t.filter, 'resource', 'legacy', 'team_id', null, 'custom_headers', '[]'::jsonb) #- '{filter}'",
   };
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
@@ -1382,6 +1415,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const expected = await snapshot(true);
   expect(expected.get("task")).toHaveLength(2);
   expect(expected.get("task_change")?.length).toBeGreaterThan(0);
+  expect(expected.get("webhook_subscription")).toHaveLength(1);
   await migrate(db, { migrationsFolder });
   expect(await snapshot(false)).toEqual(expected);
   expect((await pool.query("SELECT * FROM outcome")).rows).toEqual([]);
@@ -1711,4 +1745,201 @@ test("the session origin migration keeps every existing session with no stored o
   await expect(
     pool.query("UPDATE web_session SET opened_with = 'token'"),
   ).rejects.toThrow(/web_session_opened_with/);
+});
+
+async function databaseWithATeamBeforeItsVisibility() {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0043_web_session_opened_with"),
+  });
+  const { rows: actors } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('system', 'system', 'System') RETURNING id",
+  );
+  const { rows: accepted } = await pool.query<{ action: string }>(
+    String.raw`SELECT (regexp_matches(pg_get_constraintdef(oid), '''(\w+)''::text', 'g'))[1] AS action FROM pg_constraint WHERE conname = 'auth_audit_known_action'`,
+  );
+  const earlierAuditActions = accepted.map((row) => row.action);
+  expect(earlierAuditActions).toHaveLength(31);
+  expect(earlierAuditActions).toContain("auditRetentionChange");
+  const addTeamWithAnEvent = async (key: string, seq: number) => {
+    const { rows } = await pool.query<{ id: string }>("SELECT uuidv7() AS id");
+    const { id } = one(rows);
+    await pool.query(
+      "INSERT INTO project_key (key, project_id) VALUES ($1, $2)",
+      [key, id],
+    );
+    await pool.query(
+      "INSERT INTO project (id, key, name) VALUES ($2, $1, $1)",
+      [key, id],
+    );
+    await pool.query(
+      "INSERT INTO event (seq, type, actor_id, actor_kind, subject_type, subject_id, project_id, data) VALUES ($1, 'project.created', $2, 'system', 'project', $3, $3, '{}')",
+      [seq, one(actors).id, id],
+    );
+  };
+  const addAuditEntries = (actions: readonly string[]) =>
+    pool.query(
+      "INSERT INTO auth_audit (action, outcome) SELECT action, 'success' FROM unnest($1::text[]) AS action",
+      [actions],
+    );
+  const stored = async () => ({
+    teams: (
+      await pool.query("SELECT key, visibility FROM project ORDER BY key")
+    ).rows,
+    events: (
+      await pool.query(
+        "SELECT seq::integer, team_public FROM event ORDER BY seq",
+      )
+    ).rows,
+    auditActions: (
+      await pool.query<{ action: string }>(
+        "SELECT action FROM auth_audit ORDER BY id",
+      )
+    ).rows.map((row) => row.action),
+  });
+  return {
+    pool,
+    db,
+    earlierAuditActions,
+    addTeamWithAnEvent,
+    addAuditEntries,
+    stored,
+  };
+}
+
+test("the team visibility migration makes every existing team private and no stored event public, keeps every stored audit action, and then accepts the two new audit actions and refuses an unknown action or visibility", async () => {
+  const {
+    pool,
+    db,
+    earlierAuditActions,
+    addTeamWithAnEvent,
+    addAuditEntries,
+    stored,
+  } = await databaseWithATeamBeforeItsVisibility();
+  await addTeamWithAnEvent("ENG", 1);
+  await addTeamWithAnEvent("OPS", 2);
+  await addAuditEntries(earlierAuditActions);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await stored()).toEqual({
+    teams: [
+      { key: "ENG", visibility: "private" },
+      { key: "OPS", visibility: "private" },
+    ],
+    events: [
+      { seq: 1, team_public: false },
+      { seq: 2, team_public: false },
+    ],
+    auditActions: earlierAuditActions,
+  });
+  await addAuditEntries(["teamCreationChange", "teamVisibilityChange"]);
+  await expect(addAuditEntries(["teamRename"])).rejects.toMatchObject({
+    code: "23514",
+    constraint: "auth_audit_known_action",
+  });
+  await pool.query("UPDATE project SET visibility = 'public'");
+  await expect(
+    pool.query("UPDATE project SET visibility = 'secret'"),
+  ).rejects.toMatchObject({ code: "23514", constraint: "project_visibility" });
+});
+
+test("after the team visibility migration, statements written for the schema before it still create a team, append an event and write each earlier audit action, and the team is private and the event is not public", async () => {
+  const {
+    db,
+    earlierAuditActions,
+    addTeamWithAnEvent,
+    addAuditEntries,
+    stored,
+  } = await databaseWithATeamBeforeItsVisibility();
+  await migrate(db, { migrationsFolder });
+
+  await addTeamWithAnEvent("ENG", 1);
+  await addAuditEntries(earlierAuditActions);
+
+  expect(await stored()).toEqual({
+    teams: [{ key: "ENG", visibility: "private" }],
+    events: [{ seq: 1, team_public: false }],
+    auditActions: earlierAuditActions,
+  });
+});
+
+test("the webhook kinds migration keeps every stored webhook with its filter as an older webhook without a team, and then accepts a team and a workspace webhook and refuses a kind that does not fit its team, an unknown kind, an unknown team, and a new kind for an agent's webhook", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0044_team_visibility"),
+  });
+  const { rows: owners } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada'), ('agent', 'coder', 'Coder') RETURNING id",
+  );
+  const [person, agent] = owners.map((owner) => owner.id);
+  const { rows: teams } = await pool.query<{ id: string }>(
+    "SELECT uuidv7() AS id",
+  );
+  const teamId = one(teams).id;
+  await pool.query(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', $1)",
+    [teamId],
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name) VALUES ($1, 'ENG', 'ENG')",
+    [teamId],
+  );
+  await pool.query(
+    `INSERT INTO webhook_subscription (owner_id, owner_kind, url, filter, signing_secret, fanout_seq)
+     VALUES ($1, 'human', 'https://hooks.example.test/person', '{"types": ["task.*"], "projectIds": []}', '\\x00', 3),
+            ($2, 'agent', 'https://hooks.example.test/agent', $3, '\\x01', 5)`,
+    [person, agent, { types: [], projectIds: [teamId] }],
+  );
+  const stored = async (filter: string, kind: string) =>
+    (
+      await pool.query(
+        `SELECT to_jsonb(t) - '{filter,event_filter,resource,team_id}'::text[] AS unchanged, ${filter} AS filter, ${kind} AS kind FROM webhook_subscription t ORDER BY url`,
+      )
+    ).rows;
+  const before = await stored("filter", "'[\"legacy\", null]'::jsonb");
+  expect(before.map((row) => row.filter)).toEqual([
+    { types: [], projectIds: [teamId] },
+    { types: ["task.*"], projectIds: [] },
+  ]);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(
+    await stored("event_filter", "jsonb_build_array(resource, team_id)"),
+  ).toEqual(before);
+  const setKind = (ownerId: unknown, resource: string, team: string | null) =>
+    pool.query(
+      "UPDATE webhook_subscription SET resource = $2, team_id = $3 WHERE owner_id = $1",
+      [ownerId, resource, team],
+    );
+  await setKind(person, "team", teamId);
+  await setKind(person, "workspace", null);
+  const refused = (constraint: string) => ({ code: "23514", constraint });
+  for (const [resource, team] of [
+    ["team", null],
+    ["workspace", teamId],
+    ["legacy", teamId],
+  ] as const) {
+    await expect(setKind(person, resource, team)).rejects.toMatchObject(
+      refused("webhook_subscription_team_resource_has_team"),
+    );
+  }
+  await expect(setKind(person, "agent", null)).rejects.toMatchObject(
+    refused("webhook_subscription_resource"),
+  );
+  await expect(setKind(person, "team", randomUUID())).rejects.toMatchObject({
+    code: "23503",
+    constraint: "webhook_subscription_team_id_project_id_fk",
+  });
+  for (const [resource, team] of [
+    ["team", teamId],
+    ["workspace", null],
+  ] as const) {
+    await expect(setKind(agent, resource, team)).rejects.toMatchObject(
+      refused("webhook_subscription_agent_is_legacy"),
+    );
+  }
 });

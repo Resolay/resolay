@@ -29,6 +29,7 @@ import {
   event,
   eventLogHead,
   type NotificationRecipient,
+  project,
   task,
 } from "../db/schema.ts";
 import {
@@ -79,6 +80,10 @@ function contextWithTeamIds(
 ): ContextBundle {
   const { task, graph } = context;
   preserveStoredOutcomeId(task, stored.task);
+  const counted: { pullRequestCount?: number } = task;
+  if (!Object.hasOwn(stored.task, "pullRequestCount")) {
+    delete counted.pullRequestCount;
+  }
   if (graph.parent) preserveStoredOutcomeId(graph.parent, stored.graph.parent);
   for (const direction of ["children", "blockers", "blocking"] as const) {
     for (const [index, node] of graph[direction].entries()) {
@@ -221,6 +226,8 @@ async function appendEvents(
         notifiesChannel: notifiesChannel(newEvent),
         notifiedActorIds: notified[index],
         notifications: notifications[index],
+        teamPublic:
+          sql<boolean>`coalesce((select ${project.visibility} = 'public' from ${project} where ${project.id} = ${newEvent.projectId}), false)`.inlineParams(),
       })),
     )
     .returning({

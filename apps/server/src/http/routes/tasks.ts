@@ -22,11 +22,13 @@ import {
 import { type Database, readSnapshot } from "../../db/client.ts";
 import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
+import { holdCallerRole } from "../../db/locks.ts";
 import {
   outcomeVisibility,
   showChangeOutcome,
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
+import { linksOf } from "../../db/pull-requests.ts";
 import {
   createTask,
   findTask,
@@ -41,6 +43,7 @@ import {
   latestDiscussion,
   timelineOf,
 } from "../../db/timeline.ts";
+import { linksInOrder } from "../../domain/pull-requests.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
@@ -147,6 +150,9 @@ export function registerTaskRoutes(
         : {}),
       ...(include.has("comments")
         ? { comments: await latestDiscussion(db, found.id) }
+        : {}),
+      ...(include.has("pullRequests")
+        ? { pullRequests: linksInOrder(await linksOf(db, found.id)) }
         : {}),
     };
     return c.json(detail, 200, { ETag: etag(found.version) });
@@ -283,7 +289,10 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => linkTasks(tx, auth.caller, ref, request.blockerId),
+      async (tx) => {
+        await holdCallerRole(tx, auth.caller);
+        return linkTasks(tx, auth.caller, ref, request.blockerId);
+      },
       ({ dependency, created }) => ({
         status: created ? 201 : 200,
         body: dependency,
@@ -321,7 +330,10 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         null,
       ),
-      (tx) => unlinkTasks(tx, auth.caller, ref, blockerRef),
+      async (tx) => {
+        await holdCallerRole(tx, auth.caller);
+        return unlinkTasks(tx, auth.caller, ref, blockerRef);
+      },
       () => ({ status: 204, body: null }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);

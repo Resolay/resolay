@@ -34,6 +34,7 @@ import {
   type TaskChangeId,
   type TaskChanges,
   type TaskId,
+  TeamVisibility,
   type ViewPreferencesId,
   ViewPreferencesType,
   ViewType,
@@ -735,6 +736,7 @@ export const event = pgTable(
       .notNull()
       .default([])
       .$type<NotificationRecipient[]>(),
+    teamPublic: boolean().notNull().default(false),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
@@ -766,6 +768,8 @@ export const connectionEvent = pgTable(
   ],
 );
 
+export const webhookResources = ["legacy", "team", "workspace"] as const;
+
 export const webhookSubscription = pgTable(
   "webhook_subscription",
   {
@@ -776,7 +780,14 @@ export const webhookSubscription = pgTable(
     ownerKind: actorKind().notNull(),
     url: text().notNull(),
     description: text().notNull().default(""),
-    filter: jsonb().notNull().$type<WebhookFilter>(),
+    filter: jsonb("event_filter").notNull().$type<WebhookFilter>(),
+    resource: text()
+      .notNull()
+      .default("legacy")
+      .$type<(typeof webhookResources)[number]>(),
+    teamId: uuid()
+      .references(() => project.id)
+      .$type<ProjectId>(),
     customHeaders: jsonb()
       .notNull()
       .default([])
@@ -797,6 +808,18 @@ export const webhookSubscription = pgTable(
     check(
       "webhook_subscription_previous_secret_has_rotation_time",
       sql`${table.previousSecret} IS NULL OR ${table.secretRotatedAt} IS NOT NULL`,
+    ),
+    check(
+      "webhook_subscription_resource",
+      sql`${table.resource} IN (${literalList(webhookResources)})`,
+    ),
+    check(
+      "webhook_subscription_team_resource_has_team",
+      sql`(${table.resource} = 'team') = (${table.teamId} IS NOT NULL)`,
+    ),
+    check(
+      "webhook_subscription_agent_is_legacy",
+      sql`${table.ownerKind} <> 'agent' OR ${table.resource} = 'legacy'`,
     ),
     foreignKey({
       name: "webhook_subscription_owner_kind",
@@ -958,9 +981,14 @@ export const project = pgTable(
     nextNumber: integer().notNull().default(1),
     agentGuidance: text(),
     createdAt: instant().notNull().defaultNow(),
+    visibility: text().notNull().default("private").$type<TeamVisibility>(),
   },
   (table) => [
     check("project_key_format", matches(table.key, projectKeyPattern)),
+    check(
+      "project_visibility",
+      sql`${table.visibility} IN (${literalList(TeamVisibility.options)})`,
+    ),
     check("project_next_number_positive", sql`${table.nextNumber} >= 1`),
     foreignKey({
       name: "project_current_key_reserved",
@@ -1238,6 +1266,50 @@ export const dependency = pgTable(
       sql`${table.blockerId} <> ${table.blockedId}`,
     ),
     index("dependency_blocked").on(table.blockedId),
+  ],
+);
+
+export const pullRequest = pgTable(
+  "pull_request",
+  {
+    id: uuidv7().primaryKey(),
+    owner: text().notNull(),
+    name: text().notNull(),
+    number: integer().notNull(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    unique("pull_request_address").on(table.owner, table.name, table.number),
+    check(
+      "pull_request_lower_case",
+      sql`${table.owner} = lower(${table.owner}) AND ${table.name} = lower(${table.name})`,
+    ),
+  ],
+);
+
+export const taskPullRequest = pgTable(
+  "task_pull_request",
+  {
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    pullRequestId: uuid()
+      .notNull()
+      .references(() => pullRequest.id),
+    title: text(),
+    createdBy: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskId, table.pullRequestId] }),
+    check(
+      "task_pull_request_title_length",
+      sql`char_length(${table.title}) BETWEEN 1 AND 256`,
+    ),
   ],
 );
 

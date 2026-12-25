@@ -1,4 +1,3 @@
-import { isProblem } from "@resolay/sdk";
 import {
   hashKey,
   MutationCache,
@@ -9,9 +8,13 @@ import {
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
 import {
-  auditAccessDeniedKey,
+  checkTheSession,
+  meQuery,
+  myTasksQueryKey,
+  shouldRetry,
+} from "./api.ts";
+import {
   forgetAuditDenialForOtherUser,
   handleAuditQueryError,
   refreshRoleWhenForbidden,
@@ -35,17 +38,8 @@ const queryClient: QueryClient = new QueryClient({
       }
     },
     onError: (error, query) => {
-      if (isProblem(error, "unauthenticated"))
-        queryClient.setQueryData(auditAccessDeniedKey, null);
       handleAuditQueryError(queryClient, error, query.queryKey);
       refreshRoleWhenForbidden(queryClient, error, query.queryKey);
-      if (
-        isProblem(error, "unauthenticated") &&
-        query.queryHash !== hashKey(meQuery.queryKey)
-      ) {
-        queryClient.removeQueries({ queryKey: meQuery.queryKey });
-        void router.invalidate();
-      }
     },
   }),
   mutationCache: new MutationCache({
@@ -62,7 +56,7 @@ startOverWhenTold(() => {
   app.unmount();
   queryClient.clear();
   forgetComposeDraft();
-});
+}, checkTheSession);
 
 const router = createAppRouter(queryClient);
 
