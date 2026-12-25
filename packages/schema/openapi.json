@@ -7058,12 +7058,7 @@
           },
           "changed": {
             "type": "boolean",
-            "description": "Only with `changesOnly=true`: whether an event after `after` is one the caller may read, or took a task or a public Team out of the caller's reach."
-          },
-          "newestNotificationSeq": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Only with `changesOnly=true`: the `seq` of the event behind the caller's newest notification, or `0`."
+            "description": "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it."
           }
         },
         "required": [
@@ -26477,10 +26472,10 @@
                 "false"
               ],
               "default": "false",
-              "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` and `newestNotificationSeq` say whether to read again. Pruned events count as a change."
+              "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again."
             },
             "required": false,
-            "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` and `newestNotificationSeq` say whether to read again. Pruned events count as a change.",
+            "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again.",
             "name": "changesOnly",
             "in": "query"
           }

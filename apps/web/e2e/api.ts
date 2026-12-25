@@ -18,8 +18,15 @@ export function answered(page: Page, method: string, path: RegExp) {
 const changesRequest = /\/api\/v1\/events\?.*changesOnly=true/;
 
 export async function stopFollowingChanges(page: Page) {
-  await page.route(changesRequest, () => {});
-  return () => page.unroute(changesRequest);
+  const { promise: resumed, resolve: resume } = Promise.withResolvers<void>();
+  await page.route(changesRequest, async (route) => {
+    await resumed;
+    await route.fallback();
+  });
+  return async () => {
+    resume();
+    await page.unroute(changesRequest);
+  };
 }
 
 export async function signedInApi(

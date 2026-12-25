@@ -397,10 +397,10 @@ test("an address such as /inbox?tab=priority marks the shown tab as current", as
   await expect(priority).not.toHaveAttribute("aria-current");
 });
 
-test.describe("while the page does not follow changes", () => {
+test.describe("while the test can hold the page's requests", () => {
   test.use({ serviceWorkers: "block" });
 
-  test("on an open Inbox page, the next light poll updates both counts after a new notification and leaves the list alone when nothing changed", async ({
+  test("on an open Inbox page, the light poll and the question for changes each update both counts after a new notification and leave the list alone when nothing changed", async ({
     page,
   }) => {
     const { reader, assign, commentOnTaskOfReader } = await setUp();
@@ -430,8 +430,10 @@ test.describe("while the page does not follow changes", () => {
     ).toBeVisible();
     await expect(priority).toHaveAccessibleName("Priority 1 unread");
     await expect(other).toHaveAccessibleName("Other");
+    await page.clock.fastForward(5_000);
+    await expect.poll(() => listReads).toBe(2);
     const readsAfterOpen = listReads;
-    await stopFollowingChanges(page);
+    const followAgain = await stopFollowingChanges(page);
 
     const unchangedPoll = page.waitForResponse(
       (response) =>
@@ -456,6 +458,29 @@ test.describe("while the page does not follow changes", () => {
     await expect(priority).toHaveAccessibleName("Priority 1 unread");
     await expect(other).toHaveAccessibleName("Other 1 unread");
     expect(listReads).toBe(readsAfterOpen + 1);
+
+    const nextAnswer = async () => {
+      const answer = page.waitForResponse(/changesOnly=true/);
+      await page.clock.fastForward(5_000);
+      return (await answer).json();
+    };
+    await followAgain();
+    await expect.poll(() => listReads).toBe(readsAfterOpen + 2);
+    expect(await nextAnswer()).toMatchObject({ changed: false });
+    await expect.poll(() => listReads).toBe(readsAfterOpen + 3);
+    expect(await nextAnswer()).toMatchObject({ changed: false });
+    expect(await nextAnswer()).toMatchObject({ changed: false });
+    expect(listReads).toBe(readsAfterOpen + 3);
+
+    await commentOnTaskOfReader("Sweep the stairs");
+    await expect
+      .poll(async () => (await inboxOf(reader)).length, { timeout: 15_000 })
+      .toBe(3);
+    await page.clock.fastForward(5_000);
+    await expect(other).toHaveAccessibleName("Other 2 unread");
+    await expect(
+      nav.getByRole("link", { name: "Inbox 3 unread" }),
+    ).toBeVisible();
   });
 });
 

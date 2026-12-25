@@ -15,7 +15,6 @@ import {
   inArray,
   isNotNull,
   lt,
-  max,
   min,
   or,
   sql,
@@ -28,14 +27,12 @@ import {
   connectionEvent,
   event,
   eventLogHead,
-  notification,
   oauthGrant,
   task,
 } from "../../db/schema.ts";
 import { readableBy } from "../../db/tasks.ts";
 import { toEvent } from "../../events/log.ts";
 import {
-  concernsCondition,
   shownTo,
   typePatternCondition,
   visibleCondition,
@@ -66,6 +63,11 @@ export function registerEventRoutes(
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
+        const asked = and(
+          gt(event.seq, after),
+          visibleCondition(viewer),
+          typePatternCondition(event.type, types),
+        );
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })
           .from(eventLogHead);
@@ -73,42 +75,16 @@ export function registerEventRoutes(
         const headSeq = head?.lastSeq ?? 0;
         const oldestSeq = oldest?.seq ?? null;
         if (changesOnly === "true") {
-          const { credential, authority, actor } = auth.caller;
-          const visits = credential.kind === "session" && authority === "full";
-          const [newer] = await tx
-            .select({ seq: event.seq })
-            .from(event)
-            .where(
-              and(
-                gt(event.seq, after),
-                concernsCondition(viewer, visits),
-                typePatternCondition(event.type, types),
-              ),
-            )
-            .orderBy(desc(event.seq))
-            .limit(1);
-          const [inbox] = await tx
-            .select({ seq: max(notification.eventSeq) })
-            .from(notification)
-            .where(eq(notification.userId, actor.id));
-          return {
-            data: [],
-            lastSeq: headSeq,
-            changed:
-              newer !== undefined || prunedPast(after, oldestSeq, headSeq),
-            newestNotificationSeq: inbox?.seq ?? 0,
-          };
+          const pruned = prunedPast(after, oldestSeq, headSeq);
+          const next = tx.select({ seq: event.seq }).from(event).where(asked);
+          const changed =
+            pruned || (await next.orderBy(asc(event.seq)).limit(1)).length > 0;
+          return { data: [], lastSeq: headSeq, changed };
         }
         const rows = await tx
           .select()
           .from(event)
-          .where(
-            and(
-              gt(event.seq, after),
-              visibleCondition(viewer),
-              typePatternCondition(event.type, types),
-            ),
-          )
+          .where(asked)
           .orderBy(asc(event.seq))
           .limit(limit);
         const visibleOutcome = await outcomeVisibility(tx, {

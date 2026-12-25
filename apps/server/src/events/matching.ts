@@ -313,22 +313,6 @@ export function visibleCondition(viewer: Viewer): SQL | undefined {
   );
 }
 
-export function concernsCondition(
-  viewer: Viewer,
-  visits: boolean,
-): SQL | undefined {
-  const visible = visibleCondition(viewer);
-  const teams = [...viewer.projectIds, ...viewer.publicProjectIds];
-  const tookATaskAway = and(
-    eq(event.type, "task.updated"),
-    inArray(sql`${event.data}->'previous'->>'projectId'`, teams),
-  );
-  const changedAPublicTeam = visits
-    ? and(eq(event.type, "project.updated"), eq(event.teamPublic, true))
-    : undefined;
-  return visible && or(visible, tookATaskAway, changedAPublicTeam);
-}
-
 export function projectMatches(
   projectIds: readonly string[],
   event: MatchableEvent,

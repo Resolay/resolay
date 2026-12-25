@@ -1,59 +1,70 @@
-import { type EventsPage, listEventsRoute } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
+import { listEventsRoute } from "@resolay/schema";
+import { ProblemError } from "@resolay/sdk";
 import {
   focusManager,
   type Query,
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
-import { api } from "./api.ts";
-import { connectivity } from "./connectivity.ts";
+import { api, savedAnswers } from "./api.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
+type Known = { lastSeq: number; notificationsDue: boolean };
+
 const endOfTheLog = Number.MAX_SAFE_INTEGER;
+const settingsPage = /^\/(settings|teams\/[^/]+\/settings)(\/|$)/;
 const openOverlay =
   ':is([role="dialog"], [role="alertdialog"], [role="menu"])[data-state="open"]';
-const followed = {
-  predicate: ({ queryKey: [subject] }: Query) =>
-    subject === "tasks" ||
-    subject === "projects" ||
-    subject === "notifications",
-};
 let failures = 0;
 
-async function readAgain(client: QueryClient): Promise<void> {
+function throwIfThePageMustWait(client: QueryClient): void {
+  const free =
+    navigator.onLine &&
+    focusManager.isFocused() &&
+    client.isMutating() === 0 &&
+    !taskWritesUnderWay() &&
+    !settingsPage.test(location.pathname) &&
+    document.querySelector(openOverlay) === null;
+  if (free) return;
+  failures = 0;
+  throw new Error("The page does not follow changes now");
+}
+
+const answered = ({ state: { error } }: Query) =>
+  error === null ||
+  (error instanceof ProblemError && [403, 404].includes(error.status));
+
+async function readAgain(client: QueryClient, subjects: unknown[]) {
   const cache = client.getQueryCache();
-  const underWay = cache.findAll({ ...followed, fetchStatus: "fetching" });
+  const affected = {
+    predicate: ({ queryKey: [subject, , part] }: Query) =>
+      subjects.includes(subject) && part !== "connection-events",
+  };
+  const underWay = cache.findAll({ ...affected, fetchStatus: "fetching" });
   await Promise.allSettled(underWay.map((query) => query.fetch()));
-  await client
-    .invalidateQueries(followed, { throwOnError: true })
-    .catch((error) => {
-      if (!(isProblem(error) && error.status < 500)) throw error;
-    });
-  if (connectivity.current() !== "online") throw new Error("Not read again");
+  throwIfThePageMustWait(client);
+  const savedBefore = savedAnswers.count;
+  await client.invalidateQueries(affected);
+  const shown = cache.findAll({ ...affected, type: "active" });
+  if (!shown.every(answered) || savedAnswers.count > savedBefore)
+    throw new Error("The page could not read every change");
 }
 
 export const changesQuery = queryOptions({
   queryKey: ["changes"],
-  queryFn: async ({ client, queryKey, signal }): Promise<EventsPage> => {
-    if (!navigator.onLine || !focusManager.isFocused())
-      throw new Error("Not asked while offline or hidden");
+  queryFn: async ({ client, queryKey, signal }): Promise<Known> => {
+    throwIfThePageMustWait(client);
     failures += 1;
-    const held = client.getQueryData<EventsPage>(queryKey);
-    const page = await api.request(listEventsRoute, {
-      query: { after: held?.lastSeq ?? endOfTheLog, changesOnly: "true" },
-      signal,
-    });
-    const changed =
-      page.changed ||
-      page.newestNotificationSeq !== held?.newestNotificationSeq;
-    const busy =
-      client.isMutating() > 0 ||
-      taskWritesUnderWay() ||
-      document.querySelector(openOverlay) !== null;
-    if (changed && !(held && busy)) await readAgain(client);
+    const held = client.getQueryData<Known>(queryKey);
+    const after = held?.lastSeq ?? endOfTheLog;
+    const query = { after, changesOnly: "true" } as const;
+    const page = await api.request(listEventsRoute, { query, signal });
+    const changed = page.changed === true || held === undefined;
+    if (changed)
+      await readAgain(client, ["tasks", "projects", "notifications"]);
+    else if (held.notificationsDue) await readAgain(client, ["notifications"]);
     failures = 0;
-    return changed && held && busy ? held : page;
+    return { lastSeq: page.lastSeq, notificationsDue: changed };
   },
   retry: false,
   refetchInterval: () => Math.min(5_000 * 2 ** failures, 60_000),
@@ -62,7 +73,7 @@ export const changesQuery = queryOptions({
 });
 
 export async function followFromNow(client: QueryClient): Promise<void> {
-  const following = client.getQueryData(changesQuery.queryKey) !== undefined;
-  if (!following && connectivity.current() === "online")
-    await client.prefetchQuery(changesQuery);
+  if (client.getQueryState(changesQuery.queryKey) !== undefined) return;
+  const oneSecond = new Promise((resolve) => setTimeout(resolve, 1_000));
+  await Promise.race([client.prefetchQuery(changesQuery), oneSecond]);
 }

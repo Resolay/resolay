@@ -49,7 +49,8 @@ A visible page shows what other people and agents change within 10 seconds, with
 - What you type, the focus, and the scroll position stay as they are. If someone moves the task that has the focus to another group, the focus follows it. If the description that you are editing changes, the page shows the newer version below your text and lets you choose.
 - While a menu or a dialog is open, the page waits. It shows the changes within 5 seconds after you close it.
 - A hidden or offline tab asks for nothing, and catches up when you return to it. If the server does not answer, the page asks less often, at most a minute apart.
-- **Activity**, **Projects**, and the settings outside your teams do not follow changes. They load again when you open them, or when you return to the window after more than 30 seconds.
+- **Activity**, **Projects**, all settings pages, and the list of changes through an app connection on a task page do not follow changes. They load again when you open them, or when you return to the window after more than 30 seconds.
+- A task that moves to a team you cannot read, and a team that you can no longer read because it became private, also stay on the page until then.
 
 ## Activity
 

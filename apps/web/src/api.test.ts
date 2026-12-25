@@ -1,6 +1,6 @@
 import { problemCatalog, problemMediaType, problemType } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   apiFetch,
@@ -373,7 +373,7 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
   ]);
 });
 
-test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes", async () => {
+test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes, and shares a read of it already under way", async () => {
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
     origin: "https://resolay.example.test",
@@ -420,4 +420,22 @@ test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread
   unread = [notice, { ...notice, id: "01960000-0000-7000-8000-000000000005" }];
   await client.fetchQuery(unreadInboxBadgeQuery);
   expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(true);
+
+  const { promise: loaded, resolve: load } = Promise.withResolvers<void>();
+  let listReads = 0;
+  vi.stubGlobal("fetch", async ({ url }: Request) => {
+    if (url.includes("includeSnoozed")) {
+      listReads += 1;
+      await loaded;
+    }
+    return Response.json({ data: unread, nextCursor: null });
+  });
+  const leave = new QueryObserver(client, inboxQuery).subscribe(() => {});
+  await client.fetchQuery(unreadInboxBadgeQuery);
+  load();
+  await expect
+    .poll(() => client.getQueryData(inboxQuery.queryKey))
+    .toHaveLength(2);
+  leave();
+  expect(listReads).toBe(1);
 });

@@ -128,7 +128,10 @@ function cachedAsAdmin() {
   queryClient.setQueryData(instanceQuery.queryKey, {
     setupComplete: true,
   } as never);
-  queryClient.setQueryData(changesQuery.queryKey, { data: [], lastSeq: 1 });
+  queryClient.setQueryData(changesQuery.queryKey, {
+    lastSeq: 1,
+    notificationsDue: false,
+  });
   queryClient.setQueryData(projectsQuery.queryKey, []);
   queryClient.setQueryData(usersQuery.queryKey, [admin, colleague] as never);
   queryClient.setQueryData(invitesQuery.queryKey, []);

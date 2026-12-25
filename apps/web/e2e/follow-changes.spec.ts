@@ -5,7 +5,9 @@ import {
   createProjectRoute,
   createTaskRoute,
   listStatusesRoute,
+  setProjectMemberRoute,
   type UpdateTask,
+  updateProjectRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
@@ -13,6 +15,14 @@ import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 const nextQuestion = (page: Page) => page.clock.fastForward(5_000);
+
+function questionsOf(page: Page) {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("changesOnly=true")) asked.push(request.url());
+  });
+  return asked;
+}
 
 async function setUp(page: Page) {
   const { api } = await workspace();
@@ -159,19 +169,39 @@ test("an open menu stays open while its task moves, and the list shows the move 
   const menu = page.getByRole("menu", { name: "Priority" });
   await expect(menu).toBeVisible();
   await change(task.identifier, { statusId: status("In Progress") });
-  for (const question of ["first", "after the first is done"]) {
-    const answered = page.waitForResponse(/changesOnly=true/);
-    await nextQuestion(page);
-    expect(await (await answered).json(), question).toMatchObject({
-      changed: true,
-    });
-  }
+  const asked = questionsOf(page);
+  await nextQuestion(page);
+  await nextQuestion(page);
   await expect(menu).toBeVisible();
+  expect(asked).toEqual([]);
   await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
   await nextQuestion(page);
   await expect(
     page
       .getByRole("region", { name: "In Progress" })
       .getByRole("link", { name: "Sweep the yard" }),
   ).toBeVisible();
+});
+
+test("the team settings keep a name being typed while another person changes the team's key", async ({
+  page,
+}) => {
+  const { api, key, reader } = await setUp(page);
+  await api.request(setProjectMemberRoute, {
+    params: { key, actorId: reader.user.id },
+    body: { role: "admin" },
+  });
+  await page.goto(`/teams/${key}/settings`);
+  const name = page.getByLabel("Name", { exact: true }).first();
+  await name.fill("Half a name");
+  const asked = questionsOf(page);
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { key: `${key}X` },
+  });
+  await nextQuestion(page);
+  await nextQuestion(page);
+  await expect(name).toHaveValue("Half a name");
+  expect(asked).toEqual([]);
 });

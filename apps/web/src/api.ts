@@ -123,6 +123,8 @@ function requestAsSent(
   );
 }
 
+export const savedAnswers = { count: 0 };
+
 function controllingWorker(): ServiceWorker | null {
   return navigator.serviceWorker?.controller ?? null;
 }
@@ -182,6 +184,7 @@ export const apiFetch: typeof fetch = async (input, init) => {
         workerSaves && controllingWorker() === workerWhenSent,
     }),
   );
+  if (savedAnswerReasonOf(response) !== null) savedAnswers.count += 1;
   startingOver.signal.throwIfAborted();
   if (response.status !== 401 && response.status !== 409) return response;
   const { type }: { type?: string } = await response
@@ -553,7 +556,10 @@ export const unreadInboxBadgeQuery = queryOptions({
     );
     const held = client.getQueryData(inboxQuery.queryKey);
     if (held !== undefined && unreadCountOf(undefined, held) !== badge) {
-      void client.invalidateQueries({ queryKey: inboxQuery.queryKey });
+      void client.invalidateQueries(
+        { queryKey: inboxQuery.queryKey },
+        { cancelRefetch: false },
+      );
     }
     return badge;
   },
