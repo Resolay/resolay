@@ -278,8 +278,8 @@ function Connected({
           </ul>
         )}
       </Section>
-      <Webhook lastDeliveryAt={connection.lastDeliveryAt} />
       <ReplaceKey />
+      <Webhook lastDeliveryAt={connection.lastDeliveryAt} />
       <Disconnect remove={() => onRemoved(connection)} />
     </>
   );
@@ -317,7 +317,7 @@ function Webhook({ lastDeliveryAt }: Pick<GitHubConnection, "lastDeliveryAt">) {
       {isProblem(replace.error, "github-refused") ? (
         <FormAlert>
           GitHub did not accept the app's key, or this server cannot open it, so
-          the secret was not replaced. Replace the key below, then try again.
+          the secret was not replaced. Replace the key above, then try again.
         </FormAlert>
       ) : (
         <ErrorAlert error={replace.error} />

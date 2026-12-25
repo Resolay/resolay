@@ -508,6 +508,7 @@ test("a new secret that GitHub does not take says why, and can be tried again", 
   const shown = parts(page);
   await openAsOwner(page);
   await createTheApp(page);
+  await expect(shown.install).toBeVisible();
   github.down = true;
   await press(page, shown.newSecret);
   await expect(shown.alert).toHaveText("GitHub could not be reached");
@@ -517,7 +518,7 @@ test("a new secret that GitHub does not take says why, and can be tried again", 
   github.newKey();
   await page.keyboard.press("Enter");
   await expect(shown.alert).toHaveText(
-    "GitHub did not accept the app's key, or this server cannot open it, so the secret was not replaced. Replace the key below, then try again.",
+    "GitHub did not accept the app's key, or this server cannot open it, so the secret was not replaced. Replace the key above, then try again.",
   );
   await expect(shown.newSecret).toBeFocused();
   expect(github.hosted.webhooks).toEqual([]);
