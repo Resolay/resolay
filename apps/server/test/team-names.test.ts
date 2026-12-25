@@ -191,15 +191,20 @@ test("Team routes and legacy project routes return the same bytes and status", a
   const {
     id: oldId,
     createdAt: oldDate,
+    pullRequestStatuses: oldStatuses,
     ...projectFields
   } = Project.parse(oldProject.body);
   const {
     id: newId,
     createdAt: newDate,
+    pullRequestStatuses: newStatuses,
     ...teamFields
   } = Project.parse(newTeam.body);
   expect(oldId).not.toBe(newId);
   expect([oldDate, newDate]).toEqual([expect.any(String), expect.any(String)]);
+  expect(Object.keys(newStatuses ?? {})).toEqual(
+    Object.keys(oldStatuses ?? {}),
+  );
   expect(teamFields).toEqual({
     ...projectFields,
     key: "NEW2",

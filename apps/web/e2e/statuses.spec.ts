@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
+  getProjectRoute,
   listStatusesRoute,
   type Project,
   type StatusType,
@@ -111,4 +112,54 @@ test("the Add status color starts at the default color of the chosen type and fo
   await expect(added).toHaveCSS("color", "rgb(14, 115, 151)");
   await expect(type).toHaveValue("started");
   await expect(color).toHaveValue("#ad8100");
+});
+
+test("a team owner chooses the status for each stage of a pull request with the keyboard, and the choice is there after a reload", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const project = await newProject(api);
+  await signIn(page, admin);
+  await page.goto(`/teams/${project.key}/settings#pull-requests`);
+  const section = page.getByRole("region", { name: "Pull requests" });
+  const shown = async () =>
+    Promise.all(
+      ["Draft", "Opened", "In review", "Merged"].map((stage) =>
+        section
+          .getByRole("combobox", { name: stage })
+          .locator("option:checked")
+          .textContent(),
+      ),
+    );
+  await expect(section).toBeVisible();
+  expect(await shown()).toEqual([
+    "No change",
+    "In Progress",
+    "No change",
+    "Done",
+  ]);
+
+  const merged = section.getByRole("combobox", { name: "Merged" });
+  await merged.focus();
+  await page.keyboard.press("Home");
+  await expect(merged.locator("option:checked")).toHaveText("No change");
+  await section
+    .getByRole("combobox", { name: "Draft" })
+    .selectOption({ label: "Todo" });
+  await expect
+    .poll(async () => {
+      const params = { key: project.key };
+      const saved = await api.request(getProjectRoute, { params });
+      const { draft, merged } = saved.pullRequestStatuses ?? {};
+      return [draft === undefined, draft === null, merged];
+    })
+    .toEqual([false, false, null]);
+  await page.reload();
+  await expect(section).toBeVisible();
+  expect(await shown()).toEqual([
+    "Todo",
+    "In Progress",
+    "No change",
+    "No change",
+  ]);
 });

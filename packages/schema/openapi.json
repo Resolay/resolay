@@ -2922,6 +2922,9 @@
               null
             ],
             "description": "The caller's role in the project. Null when the caller has not joined it."
+          },
+          "pullRequestStatuses": {
+            "$ref": "#/components/schemas/PullRequestStatuses"
           }
         },
         "required": [
@@ -2941,6 +2944,62 @@
           "private"
         ],
         "description": "Everyone in the workspace can open a `public` team and work in it. Only its members and workspace owners can open a `private` team."
+      },
+      "PullRequestStatuses": {
+        "type": "object",
+        "properties": {
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opened": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merged": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "draft",
+          "opened",
+          "review",
+          "merged"
+        ],
+        "description": "The status that a task gets when its linked pull requests reach each stage. Null changes nothing after a merge, and uses the stage before it otherwise."
+      },
+      "StatusId": {
+        "type": "string",
+        "format": "uuid"
       },
       "CreateProject": {
         "type": "object",
@@ -3003,6 +3062,51 @@
             ],
             "maxLength": 20000,
             "description": "Markdown that agents read before working in this project."
+          },
+          "pullRequestStatuses": {
+            "type": "object",
+            "properties": {
+              "draft": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "opened": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "review": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "merged": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
           },
           "visibility": {
             "allOf": [
@@ -3126,10 +3230,6 @@
           "color",
           "position"
         ]
-      },
-      "StatusId": {
-        "type": "string",
-        "format": "uuid"
       },
       "StatusType": {
         "type": "string",
@@ -4552,7 +4652,7 @@
               "from",
               "to"
             ],
-            "description": "The address of a pull request that was linked, as `to`, or unlinked, as `from`. The other side is null."
+            "description": "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status."
           }
         },
         "description": "The changed fields only. `from` is null for every field of a new task. A task another reader cannot read is named by its ID only."
@@ -20158,6 +20258,16 @@
               }
             }
           },
+          "422": {
+            "description": "`status-not-in-project`: `pullRequestStatuses` names a status of another project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -29625,6 +29735,16 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`status-not-in-project`: `pullRequestStatuses` names a status of another project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }

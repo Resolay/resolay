@@ -203,7 +203,7 @@ test("a change writes one public event and one audit entry in both directions, a
     { type: "project.updated", team: "ENG", public: true },
     { type: "project.updated", team: "ENG", public: true },
   ]);
-  const { myRole: _, ...snapshot } = team;
+  const { myRole: _, pullRequestStatuses: ___, ...snapshot } = team;
   expect((await eventsOfTeam(workspace, team.id)).slice(1)).toStrictEqual([
     {
       type: "project.updated",
@@ -343,7 +343,7 @@ test("the events of a new and of a renamed team carry its visibility, and an eve
     body: { name: "Engineering" },
   });
   expect(renamed.status).toBe(200);
-  const { myRole: _, ...snapshot } = team;
+  const { myRole: _, pullRequestStatuses: ___, ...snapshot } = team;
   const current = [
     { type: "project.created", object: snapshot },
     {

@@ -12,9 +12,7 @@ import {
   projectParams,
   settingsForbiddenResponse,
 } from "./projects.ts";
-
-export const StatusId = z.uuid().brand<"StatusId">().openapi("StatusId");
-export type StatusId = z.infer<typeof StatusId>;
+import { StatusId } from "./status-id.ts";
 
 export const StatusType = z
   .enum(["triage", "backlog", "unstarted", "started", "completed", "canceled"])

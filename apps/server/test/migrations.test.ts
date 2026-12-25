@@ -83,7 +83,12 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(githubAppTable);
   await previous.pool.query(githubRepositoryTable);
   await previous.pool.query(pullRequestDetailColumns);
-  await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
+  await previous.pool.query(
+    "ALTER TABLE task ADD COLUMN outcome_id uuid, ADD COLUMN pull_request_stage text",
+  );
+  await previous.pool.query(
+    "CREATE TABLE team_pull_request_status (project_id uuid, stage text, status_id uuid)",
+  );
   await previous.pool.query(
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean NOT NULL DEFAULT false",
   );
@@ -110,7 +115,10 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("DROP TABLE task_pull_request, pull_request");
   await pool.query("DROP TABLE github_repository, github_app");
-  await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
+  await pool.query(
+    "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage",
+  );
+  await pool.query("DROP TABLE team_pull_request_status");
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
@@ -1426,7 +1434,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const added: Record<string, string> = {
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
-    task: `'{"outcome_id":null}'::jsonb`,
+    task: `'{"outcome_id":null,"pull_request_stage":null}'::jsonb`,
     web_session:
       "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
     project: `'{"visibility":"private"}'::jsonb`,
