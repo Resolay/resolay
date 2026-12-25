@@ -178,6 +178,62 @@ test("removing a Team member waits when the caller is being demoted and answers 
   expect(rows).toEqual([{ actor_id: cara.id }]);
 }, 30_000);
 
+test("adding a Team member waits when the caller is being removed and answers not-found", async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const bob = await person(workspace, "bob");
+  const cara = await person(workspace, "cara");
+  const eng = await createProject(workspace, alice.credentials, "ENG");
+  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+  const head = await heldTransaction(workspace);
+  await head.query("SELECT FROM event_log_head FOR UPDATE");
+  const [removedBob, addedCara] = await runInLockOrder(
+    workspace,
+    head,
+    () =>
+      send(workspace.app, "DELETE", `/api/v1/teams/ENG/members/${bob.id}`, {
+        as: alice.credentials,
+      }),
+    () =>
+      send(workspace.app, "PUT", `/api/v1/teams/ENG/members/${cara.id}`, {
+        as: bob.credentials,
+        body: { role: "member" },
+      }),
+  );
+  expect(removedBob.status, removedBob.text).toBe(204);
+  refused(addedCara, "not-found");
+  const { rows } = await workspace.pool.query(
+    "SELECT actor_id FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [eng.id, cara.id],
+  );
+  expect(rows).toEqual([]);
+}, 30_000);
+
+test("member routes refuse an unknown Team without waiting for the task graph lock", async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const bob = await person(workspace, "bob");
+  const graph = await heldTransaction(workspace);
+  await graph.query("SELECT pg_advisory_xact_lock(1, 0)");
+  refused(
+    await send(workspace.app, "PUT", `/api/v1/teams/NOPE/members/${bob.id}`, {
+      as: alice.credentials,
+      body: { role: "member" },
+    }),
+    "not-found",
+  );
+  refused(
+    await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/teams/NOPE/members/${bob.id}`,
+      { as: alice.credentials },
+    ),
+    "not-found",
+  );
+  await graph.end("COMMIT");
+}, 30_000);
+
 const webhookOps: [
   name: string,
   method: string,
@@ -236,6 +292,31 @@ test.each(webhookOps)(
   },
   30_000,
 );
+
+test("creating a Team webhook waits when the caller loses the Team and answers not-found", async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const bob = await person(workspace, "bob");
+  const eng = await createProject(workspace, alice.credentials, "ENG");
+  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+  const sent = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(
+        sql`DELETE FROM project_member WHERE project_id = ${eng.id} AND actor_id = ${bob.id}`,
+      ),
+    request: () =>
+      send(workspace.app, "POST", "/api/v1/webhooks", {
+        as: bob.credentials,
+        body: { ...hookBody, resource: "team", teamId: eng.id },
+      }),
+  });
+  refused(sent, "not-found");
+  const { rows } = await workspace.pool.query(
+    "SELECT id FROM webhook_subscription WHERE team_id = $1",
+    [eng.id],
+  );
+  expect(rows).toEqual([]);
+}, 30_000);
 
 test.each(webhookOps)(
   "%s holds the caller's Team membership while waiting on the webhook row",
@@ -341,6 +422,31 @@ test.each(chatOps)(
   },
   30_000,
 );
+
+test("creating a Team chat channel waits when the caller loses the Team and answers not-found", async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const bob = await person(workspace, "bob");
+  const eng = await createProject(workspace, alice.credentials, "ENG");
+  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+  const sent = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(
+        sql`DELETE FROM project_member WHERE project_id = ${eng.id} AND actor_id = ${bob.id}`,
+      ),
+    request: () =>
+      send(workspace.app, "POST", "/api/v1/teams/ENG/chat-integrations", {
+        as: bob.credentials,
+        body: channelBody,
+      }),
+  });
+  refused(sent, "not-found");
+  const { rows } = await workspace.pool.query(
+    "SELECT id FROM chat_integration WHERE project_id = $1",
+    [eng.id],
+  );
+  expect(rows).toEqual([]);
+}, 30_000);
 
 test.each(chatOps)(
   "%s holds the caller's Team membership while waiting on the chat channel row",

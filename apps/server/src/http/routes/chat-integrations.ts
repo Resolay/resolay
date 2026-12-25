@@ -349,11 +349,8 @@ export function registerChatIntegrationRoutes(
     const deleted = await db.transaction(async (tx) => {
       const caller = await holdCallerRole(tx, auth.caller);
       if (!(await holdChatChannel(tx, caller, id))) return false;
-      const removed = await tx
-        .delete(chatIntegration)
-        .where(eq(chatIntegration.id, id))
-        .returning({ id: chatIntegration.id });
-      return removed.length > 0;
+      await tx.delete(chatIntegration).where(eq(chatIntegration.id, id));
+      return true;
     });
     if (!deleted) return problem(c, "not-found");
     return c.body(null, 204);
