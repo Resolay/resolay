@@ -30,6 +30,7 @@ COPY --from=accounts /target/etc/passwd /target/etc/group /target/etc/shadow /ta
 USER 10001
 WORKDIR /app
 ENV NODE_ENV=production
+ENV UV_THREADPOOL_SIZE=8
 EXPOSE 3000
 ENTRYPOINT ["resolay-server"]
 CMD ["serve"]
