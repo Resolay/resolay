@@ -12,6 +12,7 @@ import {
   type EgressAllowList,
   parseEgressAllow,
 } from "../src/events/egress.ts";
+import { githubLink } from "../src/github/client.ts";
 import { type AppDependencies, createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
@@ -35,12 +36,13 @@ export function appFor(
       | "oauthClientRegistration"
       | "trustedProxies"
       | "publicUrl"
-      | "githubApiUrl"
       | "secretKey"
       | "now"
     >
-  > = {},
+  > & { githubApiUrl?: string } = {},
 ): TestApp {
+  const { githubApiUrl = "http://127.0.0.1:1", ...dependencies } = overrides;
+  const now = dependencies.now ?? (() => new Date());
   return createApp({
     pool,
     db: database(pool),
@@ -48,13 +50,16 @@ export function appFor(
     trustedProxies: parseTrustedProxies(undefined),
     secretKey,
     egressAllow: loopbackAllowed,
-    githubApiUrl: "http://127.0.0.1:1",
+    github: githubLink(dependencies.egressAllow ?? loopbackAllowed, {
+      apiUrl: githubApiUrl,
+      now: () => now().getTime(),
+    }),
     webApp: null,
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),
     oauthClientRegistration: false,
-    now: () => new Date(),
-    ...overrides,
+    now,
+    ...dependencies,
   });
 }
 

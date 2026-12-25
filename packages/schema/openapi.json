@@ -12689,7 +12689,7 @@
           },
           "account": {
             "type": "string",
-            "description": "The GitHub account that owns the app. Only its installation is used."
+            "description": "The login of the GitHub account that owns the app, as of the last list. Only its installation is used."
           },
           "installed": {
             "type": "boolean",
@@ -28103,7 +28103,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The connection, after a new list of the app's repositories. When GitHub does not answer, the last list stays.",
+            "description": "The connection, after a new list of the app's repositories. A list younger than 30 seconds is answered as it is, and the last list stays when GitHub does not answer.",
             "content": {
               "application/json": {
                 "schema": {

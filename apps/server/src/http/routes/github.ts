@@ -12,19 +12,20 @@ import {
 import type { Context } from "hono";
 import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
-import { sessionHashOf } from "../../auth/sessions.ts";
-import { type Queryable, readSnapshot } from "../../db/client.ts";
+import { holdSessionAndAccount, sessionHashOf } from "../../auth/sessions.ts";
+import { readSnapshot, type Transaction } from "../../db/client.ts";
 import {
+  beginRepositoryList,
   deleteGitHubApp,
   findGitHubApp,
   insertGitHubApp,
   listedRepositories,
   replacePrivateKey,
   type StoredGitHubApp,
-  type StoredGitHubRepository,
   saveRepositoryList,
 } from "../../db/github.ts";
-import { githubClient, manifestConversion } from "../../github/client.ts";
+import { holdCallerRole } from "../../db/locks.ts";
+import { failureOf } from "../../github/client.ts";
 import { readRepositoryList } from "../../github/repositories.ts";
 import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
@@ -37,6 +38,8 @@ import {
 import { problem } from "../problem.ts";
 
 const stateLifetimeMs = 60 * 60_000;
+const listFreshMs = 30_000;
+const listBudgetMs = 30_000;
 const appNameMaxLength = 34;
 
 const State = z.object({ session: z.string(), expiresAt: z.number() });
@@ -47,13 +50,32 @@ const Conversion = z.object({
   client_id: z.string(),
   pem: z.string(),
   webhook_secret: z.string().nullish(),
-  owner: z.object({ login: z.string() }),
+  owner: z.object({ id: z.number().int(), login: z.string() }),
 });
 
 function authorizeOwnerSession(c: Context<AppEnv>) {
   const auth = authorizeSession(c, "admin");
   if ("denied" in auth || auth.caller.owner) return auth;
   return { denied: problem(c, "workspace-owner-required") } as const;
+}
+
+type OwnerSession = Exclude<
+  ReturnType<typeof authorizeOwnerSession>,
+  { denied: unknown }
+>;
+
+async function stillOwner(
+  tx: Transaction,
+  { caller, user, sessionId }: OwnerSession,
+): Promise<boolean> {
+  const held = await holdCallerRole(tx, { ...caller, authority: "full" });
+  if (held.authority !== "full") return false;
+  return holdSessionAndAccount(tx, user.id, sessionId, "share");
+}
+
+function failed(operation: string, failure: string) {
+  process.stderr.write(`github ${operation}: ${failure}\n`);
+  return failure === "refused" ? "github-refused" : "github-unavailable";
 }
 
 function stateOf(key: SecretKey, sealed: string): z.infer<typeof State> | null {
@@ -65,9 +87,9 @@ function stateOf(key: SecretKey, sealed: string): z.infer<typeof State> | null {
   }
 }
 
-function rsaKeyOf(pem: string): KeyObject | null {
+function rsaKeyOf(pem: string | null): KeyObject | null {
   try {
-    const key = createPrivateKey(pem);
+    const key = createPrivateKey(pem ?? "");
     return key.asymmetricKeyType === "rsa" ? key : null;
   } catch {
     return null;
@@ -75,41 +97,52 @@ function rsaKeyOf(pem: string): KeyObject | null {
 }
 
 function toConnection(
-  app: StoredGitHubApp,
-  repositories: StoredGitHubRepository[],
+  { appId, slug, account, installationId, listedAt }: StoredGitHubApp,
+  repositories: GitHubConnection["repositories"],
 ): GitHubConnection {
-  return {
-    appId: app.appId,
-    slug: app.slug,
-    account: app.account,
-    installed: app.installationId !== null,
-    listedAt: app.listedAt?.toISOString() ?? null,
-    repositories: repositories.map(({ githubId, ...repository }) => ({
-      id: githubId,
-      ...repository,
-    })),
-  };
+  const installed = installationId !== null;
+  const listed = listedAt?.toISOString() ?? null;
+  return { appId, slug, account, installed, listedAt: listed, repositories };
 }
 
 export function registerGitHubRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, egressAllow, githubApiUrl, now }: AppDependencies,
+  { db, publicUrl, secretKey, github, now }: AppDependencies,
 ): void {
-  const reach = { apiUrl: githubApiUrl, now: () => now().getTime() };
+  let listing: Promise<void> | null = null;
   const record = (
-    tx: Queryable,
+    tx: Transaction,
     c: Context<AppEnv>,
-    actorId: string,
+    { user }: OwnerSession,
     action: AuditEntryType,
     detail: Record<string, unknown>,
   ) =>
     audit(tx, {
       action,
       outcome: "success",
-      actorId,
+      actorId: user.id,
       client: clientInfo(c),
       detail,
     });
+
+  async function list(): Promise<void> {
+    const begun = await beginRepositoryList(db);
+    const age = begun?.app.listedAt
+      ? begun.startedAt.getTime() - begun.app.listedAt.getTime()
+      : listFreshMs;
+    const privateKey =
+      begun && rsaKeyOf(openedOrNull(secretKey, begun.app.privateKey));
+    if (!begun || !privateKey || age < listFreshMs) return;
+    const { appId, clientId, accountId } = begun.app;
+    const end = now().getTime() + listBudgetMs;
+    const read = await readRepositoryList(
+      github.as({ clientId, privateKey }),
+      accountId,
+      () => now().getTime() >= end,
+    );
+    if ("failure" in read) failed("list", read.failure);
+    else await saveRepositoryList(db, appId, begun.startedAt, read);
+  }
 
   app.openapi(createGitHubManifestRoute, (c) => {
     const auth = authorizeOwnerSession(c);
@@ -119,7 +152,7 @@ export function registerGitHubRoutes(
       secretKey,
       JSON.stringify({
         session: sessionHashOf(auth.sessionId),
-        expiresAt: reach.now() + stateLifetimeMs,
+        expiresAt: now().getTime() + stateLifetimeMs,
       }),
     ).toString("base64url");
     const manifest = JSON.stringify({
@@ -156,35 +189,35 @@ export function registerGitHubRoutes(
     const started = stateOf(secretKey, state);
     if (
       started?.session !== sessionHashOf(auth.sessionId) ||
-      started.expiresAt <= reach.now()
+      started.expiresAt <= now().getTime()
     ) {
       return problem(c, "github-state-invalid");
     }
     if (await findGitHubApp(db)) return problem(c, "github-already-connected");
-    const answer = await manifestConversion(code, egressAllow, reach);
-    if (answer.kind !== "answered" || answer.status >= 500) {
-      return problem(c, "github-unavailable");
-    }
-    const converted = Conversion.safeParse(answer.body);
-    if (answer.status !== 201 || !converted.success) {
-      return problem(c, "github-refused");
+    const answer = await github.convert(code);
+    const failure = failureOf(answer);
+    const converted = Conversion.safeParse(Object(answer).body);
+    if (failure || !converted.success) {
+      return problem(c, failed("connect", failure ?? "refused"));
     }
     const { id: appId, slug, owner, ...created } = converted.data;
-    const account = owner.login;
     const secrets = created.webhook_secret ? [created.webhook_secret] : [];
     const stored = await db.transaction(async (tx) => {
+      if (!(await stillOwner(tx, auth))) return "demoted" as const;
       const inserted = await insertGitHubApp(tx, {
         appId,
         clientId: created.client_id,
         slug,
-        account,
+        accountId: owner.id,
+        account: owner.login,
         privateKey: seal(secretKey, created.pem),
         webhookSecrets: seal(secretKey, JSON.stringify(secrets)),
       });
-      const detail = { appId, slug, account };
-      if (inserted) await record(tx, c, auth.user.id, "githubConnect", detail);
+      const detail = { appId, slug, account: owner.login };
+      if (inserted) await record(tx, c, auth, "githubConnect", detail);
       return inserted;
     });
+    if (stored === "demoted") return problem(c, "workspace-owner-required");
     if (!stored) return problem(c, "github-already-connected");
     return c.json(toConnection(stored, []), 201);
   });
@@ -192,16 +225,10 @@ export function registerGitHubRoutes(
   app.openapi(getGitHubConnectionRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
-    const stored = await findGitHubApp(db);
-    const pem = stored && openedOrNull(secretKey, stored.privateKey);
-    const privateKey = pem ? rsaKeyOf(pem) : null;
-    if (stored && privateKey) {
-      const startedAt = now();
-      const { appId, clientId, account } = stored;
-      const github = githubClient({ clientId, privateKey }, egressAllow, reach);
-      const list = await readRepositoryList(github, account);
-      if (list) await saveRepositoryList(db, appId, startedAt, list);
-    }
+    listing ??= list().finally(() => {
+      listing = null;
+    });
+    await listing;
     const connection = await db.transaction(async (tx) => {
       const current = await findGitHubApp(tx);
       return current && toConnection(current, await listedRepositories(tx));
@@ -217,23 +244,22 @@ export function registerGitHubRoutes(
     const { appId, clientId } = stored;
     const privateKey = rsaKeyOf(c.req.valid("json").privateKey);
     if (!privateKey) return problem(c, "github-refused");
-    const github = githubClient({ clientId, privateKey }, egressAllow, reach);
-    const answer = await github({ kind: "app" }, { path: "/app" });
-    if (answer.kind !== "answered" || answer.status >= 500) {
-      return problem(c, "github-unavailable");
-    }
-    if (answer.status !== 200 || Object(answer.body).id !== appId) {
-      return problem(c, "github-refused");
-    }
+    const answer = await github.as({ clientId, privateKey })(
+      { kind: "app" },
+      { path: "/app" },
+    );
+    const ofApp = Object(Object(answer).body).id === appId;
+    const failure = failureOf(answer) ?? (ofApp ? null : "refused");
+    if (failure) return problem(c, failed("key", failure));
     const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     const replaced = await db.transaction(async (tx) => {
+      if (!(await stillOwner(tx, auth))) return "demoted" as const;
       const written = await replacePrivateKey(tx, appId, seal(secretKey, pem));
       const detail = { appId, secret: "privateKey" };
-      if (written) {
-        await record(tx, c, auth.user.id, "githubSecretChange", detail);
-      }
+      if (written) await record(tx, c, auth, "githubSecretChange", detail);
       return written;
     });
+    if (replaced === "demoted") return problem(c, "workspace-owner-required");
     return replaced ? c.body(null, 204) : problem(c, "not-found");
   });
 
@@ -244,8 +270,7 @@ export function registerGitHubRoutes(
       const removed = await deleteGitHubApp(tx);
       if (!removed) return;
       const { appId, slug, account } = removed;
-      const detail = { appId, slug, account };
-      await record(tx, c, auth.user.id, "githubDisconnect", detail);
+      await record(tx, c, auth, "githubDisconnect", { appId, slug, account });
     });
     return c.body(null, 204);
   });

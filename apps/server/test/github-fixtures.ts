@@ -40,6 +40,7 @@ export async function startGitHubWithApp(
     github,
     appId: 4711,
     slug: "resolay-acme",
+    account: { id: 501, login: "Acme" },
     pem,
     clientSecret: "hosted-client-secret-6f1d",
     webhookSecret: "hosted-webhook-secret-93ab",
@@ -47,7 +48,7 @@ export async function startGitHubWithApp(
     installations: [
       {
         id: 7,
-        account: { login: "Acme" },
+        account: { id: 501, login: "Acme" },
         suspended_at: null as string | null,
       },
     ],
@@ -72,7 +73,7 @@ export async function startGitHubWithApp(
           client_secret: hosted.clientSecret,
           webhook_secret: hosted.webhookSecret,
           pem: hosted.pem,
-          owner: { login: "Acme" },
+          owner: hosted.account,
         },
       };
     }
@@ -103,6 +104,7 @@ export function storeGitHubApp({ pool }: { pool: pg.Pool }, pem: string) {
     appId: 4711,
     clientId,
     slug: "resolay-acme",
+    accountId: 501,
     account: "Acme",
     privateKey: seal(secretKey, pem),
     webhookSecrets: seal(secretKey, "[]"),
@@ -128,6 +130,12 @@ export async function connect(
 ) {
   const { state } = await manifestFor(app, as);
   return send(app, "POST", connectionPath, { as, body: { code, state } });
+}
+
+export async function ageList({ pool }: { pool: pg.Pool }) {
+  await pool.query(
+    "UPDATE github_app SET listed_at = listed_at - interval '1 minute'",
+  );
 }
 
 export async function connectionOf(app: TestApp, as: Credentials) {

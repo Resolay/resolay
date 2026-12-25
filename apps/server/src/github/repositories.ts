@@ -1,13 +1,14 @@
 import { z } from "zod";
 import type { RepositoryList } from "../db/github.ts";
-import type { GitHubAnswer, GitHubClient } from "./client.ts";
+import { failureOf, type GitHubAnswer, type GitHubClient } from "./client.ts";
 
 const pageSize = 100;
+const maxPages = 100;
 
 const Installations = z.array(
   z.object({
     id: z.number().int(),
-    account: z.object({ login: z.string() }),
+    account: z.object({ id: z.number().int(), login: z.string() }).nullable(),
     suspended_at: z.string().nullish(),
   }),
 );
@@ -31,14 +32,17 @@ const RepositoryPage = z.object({
 });
 
 function read<Schema extends z.ZodType>(schema: Schema, answer: GitHubAnswer) {
-  const ok = answer.kind === "answered" && answer.status === 200;
-  return schema.safeParse(ok ? answer.body : null).data ?? null;
+  const failure = failureOf(answer);
+  const parsed = schema.safeParse(Object(answer).body);
+  if (!failure && parsed.success) return parsed.data;
+  return { failure: failure ?? "refused" };
 }
 
 export async function readRepositoryList(
   github: GitHubClient,
-  account: string,
-): Promise<RepositoryList | null> {
+  accountId: number,
+  expired: () => boolean,
+): Promise<RepositoryList | { failure: string }> {
   const installations = read(
     Installations,
     await github(
@@ -46,26 +50,27 @@ export async function readRepositoryList(
       { path: `/app/installations?per_page=${pageSize}` },
     ),
   );
-  if (!installations) return null;
-  const installation = installations.find(
-    ({ account: { login }, suspended_at }) =>
-      !suspended_at && login.toLowerCase() === account.toLowerCase(),
+  if ("failure" in installations) return installations;
+  const found = installations.find(
+    ({ account, suspended_at }) => !suspended_at && account?.id === accountId,
   );
-  if (!installation) return { installationId: null, repositories: [] };
-  const installationId = installation.id;
-  const found = new Map<number, RepositoryList["repositories"][number]>();
-  for (let page = 1; ; page += 1) {
+  if (!found?.account) return { installation: null, repositories: [] };
+  const installation = { id: found.id, account: found.account.login };
+  const repositories = new Map<number, RepositoryList["repositories"][0]>();
+  for (let page = 1; page <= maxPages; page += 1) {
+    if (expired()) return { failure: "too slow" };
     const path = `/installation/repositories?per_page=${pageSize}&page=${page}`;
     const listed = read(
       RepositoryPage,
-      await github({ kind: "list", installationId }, { path }),
+      await github({ kind: "list", installationId: found.id }, { path }),
     );
-    if (!listed) return null;
+    if ("failure" in listed) return listed;
     for (const repository of listed.repositories) {
-      found.set(repository.githubId, repository);
+      repositories.set(repository.githubId, repository);
     }
     if (listed.repositories.length < pageSize) {
-      return { installationId, repositories: [...found.values()] };
+      return { installation, repositories: [...repositories.values()] };
     }
   }
+  return { failure: "too large" };
 }

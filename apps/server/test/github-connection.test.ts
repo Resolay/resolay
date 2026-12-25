@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto";
 import {
   AuditEntry,
   GitHubConnection,
@@ -6,7 +7,9 @@ import {
 } from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
+import { saveRepositoryList } from "../src/db/github.ts";
 import { githubApp, githubRepository } from "../src/db/schema.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { appFor, type Credentials, type Sent, send } from "./client.ts";
 import type { FakeGitHubRequest } from "./fake-github.ts";
@@ -18,6 +21,7 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import {
+  ageList,
   connect,
   connectionOf,
   connectionPath,
@@ -53,6 +57,10 @@ async function serverWithGitHub() {
     owner: workspace.admin,
     hosted,
     clock,
+    listAgain: async () => {
+      await ageList(workspace);
+      return connectionOf(app, workspace.admin);
+    },
     stored: async () => ({
       apps: await db.select().from(githubApp),
       repositories: await db.select().from(githubRepository),
@@ -92,6 +100,18 @@ function holdFirstAnswer(hosted: HostedGitHub, path: string) {
     await released.promise;
   });
   return { arrived: arrived.promise, release: () => released.resolve() };
+}
+
+function written() {
+  const lines: string[] = [];
+  for (const stream of [process.stdout, process.stderr]) {
+    const spy = vi.spyOn(stream, "write").mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+  return lines;
 }
 
 async function auditOf(
@@ -269,11 +289,11 @@ test("two owners who connect at once make one connection, and the other gets 409
   expect(hosted.requestsTo("/app-manifests/")).toHaveLength(2);
 });
 
-test("an installation on another account, and a suspended one, give no repositories and get no token", async () => {
-  const { app, owner, hosted } = await serverWithGitHub();
+test("an installation on another account with the same login, and a suspended one, give no repositories and get no token", async () => {
+  const { app, owner, hosted, listAgain } = await serverWithGitHub();
   const [ofAcme] = hosted.installations;
   if (!ofAcme) throw new Error("Expected the installation of Acme");
-  const ofAnother = { ...ofAcme, id: 9, account: { login: "intruder" } };
+  const ofAnother = { ...ofAcme, id: 9, account: { id: 502, login: "Acme" } };
   await connect(app, owner);
 
   hosted.installations = [ofAnother];
@@ -282,7 +302,7 @@ test("an installation on another account, and a suspended one, give no repositor
     ofAnother,
     { ...ofAcme, suspended_at: "2027-01-08T09:00:00Z" },
   ];
-  const suspended = await connectionOf(app, owner);
+  const suspended = await listAgain();
 
   for (const connection of [onAnotherAccount, suspended]) {
     expect(connection).toMatchObject({ installed: false, repositories: [] });
@@ -290,7 +310,7 @@ test("an installation on another account, and a suspended one, give no repositor
   }
   expect(hosted.github.tokenRequests()).toEqual([]);
   hosted.installations = [ofAnother, ofAcme];
-  expect(await connectionOf(app, owner)).toMatchObject({
+  expect(await listAgain()).toMatchObject({
     installed: true,
     repositories: acmeRepositories,
   });
@@ -299,8 +319,70 @@ test("an installation on another account, and a suspended one, give no repositor
   ]);
 });
 
+test("a renamed account keeps its installation, and the connection shows the new login", async () => {
+  const { app, owner, hosted, listAgain } = await serverWithGitHub();
+  await connect(app, owner);
+  await connectionOf(app, owner);
+  const renamed = { login: "Acme-Labs" };
+  hosted.installations = hosted.installations.map((installation) => ({
+    ...installation,
+    account: { ...installation.account, ...renamed },
+  }));
+  hosted.repositories = hosted.repositories.map((repository) => ({
+    ...repository,
+    owner: renamed,
+  }));
+
+  expect(await listAgain()).toMatchObject({
+    account: "Acme-Labs",
+    installed: true,
+    repositories: acmeRepositories.map((repository) => ({
+      ...repository,
+      owner: "acme-labs",
+    })),
+  });
+});
+
+test("a list younger than 30 seconds is answered as it is, calls at the same time share one read, a token is used again, and nothing is sent while GitHub asks to wait", async () => {
+  const { app, owner, hosted, clock, listAgain } = await serverWithGitHub();
+  await connect(app, owner);
+  const paths = () => hosted.github.requests.slice(1).map(({ path }) => path);
+  const oneRead = [
+    "/app/installations?per_page=100",
+    "/app/installations/7/access_tokens",
+    "/installation/repositories?per_page=100&page=1",
+  ];
+
+  const [first, second] = await Promise.all([
+    connectionOf(app, owner),
+    connectionOf(app, owner),
+  ]);
+
+  expect(second).toEqual(first);
+  expect(paths()).toEqual(oneRead);
+  expect(await connectionOf(app, owner)).toEqual(first);
+  expect(paths()).toEqual(oneRead);
+  await listAgain();
+  expect(paths()).toEqual([...oneRead, oneRead[0], oneRead[2]]);
+
+  const answer = hosted.github.answer;
+  hosted.github.answer = () => ({
+    status: 429,
+    headers: { "retry-after": "60" },
+    body: {},
+  });
+  await listAgain();
+  hosted.github.answer = answer;
+  hosted.repositories = hosted.repositories.slice(0, 1);
+  const waiting = await listAgain();
+  expect(paths()).toHaveLength(6);
+  expect(waiting.repositories).toEqual(acmeRepositories);
+  clock.ahead = 61_000;
+  expect((await listAgain()).repositories).toHaveLength(1);
+});
+
 test("the list follows GitHub over more than one page, and the last list stays while GitHub does not answer", async () => {
-  const { app, owner, hosted } = await serverWithGitHub();
+  const { app, owner, hosted, listAgain } = await serverWithGitHub();
   await connect(app, owner);
   hosted.repositories = Array.from({ length: 150 }, (_, index) => ({
     id: 1000 + index,
@@ -321,34 +403,68 @@ test("the list follows GitHub over more than one page, and the last list stays w
   hosted.repositories = hosted.repositories.slice(0, 1);
   const answer = hosted.github.answer;
   hosted.github.answer = () => ({ status: 500, body: {} });
-  expect(await connectionOf(app, owner)).toEqual(full);
+  expect(await listAgain()).toMatchObject({
+    installed: true,
+    repositories: full.repositories,
+  });
   hosted.github.answer = answer;
-  const shrunk = await connectionOf(app, owner);
+  const shrunk = await listAgain();
   expect(shrunk.repositories.map(({ name }) => name)).toEqual(["repository-0"]);
 });
 
-test("a list that began before another one does not replace it", async () => {
-  const { app, owner, hosted, clock } = await serverWithGitHub();
+test("a list of more than 100 pages, or one that takes more than 30 seconds, is given up, and the last list stays", async () => {
+  const lines = written();
+  const { app, owner, hosted, clock, listAgain } = await serverWithGitHub();
+  await connect(app, owner);
+  const { repositories } = await connectionOf(app, owner);
+  const pages = () => hosted.requestsTo("/installation/repositories").length;
+  hosted.repositories = Array.from({ length: 10_000 }, (_, index) => ({
+    id: 1000 + index,
+    name: `repository-${index}`,
+    private: false,
+    owner: { login: "Acme" },
+  }));
+
+  expect(await listAgain()).toMatchObject({ installed: true, repositories });
+  expect(pages()).toBe(1 + 100);
+  hosted.repositories = hosted.repositories.slice(0, 150);
+  holdAnswers(hosted, "/installation/repositories", async () => {
+    clock.ahead += 30_000;
+  });
+  expect(await listAgain()).toMatchObject({ installed: true, repositories });
+  expect(pages()).toBe(1 + 100 + 1);
+  expect(lines).toEqual([
+    "github list: too large\n",
+    "github list: too slow\n",
+  ]);
+});
+
+test("a list that began before the list of another server, or at the same time as the stored one, does not replace it", async () => {
+  const { workspace, app, owner, hosted } = await serverWithGitHub();
+  const other = appFor(workspace, { githubApiUrl: hosted.github.url });
   await connect(app, owner);
   const earlier = holdFirstAnswer(hosted, "/installation/repositories");
   const reading = send(app, "GET", connectionPath, { as: owner });
   await earlier.arrived;
-  clock.ahead = 1000;
   hosted.repositories = hosted.repositories.slice(0, 1);
 
-  const later = await connectionOf(app, owner);
+  const later = await connectionOf(other, owner);
   earlier.release();
   const answered = GitHubConnection.parse((await reading).body);
 
   expect(later.repositories.map(({ name }) => name)).toEqual(["web"]);
   expect(answered).toEqual(later);
-  expect(await connectionOf(app, owner)).toMatchObject({
-    repositories: later.repositories,
-  });
+  await saveRepositoryList(
+    database(workspace.pool),
+    4711,
+    new Date(later.listedAt as string),
+    { installation: null, repositories: [] },
+  );
+  expect(await connectionOf(app, owner)).toEqual(later);
 });
 
 test("a new key is stored only when GitHub accepts it for this app, and then replaces the old one", async () => {
-  const { app, owner, hosted } = await serverWithGitHub();
+  const { app, owner, hosted, listAgain } = await serverWithGitHub();
   await connect(app, owner);
   const replace = (privateKey: string) =>
     send(app, "PUT", keyPath, { as: owner, body: { privateKey } });
@@ -378,7 +494,7 @@ test("a new key is stored only when GitHub accepts it for this app, and then rep
 
   hosted.github.keys = [fresh.publicKey];
   hosted.repositories = hosted.repositories.slice(0, 1);
-  const listed = await connectionOf(app, owner);
+  const listed = await listAgain();
   expect(listed.repositories.map(({ name }) => name)).toEqual(["web"]);
   const { entries } = await auditOf(app, owner, "githubSecretChange");
   expect(entries.map(({ metadata }) => metadata)).toEqual([
@@ -389,7 +505,8 @@ test("a new key is stored only when GitHub accepts it for this app, and then rep
 test("after the server's secret key changed, the connection is still answered, and pasting a key makes the list work again", async () => {
   const { workspace, app, owner, hosted } = await serverWithGitHub();
   await connect(app, owner);
-  const listedBefore = await connectionOf(app, owner);
+  const { repositories } = await connectionOf(app, owner);
+  await ageList(workspace);
   const otherSecret = parseSecretKey(Buffer.alloc(32, 9).toString("base64"));
   const rekeyed = appFor(workspace, {
     githubApiUrl: hosted.github.url,
@@ -397,7 +514,11 @@ test("after the server's secret key changed, the connection is still answered, a
   });
   hosted.repositories = hosted.repositories.slice(0, 1);
 
-  expect(await connectionOf(rekeyed, owner)).toEqual(listedBefore);
+  expect(await connectionOf(rekeyed, owner)).toMatchObject({
+    installed: true,
+    repositories,
+  });
+  expect(hosted.requestsTo("/app/installations")).toHaveLength(2);
   const repaired = await send(rekeyed, "PUT", keyPath, {
     as: owner,
     body: { privateKey: hosted.pem },
@@ -409,10 +530,11 @@ test("after the server's secret key changed, the connection is still answered, a
 });
 
 test("disconnecting deletes the key, the secrets and the repositories, and a list that was under way stores nothing", async () => {
-  const { app, owner, hosted, stored } = await serverWithGitHub();
+  const { workspace, app, owner, hosted, stored } = await serverWithGitHub();
   await connect(app, owner);
   await connectionOf(app, owner);
   expect((await stored()).repositories).toHaveLength(2);
+  await ageList(workspace);
   const underWay = holdFirstAnswer(hosted, "/installation/repositories");
   const reading = send(app, "GET", connectionPath, { as: owner });
   await underWay.arrived;
@@ -472,16 +594,9 @@ test("a list and a key that were under way for a disconnected app are not stored
   expect((await auditOf(app, owner, "githubSecretChange")).entries).toEqual([]);
 });
 
-test("no key, secret or token is in an answer, an error, an audit entry or what the process writes, and the database holds the key and the secret sealed", async () => {
-  const written: string[] = [];
-  for (const stream of [process.stdout, process.stderr]) {
-    const spy = vi.spyOn(stream, "write").mockImplementation((chunk) => {
-      written.push(String(chunk));
-      return true;
-    });
-    onTestFinished(() => spy.mockRestore());
-  }
-  const { app, owner, hosted, stored } = await serverWithGitHub();
+test("no key in either form, secret or token is in an answer, an error, an audit entry or what the process writes, and the database holds the key and the secret sealed", async () => {
+  const lines = written();
+  const { workspace, app, owner, hosted, stored } = await serverWithGitHub();
   const tokens: string[] = [];
   const issue = hosted.github.tokenAnswer;
   hosted.github.tokenAnswer = async (request) => {
@@ -493,7 +608,10 @@ test("no key, secret or token is in an answer, an error, an audit entry or what 
   const refusedKey = rsaKeys();
   const replace = (body: unknown) =>
     send(app, "PUT", keyPath, { as: owner, body });
-  const get = () => send(app, "GET", connectionPath, { as: owner });
+  const get = async () => {
+    await ageList(workspace);
+    return send(app, "GET", connectionPath, { as: owner });
+  };
 
   const answers = [await connect(app, owner), await get()];
   const row = (await stored()).apps[0];
@@ -510,11 +628,12 @@ test("no key, secret or token is in an answer, an error, an audit entry or what 
   const audit = await send(app, "GET", "/api/v1/audit-entries", { as: owner });
   answers.push(audit, await send(app, "DELETE", connectionPath, { as: owner }));
 
-  const lineOf = (pem: string) => pem.split("\n")[1] as string;
+  const pkcs8Of = (pem: string) =>
+    createPrivateKey(pem).export({ type: "pkcs8", format: "pem" }).toString();
+  const linesOf = (pem: string) =>
+    `${pem}${pkcs8Of(pem)}`.split("\n").filter((line) => line.length === 64);
   const secrets = [
-    lineOf(hosted.pem),
-    lineOf(fresh.pem),
-    lineOf(refusedKey.pem),
+    ...[hosted.pem, fresh.pem, refusedKey.pem].flatMap(linesOf),
     hosted.clientSecret,
     hosted.webhookSecret,
     ...tokens,
@@ -524,8 +643,13 @@ test("no key, secret or token is in an answer, an error, an audit entry or what 
     201, 200, 422, 400, 400, 204, 200, 200, 502, 200, 204,
   ]);
   expect(tokens).toHaveLength(2);
-  expect(secrets.length).toBeGreaterThan(8);
-  const shown = [...answers.map(({ text }) => text), ...written].join("\n");
+  expect(secrets.length).toBeGreaterThan(140);
+  expect(lines).toEqual([
+    "github key: refused\n",
+    "github list: no answer\n",
+    "github key: no answer\n",
+  ]);
+  const shown = [...answers.map(({ text }) => text), ...lines].join("\n");
   expect(secrets.filter((secret) => shown.includes(secret))).toEqual([]);
   expect(audit.text).toContain("githubSecretChange");
   if (!row) throw new Error("Expected a stored app");
@@ -535,6 +659,7 @@ test("no key, secret or token is in an answer, an error, an audit entry or what 
   expect(secrets.filter((secret) => kept.includes(secret))).toEqual([]);
   expect(Object.keys(row).sort()).toEqual([
     "account",
+    "accountId",
     "appId",
     "clientId",
     "id",
@@ -543,7 +668,84 @@ test("no key, secret or token is in an answer, an error, an audit entry or what 
     "privateKey",
     "slug",
     "webhookSecrets",
-    "webhookSeenAt",
+  ]);
+});
+
+test("an owner who is demoted, or whose session ends, while GitHub answers stores no connection and no key", async () => {
+  const { workspace, app, owner, hosted, stored } = await serverWithGitHub();
+  const olga = await addUser(workspace, "olga", "admin");
+  const demote = (role: string) =>
+    workspace.pool.query("UPDATE app_user SET role = $1 WHERE actor_id = $2", [
+      role,
+      olga.id,
+    ]);
+  const signOut = () =>
+    workspace.pool.query("DELETE FROM web_session WHERE user_id = $1", [
+      olga.id,
+    ]);
+  const conversion = holdFirstAnswer(hosted, "/app-manifests/");
+  const connecting = connect(app, olga.credentials);
+  await conversion.arrived;
+  await demote("member");
+  conversion.release();
+
+  expectProblem(await connecting, 403, "workspace-owner-required");
+  expect((await stored()).apps).toEqual([]);
+  hosted.codes.add("second-code");
+  expect((await connect(app, owner, "second-code")).status).toBe(201);
+  const before = await stored();
+  hosted.github.keys.push(rsaKeys().publicKey);
+  for (const leave of [() => demote("member"), signOut]) {
+    await demote("admin");
+    const check = holdFirstAnswer(hosted, "/app");
+    const replacing = send(app, "PUT", keyPath, {
+      as: olga.credentials,
+      body: { privateKey: hosted.pem },
+    });
+    await check.arrived;
+    await leave();
+    check.release();
+    expectProblem(await replacing, 403, "workspace-owner-required");
+  }
+  expect(await stored()).toEqual(before);
+  expect((await auditOf(app, owner, "githubSecretChange")).entries).toEqual([]);
+});
+
+test("each failure of GitHub writes one line that names the route and the kind of the failure", async () => {
+  const lines = written();
+  const { workspace, app, owner, hosted } = await serverWithGitHub();
+  const blocked = appFor(workspace, {
+    githubApiUrl: hosted.github.url,
+    egressAllow: parseEgressAllow(undefined),
+  });
+
+  await connect(app, owner, "unknown-code");
+  await connect(blocked, owner);
+  await connect(app, owner);
+  hosted.github.answer = () => ({ status: 500, body: {} });
+  await connectionOf(app, owner);
+  hosted.github.answer = () => ({ status: 403, body: { message: "No" } });
+  await connectionOf(app, owner);
+  await connectionOf(blocked, owner);
+  hosted.github.answer = () => ({
+    status: 429,
+    headers: { "retry-after": "60" },
+    body: {},
+  });
+  await send(app, "PUT", keyPath, {
+    as: owner,
+    body: { privateKey: hosted.pem },
+  });
+  await connectionOf(app, owner);
+
+  expect(lines).toEqual([
+    "github connect: refused\n",
+    "github connect: blocked\n",
+    "github list: no answer\n",
+    "github list: refused\n",
+    "github list: blocked\n",
+    "github key: limited\n",
+    "github list: limited\n",
   ]);
 });
 

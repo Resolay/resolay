@@ -11,6 +11,7 @@ import type { Database } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
 import { queryFailure } from "../db/query-failure.ts";
 import type { EgressAllowList } from "../events/egress.ts";
+import type { GitHubLink } from "../github/client.ts";
 import type { SecretKey } from "../secret-box.ts";
 import {
   type AppEnv,
@@ -66,7 +67,7 @@ export type AppDependencies = {
   trustedProxies: TrustedProxies;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
-  githubApiUrl: string;
+  github: GitHubLink;
   webApp: WebApp | null;
   emailConfigured: boolean;
   oauthSignIn: boolean;

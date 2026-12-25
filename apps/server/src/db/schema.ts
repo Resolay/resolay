@@ -1714,11 +1714,11 @@ export const githubApp = pgTable(
     appId: bigint({ mode: "number" }).notNull(),
     clientId: text().notNull(),
     slug: text().notNull(),
+    accountId: bigint({ mode: "number" }).notNull(),
     account: text().notNull(),
     installationId: bigint({ mode: "number" }),
     privateKey: bytea().notNull(),
     webhookSecrets: bytea().notNull(),
-    webhookSeenAt: instant(),
     listedAt: instant(),
   },
   (table) => [check("github_app_singleton", sql`${table.id} = 1`)],
@@ -1728,6 +1728,10 @@ export const githubRepository = pgTable(
   "github_repository",
   {
     githubId: bigint({ mode: "number" }).primaryKey(),
+    app: smallint()
+      .notNull()
+      .default(1)
+      .references(() => githubApp.id, { onDelete: "cascade" }),
     owner: text().notNull(),
     name: text().notNull(),
     private: boolean().notNull(),

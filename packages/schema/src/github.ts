@@ -21,7 +21,7 @@ export const GitHubConnection = z
     }),
     account: z.string().openapi({
       description:
-        "The GitHub account that owns the app. Only its installation is used.",
+        "The login of the GitHub account that owns the app, as of the last list. Only its installation is used.",
     }),
     installed: z.boolean().openapi({
       description:
@@ -88,9 +88,12 @@ const connectionBody = {
 const body = <Schema extends z.ZodType>(schema: Schema) => ({
   body: { required: true, content: { "application/json": { schema } } },
 });
-const ownerSessionResponse = problemResponse(
-  "The caller is not a workspace owner (`workspace-owner-required`), used a token instead of a session, or the origin does not match.",
-);
+const refusals = {
+  401: unauthenticatedResponse,
+  403: problemResponse(
+    "The caller is not a workspace owner (`workspace-owner-required`), used a token instead of a session, or the origin does not match.",
+  ),
+};
 const notConnectedResponse = problemResponse("GitHub is not connected.");
 const refusedResponse = (what: string) =>
   problemResponse(`github-refused: GitHub did not accept the ${what}.`);
@@ -109,8 +112,7 @@ export const createGitHubManifestRoute = createRoute({
       content: { "application/json": { schema: GitHubManifest } },
     },
     400: validationResponse,
-    401: unauthenticatedResponse,
-    403: ownerSessionResponse,
+    ...refusals,
   },
 });
 
@@ -125,8 +127,7 @@ export const connectGitHubRoute = createRoute({
     400: problemResponse(
       "validation: the request failed validation. github-state-invalid: `state` was made for another browser session or more than an hour ago.",
     ),
-    401: unauthenticatedResponse,
-    403: ownerSessionResponse,
+    ...refusals,
     409: problemResponse(
       "github-already-connected: the server has a connection.",
     ),
@@ -143,7 +144,7 @@ export const getGitHubConnectionRoute = createRoute({
   responses: {
     200: {
       description:
-        "The connection, after a new list of the app's repositories. When GitHub does not answer, the last list stays.",
+        "The connection, after a new list of the app's repositories. A list younger than 30 seconds is answered as it is, and the last list stays when GitHub does not answer.",
       ...connectionBody,
     },
     401: unauthenticatedResponse,
@@ -161,8 +162,7 @@ export const replaceGitHubPrivateKeyRoute = createRoute({
   responses: {
     204: { description: "The key is stored. The old one is no longer used." },
     400: validationResponse,
-    401: unauthenticatedResponse,
-    403: ownerSessionResponse,
+    ...refusals,
     404: notConnectedResponse,
     422: refusedResponse("key for the connected app"),
     502: unavailableResponse,
@@ -179,7 +179,6 @@ export const disconnectGitHubRoute = createRoute({
       description:
         "The server holds no key, secret or repository of GitHub. The app itself stays on GitHub.",
     },
-    401: unauthenticatedResponse,
-    403: ownerSessionResponse,
+    ...refusals,
   },
 });

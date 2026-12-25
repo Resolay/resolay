@@ -106,6 +106,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | ---------------------------- | ------ | ---------------------------------------------------------------------------- |
 | `validation`                 | 400    | Request validation failed                                                    |
 | `sso-flow-missing`           | 400    | No single sign-on is in progress in this browser, or it expired              |
+| `github-state-invalid`       | 400    | The GitHub setup was started in another session, or it expired               |
 | `unauthenticated`            | 401    | Authentication required                                                      |
 | `invalid-credentials`        | 401    | Invalid email or password                                                    |
 | `sso-failed`                 | 401    | The identity provider's answer was rejected                                  |
@@ -138,9 +139,11 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
 | `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
 | `outcome-team-has-tasks`     | 409    | The team still has tasks in the project                                      |
+| `github-already-connected`   | 409    | GitHub is already connected                                                  |
 | `events-pruned`              | 410    | Retention already pruned the requested events                                |
 | `precondition-failed`        | 412    | The task changed since the version in If-Match                               |
 | `egress-blocked`             | 422    | The URL is not an allowed destination                                        |
+| `github-refused`             | 422    | GitHub did not accept the code or the key                                    |
 | `actor-not-eligible`         | 422    | The actor does not exist, is deactivated, or cannot take this role           |
 | `invalid-move-target`        | 422    | Tasks can only move to another status of the same project                    |
 | `label-scope-mismatch`       | 422    | A label belongs to the same project as its group                             |
@@ -161,6 +164,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `rate-limited`               | 429    | Too many requests                                                            |
 | `internal`                   | 500    | Internal server error                                                        |
 | `sso-provider-unavailable`   | 502    | The identity provider could not be reached                                   |
+| `github-unavailable`         | 502    | GitHub could not be reached                                                  |
 | `database-unavailable`       | 503    | Database unavailable                                                         |
 | `migrations-pending`         | 503    | Database migrations pending                                                  |
 

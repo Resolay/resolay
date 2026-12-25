@@ -11,7 +11,7 @@ import {
   tokenRequest,
 } from "./token.ts";
 
-export const githubApiUrl = "https://api.github.com";
+const githubApiUrl = "https://api.github.com";
 const limits = { timeoutMs: 10_000, maxResponseBytes: 4 * 1024 * 1024 };
 const minuteMs = 60_000;
 const secondaryLimit = /secondary rate limit/i;
@@ -32,6 +32,13 @@ export type GitHubClient = {
   (auth: GitHubAuth, request: GitHubRequest): Promise<GitHubAnswer>;
   kept: () => number;
 };
+
+export type GitHubLink = {
+  convert: (code: string) => Promise<GitHubAnswer>;
+  as: (app: GitHubApp) => GitHubClient;
+};
+
+export type GitHubFailure = "blocked" | "no answer" | "refused" | "limited";
 
 type Issued = InstallationToken | GitHubAnswer;
 type Held = { issuing: Promise<Issued>; renewAt: number };
@@ -131,17 +138,39 @@ function transport(api: URL, allow: EgressAllowList, now: () => number) {
     return { kind: "answered", status, etag: headers.etag ?? null, body };
   }
 
-  return { waits, limited, send };
+  return { api, now, waits, limited, send };
 }
 
-export function manifestConversion(
-  code: string,
+export function failureOf(answer: GitHubAnswer): GitHubFailure | null {
+  if (answer.kind === "answered") {
+    if (answer.status < 300) return null;
+    return answer.status < 500 ? "refused" : "no answer";
+  }
+  if (answer.kind === "limited") return "limited";
+  if (answer.kind === "token-refused") return "refused";
+  const blocked = answer.kind === "failed" && answer.error === "egress-blocked";
+  return blocked ? "blocked" : "no answer";
+}
+
+export function githubLink(
   allow: EgressAllowList,
   { apiUrl = githubApiUrl, now = Date.now } = {},
-): Promise<GitHubAnswer> {
-  const path = `/app-manifests/${encodeURIComponent(code)}/conversions`;
-  const { send } = transport(new URL(apiUrl), allow, now);
-  return send("manifest", null, path, { post: {} });
+): GitHubLink {
+  const shared = transport(new URL(apiUrl), allow, now);
+  let held: { app: GitHubApp; client: GitHubClient } | null = null;
+  return {
+    convert: (code) => {
+      const path = `/app-manifests/${encodeURIComponent(code)}/conversions`;
+      return shared.send("manifest", null, path, { post: {} });
+    },
+    as: (app) => {
+      const { clientId, privateKey } = held?.app ?? {};
+      if (clientId !== app.clientId || !privateKey?.equals(app.privateKey)) {
+        held = { app, client: clientOver(app, shared) };
+      }
+      return (held as { client: GitHubClient }).client;
+    },
+  };
 }
 
 export function githubClient(
@@ -149,8 +178,13 @@ export function githubClient(
   allow: EgressAllowList,
   { apiUrl = githubApiUrl, now = Date.now } = {},
 ): GitHubClient {
-  const api = new URL(apiUrl);
-  const { waits, limited, send } = transport(api, allow, now);
+  return clientOver(app, transport(new URL(apiUrl), allow, now));
+}
+
+function clientOver(
+  app: GitHubApp,
+  { api, now, waits, limited, send }: ReturnType<typeof transport>,
+): GitHubClient {
   const tokens = new Map<string, Held>();
 
   async function issue(scope: TokenScope): Promise<Issued> {

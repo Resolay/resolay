@@ -62,7 +62,7 @@ export const auditEntryTypes = {
   teamCreationChange: "The setting for who can create teams changed.",
   teamVisibilityChange: "A team changed between private and public.",
   githubConnect:
-    "A workspace owner connected the server to a GitHub App. Records the app's ID, name, and account.",
+    "A workspace owner connected the server to a GitHub App. Records the app's ID, slug, and account.",
   githubDisconnect:
     "A workspace owner disconnected the server from its GitHub App, which deleted its key, secrets, and repositories.",
   githubSecretChange:

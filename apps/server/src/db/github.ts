@@ -1,35 +1,41 @@
-import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database, Queryable } from "./client.ts";
 import { githubApp, githubRepository } from "./schema.ts";
 
 export type StoredGitHubApp = typeof githubApp.$inferSelect;
-export type StoredGitHubRepository = typeof githubRepository.$inferSelect;
 
 export type RepositoryList = {
-  installationId: number | null;
-  repositories: StoredGitHubRepository[];
+  installation: { id: number; account: string } | null;
+  repositories: (typeof githubRepository.$inferInsert)[];
 };
 
-export async function findGitHubApp(
-  db: Queryable,
-): Promise<StoredGitHubApp | null> {
+export async function findGitHubApp(db: Queryable) {
   const [app] = await db.select().from(githubApp);
   return app ?? null;
 }
 
-export function listedRepositories(
-  db: Queryable,
-): Promise<StoredGitHubRepository[]> {
+export async function beginRepositoryList(db: Queryable) {
+  const [begun] = await db
+    .select({
+      app: githubApp,
+      startedAt: sql`clock_timestamp()`.mapWith(githubApp.listedAt),
+    })
+    .from(githubApp);
+  return begun ?? null;
+}
+
+export function listedRepositories(db: Queryable) {
+  const { githubId: id, owner, name, private: hidden } = githubRepository;
   return db
-    .select()
+    .select({ id, owner, name, private: hidden })
     .from(githubRepository)
-    .orderBy(asc(githubRepository.owner), asc(githubRepository.name));
+    .orderBy(asc(owner), asc(name));
 }
 
 export async function insertGitHubApp(
   db: Queryable,
   app: typeof githubApp.$inferInsert,
-): Promise<StoredGitHubApp | null> {
+) {
   const [stored] = await db
     .insert(githubApp)
     .values(app)
@@ -42,7 +48,7 @@ export async function replacePrivateKey(
   db: Queryable,
   appId: number,
   privateKey: Buffer,
-): Promise<boolean> {
+) {
   const replaced = await db
     .update(githubApp)
     .set({ privateKey })
@@ -55,16 +61,20 @@ export async function saveRepositoryList(
   db: Database,
   appId: number,
   startedAt: Date,
-  { installationId, repositories }: RepositoryList,
+  { installation, repositories }: RepositoryList,
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const current = await tx
       .update(githubApp)
-      .set({ installationId, listedAt: startedAt })
+      .set({
+        installationId: installation?.id ?? null,
+        listedAt: startedAt,
+        ...(installation && { account: installation.account }),
+      })
       .where(
         and(
           eq(githubApp.appId, appId),
-          or(isNull(githubApp.listedAt), lte(githubApp.listedAt, startedAt)),
+          or(isNull(githubApp.listedAt), lt(githubApp.listedAt, startedAt)),
         ),
       )
       .returning({ id: githubApp.id });
@@ -76,10 +86,7 @@ export async function saveRepositoryList(
   });
 }
 
-export async function deleteGitHubApp(
-  db: Queryable,
-): Promise<StoredGitHubApp | null> {
+export async function deleteGitHubApp(db: Queryable) {
   const [removed] = await db.delete(githubApp).returning();
-  await db.delete(githubRepository);
   return removed ?? null;
 }

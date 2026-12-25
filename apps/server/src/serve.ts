@@ -11,7 +11,7 @@ import {
   prepareEmailAtStart,
 } from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
-import { githubApiUrl } from "./github/client.ts";
+import { githubLink } from "./github/client.ts";
 import { createApp } from "./http/app.ts";
 import { startPruningIdleBuckets } from "./http/rate-limit.ts";
 import { builtWebAppIndex, loadWebApp } from "./http/web-app.ts";
@@ -77,7 +77,7 @@ export async function serve(config: Config): Promise<void> {
             trustedProxies,
             secretKey,
             egressAllow,
-            githubApiUrl,
+            github: githubLink(egressAllow),
             webApp,
             emailConfigured: config.email !== null,
             oauthSignIn: config.oauthSignIn,

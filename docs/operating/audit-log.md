@@ -88,7 +88,7 @@ The admin is the actor in each entry. A maximum access change counts the grants 
 
 The owner is the actor in each entry. No entry holds a key or a secret.
 
-A replica that runs a version without these types fails on a page of audit entries that holds one. Stop such replicas before an owner connects the server to GitHub.
+A replica older than 0.7.0 answers `500` for a page of audit entries that holds one of these entries. [Upgrade](upgrade.md) says when to stop such replicas.
 
 ## Changes made through an app connection
 
