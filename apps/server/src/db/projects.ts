@@ -121,8 +121,6 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
   ) as SQL;
 }
 
-export type ProjectAccess = "none" | "read" | "manage";
-
 export type TeamReader = Reader | { account: string | SQL };
 
 export function accountOf(reader: TeamReader): string | SQL {
@@ -138,25 +136,20 @@ export function reachesEveryTeam(reader: TeamReader): SQL<boolean> | undefined {
 export function readsTeam(
   reader: TeamReader,
   teamId: SQLWrapper,
-  mode: "read" | "lock" = "read",
+  mode: "read" | "lock" | "joined" = "read",
 ): SQL {
   const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
+  if (mode === "joined") return sql`${teamId} in (${joined})`;
+  const visited =
+    !("account" in reader) && reader.visitor && reader.authority === "full"
+      ? sql` union all select ${project.id} from ${project} where ${project.visibility} = 'public'`
+      : sql``;
   return or(
     reachesEveryTeam(reader),
     mode === "lock"
       ? sql`exists (${joined} and ${projectMember.projectId} = ${teamId} for key share)`
-      : sql`${teamId} in (${joined})`,
+      : sql`${teamId} in (${joined}${visited})`,
   ) as SQL;
-}
-
-function projectAccess(
-  projectRole: ProjectRole | null,
-  reachesEvery: boolean,
-  isAdmin: boolean,
-): ProjectAccess {
-  if (reachesEvery) return "manage";
-  if (projectRole === null) return "none";
-  return projectRole === "admin" || isAdmin ? "manage" : "read";
 }
 
 export type VisibleProject = {
@@ -179,6 +172,7 @@ export async function projectFor(
     .select({
       row: project,
       myRole: projectMember.role,
+      reads: sql<boolean>`${readsTeam(reader, project.id)}`,
       reachesEvery: reachesEveryTeam(reader) ?? sql<boolean>`false`,
       isAdmin: actsAsWorkspaceAdmin(reader)
         ? holdsAdminRole(reader.actor.id)
@@ -196,11 +190,12 @@ export async function projectFor(
   const [visible] = options.lock
     ? await query.for("no key update", { of: project })
     : await query;
-  const access = visible
-    ? projectAccess(visible.myRole, visible.reachesEvery, visible.isAdmin)
-    : ("none" as const);
-  if (!visible || access === "none") return { problem: "not-found" };
-  if (need === "manage" && access !== "manage") return { problem: "forbidden" };
+  if (!visible?.reads) return { problem: "not-found" };
+  const manages =
+    visible.reachesEvery ||
+    visible.myRole === "admin" ||
+    (visible.myRole !== null && visible.isAdmin);
+  if (need === "manage" && !manages) return { problem: "forbidden" };
   return { found: { row: visible.row, myRole: visible.myRole } };
 }
 

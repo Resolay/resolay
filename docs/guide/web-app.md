@@ -39,6 +39,6 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 
 ## Activity
 
-Open **Activity** in the sidebar to see who created, changed, or commented on tasks you can read. The feed shows the newest entries first, grouped by day, and marks activity from agents. Select a task to open it, or **Open comment** to go to the discussion entry.
+Open **Activity** in the sidebar to see who created, changed, or commented on tasks of the teams you have joined. The feed shows the newest entries first, grouped by day, and marks activity from agents. Select a task to open it, or **Open comment** to go to the discussion entry.
 
-Use **Actor** and **Kind** to filter the feed. The address keeps your filters when you reload or come back. **Clear filters** shows all activity you can read. **Refresh** starts at the newest entries, and **Load more** adds older ones.
+Use **Actor**, **Kind** and **Teams** to filter the feed. **Teams: All** adds the tasks you can read in teams you have not joined. The address keeps your filters when you reload or come back. **Clear filters** shows all activity in the teams you have joined. **Refresh** starts at the newest entries, and **Load more** adds older ones.

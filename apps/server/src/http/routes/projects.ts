@@ -47,7 +47,12 @@ import {
   transactWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeHuman,
+  authorizeVisit,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import { registerTeamRoute } from "../team-routes.ts";
@@ -87,7 +92,7 @@ export function registerProjectRoutes(
   });
 
   registerTeamRoute(app, [listProjectsRoute, listTeamsRoute], async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeVisit(c);
     if ("denied" in auth) return auth.denied;
     const { actor: me } = auth.caller;
     const { limit, cursor } = c.req.valid("query");
@@ -138,7 +143,7 @@ export function registerProjectRoutes(
   });
 
   registerTeamRoute(app, [getProjectRoute, getTeamRoute], async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeVisit(c);
     if ("denied" in auth) return auth.denied;
     const { key } = c.req.valid("param");
     const lookup = await projectFor(db, auth.caller, projectKeyIs(key), "read");
@@ -207,7 +212,7 @@ export function registerProjectRoutes(
     app,
     [listProjectMembersRoute, listTeamMembersRoute],
     async (c) => {
-      const auth = authorize(c, "read");
+      const auth = authorizeVisit(c);
       if ("denied" in auth) return auth.denied;
       const { key } = c.req.valid("param");
       const { limit, cursor } = c.req.valid("query");

@@ -202,11 +202,7 @@ async function outcomePage(
       projectKeyIs(query.team),
       "read",
     );
-    if (
-      "problem" in lookup ||
-      (!lookup.found.myRole && !actsAsWorkspaceOwner(caller))
-    )
-      return { problem: "not-found" } as const;
+    if ("problem" in lookup) return { problem: "not-found" } as const;
     teamId = lookup.found.row.id;
   }
   const participating = db
@@ -241,7 +237,7 @@ async function outcomePage(
   };
 }
 
-async function canNameTeams(
+export async function canNameTeams(
   tx: Transaction,
   caller: Caller,
   ids: Set<ProjectId>,

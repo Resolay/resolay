@@ -401,12 +401,13 @@ test("an administrator using MCP filters linked tasks and checks new links throu
   refused(await link(item.id, other.id), "outcome-archived");
 }, 30000);
 
-test("each viewer's project and team totals equal the non-archived linked tasks they can list", async () => {
+test("each viewer's project and team totals equal the non-archived linked tasks they can list, with public teams for a session only", async () => {
   const workspace = await setUpWorkspace();
   const { admin, pool } = workspace;
   const member = await person(workspace, "member");
   const agent = await addAgent(workspace, "worker");
   const token = await agentToken(workspace, agent);
+  const key = await personalToken(workspace, member.credentials, ["read"]);
   const teams = [];
   const statusTypes = new Map<string, StatusType>();
   const tasks: Task[] = [];
@@ -460,6 +461,7 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
     member: fc.subarray(ids),
     agent: fc.subarray(ids),
     participating: fc.subarray(ids.slice(1)),
+    open: fc.subarray(ids),
     linked: fc.subarray(tasks),
     archived: fc.subarray(tasks.map((task) => task.id)),
   });
@@ -523,9 +525,14 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
           [id, visible],
         );
       }
+      await pool.query(
+        "UPDATE project SET visibility = CASE WHEN id = ANY($1::uuid[]) THEN 'public' ELSE 'private' END",
+        [sample.open],
+      );
       for (const [as, memberships] of [
         [admin, ids],
-        [member.credentials, sample.member],
+        [member.credentials, [...sample.member, ...sample.open]],
+        [key, sample.member],
         [token, sample.agent],
       ] as const) {
         const view = outcomes(workspace, as);
@@ -568,6 +575,9 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
             .map((task) => task.id)
             .sort(),
         );
+        expect(listedTasks.map((task) => task.outcomeId)).toEqual(
+          listedTasks.map(() => item.id),
+        );
         expect(found).toMatchObject(totals(listedTasks));
         for (const team of found.teams)
           expect(team).toMatchObject(
@@ -583,6 +593,7 @@ test("each viewer's project and team totals equal the non-archived linked tasks 
             member: ids.slice(1),
             agent: ids.slice(0, 1),
             participating: ids.slice(1),
+            open: ids.slice(0, 2),
             destination: moving.projectId,
             linked: tasks,
             archived: [],

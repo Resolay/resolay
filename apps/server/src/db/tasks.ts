@@ -83,7 +83,11 @@ import {
 import { editDependencies } from "./dependencies.ts";
 import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
-import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
+import {
+  callerInSnapshot,
+  canNameTeams,
+  participatingTeams,
+} from "./outcomes.ts";
 import {
   projectFor,
   projectKeyIs,
@@ -623,15 +627,11 @@ async function lockOutcomeAtDestination(
   teamId: ProjectId,
   id: OutcomeId | null | undefined,
   caller: Caller,
-  members: ReadonlySet<ActorId>,
   mode: "link" | "carry",
 ): Promise<TaskContext["outcome"]> {
   if (!id) return null;
   const reader = await callerInSnapshot(tx, caller);
-  if (
-    !reader ||
-    (!members.has(reader.actor.id) && !actsAsWorkspaceOwner(reader))
-  )
+  if (!reader || !(await canNameTeams(tx, reader, new Set([teamId]), "lock")))
     return null;
   const [requestedOutcome] =
     mode === "link"
@@ -1010,7 +1010,6 @@ export async function createTask(
     projectId,
     patch.outcomeId,
     caller,
-    members,
     "link",
   );
   const place = await allocatePlace(tx, projectId);
@@ -1119,14 +1118,7 @@ export async function updateTask(
       if (id)
         carried.set(
           id,
-          await lockOutcomeAtDestination(
-            tx,
-            target,
-            id,
-            caller,
-            members,
-            "carry",
-          ),
+          await lockOutcomeAtDestination(tx, target, id, caller, "carry"),
         );
     }
   }
@@ -1135,7 +1127,6 @@ export async function updateTask(
     target,
     patch.outcomeId,
     caller,
-    members,
     "link",
   );
   const place = moves ? await allocatePlace(tx, target) : undefined;

@@ -81,7 +81,7 @@ export const Project = z
     visibility: TeamVisibility,
     myRole: z.nullable(ProjectRole).openapi({
       description:
-        "The caller's role in the project. Null for a workspace admin who has not joined it.",
+        "The caller's role in the project. Null when the caller has not joined it.",
     }),
   })
   .openapi("Project");

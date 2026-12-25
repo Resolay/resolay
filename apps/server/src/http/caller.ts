@@ -281,6 +281,11 @@ export function authorize(c: Context<AppEnv>, scope: Scope) {
   return { caller } as const;
 }
 
+export function authorizeVisit(c: Context<AppEnv>) {
+  const auth = authorize(c, "read");
+  return auth.caller ? { caller: { ...auth.caller, visitor: true } } : auth;
+}
+
 export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
   const auth = authorize(c, scope);
   if (!auth.caller) return auth;

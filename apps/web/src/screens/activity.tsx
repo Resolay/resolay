@@ -47,6 +47,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
   const options = activityQuery(me.id, {
     ...(search.actor && { actorId: search.actor }),
     ...(kinds.length > 0 && { kind: kinds }),
+    joined: search.teams !== "all",
   });
   const feed = useInfiniteQuery(options);
   const entries = feed.data?.pages.flatMap((page) => page.data) ?? [];
@@ -67,7 +68,8 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
     focusAfterLoad.current = null;
     void navigate({ search: next, resetScroll: false });
   };
-  const filtered = search.actor !== undefined || kinds.length > 0;
+  const filtered =
+    search.actor !== undefined || kinds.length > 0 || search.teams === "all";
   const clear = () => changeFilters({});
   const loadMore = () => {
     if (feed.isFetching) return;
@@ -94,17 +96,33 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
         <ActorFilter
           actorId={search.actor}
           onChoose={(actor) => {
-            const { kind } = search;
-            changeFilters({ ...(kind && { kind }), ...(actor && { actor }) });
+            const { kind, teams } = search;
+            changeFilters({
+              ...(kind && { kind }),
+              ...(teams && { teams }),
+              ...(actor && { actor }),
+            });
           }}
         />
         <KindFilter
           kinds={kinds}
           onChoose={(selected) => {
-            const { actor } = search;
+            const { actor, teams } = search;
             changeFilters({
               ...(actor && { actor }),
+              ...(teams && { teams }),
               ...(selected.length > 0 && { kind: selected.join(",") }),
+            });
+          }}
+        />
+        <TeamFilter
+          all={search.teams === "all"}
+          onChoose={(all) => {
+            const { actor, kind } = search;
+            changeFilters({
+              ...(actor && { actor }),
+              ...(kind && { kind }),
+              ...(all && { teams: "all" }),
             });
           }}
         />
@@ -277,6 +295,38 @@ function KindFilter({
             onCheckedChange={() => toggle(kind)}
           >
             <MenuItemCheck /> {kindLabels[kind]}
+          </DropdownMenu.CheckboxItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function TeamFilter({
+  all,
+  onChoose,
+}: {
+  all: boolean;
+  onChoose: (all: boolean) => void;
+}) {
+  const label = (choice: boolean) => (choice ? "All" : "Joined");
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button>
+          Teams: {label(all)}
+          <Chevron />
+        </Button>
+      </MenuTrigger>
+      <MenuContent align="start">
+        {[false, true].map((choice) => (
+          <DropdownMenu.CheckboxItem
+            key={label(choice)}
+            className={menuItem}
+            checked={all === choice}
+            onSelect={() => onChoose(choice)}
+          >
+            <MenuItemCheck /> {label(choice)}
           </DropdownMenu.CheckboxItem>
         ))}
       </MenuContent>

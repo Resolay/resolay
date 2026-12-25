@@ -17,7 +17,7 @@ import {
   updateOutcome,
 } from "../../db/outcomes.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, authorizeVisit } from "../caller.ts";
 import {
   idempotencyRequest,
   replayHeaders,
@@ -38,7 +38,7 @@ export function registerOutcomeRoutes(
   { db, now }: AppDependencies,
 ) {
   app.openapi(listOutcomesRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeVisit(c);
     if ("denied" in auth) return auth.denied;
     const page = await listOutcomes(db, auth.caller, c.req.valid("query"));
     if ("problem" in page)
@@ -49,7 +49,7 @@ export function registerOutcomeRoutes(
   });
 
   app.openapi(getOutcomeRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeVisit(c);
     if ("denied" in auth) return auth.denied;
     const found = await findOutcome(db, auth.caller, c.req.valid("param").id);
     if (!found) return problem(c, "not-found");
