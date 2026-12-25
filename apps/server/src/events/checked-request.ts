@@ -67,7 +67,7 @@ export function checkedRequest(
         method,
         headers: { ...headers, "content-length": Buffer.byteLength(body) },
         agent: new transport.Agent({ keepAlive: false, proxyEnv: {} }),
-        lookup: checkedLookup(allow),
+        lookup: checkedLookup(allow, timeoutMs),
       },
       (response) => {
         const read: Buffer[] = [];
