@@ -1,4 +1,4 @@
-import type { OutcomeId, TaskChange } from "@resolay/schema";
+import type { OutcomeId, ProjectId, TaskChange } from "@resolay/schema";
 import { and, eq, exists, isNull, or, sql } from "drizzle-orm";
 import type { Queryable } from "./client.ts";
 import { accountOf, reachesEveryTeam, type TeamReader } from "./projects.ts";
@@ -56,6 +56,20 @@ export async function outcomeVisibility(db: Queryable, reader: OutcomeReader) {
 }
 
 export type OutcomeVisibility = (id: OutcomeId) => boolean;
+
+export async function outcomeVisibilityOfTeam(
+  db: Queryable,
+  teamId: ProjectId | null,
+): Promise<OutcomeVisibility> {
+  const rows = teamId
+    ? await db
+        .select({ id: outcomeTeam.outcomeId })
+        .from(outcomeTeam)
+        .where(eq(outcomeTeam.teamId, teamId))
+    : [];
+  const visible = new Set(rows.map((row) => row.id));
+  return (id) => visible.has(id);
+}
 
 export function showTaskOutcome<
   T extends { outcomeId?: OutcomeId | null | undefined },

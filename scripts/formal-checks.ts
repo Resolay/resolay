@@ -165,8 +165,12 @@ export const inventory = {
       "beginChange",
       "lockHeadForChange",
       "commitChange",
+      "fanOut",
+      "pauseWebhook",
+      "resumeWebhook",
+      "replay",
     ],
-    invariants: ["teamPublicMatchesLogOrder"],
+    invariants: ["teamPublicMatchesLogOrder", "webhookQueuesPublicTimeEvents"],
   },
 } satisfies Record<string, Inventory>;
 
@@ -519,7 +523,7 @@ export const checks = {
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
-    minimumStates: 100,
+    minimumStates: 900,
     singleWorker: true,
   },
 
@@ -1091,6 +1095,14 @@ export const checks = {
     valueIs("visibility", "public"),
     valueIs("log", "public", 0, "to"),
     valueIs("log", false, 1, "teamPublic"),
+  ),
+  "formal/mutants/visibility-match-current-visibility.tla.ts": mutant(
+    "visibility",
+    "webhookQueuesPublicTimeEvents",
+    "lockHead(*) readVisibility(*) commitWrite(*) beginChange lockHeadForChange commitChange fanOut",
+    valueIs("visibility", "public"),
+    valueIs("log", false, 0, "teamPublic"),
+    valueIs("queued", [0]),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(

@@ -705,4 +705,23 @@ export const screens: readonly Screen[] = [
       await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
     },
   },
+  {
+    id: "sign-in-again",
+    title: "Sign in again, over a new task that was not created",
+    areas: ["signIn"],
+    viewer: "viewer",
+    async open(page, world) {
+      const composer = await openComposer(page, world);
+      await composer
+        .getByRole("textbox", { name: "Title" })
+        .fill("Oil the hinge");
+      await page.context().clearCookies();
+      await composer.getByRole("button", { name: "Create task" }).click();
+      await expect(
+        page
+          .getByRole("dialog", { name: "Sign in again" })
+          .getByLabel("Password"),
+      ).toBeFocused();
+    },
+  },
 ];

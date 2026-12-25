@@ -35,6 +35,7 @@ export type VisibleEvent = {
 
 export type MatchableEvent = VisibleEvent & {
   involvedActorIds: readonly string[];
+  teamPublic: boolean;
 };
 
 export type ChatMatchableEvent = VisibleEvent & {
@@ -57,6 +58,7 @@ export const visibleColumns = {
 export const matchableColumns = {
   ...visibleColumns,
   involvedActorIds: event.involvedActorIds,
+  teamPublic: event.teamPublic,
 };
 
 export const chatMatchableColumns = {
@@ -70,7 +72,7 @@ function removesViewer(viewer: Viewer, event: VisibleEvent): boolean {
 }
 
 export function shownTo(
-  viewer: Viewer,
+  viewer: Pick<Viewer, "isOwner" | "projectIds">,
   event: Event,
   visibleOutcome: OutcomeVisibility,
 ): Event {
@@ -180,6 +182,68 @@ export function shownTo(
   }
 }
 
+const placeFields = new Set(["projectId", "teamId", "identifier", "number"]);
+
+export function shownToOwnTeam(
+  event: Event,
+  visibleOutcome: OutcomeVisibility,
+): Event {
+  const teamId = event.projectId;
+  const shown = shownTo(
+    { isOwner: false, projectIds: new Set(teamId ? [teamId] : []) },
+    event,
+    visibleOutcome,
+  );
+  const withoutMove = <Change extends Pick<TaskChange, "changes">>(
+    change: Change,
+  ): Change => {
+    const { projectId, identifier: _, ...changes } = change.changes;
+    return projectId ? { ...change, changes } : change;
+  };
+  const withoutMoves = <
+    Carrier extends {
+      data: { change?: TaskChange; context?: ContextBundle | undefined };
+    },
+  >(
+    carrier: Carrier,
+  ): Carrier => {
+    const { change, context } = carrier.data;
+    return {
+      ...carrier,
+      data: {
+        ...carrier.data,
+        ...(change && { change: withoutMove(change) }),
+        ...(context && {
+          context: {
+            ...context,
+            relayTrail: context.relayTrail.map((item) => ({
+              ...item,
+              change: withoutMove(item.change),
+            })),
+          },
+        }),
+      },
+    };
+  };
+  switch (shown.type) {
+    case "task.updated": {
+      if (shown.data.previous.projectId === undefined) return shown;
+      const previous = Object.fromEntries(
+        Object.entries(shown.data.previous).filter(
+          ([field]) => !placeFields.has(field),
+        ),
+      );
+      return { ...shown, data: { ...shown.data, previous } };
+    }
+    case "task.assigned":
+    case "task.delegated":
+    case "comment.created":
+      return withoutMoves(shown);
+    default:
+      return shown;
+  }
+}
+
 export function typeMatches(
   patterns: readonly string[],
   type: string,
@@ -248,22 +312,48 @@ export function projectMatches(
 export type MatchableSubscription = {
   id: string;
   filter: { types: readonly string[]; projectIds: readonly string[] };
-  owner: Viewer;
-};
+} & (
+  | { resource: "legacy"; owner: Viewer }
+  | { resource: "team"; teamId: string }
+  | { resource: "workspace" }
+);
+
+function covers(
+  subscription: MatchableSubscription,
+  event: MatchableEvent,
+): boolean {
+  switch (subscription.resource) {
+    case "legacy": {
+      const { owner } = subscription;
+      return (
+        (!owner.isAgent || event.involvedActorIds.includes(owner.id)) &&
+        visibleTo(owner, event)
+      );
+    }
+    case "team":
+      return event.projectId === subscription.teamId;
+    case "workspace":
+      return event.projectId === null
+        ? event.type !== "agent.project_access_changed"
+        : event.teamPublic;
+  }
+}
 
 export function subscriptionMatches(
   subscription: MatchableSubscription,
   event: MatchableEvent,
 ): boolean {
   if (event.type === "webhook.ping") {
-    return subscription.owner.active && event.subject.id === subscription.id;
+    return (
+      event.subject.id === subscription.id &&
+      (subscription.resource !== "legacy" || subscription.owner.active)
+    );
   }
-  const { filter, owner } = subscription;
+  const { filter } = subscription;
   return (
     typeMatches(filter.types, event.type) &&
     projectMatches(filter.projectIds, event) &&
-    (!owner.isAgent || event.involvedActorIds.includes(owner.id)) &&
-    visibleTo(owner, event)
+    covers(subscription, event)
   );
 }
 

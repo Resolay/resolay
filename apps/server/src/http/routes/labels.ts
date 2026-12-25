@@ -37,7 +37,7 @@ import {
   type Queryable,
   type Transaction,
 } from "../../db/client.ts";
-import { lockLabelNames } from "../../db/locks.ts";
+import { holdCallerRole, lockLabelNames } from "../../db/locks.ts";
 import {
   type ProjectRefusal,
   projectFor,
@@ -291,8 +291,9 @@ export function registerLabelRoutes(
       const { result } = await transactWithEvents<
         ProjectRefusal | NameTaken | LabelGroup
       >(db, async (tx) => {
+        const caller = await holdCallerRole(tx, auth.caller);
         await lockLabelNames(tx, "labelGroup");
-        const refused = await refusalFor(tx, auth.caller, request.projectId);
+        const refused = await refusalFor(tx, caller, request.projectId);
         if (refused) return { result: refused, events: [] };
         const taken = await groupNameTaken(tx, request.name, request.projectId);
         if (taken) return { result: taken, events: [] };
@@ -332,6 +333,7 @@ export function registerLabelRoutes(
       const { result } = await transactWithEvents<
         ProjectRefusal | NameTaken | LabelGroup
       >(db, async (tx) => {
+        const caller = await holdCallerRole(tx, auth.caller);
         await lockLabelNames(tx, "labelGroup");
         const [row] = await tx
           .select()
@@ -339,7 +341,7 @@ export function registerLabelRoutes(
           .where(eq(labelGroup.id, id))
           .for("no key update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, auth.caller, row.projectId);
+        const refused = await refusalFor(tx, caller, row.projectId);
         if (refused) return { result: refused, events: [] };
         const taken = await groupNameTaken(tx, change.name, row.projectId);
         if (taken) return { result: taken, events: [] };
@@ -419,8 +421,9 @@ export function registerLabelRoutes(
         | SharedGroup
         | Label
       >(db, async (tx) => {
+        const caller = await holdCallerRole(tx, auth.caller);
         await lockLabelNames(tx, "label");
-        const refused = await refusalFor(tx, auth.caller, request.projectId);
+        const refused = await refusalFor(tx, caller, request.projectId);
         if (refused) return { result: refused, events: [] };
         const namesakes = await namesakesOf(
           tx,
@@ -503,6 +506,7 @@ export function registerLabelRoutes(
         | SharedGroup
         | Label
       >(db, async (tx) => {
+        const caller = await holdCallerRole(tx, auth.caller);
         if (change.name !== undefined) await lockLabelNames(tx, "label");
         const [row] = await tx
           .select()
@@ -511,7 +515,7 @@ export function registerLabelRoutes(
           .for(change.groupId === undefined ? "no key update" : "update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
         const before = toLabel(row);
-        const refused = await refusalFor(tx, auth.caller, before.projectId);
+        const refused = await refusalFor(tx, caller, before.projectId);
         if (refused) return { result: refused, events: [] };
         const namesakes =
           change.name === undefined
@@ -609,13 +613,14 @@ export function registerLabelRoutes(
     const { result } = await transactWithEvents<ProjectRefusal | null>(
       db,
       async (tx) => {
+        const caller = await holdCallerRole(tx, auth.caller);
         const [row] = await tx
           .select()
           .from(label)
           .where(eq(label.id, id))
           .for("update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, auth.caller, row.projectId);
+        const refused = await refusalFor(tx, caller, row.projectId);
         if (refused) return { result: refused, events: [] };
         return {
           result: null,

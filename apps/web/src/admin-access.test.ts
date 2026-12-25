@@ -16,6 +16,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   api,
   auditEntryTypesQuery,
+  checkTheSession,
   instanceQuery,
   invitesQuery,
   meQuery,
@@ -30,6 +31,7 @@ import {
 } from "./audit-access.ts";
 import { createAppRouter } from "./router.tsx";
 import { MembersScreen } from "./screens/members.tsx";
+import { sessionEnded } from "./session-tabs.ts";
 
 vi.hoisted(() => {
   vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
@@ -291,16 +293,24 @@ test("an open audit log that shows a denial does not read the role again for eac
   close();
 });
 
-test("a signed-out admin who opens Members goes to sign-in and loses the cached role", async () => {
-  theServerAnswersMeWith(unauthenticated);
+test("an admin whose session ended keeps the open page until the same person has signed in again", async () => {
+  theServerAnswersMeWith(currentRoleIs("admin"));
   const queryClient = cachedAsAdmin();
-  const router = routerAt(queryClient, "/settings/admin/members");
+  const router = routerAt(queryClient, "/projects");
   await router.load();
-  expect(router.state.location.pathname).toBe("/sign-in");
-  expect(router.state.location.search).toEqual({
-    redirect: "/settings/admin/members",
-  });
-  expect(queryClient.getQueryData(meQuery.queryKey)).toBeUndefined();
+  await checkTheSession();
+  theServerAnswersMeWith(unauthenticated);
+  const opened = goTo(router, "/settings/admin/members");
+  await vi.waitFor(() => expect(sessionEnded()).toBe(true));
+  expect(router.state.resolvedLocation?.pathname).toBe("/projects");
+  theServerAnswersMeWith(currentRoleIs("admin"));
+  await checkTheSession();
+  await opened;
+  expect(sessionEnded()).toBe(false);
+  expect(router.state.resolvedLocation?.pathname).toBe(
+    "/settings/admin/members",
+  );
+  expect(queryClient.getQueryData(meQuery.queryKey)?.id).toBe(id);
 });
 
 for (const path of [

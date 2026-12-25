@@ -22,7 +22,7 @@ import {
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNull, ne } from "drizzle-orm";
 import { one } from "../../db/client.ts";
-import { lockTaskGraph } from "../../db/locks.ts";
+import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
   createProject,
@@ -155,6 +155,7 @@ export function registerProjectRoutes(
     const { result } = await transactWithEvents<
       ProjectRefusal | { problem: "project-key-taken" } | Project
     >(db, async (tx) => {
+      await holdCallerRole(tx, auth.caller);
       const lookup = await projectFor(
         tx,
         auth.caller,
@@ -247,6 +248,7 @@ export function registerProjectRoutes(
         | { problem: "actor-not-eligible" }
         | { member: ProjectMember; added: boolean }
       >(db, async (tx) => {
+        await holdCallerRole(tx, auth.caller);
         const lookup = await projectFor(
           tx,
           auth.caller,
@@ -327,6 +329,7 @@ export function registerProjectRoutes(
       const { result } = await transactWithEvents<ProjectRefusal | null>(
         db,
         async (tx) => {
+          await holdCallerRole(tx, auth.caller);
           const lookup = await projectFor(
             tx,
             auth.caller,

@@ -1,9 +1,14 @@
 import { eq } from "drizzle-orm";
 import { actsAsWorkspaceAdmin, actsAsWorkspaceOwner } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
-import { actor, appUser, projectMember } from "../db/schema.ts";
+import {
+  actor,
+  appUser,
+  projectMember,
+  type webhookSubscription,
+} from "../db/schema.ts";
 import type { Caller } from "../http/caller.ts";
-import type { Viewer } from "./matching.ts";
+import type { MatchableSubscription, Viewer } from "./matching.ts";
 
 export async function viewerOf(
   db: Queryable,
@@ -31,6 +36,23 @@ export async function viewerOf(
     isAgent: found?.kind === "agent",
     projectIds: new Set(memberships.map((row) => row.projectId)),
   };
+}
+
+export async function matchableOf(
+  db: Queryable,
+  subscription: Pick<
+    typeof webhookSubscription.$inferSelect,
+    "id" | "ownerId" | "filter" | "resource" | "teamId"
+  >,
+): Promise<MatchableSubscription> {
+  const { id, filter, resource, teamId } = subscription;
+  if (resource === "legacy") {
+    const owner = await viewerOf(db, subscription.ownerId);
+    return { id, filter, resource, owner };
+  }
+  return teamId
+    ? { id, filter, resource: "team", teamId }
+    : { id, filter, resource: "workspace" };
 }
 
 export async function viewerOfCaller(
