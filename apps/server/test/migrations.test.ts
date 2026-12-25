@@ -51,7 +51,7 @@ const rateLimitBucketTable = readFileSync(
   "utf8",
 );
 const knownBrowserTable = readFileSync(
-  join(migrationsFolder, "0047_known_browser.sql"),
+  join(migrationsFolder, "0048_known_browser.sql"),
   "utf8",
 );
 
@@ -1767,7 +1767,7 @@ test("the known browser migration adds an empty table, and with a known browser 
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0044_team_visibility"),
+    migrationsFolder: migrationsUpTo("0047_team_view_preferences"),
   });
   const { rows } = await pool.query<{ id: string }>(
     "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
