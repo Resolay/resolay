@@ -9,10 +9,12 @@ import {
   actor,
   apiToken,
   appUser,
+  knownBrowser,
   oauthGrant,
   type sessionOrigins,
   webSession,
 } from "../db/schema.ts";
+import { forgetKnownBrowsers, issueKnownBrowser } from "./known-browsers.ts";
 import { endAgentGrants, type GrantEnding } from "./oauth/grant-access.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
@@ -24,18 +26,29 @@ export const liveSession = gt(webSession.expiresAt, sql`now()`);
 
 export type ClientInfo = { ip: string | null; userAgent: string | null };
 
+export type StartedSession = {
+  sessionId: string;
+  userId: string;
+  browserToken: string | null;
+};
+
 export async function startSession(
   tx: Transaction,
   userId: string,
   client: ClientInfo,
   openedWith: (typeof sessionOrigins)[number],
-): Promise<string> {
+  passwordSignIn?: { sentCookie: string | undefined },
+): Promise<StartedSession> {
   await lockUserAccount(tx, userId, "share");
   const [active] = await tx
-    .select({ id: actor.id })
+    .select({ passwordHash: appUser.passwordHash })
     .from(actor)
+    .leftJoin(appUser, eq(appUser.actorId, actor.id))
     .where(and(eq(actor.id, userId), isNull(actor.deactivatedAt)));
   if (!active) throw new Error("A session requires an active account");
+  const browserToken = active.passwordHash
+    ? await issueKnownBrowser(tx, userId, passwordSignIn)
+    : null;
   const sessionId = randomUrlToken();
   await tx.insert(webSession).values({
     idHash: sha256(sessionId),
@@ -45,7 +58,7 @@ export async function startSession(
     userAgent: client.userAgent,
     openedWith,
   });
-  return sessionId;
+  return { sessionId, userId, browserToken };
 }
 
 export async function endSession(
@@ -72,6 +85,7 @@ export async function endAccessOf(
   ending: GrantEnding,
 ): Promise<void> {
   await endSessionsOf(tx, userId);
+  await forgetKnownBrowsers(tx, eq(knownBrowser.userId, userId));
   await lockOAuthGrantsOf(tx, userId);
   await endAgentGrants(tx, eq(oauthGrant.userId, userId), ending);
   await tx.delete(oauthGrant).where(eq(oauthGrant.userId, userId));

@@ -144,6 +144,9 @@ The script writes the record as JSON, whether the test passes or fails, and prin
 
 - Node.js at the version in `.nvmrc`, `pnpm install`, and `pnpm --filter @resolay/web exec playwright install chromium`.
 - Authentik 2025.10 or later with an OAuth2/OpenID provider (client type Confidential) and an application that uses it. The login flow may show the identification, password and consent stages. The script drives no other stage, such as a second factor or a captcha.
+- If you set up a new Authentik 2026.11.0 with its `AUTHENTIK_BOOTSTRAP_*` variables, also set `AUTHENTIK_WEB__BASE_URL` to its scheme, host and port, such as `http://localhost:9000`. Without it, Authentik does not start. The setup in the browser asks for this URL instead.
+- In Authentik 2026.11.0, the form in the admin interface preselects the grant types that sign-in needs. A provider created over Authentik's API has none unless the request sets `grant_types`, and Authentik refuses its sign-ins. Include `authorization_code`.
+- If the URL of Authentik has a loopback host, start Resolay with that host in `RESOLAY_EGRESS_ALLOW`, without the scheme and port: `localhost` for `http://localhost:9000`, or `127.0.0.1` for `http://127.0.0.1:9000`. See the [outbound address rule](docs/webhooks.md#outbound-address-rule).
 - Authentik sends `email_verified: false` by default. Add a scope mapping that sends `email_verified: true`, or set `AUTHENTIK_CHECKLIST_EMAIL_TRUST` to `always`.
 - In Resolay: the break-glass admin, a second admin and a member, each with a password and an Authentik user with the same email. Password sign-in is on.
 - In Authentik: two more users whose emails are in the allowed domain and who have no Resolay account. An account stays after the run, so use two new Authentik users for each run.
