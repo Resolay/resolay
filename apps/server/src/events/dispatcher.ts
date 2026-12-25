@@ -26,8 +26,8 @@ import { auditCutoff } from "../auth/audit.ts";
 import { forgetKnownBrowsers } from "../auth/known-browsers.ts";
 import { pruneOAuthSignIn } from "../auth/oauth/grants.ts";
 import { endSessions, liveSession } from "../auth/sessions.ts";
-import { type ChatNotice, connectedLine } from "../chat/content.ts";
-import { chatNoticeOf } from "../chat/notice.ts";
+import { connectedLine } from "../chat/content.ts";
+import { type ChatNoticeResult, chatNoticeOf } from "../chat/notice.ts";
 import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
 import {
   type Database,
@@ -399,10 +399,19 @@ const chatQueue: EventFedQueue = {
       claimed.map((delivery) => Number(delivery.key)),
     );
     const senders = await chatSendersOf(deps.db, claimed);
-    const notices = new Map<number, Promise<ChatNotice | null>>();
-    const noticeOf = (seq: number): Promise<ChatNotice | null> | undefined => {
+    const notices = new Map<number, Promise<ChatNoticeResult>>();
+    const noticeOf = (
+      seq: number,
+      userId: string | null,
+    ): Promise<ChatNoticeResult> | undefined => {
       const queued = events.get(seq);
       if (!queued) return undefined;
+      if (userId !== null) {
+        return chatNoticeOf(deps.db, deps.publicUrl, queued, {
+          account: userId,
+          visits: queued.teamPublic,
+        });
+      }
       const notice =
         notices.get(seq) ?? chatNoticeOf(deps.db, deps.publicUrl, queued);
       notices.set(seq, notice);
@@ -450,11 +459,12 @@ const chatQueue: EventFedQueue = {
         await record(deps, chatQueue, delivery, delivery.attempt, tooOld);
         return;
       }
+      if (!sender) return;
       await sendChatNotice(
         deps,
         delivery,
         sender,
-        await noticeOf(Number(delivery.key)),
+        await noticeOf(Number(delivery.key), sender.userId),
       );
     };
   },
@@ -1309,10 +1319,13 @@ async function sendWebhook(
 async function sendChatNotice(
   deps: DispatcherDependencies,
   delivery: ClaimedDelivery,
-  sender: ChatSender | undefined,
-  notice: ChatNotice | null | undefined,
+  sender: ChatSender,
+  notice: ChatNoticeResult | undefined,
 ): Promise<void> {
-  if (!sender) return;
+  if (notice === "not-visible") {
+    await record(deps, chatQueue, delivery, delivery.attempt + 1, notVisible);
+    return;
+  }
   if (!notice) {
     await record(deps, chatQueue, delivery, delivery.attempt + 1, {
       kind: "dropped",

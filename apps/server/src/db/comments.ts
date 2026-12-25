@@ -21,8 +21,8 @@ import {
 import type { Refusable } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { holdTask } from "./held-teams.ts";
-import { comment } from "./schema.ts";
-import { locateTask, resolveMentions } from "./tasks.ts";
+import { comment, task } from "./schema.ts";
+import { locateTask, resolveMentions, visibleTo } from "./tasks.ts";
 
 type NotFound = { problem: "not-found" };
 
@@ -60,18 +60,22 @@ export async function commentsAfter(
 ): Promise<CommentRow[] | null> {
   const located = await locateTask(db, reader, ref);
   if (!located) return null;
-  return db
-    .select()
-    .from(comment)
-    .where(
+  const rows = await db
+    .select({ comment })
+    .from(task)
+    .leftJoin(
+      comment,
       and(
-        eq(comment.taskId, located.id),
+        eq(comment.taskId, task.id),
         type === undefined ? undefined : eq(comment.type, type),
         after === null ? undefined : gt(comment.id, CommentId.parse(after)),
       ),
     )
+    .where(and(eq(task.id, located.id), visibleTo(reader)))
     .orderBy(asc(comment.id))
     .limit(limit + 1);
+  if (rows.length === 0) return null;
+  return rows.flatMap((row) => (row.comment ? [row.comment] : []));
 }
 
 export function shownRow(row: CommentRow): Comment {

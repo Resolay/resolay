@@ -34,6 +34,11 @@ import {
   expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
 import { createProject, setMember } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { verifiedVapidClaims } from "./push-browser.ts";
 import {
   type Device,
@@ -868,4 +873,49 @@ describe("pruning", () => {
     expect(await rowCount(workspace, "push_test_request")).toBe(0);
     expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
   });
+});
+
+test("the query that reads task summaries for web push checks each recipient", async () => {
+  const team = await pushTeam();
+  const { workspace, project, ada, bob, laptop, deps } = team;
+  const carol = await pushPerson(workspace, "carol");
+  await setMember(workspace, project.key, carol.id);
+  const carolDevice = deviceOf(workspace.pushService, "carol-laptop");
+  await subscribe(workspace, carol.credentials, carolDevice, "desktop");
+  const task = await newTask(workspace, ada.credentials, {
+    projectId: project.id,
+    title: "Release notes",
+  });
+  await commentOn(
+    workspace,
+    ada.credentials,
+    task.id,
+    "@bob @carol please read",
+  );
+  await fanOut(deps.db);
+  const gate = await heldTransaction(workspace);
+  await gate.query("LOCK TABLE status IN ACCESS EXCLUSIVE MODE");
+  const sending = sendDue(deps);
+  settledBeforeTeardown(sending);
+  await untilWaitingOnALock(workspace, {
+    waiters: [sending],
+    blockedBy: gate.pid,
+  });
+  await gate.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [project.id, bob.id],
+  );
+  await gate.end("COMMIT");
+  expect(await sending).toBe(2);
+  expect(payloadsTo(workspace, laptop)).toEqual([]);
+  expect(payloadsTo(workspace, carolDevice)).toHaveLength(1);
+  const bobDeliveries = await workspace.pool.query(
+    `SELECT d.state, d.last_error FROM push_delivery d
+     JOIN push_subscription s ON s.id = d.subscription_id
+     WHERE s.user_id = $1`,
+    [bob.id],
+  );
+  expect(bobDeliveries.rows).toEqual([
+    { state: "dead", last_error: "task-not-visible" },
+  ]);
 });

@@ -271,6 +271,7 @@ async function unreadGroups(
   user: User,
   notificationIds: readonly NotificationId[],
 ): Promise<DigestGroup[]> {
+  const reader = { account: user.id, visits: true };
   const rows = await db
     .select({
       type: notification.type,
@@ -286,12 +287,12 @@ async function unreadGroups(
         eq(notification.userId, user.id),
         isNull(notification.emailSkippedAt),
         emailable,
-        visibleTo({ account: user.id, visits: true }),
+        visibleTo(reader),
       ),
     )
     .orderBy(asc(notification.eventSeq));
   if (rows.length === 0) return [];
-  const render = await notificationRenderer(db, publicUrl, rows);
+  const render = await notificationRenderer(db, publicUrl, rows, reader);
   const groups = new Map<TaskId, DigestGroup & { newestSeq: number }>();
   for (const row of rows) {
     const rendered = render(row);

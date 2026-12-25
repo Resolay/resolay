@@ -1,6 +1,7 @@
 import { ChatEventType, type Event } from "@resolay/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Queryable } from "../db/client.ts";
+import { readsTeam, type TeamReader } from "../db/projects.ts";
 import { actor, project, task } from "../db/schema.ts";
 import { toEvent } from "../events/log.ts";
 import {
@@ -32,13 +33,17 @@ function nameInEventProject(
   );
 }
 
+export type ChatNoticeResult = ChatNotice | "not-visible" | null;
+
 export async function chatNoticeOf(
   db: Queryable,
   publicUrl: URL,
   { row, currentText }: MessageEvent,
-): Promise<ChatNotice | null> {
+  reader?: TeamReader,
+): Promise<ChatNoticeResult> {
   const event = toEvent(row);
-  if (!isChatEvent(event) || event.taskId === null) return null;
+  if (!isChatEvent(event) || event.taskId === null || event.projectId === null)
+    return null;
   const [subject] = await db
     .select({
       projectId: task.projectId,
@@ -50,8 +55,13 @@ export async function chatNoticeOf(
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .innerJoin(actor, eq(actor.id, event.actor.id))
-    .where(eq(task.id, event.taskId));
-  if (!subject) return null;
+    .where(
+      and(
+        eq(task.id, event.taskId),
+        reader && readsTeam(reader, sql`${event.projectId}::uuid`),
+      ),
+    );
+  if (!subject) return reader ? "not-visible" : null;
   const named = nameInEventProject(event, {
     projectId: subject.projectId,
     identifier: `${subject.key}-${subject.number}`,

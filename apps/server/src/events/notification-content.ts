@@ -14,6 +14,7 @@ import {
 } from "../chat/content.ts";
 import type { Queryable } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
+import type { TeamReader } from "../db/projects.ts";
 import { actorRefs } from "../db/tasks.ts";
 import { addressOf } from "../domain/pull-requests.ts";
 import { toEvent } from "./log.ts";
@@ -132,6 +133,7 @@ export async function notificationRenderer(
   db: Queryable,
   publicUrl: URL,
   sources: readonly NotificationSource[],
+  reader?: TeamReader,
 ): Promise<(source: NotificationSource) => RenderedNotification> {
   const [events, tasks, writers] = await Promise.all([
     messageEventsOf(
@@ -141,6 +143,7 @@ export async function notificationRenderer(
     summaries(
       db,
       sources.map(({ taskId }) => taskId),
+      reader,
     ),
     actorRefs(
       db,
