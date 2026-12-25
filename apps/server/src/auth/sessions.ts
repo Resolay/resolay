@@ -1,5 +1,17 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
-import type { Queryable, Transaction } from "../db/client.ts";
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
+import { one, type Queryable, type Transaction } from "../db/client.ts";
 import {
   type AccountLock,
   lockOAuthGrantsOf,
@@ -27,6 +39,11 @@ const sessionEnd =
   );
 
 export const liveSession = gt(sessionEnd, sql`now()`);
+
+export const endedWithPasswordSignIn = or(
+  isNull(webSession.openedWith),
+  eq(webSession.openedWith, "password"),
+);
 
 export type ClientInfo = { ip: string | null; userAgent: string | null };
 
@@ -94,11 +111,51 @@ export async function endSession(
   return ended.length > 0;
 }
 
-export async function endSessionsOf(
+export async function endSessions(
   db: Queryable,
-  userId: string,
-): Promise<void> {
-  await db.delete(webSession).where(eq(webSession.userId, userId));
+  which: SQL | undefined,
+): Promise<number> {
+  const ended = db.$with("ended").as(
+    db
+      .delete(webSession)
+      .where(
+        inArray(
+          webSession.idHash,
+          db
+            .select({ idHash: webSession.idHash })
+            .from(webSession)
+            .where(which)
+            .orderBy(asc(webSession.idHash))
+            .for("update"),
+        ),
+      )
+      .returning({ live: sql<boolean>`${liveSession}`.as("live") }),
+  );
+  const { live } = one(
+    await db
+      .with(ended)
+      .select({ live: count() })
+      .from(ended)
+      .where(eq(ended.live, true)),
+  );
+  return live;
+}
+
+export async function passwordSessionsOf(
+  db: Queryable,
+  sessionId: string | null,
+) {
+  const yours = sessionId === null ? null : sha256(sessionId);
+  return one(
+    await db
+      .select({
+        sessions: count(),
+        people: countDistinct(webSession.userId),
+        includesYours: sql<boolean>`coalesce(bool_or(${webSession.idHash} = ${yours}), false)`,
+      })
+      .from(webSession)
+      .where(and(liveSession, endedWithPasswordSignIn)),
+  );
 }
 
 export async function endAccessOf(
@@ -106,7 +163,7 @@ export async function endAccessOf(
   userId: string,
   ending: GrantEnding,
 ): Promise<void> {
-  await endSessionsOf(tx, userId);
+  await endSessions(tx, eq(webSession.userId, userId));
   await forgetKnownBrowsers(tx, eq(knownBrowser.userId, userId));
   await lockOAuthGrantsOf(tx, userId);
   await endAgentGrants(tx, eq(oauthGrant.userId, userId), ending);

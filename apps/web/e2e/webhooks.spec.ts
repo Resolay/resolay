@@ -1,10 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   type CreateWebhook,
   createAgentRoute,
+  createProjectRoute,
   createWebhookRoute,
   getWebhookRoute,
   problemType,
@@ -14,6 +15,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -49,7 +51,7 @@ async function startReceiver() {
 
 async function pausedWebhook(
   api: Client,
-  body: Pick<CreateWebhook, "url" | "customHeaders"> & { description?: string },
+  body: Pick<CreateWebhook, "url" | "customHeaders"> & Partial<CreateWebhook>,
 ) {
   const created = await api.request(createWebhookRoute, { body });
   return api.request(updateWebhookRoute, {
@@ -69,11 +71,12 @@ async function copiedSecret(page: Page) {
   return copied;
 }
 
-test("an admin creates a webhook to a local receiver and sees its signing secret once, a ping is delivered, the webhook is disabled and enabled again, edited, its secret rotated, a range replayed, and it is deleted", async ({
+test("an admin creates a team webhook to a local receiver and sees its signing secret once, a ping is delivered, the webhook is disabled and enabled again, edited, its secret rotated, a range replayed, and it is deleted", async ({
   page,
 }) => {
   const receiver = await startReceiver();
   try {
+    const { project } = await workspace();
     const suffix = randomBytes(3).toString("hex");
     const label = `Deploys ${suffix}`;
     const url = `${receiver.origin}/hooks/${suffix}`;
@@ -88,12 +91,14 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
     const webhooks = page.getByRole("region", { name: "Webhooks" });
     await webhooks.getByRole("button", { name: "New webhook" }).click();
     const form = page.getByRole("form", { name: "New webhook" });
-    await expect(form.getByRole("group", { name: "Teams" })).toBeVisible();
+    await expect(form.getByRole("group", { name: "Teams" })).toHaveCount(0);
+    await expect(form.getByRole("radio", { name: "A team" })).toBeChecked();
     await expect(
-      form.getByText(
-        "None checked sends the events of every team, and events outside teams.",
-      ),
-    ).toBeVisible();
+      form.getByRole("radio", { name: "A team" }),
+    ).toHaveAccessibleDescription(
+      "Every event of the team, while it is public and while it is private.",
+    );
+    await form.getByRole("combobox", { name: "Team" }).selectOption(project.id);
     await form.getByRole("textbox", { name: "Label" }).fill(label);
     await form.getByRole("textbox", { name: "URL" }).fill(url);
     await form.getByRole("checkbox", { name: /^Tasks / }).check();
@@ -104,7 +109,11 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
         new URL(request.url()).pathname === "/api/v1/webhooks",
     );
     await form.getByRole("button", { name: "Create webhook" }).click();
-    expect((await creation).postDataJSON().filter.types).toContain("project.*");
+    expect((await creation).postDataJSON()).toMatchObject({
+      resource: "team",
+      teamId: project.id,
+      filter: { types: ["task.*", "project.*"], projectIds: [] },
+    });
     const firstSecret = await copiedSecret(page);
 
     const listed = webhooks
@@ -112,6 +121,7 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
       .getByRole("listitem")
       .filter({ hasText: label });
     await expect(listed).toContainText(url);
+    await expect(listed).toContainText(`Team webhook: ${project.name}`);
     await expect(listed).toContainText(admin.displayName);
     await expect(listed).toContainText("Enabled");
 
@@ -150,6 +160,11 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
 
     const edit = page.getByRole("form", { name: "Edit webhook" });
     await expect(edit.getByRole("checkbox", { name: /^Tasks / })).toBeChecked();
+    await expect(edit.getByRole("group", { name: "Teams" })).toHaveCount(0);
+    await expect(page.getByText(`Team webhook: ${project.name}`)).toBeVisible();
+    await expect(page.getByText(/^Created by: /)).toContainText(
+      admin.displayName,
+    );
     await edit.getByRole("textbox", { name: "Label" }).fill(`${label} renamed`);
     await edit.getByRole("button", { name: "Save" }).click();
     await expect(edit.getByRole("status")).toHaveText("Saved.");
@@ -196,6 +211,184 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
   } finally {
     receiver.close();
   }
+});
+
+test("the form creates a workspace webhook without a team, and the list names it, a team webhook with its team, and an older webhook with the teams of its filter", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const { api, project } = await workspace();
+  const older = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/older/${suffix}`,
+    description: `Older ${suffix}`,
+    filter: { types: [], projectIds: [project.id] },
+  });
+  const ofTeam = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/team/${suffix}`,
+    description: `Team ${suffix}`,
+    resource: "team",
+    teamId: project.id,
+  });
+  await signIn(page, admin);
+  await page.goto("/settings/admin/webhooks");
+  await page.getByRole("button", { name: "New webhook" }).click();
+  const form = page.getByRole("form", { name: "New webhook" });
+  const ofWorkspace = form.getByRole("radio", { name: "The workspace" });
+  await ofWorkspace.check();
+  await expect(ofWorkspace).toHaveAccessibleDescription(
+    "The events of public teams, and events outside teams, such as labels and people.",
+  );
+  await expect(form.getByRole("combobox", { name: "Team" })).toHaveCount(0);
+  await form
+    .getByRole("textbox", { name: "Label" })
+    .fill(`Workspace ${suffix}`);
+  await form
+    .getByRole("textbox", { name: "URL" })
+    .fill(`http://127.0.0.1:9/workspace/${suffix}`);
+  const creation = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/v1/webhooks",
+  );
+  await form.getByRole("button", { name: "Create webhook" }).click();
+  const sent = (await creation).postDataJSON();
+  expect(sent).toMatchObject({ resource: "workspace" });
+  expect(sent).not.toHaveProperty("teamId");
+
+  const list = page.getByRole("list", { name: "Webhooks" });
+  const kindOf = (label: string) =>
+    list.getByRole("listitem").filter({ hasText: `${label} ${suffix}` });
+  await expect(kindOf("Workspace")).toContainText("Workspace webhook");
+  await expect(kindOf("Team")).toContainText(`Team webhook: ${project.name}`);
+  await expect(kindOf("Older")).toContainText(`Older webhook: ${project.name}`);
+
+  await page.goto(`/settings/admin/webhooks/${older.id}`);
+  await expect(page.getByText(`Older webhook: ${project.name}`)).toBeVisible();
+  await expect(page.getByText(/^Owner: /)).toContainText(admin.displayName);
+  await expect(
+    page
+      .getByRole("form", { name: "Edit webhook" })
+      .getByRole("group", { name: "Teams" })
+      .getByRole("checkbox", { name: project.key }),
+  ).toBeChecked();
+  await page.goto(`/settings/admin/webhooks/${ofTeam.id}`);
+  await expect(
+    page.getByRole("form", { name: "Edit webhook" }).getByRole("group", {
+      name: "Teams",
+    }),
+  ).toHaveCount(0);
+});
+
+test("the create form keeps the chosen team while the workspace is chosen, offers each kind only the events it can send, and says when the team refuses the webhook", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `K${suffix.toUpperCase()}`, name: `Kept ${suffix}` },
+  });
+  await signIn(page, admin);
+  await page.goto("/settings/admin/webhooks");
+  await page.getByRole("button", { name: "New webhook" }).click();
+  const form = page.getByRole("form", { name: "New webhook" });
+  const ofTeam = form.getByRole("combobox", { name: "Team" });
+  const events = form.getByRole("group", { name: "Events" });
+  const people = events.getByRole("checkbox", { name: /^Users and agents / });
+  const access = events.getByRole("checkbox", { name: /^Agent team access / });
+
+  await ofTeam.selectOption(team.id);
+  await expect(events.getByRole("checkbox", { name: /^Tasks / })).toBeVisible();
+  await expect(people).toHaveCount(0);
+  await expect(access).toHaveCount(0);
+  await form.getByRole("radio", { name: "The workspace" }).check();
+  await expect(ofTeam).toBeHidden();
+  await expect(people).toBeVisible();
+  await expect(access).toHaveCount(0);
+  await form.getByRole("radio", { name: "A team" }).check();
+  await expect(ofTeam).toHaveValue(team.id);
+  await expect(people).toHaveCount(0);
+
+  await ofTeam.evaluate((select: HTMLSelectElement, gone) => {
+    for (const option of select.selectedOptions) option.value = gone;
+  }, randomUUID());
+  await form
+    .getByRole("textbox", { name: "URL" })
+    .fill(`http://127.0.0.1:9/refused/${suffix}`);
+  await form.getByRole("button", { name: "Create webhook" }).click();
+  await expect(form.getByRole("alert")).toHaveText(
+    "The team is gone, or you may not manage its webhooks.",
+  );
+});
+
+test.describe("with the list of teams answered by the test", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("without any team the create form offers the workspace and no team", async ({
+    page,
+  }) => {
+    await page.route(
+      (url) => url.pathname === "/api/v1/projects",
+      (route) => route.fulfill({ json: { data: [], nextCursor: null } }),
+    );
+    await signIn(page, admin);
+    await page.goto("/settings/admin/webhooks");
+    await page.getByRole("button", { name: "New webhook" }).click();
+    const form = page.getByRole("form", { name: "New webhook" });
+    await expect(form.getByRole("radio", { name: "A team" })).toBeDisabled();
+    await expect(
+      form.getByRole("radio", { name: "The workspace" }),
+    ).toBeChecked();
+    await expect(form.getByRole("combobox", { name: "Team" })).toBeHidden();
+  });
+});
+
+test("at 390 pixels a team name of 69 characters without a break widens neither the create form, nor the list, nor a webhook's page", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: {
+      key: `L${suffix.toUpperCase()}`,
+      name: `${"n".repeat(63)}${suffix}`,
+    },
+  });
+  const ofTeam = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/long/${suffix}`,
+    resource: "team",
+    teamId: team.id,
+  });
+  const older = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/long-older/${suffix}`,
+    filter: { types: [], projectIds: [team.id] },
+  });
+  const width = 390;
+  const fits = async (kind: string) => {
+    const shown = page.getByText(`${kind}: ${team.name}`, { exact: true });
+    await expect(shown).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = await shown.boundingBox();
+        return box !== null && box.x + box.width <= width;
+      })
+      .toBe(true);
+    await expectNoHorizontalScroll(page);
+  };
+  await page.setViewportSize({ width, height: 844 });
+  await signIn(page, admin);
+  await page.goto("/settings/admin/webhooks");
+  await fits("Team webhook");
+  await fits("Older webhook");
+  await page.getByRole("button", { name: "New webhook" }).click();
+  await page
+    .getByRole("form", { name: "New webhook" })
+    .getByRole("combobox", { name: "Team" })
+    .selectOption(team.id);
+  await expectNoHorizontalScroll(page);
+  await page.goto(`/settings/admin/webhooks/${ofTeam.id}`);
+  await fits("Team webhook");
+  await page.goto(`/settings/admin/webhooks/${older.id}`);
+  await fits("Older webhook");
 });
 
 test("a webhook's custom headers are entered once, shown by name only, kept by a new label, and removed by a new URL", async ({

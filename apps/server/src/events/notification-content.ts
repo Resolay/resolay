@@ -5,7 +5,6 @@ import type {
   NotificationType,
   TaskId,
 } from "@resolay/schema";
-import { inArray } from "drizzle-orm";
 import {
   type Content,
   closedBy,
@@ -15,9 +14,9 @@ import {
 } from "../chat/content.ts";
 import type { Queryable } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
-import { event as eventTable } from "../db/schema.ts";
 import { actorRefs } from "../db/tasks.ts";
 import { toEvent } from "./log.ts";
+import { messageEventsOf, withCurrentText } from "./message-events.ts";
 
 const systemWriter = "Resolay";
 
@@ -106,7 +105,6 @@ export type NotificationSource = {
   taskId: TaskId;
   eventSeq: number;
   actorId: ActorId | null;
-  commentDeleted: boolean;
 };
 
 export type RenderedNotification =
@@ -122,15 +120,10 @@ export async function notificationRenderer(
   sources: readonly NotificationSource[],
 ): Promise<(source: NotificationSource) => RenderedNotification> {
   const [events, tasks, writers] = await Promise.all([
-    db
-      .select()
-      .from(eventTable)
-      .where(
-        inArray(
-          eventTable.seq,
-          sources.map(({ eventSeq }) => eventSeq),
-        ),
-      ),
+    messageEventsOf(
+      db,
+      sources.map(({ eventSeq }) => eventSeq),
+    ),
     summaries(
       db,
       sources.map(({ taskId }) => taskId),
@@ -140,11 +133,10 @@ export async function notificationRenderer(
       sources.map(({ actorId }) => actorId),
     ),
   ]);
-  const eventsBySeq = new Map(events.map((row) => [row.seq, toEvent(row)]));
-  return ({ type, taskId, eventSeq, actorId, commentDeleted }) => {
+  return ({ type, taskId, eventSeq, actorId }) => {
     const shown = tasks.get(taskId);
     if (!shown) return { kind: "unrendered", reason: "task-not-visible" };
-    const event = eventsBySeq.get(eventSeq);
+    const event = events.get(eventSeq);
     if (!event) return { kind: "unrendered", reason: "event-pruned" };
     const linked: LinkedTask = {
       task: { identifier: shown.identifier, title: shown.title },
@@ -152,15 +144,11 @@ export async function notificationRenderer(
     };
     const content = notificationContent({
       type,
-      event,
+      event: withCurrentText(toEvent(event.row), event.currentText),
       writer: (actorId && writers.get(actorId)?.displayName) ?? systemWriter,
       ...linked,
     });
     if (!content) return { kind: "unrendered", reason: "nothing-to-send" };
-    return {
-      kind: "rendered",
-      ...linked,
-      content: commentDeleted ? { ...content, excerpt: null } : content,
-    };
+    return { kind: "rendered", ...linked, content };
   };
 }

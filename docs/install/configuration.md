@@ -35,4 +35,4 @@ The request body limit is 2 MiB by default and 16 KiB under `/oauth/`. The limit
 
 ## Email
 
-`RESOLAY_SMTP_URL` is `smtps://user:password@host:465`, or `smtp://` to upgrade with STARTTLS when the server offers it. `RESOLAY_EMAIL_FROM` is an address or `Name <address>`. Unread notifications go out as one email per person once the oldest is 15 minutes old. With neither variable set, email is off. With only one of them set, the server refuses to start.
+`RESOLAY_SMTP_URL` is `smtps://user:password@host:465`, or `smtp://` to upgrade with STARTTLS when the server offers it. `RESOLAY_EMAIL_FROM` is an address or `Name <address>`. Unread notifications go out as one email per person once the oldest is 15 minutes old. When the mail server cannot be reached, refuses the sign-in, or does not take an email for now, the email is tried up to 10 times over about three days: after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, and 24 h, ±20%. Each attempt sends only what is still unread. A permanent refusal of the recipient or the message ends that email at once. With neither variable set, email is off. With only one of them set, the server refuses to start.
