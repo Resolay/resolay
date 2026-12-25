@@ -36,12 +36,20 @@ export const eventOptions: readonly EventOption[] = Object.entries(
   eventResourceLabels,
 ).map(([resource, label]) => ({ pattern: `${resource}.*`, label }));
 
+const neverSent: Partial<
+  Record<WebhookSubscription["resource"], readonly string[]>
+> = { team: ["actor.*", "agent.*"], workspace: ["agent.*"] };
+
 export function eventOptionsWith(
   chosen: readonly string[],
+  resource: WebhookSubscription["resource"],
 ): readonly EventOption[] {
-  const listed = new Set(eventOptions.map(({ pattern }) => pattern));
+  const offered = eventOptions.filter(
+    ({ pattern }) => !neverSent[resource]?.includes(pattern),
+  );
+  const listed = new Set(offered.map(({ pattern }) => pattern));
   return [
-    ...eventOptions,
+    ...offered,
     ...chosen
       .filter((pattern) => !listed.has(pattern))
       .map((pattern) => ({ pattern, label: pattern })),
@@ -59,15 +67,41 @@ export function projectOptionsWith(
     ...projects.map(({ id, name, key }) => ({ id, label: name, detail: key })),
     ...chosen
       .filter((id) => !listed.has(id))
-      .map((id) => ({ id, label: "A deleted team", detail: id })),
+      .map((id) => ({ id, label: "A team you cannot see", detail: id })),
   ];
+}
+
+const kindLabels: Record<WebhookSubscription["resource"], string> = {
+  team: "Team webhook",
+  workspace: "Workspace webhook",
+  agent: "Agent's webhook",
+  legacy: "Older webhook",
+};
+
+export function webhookKindOf(
+  { resource, filter }: WebhookSubscription,
+  projects: readonly Pick<Project, "id" | "name" | "key">[],
+): string {
+  const chosen = new Set<string>(filter.projectIds);
+  const teams = projectOptionsWith(projects, filter.projectIds)
+    .filter(({ id }) => chosen.has(id))
+    .map(({ label }) => label);
+  return teams.length === 0
+    ? kindLabels[resource]
+    : `${kindLabels[resource]}: ${teams.join(", ")}`;
 }
 
 export function webhookBodyOf(
   form: FormData,
   customHeaders?: WebhookCustomHeadersInput,
 ): CreateWebhook {
+  const resource = form.get("resource");
   return {
+    ...(resource === "workspace" && { resource }),
+    ...(resource === "team" && {
+      resource,
+      teamId: ProjectId.parse(form.get("teamId")),
+    }),
     customHeaders,
     description: textOf(form, "description"),
     url: textOf(form, "url"),
@@ -91,7 +125,9 @@ export function webhookChangeOf(
     customHeaders === undefined ||
     (customHeaders.length === 0 && opened.customHeaders.length === 0);
   const keepsTypes = sameChoice(filter.types, opened.filter.types);
-  const keepsProjects = sameChoice(filter.projectIds, opened.filter.projectIds);
+  const keepsProjects =
+    opened.resource !== "legacy" ||
+    sameChoice(filter.projectIds, opened.filter.projectIds);
   return {
     ...(description === opened.description ? {} : { description }),
     ...(url === opened.url && keepsHeaders ? {} : { url }),
