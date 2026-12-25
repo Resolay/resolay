@@ -17,6 +17,7 @@ import {
 import { storeGitHubApp } from "./github-fixtures.ts";
 import {
   heldTransaction,
+  holdQuery,
   runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
@@ -1228,6 +1229,9 @@ test("a replay checks the role of its caller again for each batch", async () => 
     waiters: [replay],
     blockedBy: gate.pid,
   });
+  const secondBatch = holdQuery(workspace, (text) =>
+    text.includes('from "event"'),
+  );
   const change = await heldTransaction(workspace);
   const demoted = change.query(
     "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
@@ -1239,7 +1243,8 @@ test("a replay checks the role of its caller again for each batch", async () => 
     atLeast: 2,
   });
   await gate.end("ROLLBACK");
-  await demoted;
+  await Promise.all([demoted, secondBatch.queried]);
+  secondBatch.resume();
   await untilWaitingOnALock(workspace, {
     waiters: [replay],
     blockedBy: change.pid,
