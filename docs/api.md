@@ -34,7 +34,7 @@ These administrative actions require a signed-in browser session and answer `403
 - Rotate an agent's client secret with `POST /api/v1/agents/{id}/rotate-secret`.
 - Revoke an agent's access token with `DELETE /api/v1/agents/{id}/tokens/{tokenId}`.
 - List the app connections that act as an agent with `GET /api/v1/agents/{id}/oauth-grants`, which takes `cursor` and `limit`, and revoke one with `DELETE /api/v1/agents/{id}/oauth-grants/{grantId}`.
-- Connect the server to a GitHub App with `POST /api/v1/admin/github/manifest` and `POST /api/v1/admin/github/connection`, replace the app's key with `PUT /api/v1/admin/github/connection/private-key`, and disconnect with `DELETE /api/v1/admin/github/connection`. `GET /api/v1/admin/github/connection` also answers a workspace owner's key that holds `admin`.
+- Connect the server to a GitHub App with `POST /api/v1/admin/github/manifest` and `POST /api/v1/admin/github/connection`, replace the app's key with `PUT /api/v1/admin/github/connection/private-key` and its webhook secret with `POST /api/v1/admin/github/connection/webhook-secret`, and disconnect with `DELETE /api/v1/admin/github/connection`. `GET /api/v1/admin/github/connection` also answers a workspace owner's key that holds `admin`.
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
 

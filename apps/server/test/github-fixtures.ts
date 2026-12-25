@@ -45,6 +45,7 @@ export async function startGitHubWithApp(
     clientSecret: "hosted-client-secret-6f1d",
     webhookSecret: "hosted-webhook-secret-93ab",
     codes: new Set(["first-code"]),
+    webhooks: [] as Record<string, string>[],
     installations: [
       {
         id: 7,
@@ -59,7 +60,7 @@ export async function startGitHubWithApp(
     requestsTo: (path: string) =>
       github.requests.filter((request) => request.path.startsWith(path)),
   };
-  github.answer = ({ method, path }: FakeGitHubRequest) => {
+  github.answer = ({ method, path, body }: FakeGitHubRequest) => {
     const url = new URL(path, github.url);
     const [, converting, code = "", conversions] = url.pathname.split("/");
     if (converting === "app-manifests" && conversions === "conversions") {
@@ -79,6 +80,10 @@ export async function startGitHubWithApp(
     }
     if (url.pathname === "/app") {
       return { status: 200, body: { id: hosted.appId, slug: hosted.slug } };
+    }
+    if (url.pathname === "/app/hook/config" && method === "PATCH") {
+      hosted.webhooks.push(body as Record<string, string>);
+      return { status: 200, body: {} };
     }
     if (url.pathname === "/app/installations") {
       return { status: 200, body: hosted.installations };

@@ -7,6 +7,7 @@ import {
   type GitHubConnection,
   getGitHubConnectionRoute,
   replaceGitHubPrivateKeyRoute,
+  replaceGitHubWebhookSecretRoute,
 } from "@resolay/schema";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -15,6 +16,7 @@ import { holdSessionAndAccount, sessionHashOf } from "../../auth/sessions.ts";
 import { readSnapshot, type Transaction } from "../../db/client.ts";
 import {
   beginRepositoryList,
+  changeWebhookSecrets,
   deleteGitHubApp,
   findGitHubApp,
   insertGitHubApp,
@@ -27,6 +29,10 @@ import { holdCallerRole } from "../../db/locks.ts";
 import { failureOf } from "../../github/client.ts";
 import { readRepositoryList } from "../../github/repositories.ts";
 import { rsaKeyOf } from "../../github/token.ts";
+import {
+  withPendingSecret,
+  withSecretInUse,
+} from "../../github/webhook-secrets.ts";
 import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -36,6 +42,7 @@ import {
   clientInfo,
 } from "../caller.ts";
 import { problem } from "../problem.ts";
+import { githubWebhookPath } from "./github-webhook.ts";
 
 const stateLifetimeMs = 60 * 60_000;
 const listFreshMs = 30_000;
@@ -88,12 +95,14 @@ function stateOf(key: SecretKey, sealed: string): z.infer<typeof State> | null {
 }
 
 function toConnection(
-  { appId, slug, account, installationId, listedAt }: StoredGitHubApp,
+  { appId, slug, account, installationId, ...app }: StoredGitHubApp,
   repositories: GitHubConnection["repositories"],
 ): GitHubConnection {
   const installed = installationId !== null;
-  const listed = listedAt?.toISOString() ?? null;
-  return { appId, slug, account, installed, listedAt: listed, repositories };
+  const listedAt = app.listedAt?.toISOString() ?? null;
+  const lastDeliveryAt = app.webhookSeenAt?.toISOString() ?? null;
+  const times = { listedAt, lastDeliveryAt };
+  return { appId, slug, account, installed, ...times, repositories };
 }
 
 export function repositoryLister({
@@ -165,7 +174,7 @@ export function registerGitHubRoutes(
       url: publicUrl.origin,
       redirect_url: new URL("/settings/admin/github", publicUrl).href,
       hook_attributes: {
-        url: new URL("/api/v1/integrations/github/webhook", publicUrl).href,
+        url: new URL(githubWebhookPath, publicUrl).href,
         active: false,
       },
       public: false,
@@ -262,6 +271,40 @@ export function registerGitHubRoutes(
       return written;
     });
     if (replaced === "demoted") return problem(c, "workspace-owner-required");
+    return replaced ? c.body(null, 204) : problem(c, "not-found");
+  });
+
+  app.openapi(replaceGitHubWebhookSecretRoute, async (c) => {
+    const auth = authorizeOwnerSession(c);
+    if ("denied" in auth) return auth.denied;
+    const stored = await findGitHubApp(db);
+    if (!stored) return problem(c, "not-found");
+    const { appId, clientId } = stored;
+    const privateKey = rsaKeyOf(openedOrNull(secretKey, stored.privateKey));
+    if (!privateKey) return problem(c, "github-refused");
+    let secret = "";
+    const added = await db.transaction(async (tx) => {
+      if (!(await stillOwner(tx, auth))) return "demoted" as const;
+      return changeWebhookSecrets(tx, appId, (sealed) => {
+        const pending = withPendingSecret(secretKey, sealed, now().getTime());
+        secret = pending.secret;
+        return pending.sealed;
+      });
+    });
+    if (added === "demoted") return problem(c, "workspace-owner-required");
+    if (!added) return problem(c, "not-found");
+    const url = new URL(githubWebhookPath, publicUrl).href;
+    const app = { clientId, privateKey };
+    const failure = failureOf(await github.setWebhook(app, { url, secret }));
+    if (failure) return problem(c, failed("webhook secret", failure));
+    const replaced = await db.transaction(async (tx) => {
+      const written = await changeWebhookSecrets(tx, appId, (sealed) =>
+        withSecretInUse(secretKey, sealed, secret, now().getTime()),
+      );
+      const detail = { appId, secret: "webhookSecret" };
+      if (written) await record(tx, c, auth, "githubSecretChange", detail);
+      return written;
+    });
     return replaced ? c.body(null, 204) : problem(c, "not-found");
   });
 

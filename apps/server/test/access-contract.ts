@@ -561,6 +561,10 @@ export const accessContract = defineAccessContract({
     "put /api/v1/admin/github/connection/private-key",
     sessionAdmin,
   ),
+  replaceGitHubWebhookSecret: operation(
+    "post /api/v1/admin/github/connection/webhook-secret",
+    sessionAdmin,
+  ),
   disconnectGitHub: operation(
     "delete /api/v1/admin/github/connection",
     sessionAdmin,
@@ -710,6 +714,7 @@ export const validBodies = {
   connectGitHub: { code: "first-code", state: "state" },
   getGitHubConnection: undefined,
   replaceGitHubPrivateKey: { privateKey: "key" },
+  replaceGitHubWebhookSecret: undefined,
   disconnectGitHub: undefined,
 } satisfies {
   [K in AdministrativeOperationId]: RequestFixtures[K]["body"];
@@ -1402,6 +1407,7 @@ export async function accessWorkspace(
       },
       getGitHubConnection: connected,
       replaceGitHubPrivateKey: connected,
+      replaceGitHubWebhookSecret: connected,
     } as Partial<Record<OperationId, () => unknown>>,
     probeTokens: {
       readAllNotifications: resources.readAllNotification.credentials,
@@ -1734,6 +1740,7 @@ function requestFixtures(
     connectGitHub: { body: connectGitHub },
     getGitHubConnection: {},
     replaceGitHubPrivateKey: { body: replaceGitHubPrivateKey },
+    replaceGitHubWebhookSecret: {},
     disconnectGitHub: {},
   } satisfies RequestFixtures;
 }

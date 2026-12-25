@@ -114,6 +114,34 @@ export async function claimPullRequest(db: Database) {
   });
 }
 
+export async function wantReads(
+  db: Queryable,
+  repositoryId: number,
+  number: number | undefined,
+  headSha: string | undefined,
+): Promise<void> {
+  const { id, owner, name, nextReadAt, readAt } = pullRequest;
+  const affected =
+    number === undefined
+      ? sql`(${pullRequest.headSha} = ${headSha ?? null} OR ${nextReadAt} <= now())`
+      : eq(pullRequest.number, number);
+  const hinted = db
+    .select({ id })
+    .from(pullRequest)
+    .where(
+      sql`${pullRequest.githubRepositoryId} = ${repositoryId} AND EXISTS (SELECT 1 FROM ${githubRepository} WHERE ${githubRepository.githubId} = ${repositoryId}) AND ${affected}`,
+    )
+    .orderBy(asc(owner), asc(name), asc(pullRequest.number))
+    .for("no key update");
+  await db
+    .update(pullRequest)
+    .set({
+      readsWanted: sql`${pullRequest.readsWanted} + 1`,
+      nextReadAt: sql`least(${nextReadAt}, greatest(now() + interval '2 seconds', ${readAt} + interval '10 seconds'))`,
+    })
+    .where(inArray(id, hinted));
+}
+
 export async function storeRead(
   db: Database,
   row: PullRequestRow,
