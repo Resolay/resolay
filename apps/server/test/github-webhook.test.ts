@@ -688,7 +688,7 @@ test("a new secret goes to GitHub with the address of the webhook, is never show
   );
   const shown = [
     audit.text,
-    JSON.stringify(await connectionOf(app, owner)),
+    (await send(app, "GET", connectionPath, { as: owner })).text,
     rows[0].webhook_secrets.toString("latin1"),
   ].join("\n");
   expect(shown).not.toContain(secret);
