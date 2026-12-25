@@ -41,6 +41,7 @@ const administrationLabels = administrationPages.map(([label]) => label);
 const teamSections = [
   "Name and key",
   "Members",
+  "Access",
   "Statuses",
   "Labels",
   "Chat channels",

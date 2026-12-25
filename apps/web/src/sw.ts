@@ -35,6 +35,7 @@ const precachedPaths = new Set(precache.urls);
 const appShell = "/index.html";
 const openedTasksKey = "/offline/opened-tasks";
 const ownerKey = "/api/v1/me";
+const teamsPath = "/api/v1/projects";
 const latestAnswers = new Map<string, Response>();
 
 let session = 0;
@@ -250,6 +251,12 @@ async function save(
     const cache = await openSavedAnswers();
     if (startedIn !== session || personUnknown || !response.ok) return;
     if (latestAnswers.get(request.url) !== response) return;
+    if (await losesATeam(cache, request, response)) {
+      await forgetWhere(
+        cache,
+        (saved) => saved?.kind !== "owner" && saved?.kind !== "public",
+      );
+    }
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
     await cache.put(request, await withoutPullRequestDetails(response));
   });
@@ -311,6 +318,26 @@ async function forgetThePerson(): Promise<Cache> {
   cleanupPending = false;
   personUnknown = false;
   return cache;
+}
+
+async function losesATeam(
+  cache: Cache,
+  request: Request,
+  response: Response,
+): Promise<boolean> {
+  if (new URL(request.url).pathname !== teamsPath) return false;
+  const saved = await cache.match(request);
+  if (saved === undefined) return false;
+  const [before, now] = await Promise.all([
+    teamIdsOf(saved),
+    teamIdsOf(response.clone()),
+  ]);
+  return before.some((id) => !now.includes(id));
+}
+
+async function teamIdsOf(answer: Response): Promise<string[]> {
+  const { data }: { data: { id: string }[] } = await answer.json();
+  return data.map(({ id }) => id);
 }
 
 async function forgetWhere(

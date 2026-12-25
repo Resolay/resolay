@@ -293,6 +293,17 @@ export const projectsQuery = queryOptions({
   },
 });
 
+export function readTeamsAgainWhenNotFound(
+  client: QueryClient,
+  error: unknown,
+): void {
+  if (!isProblem(error, "not-found")) return;
+  void client.invalidateQueries({
+    queryKey: projectsQuery.queryKey,
+    exact: true,
+  });
+}
+
 export const joinableTeamsQuery = queryOptions({
   queryKey: ["joinable-teams"],
   queryFn: ({ signal }) =>
@@ -342,6 +353,17 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
         }),
       ),
     ),
+  });
+}
+
+export function openTasksQuery(key: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", key, "open-tasks"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listTasksRoute, {
+        query: { project: key, open: "true", limit: 200 },
+        signal,
+      }),
   });
 }
 
