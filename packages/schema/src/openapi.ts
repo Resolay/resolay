@@ -124,6 +124,8 @@ import {
 import {
   createProjectRoute,
   getProjectRoute,
+  joinProjectRoute,
+  listJoinableTeamsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
   removeProjectMemberRoute,
@@ -241,6 +243,7 @@ const teamOperationIds = {
   listProjectMembers: "listTeamMembers",
   setProjectMember: "setTeamMember",
   removeProjectMember: "removeTeamMember",
+  joinProject: "joinTeam",
   listStatuses: "listTeamStatuses",
   createStatus: "createTeamStatus",
   listProjectChatIntegrations: "listTeamChatIntegrations",
@@ -279,6 +282,7 @@ export const updateTeamRoute = teamTwin(updateProjectRoute);
 export const listTeamMembersRoute = teamTwin(listProjectMembersRoute);
 export const setTeamMemberRoute = teamTwin(setProjectMemberRoute);
 export const removeTeamMemberRoute = teamTwin(removeProjectMemberRoute);
+export const joinTeamRoute = teamTwin(joinProjectRoute);
 export const listTeamStatusesRoute = teamTwin(listStatusesRoute);
 export const createTeamStatusRoute = teamTwin(createStatusRoute);
 export const listTeamChatIntegrationsRoute = teamTwin(
@@ -368,6 +372,8 @@ export const contractRoutes = [
   listProjectMembersRoute,
   setProjectMemberRoute,
   removeProjectMemberRoute,
+  joinProjectRoute,
+  listJoinableTeamsRoute,
   listStatusesRoute,
   createStatusRoute,
   updateStatusRoute,
@@ -456,6 +462,7 @@ export const contractRoutes = [
   listTeamMembersRoute,
   setTeamMemberRoute,
   removeTeamMemberRoute,
+  joinTeamRoute,
   listTeamStatusesRoute,
   createTeamStatusRoute,
   listTeamChatIntegrationsRoute,

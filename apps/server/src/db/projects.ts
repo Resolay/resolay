@@ -149,6 +149,13 @@ export function readsTeam(
   ) as SQL;
 }
 
+export function joinsTeam(reader: Reader): SQL<boolean> {
+  const asAdmin = actsAsWorkspaceAdmin(reader)
+    ? holdsAdminRole(reader.actor.id)
+    : undefined;
+  return sql<boolean>`${or(eq(project.visibility, "public"), asAdmin)}`;
+}
+
 function projectAccess(
   projectRole: ProjectRole | null,
   reachesEvery: boolean,
