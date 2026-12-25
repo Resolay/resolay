@@ -1,10 +1,20 @@
 import type { NotificationType } from "@resolay/schema";
 
-function LineIcon({ d, className = "" }: { d: string; className?: string }) {
+function LineIcon({
+  d,
+  className = "",
+  label,
+}: {
+  d: string;
+  className?: string;
+  label?: string | undefined;
+}) {
   return (
     <svg
       viewBox="0 0 16 16"
-      aria-hidden
+      role="img"
+      aria-label={label}
+      aria-hidden={label === undefined}
       className={`size-4 shrink-0 ${className}`}
     >
       <path
@@ -43,6 +53,16 @@ export function MyTasksIcon() {
     <LineIcon
       className="mx-px"
       d="M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M5.5 8.25l1.75 1.75 3.25-3.75"
+    />
+  );
+}
+
+export function PrivateTeamIcon({ label }: { label?: string }) {
+  return (
+    <LineIcon
+      label={label}
+      className="text-ink-muted"
+      d="M4 7.5h8a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1M5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5"
     />
   );
 }

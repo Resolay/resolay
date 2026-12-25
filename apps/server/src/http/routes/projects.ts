@@ -5,7 +5,11 @@ import {
   getActorRoute,
   getProjectRoute,
   getTeamRoute,
+  JoinableTeam,
+  joinProjectRoute,
+  joinTeamRoute,
   listActorsRoute,
+  listJoinableTeamsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
   listTeamMembersRoute,
@@ -20,12 +24,13 @@ import {
   updateProjectRoute,
   updateTeamRoute,
 } from "@resolay/schema";
-import { and, asc, eq, gt, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
 import { one } from "../../db/client.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
   createProject,
+  joinsTeam,
   memberKey,
   membersQuery,
   type ProjectRefusal,
@@ -47,7 +52,12 @@ import {
   transactWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeHuman,
+  authorizeSession,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import { registerTeamRoute } from "../team-routes.ts";
@@ -373,4 +383,95 @@ export function registerProjectRoutes(
       return c.body(null, 204);
     },
   );
+
+  app.openapi(listJoinableTeamsRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await db
+      .select({
+        id: project.id,
+        key: project.key,
+        name: project.name,
+        visibility: project.visibility,
+      })
+      .from(project)
+      .where(
+        and(
+          joinsTeam(auth.caller),
+          notInArray(
+            project.id,
+            db
+              .select({ id: projectMember.projectId })
+              .from(projectMember)
+              .where(eq(projectMember.actorId, auth.user.id)),
+          ),
+          start.after
+            ? gt(project.id, ProjectId.parse(start.after))
+            : undefined,
+        ),
+      )
+      .orderBy(asc(project.id))
+      .limit(limit + 1);
+    return c.json(
+      pageOf(rows, limit, (row) => JoinableTeam.parse(row)),
+      200,
+    );
+  });
+
+  registerTeamRoute(app, [joinProjectRoute, joinTeamRoute], async (c) => {
+    const auth = authorizeSession(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { user } = auth;
+    const { key } = c.req.valid("param");
+    const { result } = await transactWithEvents<ProjectRefusal | null>(
+      db,
+      async (tx) => {
+        await holdCallerRole(tx, auth.caller);
+        const [team] = await tx
+          .select({
+            id: project.id,
+            joined: projectMember.role,
+            mayJoin: joinsTeam(auth.caller),
+          })
+          .from(project)
+          .leftJoin(
+            projectMember,
+            and(
+              eq(projectMember.projectId, project.id),
+              eq(projectMember.actorId, user.id),
+            ),
+          )
+          .where(projectKeyIs(key));
+        if (!team || !(team.joined || team.mayJoin)) {
+          return { result: { problem: "not-found" }, events: [] };
+        }
+        const [added] = await tx
+          .insert(projectMember)
+          .values({ projectId: team.id, actorId: user.id, role: "member" })
+          .onConflictDoNothing()
+          .returning();
+        if (!added) return { result: null, events: [] };
+        const member = one(
+          await membersQuery(tx).where(memberKey(team.id, user.id)),
+        );
+        return {
+          result: null,
+          events: [
+            newEvent(
+              "project.member_added",
+              user,
+              { type: "project", id: team.id },
+              { object: toProjectMember(member) },
+              team.id,
+            ),
+          ],
+        };
+      },
+    );
+    if (result) return problem(c, result.problem);
+    return c.body(null, 204);
+  });
 }

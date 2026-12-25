@@ -41,6 +41,7 @@ import {
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
 import { NotFound } from "./not-found.tsx";
+import { JoinTeam } from "./teams.tsx";
 
 const allTasksOf = (project: Project) =>
   ({ viewType: "allTasks", project: project.key }) as const;
@@ -154,6 +155,7 @@ function ProjectTaskHeader({
         note={count}
         controls={
           <>
+            {project.myRole === null ? <JoinTeam team={project} /> : null}
             <LayoutSwitch options={options} />
             <DisplayMenu options={options} />
           </>

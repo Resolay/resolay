@@ -32,6 +32,7 @@ import {
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   listInvitesRoute,
+  listJoinableTeamsRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
   listMyChatIntegrationsRoute,
@@ -289,6 +290,12 @@ export const projectsQuery = queryOptions({
       ),
     ];
   },
+});
+
+export const joinableTeamsQuery = queryOptions({
+  queryKey: ["joinable-teams"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listJoinableTeamsRoute, { query: { limit: 200 }, signal }),
 });
 
 export function statusesQuery(key: ProjectKey) {

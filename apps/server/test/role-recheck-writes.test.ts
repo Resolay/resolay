@@ -285,6 +285,7 @@ const writes: Write[] = [
     ({ eve }) => `teams/LEAD/members/${eve}`,
     () => ({ role: "member" }),
   ],
+  ["joining a Team", 404, "POST", () => "teams/LEAD/join"],
 ];
 
 function requestOf(
