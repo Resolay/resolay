@@ -20,7 +20,8 @@ import {
   updateProjectRoute,
   updateTeamRoute,
 } from "@resolay/schema";
-import { and, asc, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, ne } from "drizzle-orm";
+import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
@@ -31,7 +32,7 @@ import {
   type ProjectRefusal,
   projectFor,
   projectKeyIs,
-  reachesEveryTeam,
+  readsTeam,
   reserveProjectKey,
   toActorSummary,
   toProject,
@@ -40,6 +41,7 @@ import {
 } from "../../db/projects.ts";
 import { actor, project, projectMember } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
+import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
 import {
   newEvent,
@@ -105,7 +107,7 @@ export function registerProjectRoutes(
       )
       .where(
         and(
-          or(reachesEveryTeam(auth.caller), isNotNull(projectMember.role)),
+          readsTeam(auth.caller, project.id),
           start.after
             ? gt(project.id, ProjectId.parse(start.after))
             : undefined,
@@ -121,8 +123,18 @@ export function registerProjectRoutes(
     if ("denied" in auth) return auth.denied;
     const { user } = auth;
     const { result } = await transactWithEvents<
-      { problem: "project-key-taken" } | Project
+      { problem: "project-key-taken" | "team-creation-restricted" } | Project
     >(db, async (tx) => {
+      const caller = await holdCallerRole(tx, auth.caller);
+      if (!actsAsWorkspaceAdmin(caller)) {
+        const workspace = await readWorkspace(tx, { lock: "share" });
+        if (workspace?.settings.teamCreation === "admins") {
+          return {
+            result: { problem: "team-creation-restricted" },
+            events: [],
+          };
+        }
+      }
       const created = await createProject(
         tx,
         user,

@@ -14,7 +14,11 @@ import { actorCreated } from "../events/actor-events.ts";
 import { type EventActor, transactWithEvents } from "../events/log.ts";
 import { audit } from "./audit.ts";
 import { hashPassword, randomUrlToken, sameHash, sha256 } from "./secrets.ts";
-import { type ClientInfo, startSession } from "./sessions.ts";
+import {
+  type ClientInfo,
+  type StartedSession,
+  startSession,
+} from "./sessions.ts";
 import { type Attempt, enforceFailureLimits } from "./throttle.ts";
 
 export async function prepareSetup(
@@ -44,7 +48,7 @@ export type BootstrapRequest = {
 };
 
 export type BootstrapResult =
-  | { outcome: "complete"; user: User; sessionId: string | null }
+  | { outcome: "complete"; user: User; session: StartedSession | null }
   | { outcome: "already-complete" }
   | { outcome: "invalid-token" }
   | { outcome: "blocked"; blockedFor: number };
@@ -128,12 +132,12 @@ export async function bootstrapWorkspace(
         userId: created.user.id,
         detail: { via: proof.kind },
       });
-      const sessionId =
+      const session =
         proof.kind === "setup-token"
           ? await startSession(tx, created.user.id, proof.client, "password")
           : null;
       return {
-        result: { outcome: "complete", user: created.user, sessionId },
+        result: { outcome: "complete", user: created.user, session },
         events: [actorCreated(system, created.user), ...project.events],
       };
     },

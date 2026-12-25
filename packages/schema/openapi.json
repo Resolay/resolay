@@ -2236,6 +2236,14 @@
           "passwordSignIn": {
             "type": "boolean",
             "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
+          },
+          "teamCreation": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "admins"
+            ],
+            "description": "Who creates teams. `everyone`: any person with the `tasks:write` scope. `admins`: only workspace admins, whose token also needs the `admin` scope."
           }
         },
         "required": [
@@ -2243,7 +2251,8 @@
           "agentGuidance",
           "eventRetentionDays",
           "auditRetentionDays",
-          "passwordSignIn"
+          "passwordSignIn",
+          "teamCreation"
         ]
       },
       "UpdateWorkspace": {
@@ -2273,6 +2282,14 @@
             "minimum": 1,
             "maximum": 3650,
             "description": "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them."
+          },
+          "teamCreation": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "admins"
+            ],
+            "description": "Who creates teams. `everyone`: any person with the `tasks:write` scope. `admins`: only workspace admins, whose token also needs the `admin` scope."
           }
         },
         "additionalProperties": false
@@ -3066,7 +3083,7 @@
           "replaceProjectLabels": {
             "type": "boolean",
             "default": false,
-            "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
+            "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. The caller must be able to manage each of those projects, or the answer is `403 forbidden`. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
           },
           "teamId": {
             "anyOf": [
@@ -3651,6 +3668,12 @@
           }
         ],
         "description": "Keeps the direct children of this task."
+      },
+      "PullRequestUrl": {
+        "type": "string",
+        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
+        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
+        "example": "https://github.com/acme/web/pull/128"
       },
       "TaskSort": {
         "type": "string",
@@ -4386,12 +4409,6 @@
         ],
         "additionalProperties": false,
         "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
-      },
-      "PullRequestUrl": {
-        "type": "string",
-        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
-        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
-        "example": "https://github.com/acme/web/pull/128"
       },
       "TaskDetail": {
         "allOf": [
@@ -12622,7 +12639,10 @@
           "oauthClientSecretRotate",
           "oauthRevoke",
           "teamCreationChange",
-          "teamVisibilityChange"
+          "teamVisibilityChange",
+          "githubConnect",
+          "githubDisconnect",
+          "githubSecretChange"
         ]
       },
       "AuditEntryTypeDescription": {
@@ -12639,6 +12659,141 @@
           "type",
           "description"
         ]
+      },
+      "GitHubManifest": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Where the browser posts a form with the field `manifest`. It carries `state`."
+          },
+          "manifest": {
+            "type": "string",
+            "description": "The form field, as JSON."
+          },
+          "state": {
+            "type": "string",
+            "description": "GitHub hands it back with the `code`. It is valid for one hour in this browser session."
+          }
+        },
+        "required": [
+          "url",
+          "manifest",
+          "state"
+        ]
+      },
+      "CreateGitHubManifest": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "pattern": "^[a-z\\d](?:[a-z\\d-]{0,37}[a-z\\d])?$/i",
+            "description": "The GitHub organization that will own the app. Leave it out for a personal account."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitHubConnection": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string",
+            "description": "The app's name in GitHub addresses. Install it at `https://github.com/apps/{slug}/installations/new`."
+          },
+          "account": {
+            "type": "string",
+            "description": "The login of the GitHub account that owns the app, as of the last list. Only its installation is used."
+          },
+          "installed": {
+            "type": "boolean",
+            "description": "Whether the last list found the app installed on `account`."
+          },
+          "listedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last list that GitHub answered began. Null before the first one."
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitHubRepository"
+            },
+            "description": "The repositories of the last list, with owner and name in lower case."
+          }
+        },
+        "required": [
+          "appId",
+          "slug",
+          "account",
+          "installed",
+          "listedAt",
+          "repositories"
+        ]
+      },
+      "GitHubRepository": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "GitHub's repository ID."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "owner",
+          "name",
+          "private"
+        ]
+      },
+      "ConnectGitHub": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,200}$"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "ReplaceGitHubPrivateKey": {
+        "type": "object",
+        "properties": {
+          "privateKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "description": "A private key that GitHub generated for the app, as PEM."
+          }
+        },
+        "required": [
+          "privateKey"
+        ],
+        "additionalProperties": false
       },
       "ActivityPage": {
         "type": "object",
@@ -19095,7 +19250,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match. `team-creation-restricted`: the workspace setting `teamCreation` is `admins`, and the caller is not a workspace admin or uses a token without the `admin` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20652,7 +20807,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists them.",
+            "description": "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists those the caller can read, and `hiddenTaskCount` counts the others.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20770,7 +20925,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. When only project labels hold the new name of a workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: some tasks would carry two labels of the label's group, through the move or through the conversion; the problem's `tasks` lists them.",
+            "description": "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. When only project labels hold the new name of a workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: some tasks would carry two labels of the label's group, through the move or through the conversion; the problem's `tasks` lists those the caller can read, and `hiddenTaskCount` counts the others.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21843,6 +21998,15 @@
           },
           {
             "schema": {
+              "$ref": "#/components/schemas/PullRequestUrl"
+            },
+            "required": false,
+            "description": "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
+            "name": "pullRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": [
                 "integer",
                 "null"
@@ -21870,10 +22034,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
+              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it."
             },
             "required": false,
-            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
+            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it.",
             "name": "q",
             "in": "query"
           },
@@ -27774,6 +27938,376 @@
         }
       }
     },
+    "/api/v1/admin/github/manifest": {
+      "post": {
+        "operationId": "createGitHubManifest",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGitHubManifest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The form that creates a GitHub App for this server, which only reads pull requests, checks and commit statuses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubManifest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/github/connection": {
+      "post": {
+        "operationId": "connectGitHub",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectGitHub"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation: the request failed validation. github-state-invalid: `state` was made for another browser session or more than an hour ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "github-already-connected: the server has a connection.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "github-refused: GitHub did not accept the code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "description": "GitHub could not be reached.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getGitHubConnection",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connection, after a new list of the app's repositories. A list younger than 30 seconds is answered as it is, and the last list stays when GitHub does not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubConnection"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "GitHub is not connected.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectGitHub",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The server holds no key, secret or repository of GitHub. The app itself stays on GitHub."
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/github/connection/private-key": {
+      "put": {
+        "operationId": "replaceGitHubPrivateKey",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceGitHubPrivateKey"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The key is stored. The old one is no longer used."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace owner (`workspace-owner-required`), used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "GitHub is not connected.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "github-refused: GitHub did not accept the key for the connected app.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "description": "GitHub could not be reached.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/teams": {
       "get": {
         "security": [
@@ -27923,7 +28457,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match. `team-creation-restricted`: the workspace setting `teamCreation` is `admins`, and the caller is not a workspace admin or uses a token without the `admin` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {

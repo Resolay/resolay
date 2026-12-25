@@ -9,6 +9,7 @@ import type {
   oauthTokenRoute,
   Scope,
 } from "@resolay/schema";
+import { sessionCookieName } from "@resolay/schema";
 import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import type { ListenAddress } from "./agent-common.ts";
 
@@ -775,7 +776,9 @@ export function sessionCaller(baseUrl: string, name: CallerName): ApiCaller {
       if (cookie) headers.set("cookie", cookie);
     },
     remember: (response) => {
-      const set = response.headers.get("set-cookie");
+      const set = response.headers
+        .getSetCookie()
+        .find((issued) => issued.startsWith(`${sessionCookieName}=`));
       if (set) cookie = set.split(";")[0];
     },
   });
