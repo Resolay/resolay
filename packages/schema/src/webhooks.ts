@@ -51,7 +51,7 @@ export const WebhookFilterInput = webhookFilter(
   z.array(ProjectId).max(100),
 ).openapi("WebhookFilterInput");
 
-export const teamFilterDeprecation = `${deprecationPrefix} use \`resource\` and \`teamId\` instead. A later release refuses a list that is not empty.`;
+export const teamFilterDeprecation = `${deprecationPrefix} use \`resource\` and \`teamId\` instead. A list that is not empty is refused.`;
 
 const CreateWebhookFilter = webhookFilter(
   z.array(WebhookEventTypePattern).max(100),
@@ -149,7 +149,7 @@ export const WebhookResource = z
   .enum(["team", "workspace", "agent", "legacy"])
   .openapi("WebhookResource", {
     description:
-      "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` was created without `resource` and sends what its owner may read.",
+      "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` is an older webhook, which no request creates, and sends what its owner may read.",
   });
 export type WebhookResource = z.infer<typeof WebhookResource>;
 
@@ -182,12 +182,9 @@ export const WebhookUrl = z.url({ protocol: /^https?$/ }).max(2048);
 
 export const CreateWebhook = z
   .object({
-    resource: WebhookResource.extract(["team", "workspace"])
-      .optional()
-      .openapi({
-        description:
-          "The kind to create. A request without it creates a `legacy` webhook.",
-      }),
+    resource: WebhookResource.extract(["team", "workspace"]).openapi({
+      description: "The kind to create.",
+    }),
     teamId: ProjectId.optional().openapi({
       description: "The Team of a `team` webhook. No other kind takes it.",
     }),
@@ -204,7 +201,7 @@ export const CreateWebhook = z
         path: ["teamId"],
       });
     }
-    if (resource !== undefined && filter.projectIds.length > 0) {
+    if (filter.projectIds.length > 0) {
       context.addIssue({
         code: "custom",
         message: "A team or workspace webhook takes no team filter.",
@@ -287,21 +284,20 @@ const json = <Schema extends z.ZodType>(schema: Schema) => ({
 const webhookParams = z.object({ id: WebhookId });
 const notFound = problemResponse("No such webhook belongs to the caller.");
 const forbidden = problemResponse(
-  "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+  "The credentials lack the `read` or `webhooks:manage` scope, or the origin does not match.",
 );
 export const egressBlockedResponse = problemResponse(
   "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
 );
 
-const teamOwnerKeys =
-  "A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.";
-const deprecatedKeys = `${deprecationPrefix} access with a key that lacks \`read\`, or with a key that lacks \`admin\` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. ${teamOwnerKeys}`;
+const webhookKeys =
+  "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.";
 
 export const listWebhooksRoute = createRoute({
   method: "get",
   path: "/api/v1/webhooks",
   operationId: "listWebhooks",
-  description: `${deprecationPrefix} access with a key that lacks \`read\`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks \`admin\`, which a later release leaves out. The operation stays. ${teamOwnerKeys}`,
+  description: `${webhookKeys} A webhook that the key does not reach is left out.`,
   security: authenticated,
   request: { query: PageQuery },
   responses: {
@@ -312,7 +308,7 @@ export const listWebhooksRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The credentials lack the `webhooks:manage` scope, or belong to an agent or an MCP client.",
+      "The credentials lack the `read` or `webhooks:manage` scope, or belong to an agent or an MCP client.",
     ),
   },
 });
@@ -321,7 +317,7 @@ export const createWebhookRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks",
   operationId: "createWebhook",
-  description: `${deprecationPrefix} a request without \`resource\`, which a later release refuses. ${deprecatedKeys}`,
+  description: webhookKeys,
   security: authenticated,
   request: { body: { required: true, ...json(CreateWebhook) } },
   responses: {
@@ -332,7 +328,7 @@ export const createWebhookRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The credentials lack `webhooks:manage`, or `read` for a `team` or `workspace` webhook, the caller may not manage the Team or the workspace's webhooks, or the origin does not match.",
+      "The credentials lack `read` or `webhooks:manage`, the caller may not manage the Team or the workspace's webhooks, or the origin does not match.",
     ),
     404: problemResponse("The caller cannot read the Team in `teamId`."),
     422: egressBlockedResponse,
@@ -343,7 +339,7 @@ export const getWebhookRoute = createRoute({
   method: "get",
   path: "/api/v1/webhooks/{id}",
   operationId: "getWebhook",
-  description: deprecatedKeys,
+  description: webhookKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {
@@ -359,7 +355,7 @@ export const updateWebhookRoute = createRoute({
   method: "patch",
   path: "/api/v1/webhooks/{id}",
   operationId: "updateWebhook",
-  description: deprecatedKeys,
+  description: webhookKeys,
   security: authenticated,
   request: {
     params: webhookParams,
@@ -382,7 +378,7 @@ export const deleteWebhookRoute = createRoute({
   method: "delete",
   path: "/api/v1/webhooks/{id}",
   operationId: "deleteWebhook",
-  description: deprecatedKeys,
+  description: webhookKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {
@@ -398,7 +394,7 @@ export const rotateWebhookSecretRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks/{id}/rotate-secret",
   operationId: "rotateWebhookSecret",
-  description: deprecatedKeys,
+  description: webhookKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {
@@ -418,7 +414,7 @@ export const listDeliveriesRoute = createRoute({
   method: "get",
   path: "/api/v1/webhooks/{id}/deliveries",
   operationId: "listWebhookDeliveries",
-  description: deprecatedKeys,
+  description: webhookKeys,
   security: authenticated,
   request: {
     params: webhookParams,
@@ -443,7 +439,7 @@ export const replayWebhookRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks/{id}/replay",
   operationId: "replayWebhook",
-  description: deprecatedKeys,
+  description: webhookKeys,
   security: authenticated,
   request: {
     params: webhookParams,
@@ -469,7 +465,7 @@ export const pingWebhookRoute = createRoute({
   method: "post",
   path: "/api/v1/webhooks/{id}/ping",
   operationId: "pingWebhook",
-  description: deprecatedKeys,
+  description: webhookKeys,
   security: authenticated,
   request: { params: webhookParams },
   responses: {

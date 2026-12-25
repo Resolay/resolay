@@ -10,7 +10,7 @@ import {
   problemType,
   Status,
   TaskWriteResult,
-  WebhookWithSecret,
+  WebhookSubscription,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
 import { dispatchOnce } from "../src/events/dispatcher.ts";
@@ -22,6 +22,7 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { startReceiver } from "./receiver.ts";
 import {
   act,
@@ -379,6 +380,7 @@ test("validation points to the Team field sent by the caller, including nested f
     const response = await send(app, "POST", "/api/v1/webhooks", {
       as: admin,
       body: {
+        resource: "workspace",
         url: "https://receiver.example.test/hook",
         filter: { [field]: [randomUUID(), "invalid"] },
       },
@@ -386,7 +388,9 @@ test("validation points to the Team field sent by the caller, including nested f
     expect(response.status).toBe(400);
     expect(response.body).toMatchObject({
       type: problemType("validation"),
-      errors: [{ in: "body", pointer: `/filter/${field}/1` }],
+      errors: expect.arrayContaining([
+        expect.objectContaining({ in: "body", pointer: `/filter/${field}/1` }),
+      ]),
     });
   }
 
@@ -525,15 +529,13 @@ test("Team filters match deliveries and task snapshots from earlier events gain 
   const eng = await createProject(workspace, admin, "ENG");
   const ops = await createProject(workspace, admin, "OPS");
   const receiver = await startReceiver();
-  const webhook = await send(app, "POST", "/api/v1/webhooks", {
+  const { id } = await addOlderWebhook(workspace, admin, { url: receiver.url });
+  const narrowed = await send(app, "PATCH", `/api/v1/webhooks/${id}`, {
     as: admin,
-    body: {
-      url: receiver.url,
-      filter: { teamIds: [eng.id], types: ["task.created"] },
-    },
+    body: { filter: { teamIds: [eng.id], types: ["task.created"] } },
   });
-  expect(webhook.status).toBe(201);
-  const hook = WebhookWithSecret.parse(webhook.body);
+  expect(narrowed.status).toBe(200);
+  const hook = WebhookSubscription.parse(narrowed.body);
   expect(hook.filter).toEqual({
     projectIds: [eng.id],
     types: ["task.created"],

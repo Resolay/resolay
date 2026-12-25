@@ -10,6 +10,7 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { startReceiver } from "./receiver.ts";
 
 type Header = { name: string; value: string };
@@ -26,7 +27,7 @@ function workspaceWebhook(workspace: Workspace): Save {
     }
     const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body,
+      body: { resource: "workspace", ...body },
     });
     path = `/api/v1/webhooks/${WebhookWithSecret.parse(sent.body).id}`;
     return sent;
@@ -64,6 +65,32 @@ async function pingAndDispatch(workspace: Workspace, id: string) {
     "UPDATE webhook_delivery SET next_attempt_at = now()",
   );
   await dispatchOnce(dispatcherFor(workspace));
+}
+
+async function expectHeadersGoneAfterMove(
+  workspace: Workspace,
+  create: (body: { url: string; customHeaders: Header[] }) => Promise<string>,
+  move: (id: string, url: string) => Promise<Sent>,
+) {
+  const before = await startReceiver();
+  const after = await startReceiver();
+  const header = secretHeader();
+  const id = await create({ url: before.url, customHeaders: [header] });
+  before.respondWith([{ status: 500 }]);
+  await pingAndDispatch(workspace, id);
+  expect(before.received[0]?.headers.authorization).toBe(header.value);
+
+  const moved = await move(id, after.url);
+  expect(moved.body).toMatchObject({ url: after.url, customHeaders: [] });
+  await pingAndDispatch(workspace, id);
+  expect(
+    after.received
+      .map(({ headers }) => headers["resolay-delivery-attempt"])
+      .sort(),
+  ).toEqual(["1", "2"]);
+  for (const { headers } of after.received) {
+    expect(headers).not.toHaveProperty("authorization");
+  }
 }
 
 async function databaseText({ pool }: Workspace): Promise<string> {
@@ -172,27 +199,12 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
 
   test("are not sent to a changed URL, neither with a new delivery nor with a retry", async () => {
     const workspace = await setUpWorkspace();
-    const before = await startReceiver();
-    const after = await startReceiver();
     const save = await webhookOf(workspace);
-    const header = secretHeader();
-    const created = await save({ url: before.url, customHeaders: [header] });
-    const { id } = WebhookWithSecret.parse(created.body);
-    before.respondWith([{ status: 500 }]);
-    await pingAndDispatch(workspace, id);
-    expect(before.received[0]?.headers.authorization).toBe(header.value);
-
-    const moved = await save({ url: after.url });
-    expect(moved.body).toMatchObject({ url: after.url, customHeaders: [] });
-    await pingAndDispatch(workspace, id);
-    expect(
-      after.received
-        .map(({ headers }) => headers["resolay-delivery-attempt"])
-        .sort(),
-    ).toEqual(["1", "2"]);
-    for (const { headers } of after.received) {
-      expect(headers).not.toHaveProperty("authorization");
-    }
+    await expectHeadersGoneAfterMove(
+      workspace,
+      async (body) => WebhookWithSecret.parse((await save(body)).body).id,
+      (_id, url) => save({ url }),
+    );
   });
 
   test("stay with the same URL, are replaced by a new list and removed by an empty one", async () => {
@@ -239,6 +251,24 @@ describe.each(kinds)("custom headers of %s", (_kind, webhookOf) => {
       customHeaders: [],
     });
   });
+});
+
+test("custom headers of an older webhook are not sent to a changed URL, neither with a new delivery nor with a retry", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  await expectHeadersGoneAfterMove(
+    workspace,
+    async (body) => {
+      const { id, resource } = await addOlderWebhook(workspace, admin, body);
+      expect(resource).toBe("legacy");
+      return id;
+    },
+    (id, url) =>
+      send(app, "PATCH", `/api/v1/webhooks/${id}`, {
+        as: admin,
+        body: { url },
+      }),
+  );
 });
 
 test("a PATCH without url and customHeaders keeps the headers, and one that sets customHeaders without url is refused", async () => {

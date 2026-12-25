@@ -234,6 +234,7 @@ test("every legacy event type keeps the shape it emits", async () => {
 
   const receiver = await startReceiver();
   const webhook = await create("/api/v1/webhooks", {
+    resource: "workspace",
     url: receiver.url,
     filter: { projectIds: [] },
   });

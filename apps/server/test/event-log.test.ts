@@ -447,7 +447,12 @@ describe("the app connection stored with an event", () => {
     receiver.respondWith([{ status: 410 }]);
     await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body: { url: receiver.url, filter: { types: ["task.created"] } },
+      body: {
+        resource: "team",
+        teamId: project.id,
+        url: receiver.url,
+        filter: { types: ["task.created"] },
+      },
     });
     const start = await lastSeq(workspace);
     const save = (as: Credentials) =>
@@ -688,7 +693,12 @@ describe("GET /connection-events", () => {
     const receiver = await startReceiver();
     await send(app, "POST", "/api/v1/webhooks", {
       as: admin,
-      body: { url: receiver.url, filter: { types: ["task.created"] } },
+      body: {
+        resource: "team",
+        teamId: project.id,
+        url: receiver.url,
+        filter: { types: ["task.created"] },
+      },
     });
     const answer = await callTool(workspace, grant, "save_task", {
       projectId: project.id,

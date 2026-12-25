@@ -617,6 +617,16 @@ export function memberAccountSince(
   return { ...(me as Record<string, Json>), scopes };
 }
 
+export function teamWebhookSince(
+  startPoint: string | undefined,
+  teamId: string,
+) {
+  const types = ["task.*", "comment.*"];
+  return startPoint !== undefined && compareVersions(startPoint, "0.7.0") < 0
+    ? { filter: { types, projectIds: [teamId] } }
+    : { resource: "team", teamId, filter: { types } };
+}
+
 export type WrittenComment = {
   what: string;
   id: string;

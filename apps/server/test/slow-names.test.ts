@@ -18,6 +18,7 @@ import {
   createProject,
   setMember,
 } from "./fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { deviceOf, pushWorkspace, subscribe } from "./push-fixtures.ts";
 import { startReceiver } from "./receiver.ts";
 
@@ -51,7 +52,10 @@ function saveWebhook(
   as: Credentials,
   url: string,
 ): Promise<Sent> {
-  return send(app, "POST", "/api/v1/webhooks", { as, body: { url } });
+  return send(app, "POST", "/api/v1/webhooks", {
+    as,
+    body: { resource: "workspace", url },
+  });
 }
 
 function saveTeamChannel(
@@ -101,7 +105,13 @@ const queuedForAda: Record<
   string,
   (people: TwoPeople, url: string) => Promise<void>
 > = {
-  webhook: (people, url) => queueWebhookPing(people, { url }),
+  "older webhook": async (people, url) => {
+    const { app, ada } = people;
+    const { id } = await addOlderWebhook(people, ada, { url });
+    await written(
+      send(app, "POST", `/api/v1/webhooks/${id}/ping`, { as: ada }),
+    );
+  },
   "Team webhook": (people, url) =>
     queueWebhookPing(people, {
       url,

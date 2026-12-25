@@ -223,6 +223,7 @@ describe("an agent's webhook", () => {
     const refused = await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
       body: {
+        resource: "workspace",
         url: "https://hooks.example.test/",
         filter: { types: [], projectIds: [], involvesOwner: true },
       },

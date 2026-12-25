@@ -329,7 +329,7 @@ describe("name lookups for outbound requests", () => {
     const names = holdDnsLookups();
     const saving = send(app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body: { url: "https://silent.example.test/hook" },
+      body: { resource: "workspace", url: "https://silent.example.test/hook" },
     });
     await names.started("silent.example.test");
     await vi.advanceTimersByTimeAsync(10_000);

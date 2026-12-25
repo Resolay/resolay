@@ -14,6 +14,7 @@ import {
   updateWebhookRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { withDatabase } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -52,13 +53,30 @@ async function startReceiver() {
 
 async function pausedWebhook(
   api: Client,
-  body: Pick<CreateWebhook, "url" | "customHeaders"> & Partial<CreateWebhook>,
+  body: Pick<CreateWebhook, "url"> & Partial<CreateWebhook>,
 ) {
-  const created = await api.request(createWebhookRoute, { body });
+  const created = await api.request(createWebhookRoute, {
+    body: { resource: "workspace", ...body },
+  });
   return api.request(updateWebhookRoute, {
     params: { id: created.id },
     body: { disabledReason: "paused" },
   });
+}
+
+async function pausedOlderWebhook(
+  api: Client,
+  teamIds: string[],
+  body: Pick<CreateWebhook, "url"> & Partial<CreateWebhook>,
+) {
+  const { id } = await pausedWebhook(api, body);
+  await withDatabase((database) =>
+    database.query(
+      "UPDATE webhook_subscription SET resource = 'legacy', event_filter = jsonb_build_object('types', '[]'::jsonb, 'projectIds', $2::jsonb) WHERE id = $1",
+      [id, JSON.stringify(teamIds)],
+    ),
+  );
+  return id;
 }
 
 async function copiedSecret(page: Page) {
@@ -219,10 +237,9 @@ test("the form creates a workspace webhook without a team, and the list names it
 }) => {
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
-  const older = await pausedWebhook(api, {
+  const older = await pausedOlderWebhook(api, [project.id], {
     url: `http://127.0.0.1:9/older/${suffix}`,
     description: `Older ${suffix}`,
-    filter: { types: [], projectIds: [project.id] },
   });
   const ofTeam = await pausedWebhook(api, {
     url: `http://127.0.0.1:9/team/${suffix}`,
@@ -263,7 +280,7 @@ test("the form creates a workspace webhook without a team, and the list names it
   await expect(kindOf("Team")).toContainText(`Team webhook: ${project.name}`);
   await expect(kindOf("Older")).toContainText(`Older webhook: ${project.name}`);
 
-  await page.goto(`/settings/admin/webhooks/${older.id}`);
+  await page.goto(`/settings/admin/webhooks/${older}`);
   await expect(page.getByText(`Older webhook: ${project.name}`)).toBeVisible();
   await expect(page.getByText(/^Owner: /)).toContainText(admin.displayName);
   await expect(
@@ -359,9 +376,8 @@ test("at 390 pixels a team name of 69 characters without a break widens neither 
     resource: "team",
     teamId: team.id,
   });
-  const older = await pausedWebhook(api, {
+  const older = await pausedOlderWebhook(api, [team.id], {
     url: `http://127.0.0.1:9/long-older/${suffix}`,
-    filter: { types: [], projectIds: [team.id] },
   });
   const width = 390;
   const fits = async (kind: string) => {
@@ -388,7 +404,7 @@ test("at 390 pixels a team name of 69 characters without a break widens neither 
   await expectNoHorizontalScroll(page);
   await page.goto(`/settings/admin/webhooks/${ofTeam.id}`);
   await fits("Team webhook");
-  await page.goto(`/settings/admin/webhooks/${older.id}`);
+  await page.goto(`/settings/admin/webhooks/${older}`);
   await fits("Older webhook");
 });
 
@@ -473,7 +489,7 @@ test("saving the edit form keeps what another admin changed in other fields sinc
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
   const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
-  const { id } = await pausedWebhook(api, {
+  const id = await pausedOlderWebhook(api, [], {
     url: `http://127.0.0.1:9/opened/${suffix}`,
     description: `Opened ${suffix}`,
     customHeaders,
@@ -540,7 +556,7 @@ test("the edit form's fields are disabled while a save runs, and usable again af
 }) => {
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
-  const { id } = await pausedWebhook(api, {
+  const id = await pausedOlderWebhook(api, [], {
     url: `http://127.0.0.1:9/held/${suffix}`,
     customHeaders: [{ name: "Authorization", value: "Bearer test" }],
   });

@@ -54,17 +54,17 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { type Received, startReceiver } from "./receiver.ts";
 
 async function subscribe(
   workspace: Workspace,
   url: string,
-  as = workspace.admin,
   types: string[] = [],
 ): Promise<WebhookWithSecret> {
   const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-    as,
-    body: { url, filter: { types } },
+    as: workspace.admin,
+    body: { resource: "workspace", url, filter: { types } },
   });
   expect(sent.status).toBe(201);
   return WebhookWithSecret.parse(sent.body);
@@ -465,7 +465,7 @@ describe("webhook hardening", () => {
     const workspace = await setUpWorkspace();
     const ada = await addUser(workspace, "ada", "admin");
     const receiver = await startReceiver();
-    await subscribe(workspace, receiver.url, ada.credentials);
+    await addOlderWebhook(workspace, ada.credentials, { url: receiver.url });
     await addUser(workspace, "mia");
     await fanOut(database(workspace.pool));
     await send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
@@ -616,9 +616,7 @@ describe("webhook hardening", () => {
   async function backlogWithoutMatches(batches: number) {
     const workspace = await setUpWorkspace();
     const behind = await startReceiver();
-    const hook = await subscribe(workspace, behind.url, workspace.admin, [
-      "actor.created",
-    ]);
+    const hook = await subscribe(workspace, behind.url, ["actor.created"]);
     await appendEvents(workspace, batches * 500);
     return { workspace, behind, hook };
   }

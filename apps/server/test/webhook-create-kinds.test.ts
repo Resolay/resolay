@@ -23,10 +23,15 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { startReceiver } from "./receiver.ts";
 import { act, lastSeq, newTask } from "./task-fixtures.ts";
 
 const { url } = validBodies.createWebhook;
+
+function addOlder(workspace: Workspace, as: Credentials) {
+  return addOlderWebhook(workspace, as, { url });
+}
 
 function create(
   { app }: Workspace,
@@ -78,6 +83,7 @@ async function answersOn({ app }: Workspace, as: Credentials, id: string) {
 const teamRefusal = "The team is gone, or you may not manage its webhooks.";
 const managed = [200, 200, 200, 200, 202, 202];
 const unknown = routesOfOne.map(() => 404);
+const refused = routesOfOne.map(() => 403);
 
 function expectProblem(sent: Sent, status: number, type: ProblemSlug) {
   expect([sent.status, sent.body], sent.text).toMatchObject([
@@ -185,7 +191,7 @@ test("an admin who is not an owner creates and manages the webhooks of a team on
   expect(await remove(workspace, ada.credentials, byOwner.id)).toBe(204);
 });
 
-test("an admin's key without admin manages the webhooks of the teams where the admin is a team owner and no other team or workspace webhook, and a key without read none of them", async () => {
+test("an admin's key without admin manages the webhooks of the teams where the admin is a team owner and no other webhook, and a key without read is refused on every webhook route", async () => {
   const workspace = await setUpWorkspace();
   const { admin: owner } = workspace;
   const ada = await adminWhoIsNotAnOwner(workspace, "ada");
@@ -205,17 +211,15 @@ test("an admin's key without admin manages the webhooks of the teams where the a
   const ofWorkspace = await created(workspace, owner, {
     resource: "workspace",
   });
-  const older = await created(workspace, ada.credentials, {});
+  const older = await addOlder(workspace, ada.credentials);
 
   const withoutAdmin = await personalToken(workspace, ada.credentials, [
     "read",
     "webhooks:manage",
   ]);
-  expect(await listed(workspace, withoutAdmin)).toEqual(
-    [ofOps.id, older.id].sort(),
-  );
+  expect(await listed(workspace, withoutAdmin)).toEqual([ofOps.id]);
   expect(await answersOn(workspace, withoutAdmin, ofOps.id)).toEqual(managed);
-  for (const other of [ofEng, ofWorkspace]) {
+  for (const other of [ofEng, ofWorkspace, older]) {
     expect(await answersOn(workspace, withoutAdmin, other.id)).toEqual(unknown);
     expect(await remove(workspace, withoutAdmin, other.id)).toBe(404);
   }
@@ -225,12 +229,12 @@ test("an admin's key without admin manages the webhooks of the teams where the a
       teamId: ops.id,
     }),
   ).toMatchObject({ resource: "team", teamId: ops.id });
-  const refused = await create(workspace, withoutAdmin, {
+  const ofUnownedTeam = await create(workspace, withoutAdmin, {
     resource: "team",
     teamId: eng.id,
   });
-  expectProblem(refused, 403, "forbidden");
-  expect(refused.body).toMatchObject({ detail: teamRefusal });
+  expectProblem(ofUnownedTeam, 403, "forbidden");
+  expect(ofUnownedTeam.body).toMatchObject({ detail: teamRefusal });
   expectProblem(
     await create(workspace, withoutAdmin, { resource: "workspace" }),
     403,
@@ -241,10 +245,14 @@ test("an admin's key without admin manages the webhooks of the teams where the a
     "webhooks:manage",
     "admin",
   ]);
-  expect(await listed(workspace, withoutRead)).toEqual([older.id]);
-  for (const other of [ofEng, ofOps, ofWorkspace]) {
-    expect(await answersOn(workspace, withoutRead, other.id)).toEqual(unknown);
-    expect(await remove(workspace, withoutRead, other.id)).toBe(404);
+  expectProblem(
+    await send(workspace.app, "GET", "/api/v1/webhooks", { as: withoutRead }),
+    403,
+    "forbidden",
+  );
+  for (const other of [ofEng, ofOps, ofWorkspace, older]) {
+    expect(await answersOn(workspace, withoutRead, other.id)).toEqual(refused);
+    expect(await remove(workspace, withoutRead, other.id)).toBe(403);
   }
   for (const body of [
     { resource: "team", teamId: ops.id },
@@ -290,7 +298,7 @@ test("owners and admins who are not owners create workspace webhooks and manage 
   );
 });
 
-test("a create without resource makes an older webhook with its team filter as before, and an agent's webhook answers its kind", async () => {
+test("an older webhook keeps its team filter, takes another and is deleted, and an agent's webhook answers its kind", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin: owner } = workspace;
   const eng = await createProject(workspace, owner, "ENG");
@@ -298,15 +306,16 @@ test("a create without resource makes an older webhook with its team filter as b
   const coder = await addAgent(workspace, "coder");
   stubAccessDns();
 
-  const older = await created(workspace, owner, {
-    filter: { teamIds: [eng.id] },
+  const { id } = await addOlderWebhook(workspace, owner, {
+    url,
+    filter: { projectIds: [eng.id] },
   });
-  expect(older).toMatchObject({
+  const path = `/api/v1/webhooks/${id}`;
+  expect(await answered(workspace, owner, "GET", path)).toMatchObject({
     resource: "legacy",
     teamId: null,
     filter: { types: [], projectIds: [eng.id], involvesOwner: false },
   });
-  const path = `/api/v1/webhooks/${older.id}`;
   const narrowed = await answered(workspace, owner, "PATCH", path, {
     filter: { projectIds: [ops.id] },
   });
@@ -314,6 +323,7 @@ test("a create without resource makes an older webhook with its team filter as b
     resource: "legacy",
     filter: { projectIds: [ops.id] },
   });
+  expect(await remove(workspace, owner, id)).toBe(204);
 
   const ofAgent = await send(app, "PUT", `/api/v1/agents/${coder.id}/webhook`, {
     as: owner,
@@ -335,7 +345,8 @@ test("a create names a team only together with resource team and takes no team f
   for (const [body, pointer] of [
     [{ resource: "team" }, "/teamId"],
     [{ resource: "workspace", teamId: eng.id }, "/teamId"],
-    [{ teamId: eng.id }, "/teamId"],
+    [{}, "/resource"],
+    [{ teamId: eng.id }, "/resource"],
     [{ resource: "agent" }, "/resource"],
     [
       { resource: "team", teamId: eng.id, filter: { projectIds: [eng.id] } },
@@ -508,7 +519,7 @@ test("a team owner manages their own team's webhooks on every route by session a
   const ofWorkspace = await created(workspace, owner, {
     resource: "workspace",
   });
-  const older = await created(workspace, owner, {});
+  const older = await addOlder(workspace, owner);
   const agentHookRes = await send(
     app,
     "PUT",
@@ -548,7 +559,6 @@ test("a team owner manages their own team's webhooks on every route by session a
       403,
       "forbidden",
     );
-    expectProblem(await create(workspace, as, {}), 403, "forbidden");
     expectProblem(
       await create(workspace, as, { resource: "team", teamId: ops.id }),
       403,
@@ -560,15 +570,18 @@ test("a team owner manages their own team's webhooks on every route by session a
   const miaOnlyManage = await personalToken(workspace, mia.credentials, [
     "webhooks:manage",
   ]);
-  expect(await listed(workspace, miaOnlyManage)).toEqual([]);
-  expect(await answersOn(workspace, miaOnlyManage, ofEngByOwner.id)).toEqual(
-    unknown,
+  expectProblem(
+    await send(app, "GET", "/api/v1/webhooks", { as: miaOnlyManage }),
+    403,
+    "forbidden",
   );
-  expect(await remove(workspace, miaOnlyManage, ofEngByOwner.id)).toBe(404);
+  expect(await answersOn(workspace, miaOnlyManage, ofEngByOwner.id)).toEqual(
+    refused,
+  );
+  expect(await remove(workspace, miaOnlyManage, ofEngByOwner.id)).toBe(403);
   for (const body of [
     { resource: "team", teamId: eng.id },
     { resource: "workspace" },
-    {},
   ]) {
     expectProblem(
       await create(workspace, miaOnlyManage, body),
@@ -602,7 +615,6 @@ test("a team owner manages their own team's webhooks on every route by session a
       403,
       "forbidden",
     );
-    expectProblem(await create(workspace, as, {}), 403, "forbidden");
   }
 
   expect(await listed(workspace, leo.credentials)).toEqual([ofOps.id]);
@@ -639,7 +651,7 @@ test("a team owner manages their own team's webhooks on every route by session a
     "forbidden",
   );
   expect(await answersOn(workspace, coderToken, ofEngByOwner.id)).toEqual(
-    routesOfOne.map(() => 403),
+    refused,
   );
   expect(await remove(workspace, coderToken, ofEngByOwner.id)).toBe(403);
 
@@ -701,7 +713,7 @@ test("a demoted admin's older webhook is hidden from them as a member, while the
   const ada = await addUser(workspace, "ada", "admin");
   const eng = await createProject(workspace, ada.credentials, "ENG");
   stubAccessDns();
-  const older = await created(workspace, ada.credentials, {});
+  const older = await addOlder(workspace, ada.credentials);
   const ofTeam = await created(workspace, ada.credentials, {
     resource: "team",
     teamId: eng.id,
@@ -725,7 +737,6 @@ test("a demoted admin's older webhook is hidden from them as a member, while the
       expect(await answersOn(workspace, as, hidden.id)).toEqual(unknown);
       expect(await remove(workspace, as, hidden.id)).toBe(404);
     }
-    expectProblem(await create(workspace, as, {}), 403, "forbidden");
     expectProblem(
       await create(workspace, as, { resource: "workspace" }),
       403,
