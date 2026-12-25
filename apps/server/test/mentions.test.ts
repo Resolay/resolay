@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
 import { mentionedHandles } from "../src/domain/tasks.ts";
-import { expectProportionalWork } from "./growth.ts";
 
 test.each([
   ["inline code", "Run `@ada` with @bob", ["bob"]],
@@ -47,9 +46,16 @@ test.each([
 });
 
 test("the work to find mentions grows in proportion to the text", () => {
-  expectProportionalWork(
-    mentionedHandles,
-    (size) => `@ada\n${"> # a\nb\n".repeat(size)}`,
-    250,
-  );
+  const fastest = (size: number) => {
+    const text = `@ada\n${"> # a\nb\n".repeat(size)}`;
+    return Math.min(
+      ...Array.from({ length: 5 }, () => {
+        const start = performance.now();
+        mentionedHandles(text);
+        return performance.now() - start;
+      }),
+    );
+  };
+  const short = fastest(250);
+  expect(fastest(4000) / short).toBeLessThan(64);
 });
