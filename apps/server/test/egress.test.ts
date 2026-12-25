@@ -1,7 +1,4 @@
-import dns, { type LookupAddress } from "node:dns";
-import { Resolver } from "node:dns/promises";
 import { readFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
 import fc from "fast-check";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { checkedRequest } from "../src/events/checked-request.ts";
@@ -19,11 +16,11 @@ import {
   lookupPlaces,
   NameTimeoutError,
   parseEgressAllow,
-  type ResolveName,
 } from "../src/events/egress.ts";
 import { typeMatches } from "../src/events/matching.ts";
 import { urlAllowed } from "../src/http/routes/webhooks.ts";
 import { appFor, send } from "./client.ts";
+import { fakeDeadlines, heldNames, holdDnsLookups } from "./dns.ts";
 import { setUpWorkspace } from "./fixtures.ts";
 
 const octet = fc.integer({ min: 0, max: 255 });
@@ -168,82 +165,6 @@ describe("the outbound address rule", () => {
     }
   });
 });
-
-function heldNames() {
-  const open = new Map<string, Parameters<ResolveName>[2]>();
-  const asked: string[] = [];
-  const starts = new Map<string, PromiseWithResolvers<void>>();
-  const start = (hostname: string) => {
-    const known = starts.get(hostname) ?? Promise.withResolvers<void>();
-    starts.set(hostname, known);
-    return known;
-  };
-  const end = (
-    hostname: string,
-    error: NodeJS.ErrnoException | null,
-    addresses: LookupAddress[],
-  ) => {
-    const callback = open.get(hostname);
-    open.delete(hostname);
-    callback?.(error, addresses);
-  };
-  const names = {
-    asked,
-    mostOpen: 0,
-    resolveName: ((hostname, _options, callback) => {
-      asked.push(hostname);
-      open.set(hostname, callback);
-      names.mostOpen = Math.max(names.mostOpen, open.size);
-      start(hostname).resolve();
-    }) satisfies ResolveName,
-    started: (hostname: string) => start(hostname).promise,
-    answer: (hostname: string, address: string) =>
-      end(hostname, null, [{ address, family: 4 }]),
-    fail: (hostname: string) =>
-      end(hostname, Object.assign(new Error(), { code: "ENOTFOUND" }), []),
-    failAll: () => {
-      for (const hostname of [...open.keys()]) names.fail(hostname);
-    },
-  };
-  return names;
-}
-
-function holdDnsLookups() {
-  const names = heldNames();
-  const lookup = dns.lookup;
-  const stub = vi.spyOn(dns, "lookup").mockImplementation(((
-    ...asked: Parameters<ResolveName>
-  ) => {
-    if (asked[0] === "localhost") lookup(...asked);
-    else names.resolveName(...asked);
-  }) as typeof lookup);
-  syncBuiltinESMExports();
-  const sorted = (["resolve4", "resolve6"] as const).map((question) =>
-    vi
-      .spyOn(Resolver.prototype, question)
-      .mockImplementation((hostname: string) =>
-        hostname.startsWith("silent")
-          ? Promise.reject(Object.assign(new Error(), { code: "ETIMEOUT" }))
-          : question === "resolve4"
-            ? Promise.resolve(["203.0.113.7"])
-            : Promise.reject(Object.assign(new Error(), { code: "ENODATA" })),
-      ),
-  );
-  onTestFinished(() => {
-    names.failAll();
-    for (const question of sorted) question.mockRestore();
-    stub.mockRestore();
-    syncBuiltinESMExports();
-  });
-  return names;
-}
-
-function fakeDeadlines() {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-}
 
 const found = (address: string) => [null, [{ address, family: 4 }]];
 const timedOut = [{ message: "timeout" }, []];

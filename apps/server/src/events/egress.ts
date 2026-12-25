@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { Resolver } from "node:dns/promises";
 import { BlockList, isIP, type LookupFunction } from "node:net";
@@ -146,21 +147,36 @@ export type ResolveName = (
   callback: Answered,
 ) => void;
 type NameAnswer = Parameters<Answered>;
+type RunningLookup = {
+  answer: Promise<NameAnswer>;
+  person: string | undefined;
+};
+
+export const personAsking = new AsyncLocalStorage<string | undefined>();
 
 export class NameTimeoutError extends Error {}
 
 export function boundedLookup(resolveName: ResolveName, places: number) {
-  const running = new Map<string, Promise<NameAnswer>>();
-  return async (hostname: string, timeoutMs: number): Promise<NameAnswer> => {
+  const running = new Map<string, RunningLookup>();
+  const mustWait = (hostname: string, person: string | undefined) =>
+    !running.has(hostname) &&
+    (running.size >= places ||
+      (person !== undefined &&
+        running.values().some((lookup) => lookup.person === person)));
+  return async (
+    hostname: string,
+    timeoutMs: number,
+    person?: string,
+  ): Promise<NameAnswer> => {
     const late: NameAnswer = [new NameTimeoutError("timeout"), []];
     const expires = performance.now() + timeoutMs;
     const deadline = Promise.withResolvers<NameAnswer>();
     const timer = setTimeout(deadline.resolve, timeoutMs, late);
     try {
-      while (!running.has(hostname) && running.size >= places) {
+      while (mustWait(hostname, person)) {
         const ended = await Promise.race([
           deadline.promise,
-          ...running.values(),
+          ...running.values().map((lookup) => lookup.answer),
         ]);
         if (ended === late) return late;
       }
@@ -168,14 +184,14 @@ export function boundedLookup(resolveName: ResolveName, places: number) {
       if (!lookup) {
         if (performance.now() >= expires) return late;
         const answer = Promise.withResolvers<NameAnswer>();
-        lookup = answer.promise;
+        lookup = { answer: answer.promise, person };
         running.set(hostname, lookup);
         resolveName(hostname, { all: true }, (error, addresses) => {
           running.delete(hostname);
           answer.resolve([error, addresses]);
         });
       }
-      return await Promise.race([deadline.promise, lookup]);
+      return await Promise.race([deadline.promise, lookup.answer]);
     } finally {
       clearTimeout(timer);
     }
@@ -187,8 +203,26 @@ export function lookupPlaces(threadPoolSize: string | undefined): number {
   return Math.max(1, Math.min(3, Math.floor((threads + 1) / 2) - 2));
 }
 
-const resolveName: ResolveName = (hostname, options, callback) =>
-  dnsLookup(hostname, options, callback);
+const slowLookupMs = 1_000;
+const slowNameLifetimeMs = 10 * 60 * 1000;
+const slowNamesKept = 1_000;
+const slowUntil = new Map<string, number>();
+
+const resolveName: ResolveName = (hostname, options, callback) => {
+  const began = performance.now();
+  dnsLookup(hostname, options, (error, addresses) => {
+    const ended = performance.now();
+    if (ended - began >= slowLookupMs) {
+      slowUntil.delete(hostname);
+      const [oldest] = slowUntil.keys();
+      if (oldest !== undefined && slowUntil.size >= slowNamesKept) {
+        slowUntil.delete(oldest);
+      }
+      slowUntil.set(hostname, ended + slowNameLifetimeMs);
+    }
+    callback(error, addresses);
+  });
+};
 const lookupAnswered = boundedLookup(
   resolveName,
   lookupPlaces(process.env.UV_THREADPOOL_SIZE),
@@ -206,13 +240,16 @@ async function lookupName(
     nameServer.resolve4(hostname),
     nameServer.resolve6(hostname),
   ]);
-  const silent = asked.some(
-    (answer) =>
-      answer.status === "rejected" && answer.reason.code === "ETIMEOUT",
-  );
+  const silent =
+    performance.now() < (slowUntil.get(hostname) ?? 0) ||
+    asked.some(
+      (answer) =>
+        answer.status === "rejected" && answer.reason.code === "ETIMEOUT",
+    );
   return (silent ? lookupSilent : lookupAnswered)(
     hostname,
     timeoutMs - (performance.now() - began),
+    personAsking.getStore(),
   );
 }
 
