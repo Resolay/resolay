@@ -377,6 +377,113 @@ test.each(["create", "link", "unlink"])(
   30_000,
 );
 
+test("a key change waits for a task that already holds the public team and has no number yet", async () => {
+  const { workspace, lead, noah, ops } = await openTeam();
+  const label = await send(workspace.app, "POST", "/api/v1/labels", {
+    as: lead.credentials,
+    body: { name: "Work", color: "#eb5757", projectId: ops.id },
+  });
+  const { id: labelId } = label.body as { id: string };
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM label WHERE id = $1 FOR UPDATE", [labelId]);
+  const [created, changed] = await runInLockOrder(
+    workspace,
+    gate,
+    () =>
+      postTask(workspace, noah.credentials, {
+        projectId: ops.id,
+        title: "New",
+        labelIds: [labelId],
+      }),
+    () =>
+      send(workspace.app, "PATCH", "/api/v1/teams/OPS", {
+        as: lead.credentials,
+        body: { key: "OPT" },
+      }),
+  );
+  expect(written(created, 201).task.identifier).toBe("OPS-3");
+  expect(changed.status).toBe(200);
+}, 30_000);
+
+test.each(["public", "private"] as const)(
+  "a comment on a task that moves to a %s team meanwhile answers for the new team",
+  async (visibility) => {
+    const { workspace, lead, noah, shared } = await openTeam();
+    const next = await createProject(workspace, lead.credentials, "NEXT");
+    await setVisibility(workspace, next.id, visibility);
+    const head = await heldTransaction(workspace);
+    await head.query("SELECT FROM event_log_head FOR UPDATE");
+    const [moved, commented] = await runInLockOrder(
+      workspace,
+      head,
+      () =>
+        patchTask(workspace, lead.credentials, shared.id, {
+          projectId: next.id,
+        }),
+      () =>
+        send(workspace.app, "POST", `/api/v1/tasks/${shared.id}/comments`, {
+          as: noah.credentials,
+          body: { body: "Meanwhile" },
+        }),
+    );
+    expect(moved.status).toBe(200);
+    expect(commented.status).toBe(visibility === "public" ? 201 : 404);
+    const { rows } = await workspace.pool.query(
+      "SELECT project_id FROM event WHERE type = 'comment.created'",
+    );
+    expect(rows).toEqual(
+      visibility === "public" ? [{ project_id: next.id }] : [],
+    );
+  },
+  30_000,
+);
+
+test("a comment on a task that moved meanwhile holds the new team until it is written", async () => {
+  const { workspace, lead, noah, shared } = await openTeam();
+  const next = await createProject(workspace, lead.credentials, "NEXT");
+  await setVisibility(workspace, next.id, "public");
+  const lockHead = "SELECT FROM event_log_head FOR UPDATE";
+  const [first, second] = [
+    await heldTransaction(workspace),
+    await heldTransaction(workspace),
+  ];
+  await first.query(lockHead);
+  const move = patchTask(workspace, lead.credentials, shared.id, {
+    projectId: next.id,
+  });
+  settledBeforeTeardown(move);
+  await untilWaitingOnALock(workspace, { waiters: [move] });
+  const held = second.query(lockHead);
+  settledBeforeTeardown(held);
+  await untilWaitingOnALock(workspace, { waiters: [move, held], atLeast: 2 });
+  const comment = send(
+    workspace.app,
+    "POST",
+    `/api/v1/tasks/${shared.id}/comments`,
+    { as: noah.credentials, body: { body: "Meanwhile" } },
+  );
+  settledBeforeTeardown(comment);
+  await untilWaitingOnALock(workspace, {
+    waiters: [move, held, comment],
+    atLeast: 3,
+  });
+  await first.end("COMMIT");
+  written(await move);
+  await held;
+  await untilWaitingOnALock(workspace, {
+    waiters: [comment],
+    blockedBy: second.pid,
+  });
+  await expect(
+    workspace.pool.query(
+      "SELECT FROM project WHERE id = $1 FOR UPDATE NOWAIT",
+      [next.id],
+    ),
+  ).rejects.toMatchObject({ code: "55P03" });
+  await second.end("COMMIT");
+  expect((await comment).status).toBe(201);
+}, 30_000);
+
 const changes = {
   suspension: (workspace: Workspace, id: string) =>
     send(workspace.app, "PATCH", `/api/v1/users/${id}`, {
