@@ -67,6 +67,7 @@ import {
   authorizeHuman,
   authorizeOwner,
   clientInfo,
+  holdOwner,
   holdScope,
   sessionHashOfCaller,
   setSignInCookies,
@@ -414,7 +415,7 @@ export function registerUserRoutes(
     const { passwordSignIn } = c.req.valid("json");
     const settings = await db.transaction(async (tx) => {
       await lockPasswordSignIn(tx);
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       const sessionsEnded = await applyPasswordSignIn(tx, passwordSignIn, {
         userId: auth.user.id,
         client: clientInfo(c),

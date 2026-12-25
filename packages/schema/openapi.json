@@ -1764,6 +1764,12 @@
           "deactivated": {
             "type": "boolean"
           }
+        },
+        "not": {
+          "required": [
+            "role",
+            "workspaceRole"
+          ]
         }
       },
       "AuthPolicyState": {
@@ -2999,18 +3005,15 @@
             "type": "object",
             "properties": {
               "workspaceRole": {
-                "allOf": [
+                "anyOf": [
                   {
                     "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
                   },
                   {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "description": "Null for an agent."
+                    "type": "null"
                   }
-                ]
+                ],
+                "description": "Null for an agent."
               }
             },
             "required": [

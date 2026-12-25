@@ -13,6 +13,7 @@ import {
   type QueryClient,
   type QueryKey,
   queryOptions,
+  type UseQueryResult,
   useQuery,
   useQueryClient,
   useSuspenseQuery,
@@ -68,6 +69,7 @@ import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
+import { webhookStatusOf } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadMembers(queryClient: QueryClient): Promise<void> {
@@ -469,17 +471,17 @@ function leftRunningQuery(user: User) {
           const channels = await client.fetchQuery(
             projectChatIntegrationsQuery(key),
           );
-          const kept = {
-            webhooks: webhooks.filter(
-              ({ teamId, ownerId }) => teamId === id && ownerId === user.id,
-            ).length,
-            channels: channels.filter(
-              ({ createdById }) => createdById === user.id,
-            ).length,
-          };
-          return kept.webhooks + kept.channels > 0
-            ? [{ id, name, ...kept }]
-            : [];
+          return [
+            ...webhooks
+              .filter((row) => row.teamId === id && row.ownerId === user.id)
+              .map((row) => ({ ...row, kind: "webhook" })),
+            ...channels
+              .filter(({ createdById }) => createdById === user.id)
+              .map((row) => ({ ...row, kind: "chat channel" })),
+          ].map((row) => ({
+            id: row.id,
+            text: `${name}: ${row.kind} ${row.url}, ${webhookStatusOf(row.disabledReason).label}`,
+          }));
         }),
       );
       return perTeam.flat();
@@ -487,21 +489,38 @@ function leftRunningQuery(user: User) {
   });
 }
 
-function LeftRunning({ user }: { user: User }) {
-  const { data: teams = [], error } = useQuery(leftRunningQuery(user));
-  if (error) return <ErrorAlert error={error} />;
-  if (teams.length === 0) return null;
+function LeftRunning({
+  user,
+  read,
+}: {
+  user: User;
+  read: UseQueryResult<{ id: string; text: string }[]>;
+}) {
+  if (read.isFetching)
+    return (
+      <p role="status" className="text-[13px] text-ink-muted">
+        Checking what {user.displayName} set up in private teams…
+      </p>
+    );
+  if (read.error)
+    return (
+      <div className="grid justify-items-start gap-2">
+        <ErrorAlert error={read.error} />
+        <Button onClick={() => void read.refetch()}>Try again</Button>
+      </div>
+    );
+  if (!read.data?.length) return null;
   return (
     <div className="grid gap-1 text-[13px]">
       <p>
         {user.displayName} set these up in private teams they have not joined.
-        They keep sending, and another owner can delete them or change their
+        They stay as they are, and another owner can delete them or change their
         URL.
       </p>
       <ul className="list-disc pl-5">
-        {teams.map(({ id, name, webhooks, channels }) => (
-          <li key={id}>
-            {name}: webhooks {webhooks}, chat channels {channels}
+        {read.data.map(({ id, text }) => (
+          <li key={id} className="wrap-anywhere">
+            {text}
           </li>
         ))}
       </ul>
@@ -512,6 +531,11 @@ function LeftRunning({ user }: { user: User }) {
 function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const [role, setRole] = useState(user.workspaceRole);
+  const demotesOwner = user.workspaceRole === "owner" && role !== "owner";
+  const leftRunning = useQuery({
+    ...leftRunningQuery(user),
+    enabled: demotesOwner,
+  });
   const update = useInvalidatingWrite(
     shownPeople,
     (workspaceRole: WorkspaceRoleWithOwner) =>
@@ -537,15 +561,20 @@ function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
         onChange={setRole}
         error={errors.get("/workspaceRole")}
       />
-      {user.workspaceRole === "owner" && role !== "owner" ? (
-        <LeftRunning user={user} />
-      ) : null}
+      {demotesOwner ? <LeftRunning user={user} read={leftRunning} /> : null}
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex justify-end gap-2">
         <DialogClose asChild>
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={update.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={
+            update.isPending ||
+            (demotesOwner && (!leftRunning.isSuccess || leftRunning.isFetching))
+          }
+        >
           Save
         </Button>
       </div>

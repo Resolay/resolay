@@ -306,6 +306,17 @@ export async function holdScope(
   return { ...caller, actor: toUser(row), owner: row.owner };
 }
 
+export class NotWorkspaceOwner extends HTTPException {}
+
+export async function holdOwner(
+  tx: Transaction,
+  caller: Caller,
+): Promise<Caller> {
+  const held = await holdScope(tx, caller);
+  if (!held.owner) throw new NotWorkspaceOwner(403);
+  return held;
+}
+
 export function clientInfo(c: Context<AppEnv>): ClientInfo {
   return c.get("client");
 }

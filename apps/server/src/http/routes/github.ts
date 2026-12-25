@@ -35,7 +35,7 @@ import {
   authorizeOwner,
   authorizeSession,
   clientInfo,
-  holdScope,
+  holdOwner,
 } from "../caller.ts";
 import { problem } from "../problem.ts";
 
@@ -273,7 +273,7 @@ export function registerGitHubRoutes(
     const auth = authorizeOwnerSession(c);
     if ("denied" in auth) return auth.denied;
     await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       const removed = await deleteGitHubApp(tx);
       if (!removed) return;
       const { appId, slug, account } = removed;

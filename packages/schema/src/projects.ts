@@ -134,7 +134,7 @@ export const ProjectMember = z
 export type ProjectMember = z.infer<typeof ProjectMember>;
 
 export const ListedProjectMember = ProjectMember.extend({
-  workspaceRole: WorkspaceRoleWithOwner.nullable().openapi({
+  workspaceRole: z.union([WorkspaceRoleWithOwner, z.null()]).openapi({
     description: "Null for an agent.",
   }),
 }).openapi("ListedProjectMember");

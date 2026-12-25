@@ -33,6 +33,7 @@ import {
   link,
   newTask,
   person,
+  refused,
   statusIdOf,
 } from "./task-fixtures.ts";
 
@@ -1000,6 +1001,49 @@ test.each(administrativeWrites)(
   30000,
 );
 
+const ownerOnlyWrites = [
+  "changing the workspace",
+  "changing the sign-in policy",
+  "changing the OAuth client policy",
+  "registering an OAuth client",
+  "disabling an OAuth client",
+  "rotating the secret of an OAuth client",
+  "approving an OAuth client document",
+  "disabling an OAuth client approval",
+  "adding an identity provider",
+  "changing an identity provider",
+  "refreshing the metadata of an identity provider",
+  "deleting an identity provider",
+  "disconnecting GitHub",
+];
+
+test("every owner-only write is among the administrative writes", () => {
+  const names = administrativeWrites.map(([name]) => name);
+  expect(names).toEqual(expect.arrayContaining(ownerOnlyWrites));
+});
+
+test.each(
+  administrativeWrites.filter(([name]) => ownerOnlyWrites.includes(name)),
+)(
+  "%s waits until its caller, an owner, is made an admin, and then answers workspace-owner-required and stores nothing",
+  async (_name, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const prepared = await prepare(context);
+    const before = await storedIn(workspace, administrativeTables);
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = false WHERE actor_id = ${eve.id}`,
+        ),
+      request: () => sending(context, prepared),
+    });
+    refused(sent, "workspace-owner-required");
+    expect(await storedIn(workspace, administrativeTables)).toEqual(before);
+  },
+  30000,
+);
+
 test.each([
   ...administrativeWrites.flatMap(([name, prepare, lockedFirst]) =>
     lockedFirst ? [[name, lockedFirst, prepare] as const] : [],
@@ -1156,6 +1200,7 @@ test.each(heldFirst)(
 
 test.each([
   ["change the role", "PATCH", "", { role: "member" }, [200, 403]],
+  ["take the owner role", "PATCH", "", { workspaceRole: "admin" }, [200, 403]],
   ["reset the second factor", "DELETE", "/totp", undefined, [204, 204]],
 ] as const)(
   "two admins who %s of each other at the same time are both answered",

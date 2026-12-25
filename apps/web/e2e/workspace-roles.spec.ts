@@ -5,8 +5,11 @@ import {
   createWebhookRoute,
   getProjectRoute,
   listAuditEntriesRoute,
+  problemMediaType,
+  problemType,
   setProjectMemberRoute,
   updateUserRoute,
+  updateWebhookRoute,
   type WorkspaceRoleWithOwner,
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
@@ -156,6 +159,17 @@ test("an owner makes a member an owner, and the dialog that makes an owner an ad
       url: `http://127.0.0.1:9/${suffix()}`,
     },
   });
+  const paused = await olga.api.request(createWebhookRoute, {
+    body: {
+      resource: "team",
+      teamId: team.id,
+      url: `http://127.0.0.1:9/${suffix()}`,
+    },
+  });
+  await olga.api.request(updateWebhookRoute, {
+    params: { id: paused.id },
+    body: { disabledReason: "paused" },
+  });
   await olga.api.request(createProjectChatIntegrationRoute, {
     params: { key: team.key },
     body: { target: "discord", url: `http://127.0.0.1:9/${suffix()}` },
@@ -174,14 +188,45 @@ test("an owner makes a member an owner, and the dialog that makes an owner an ad
   await promotion.getByRole("button", { name: "Save" }).click();
   await expect(rowOf(table, mia).getByRole("cell").nth(1)).toHaveText("Owner");
 
+  const webhooks = /\/api\/v1\/webhooks(\?|$)/;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(webhooks, async (route) => {
+    await held;
+    await route.fulfill({
+      status: 404,
+      contentType: problemMediaType,
+      body: JSON.stringify({
+        type: problemType("not-found"),
+        title: "Not found",
+        status: 404,
+      }),
+    });
+  });
   const demotion = await changeRoleOf(page, table, olga);
+  const save = demotion.getByRole("button", { name: "Save" });
   const kept = demotion.getByRole("listitem");
   await expect(kept).toHaveCount(0);
   await demotion
     .getByLabel("Role", { exact: true })
     .selectOption({ label: "Admin" });
-  await expect(kept).toHaveText([`${team.name}: webhooks 1, chat channels 1`]);
-  await demotion.getByRole("button", { name: "Save" }).click();
+  await expect(demotion.getByRole("status")).toContainText("Checking what");
+  await expect(save).toBeDisabled();
+  answer();
+  const retry = demotion.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await expect(demotion.getByRole("alert")).toBeVisible();
+  await expect(save).toBeDisabled();
+  await page.unroute(webhooks);
+  await retry.click();
+  await expect(kept).toHaveText([
+    new RegExp(`^${team.name}: webhook .*, Enabled$`),
+    new RegExp(`^${team.name}: webhook .*, Disabled$`),
+    new RegExp(`^${team.name}: chat channel .*, Enabled$`),
+  ]);
+  await save.click();
   await expect(rowOf(table, olga).getByRole("cell").nth(1)).toHaveText("Admin");
   expect(
     await refusal(

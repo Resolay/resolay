@@ -15,6 +15,7 @@ import type { GitHubLink } from "../github/client.ts";
 import type { SecretKey } from "../secret-box.ts";
 import {
   type AppEnv,
+  NotWorkspaceOwner,
   originCheck,
   refuseAnotherPerson,
   refuseUnknownCredentials,
@@ -79,7 +80,12 @@ export function createApp(dependencies: AppDependencies) {
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
   app.onError((error, c) => {
     if (error instanceof HTTPException && error.status === 403) {
-      return problem(c, "forbidden");
+      return problem(
+        c,
+        error instanceof NotWorkspaceOwner
+          ? "workspace-owner-required"
+          : "forbidden",
+      );
     }
     if (error instanceof HTTPException && error.status < 500) {
       return problem(c, "validation", {

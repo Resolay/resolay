@@ -15,6 +15,7 @@ import {
   authorizeHuman,
   authorizeOwner,
   clientInfo,
+  holdOwner,
   holdScope,
 } from "../caller.ts";
 
@@ -57,7 +58,7 @@ export function registerWorkspaceRoutes(
       change;
     const updated = await db.transaction(async (tx) => {
       const current = await readWorkspace(tx, { lock: "update" });
-      await holdScope(tx, auth.caller);
+      await (ownerOnly ? holdOwner : holdScope)(tx, auth.caller);
       if (Object.keys(columns).length > 0) {
         await tx.update(workspace).set(columns);
       }

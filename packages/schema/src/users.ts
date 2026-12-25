@@ -84,7 +84,7 @@ export const UpdateUser = z
     error: "Send role or workspaceRole, not both.",
     path: ["workspaceRole"],
   })
-  .openapi("UpdateUser");
+  .openapi("UpdateUser", { not: { required: ["role", "workspaceRole"] } });
 export type UpdateUser = z.infer<typeof UpdateUser>;
 
 export const AuthPolicy = z
