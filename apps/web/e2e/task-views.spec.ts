@@ -21,7 +21,7 @@ import { serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
-import { propertyChip } from "./property-chips.ts";
+import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
@@ -895,6 +895,139 @@ test("an empty Active or Backlog view says so, New task in Active starts with th
   await page.goto(`/teams/${key}/other`);
   await expect(page.getByText("No backlog tasks")).toHaveCount(0);
   await expect(teamTab(page, "All")).toHaveCount(0);
+});
+
+for (const [shape, preferences, message] of [
+  ["list", { layout: "list" }, 1],
+  ["board", { layout: "board" }, 0],
+  [
+    "board without empty groups",
+    { layout: "board", showEmptyGroupsBoard: false },
+    1,
+  ],
+] as const) {
+  test(`when the last task leaves the Active ${shape}, a refused change still says why, and the focus goes to the Active tab`, async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Quarry");
+    const reader = await newReader(api, project);
+    const status = await statusesOf(api, project);
+    await reader.api.request(createViewPreferencesRoute, {
+      body: {
+        type: "user",
+        viewType: "activeTasks",
+        project: project.key,
+        preferences,
+      },
+    });
+    const stone = await newTask(api, project, `Cut the stone ${suffix()}`, {
+      statusId: status("Todo"),
+    });
+    await signIn(page, reader.credentials);
+    await page.goto(`/teams/${project.key}/active`);
+    const priority = taskItem(page, stone).getByRole("button", {
+      name: "Priority: No priority",
+    });
+    await expect(priority).toBeVisible();
+    await api.request(updateTaskRoute, {
+      params: { ref: stone.identifier },
+      body: { statusId: status("Done") } as never,
+    });
+    await priority.press("Enter");
+    await page
+      .getByRole("menu", { name: "Priority" })
+      .getByRole("menuitem", { name: "Urgent" })
+      .press("Enter");
+    await expect(rows(main(page))).toHaveCount(0);
+    await expect(main(page).getByRole("alert")).toContainText(
+      `${stone.identifier} changed since the list loaded`,
+    );
+    await expect(page.getByText("No active tasks")).toHaveCount(message);
+    await expect(teamTab(page, "Active")).toBeFocused();
+
+    const slab = await newTask(api, project, `Lay the slab ${suffix()}`, {
+      statusId: status("Todo"),
+    });
+    await page.reload();
+    await taskItem(page, slab)
+      .getByRole("button", { name: "Status: Todo" })
+      .press("Enter");
+    await page
+      .getByRole("menu", { name: "Status" })
+      .getByRole("menuitem", { name: "Done" })
+      .press("Enter");
+    await expect(rows(main(page))).toHaveCount(0);
+    await expect(page.getByText("No active tasks")).toHaveCount(message);
+    await expect(teamTab(page, "Active")).toBeFocused();
+  });
+}
+
+test("a status that Active or a board column gave a new task does not stay for the next one, and a status the person chose does", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Nursery");
+  const reader = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  const dialog = page.getByRole("dialog", { name: "New task", exact: true });
+  const chosen = propertyChip(dialog, "Status");
+  async function closeAndPressC(view: string) {
+    await dialog.getByRole("textbox", { name: "Title" }).fill("Pot the fern");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await teamTab(page, view).click();
+    await expect(teamTab(page, view)).toHaveAttribute("aria-current", "page");
+    await page.keyboard.press("c");
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Pot the fern",
+    );
+  }
+  const newTaskButton = main(page).getByRole("button", {
+    name: "New task",
+    exact: true,
+  });
+
+  await page.goto(`/teams/${project.key}/active`);
+  await newTaskButton.click();
+  await expect(chosen).toHaveAccessibleName("Status: Todo");
+  await closeAndPressC("Backlog");
+  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
+  await page.keyboard.press("Escape");
+
+  await teamTab(page, "All").click();
+  await layoutButton(page, "Board").click();
+  await page.getByRole("button", { name: "New task in In Progress" }).click();
+  await expect(chosen).toHaveAccessibleName("Status: In Progress");
+  await closeAndPressC("Backlog");
+  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
+  await page.keyboard.press("Escape");
+
+  await teamTab(page, "Active").click();
+  await newTaskButton.click();
+  await expect(chosen).toHaveAccessibleName("Status: Todo");
+  await chooseFromChip(chosen, "Todo");
+  await closeAndPressC("Backlog");
+  await expect(chosen).toHaveAccessibleName("Status: Todo");
+});
+
+test("at 390 pixels the longest team name without a break wraps in an empty view", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await api.request(createProjectRoute, {
+    body: { key: `V${suffix().toUpperCase()}`, name: "W".repeat(80) },
+  });
+  const reader = await newReader(api, project);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  for (const view of ["", "/active", "/backlog"]) {
+    await page.goto(`/teams/${project.key}${view}`);
+    await expect(
+      page.getByRole("button", { name: "Create task", exact: true }),
+    ).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  }
 });
 
 test("view=board and view=list in the address override the layout for that visit and are never saved", async ({

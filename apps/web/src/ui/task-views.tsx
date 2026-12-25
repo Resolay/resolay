@@ -9,6 +9,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   type CSSProperties,
+  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -59,7 +60,8 @@ function focusTheTask(container: HTMLElement, task: ListedTask) {
   const moved = links.find(
     (link) => link.getAttribute("href") === `/tasks/${task.identifier}`,
   );
-  (moved ?? links[0])?.focus();
+  const tab = document.querySelector<HTMLElement>('main [aria-current="page"]');
+  (moved ?? links[0] ?? tab)?.focus();
 }
 
 function focusAfterTheListMoves(
@@ -460,9 +462,10 @@ function WriteProblem({ write }: { write: TaskWrite }) {
 type ViewProps = {
   groups: TaskGroup<TaskRowData>[];
   presentation: TaskPresentation;
+  empty?: ReactNode;
 };
 
-export function TaskList({ groups, presentation }: ViewProps) {
+export function TaskList({ groups, presentation, empty }: ViewProps) {
   const listRef = useRowNavigation<HTMLDivElement>();
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
@@ -490,6 +493,7 @@ export function TaskList({ groups, presentation }: ViewProps) {
       }
     >
       <WriteProblem write={write} />
+      {groups.length === 0 ? empty : null}
       {groups.map((group) =>
         group.heading === null ? (
           <div key={group.key}>{rowsOf(group)}</div>
@@ -507,6 +511,7 @@ export function TaskList({ groups, presentation }: ViewProps) {
 export function TaskBoard({
   groups,
   presentation,
+  empty,
   onNewTaskIn,
 }: ViewProps & { onNewTaskIn?: ((status: Status) => void) | undefined }) {
   const boardRef = useRowNavigation<HTMLElement>("column");
@@ -543,7 +548,8 @@ export function TaskBoard({
   return (
     <div className="mt-4 grid grid-cols-1 gap-3">
       <WriteProblem write={write} />
-      <div className="relative min-w-0 px-2">
+      {groups.length === 0 ? empty : null}
+      <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
           ref={boardRef}
           aria-label="Board"

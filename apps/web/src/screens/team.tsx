@@ -259,18 +259,15 @@ function ProjectTaskResults({
   const { openComposer } = useCommandHost();
   const onBoard = display.layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[display.layout]];
-  if (tasks.length === 0 && !(onBoard && showEmptyGroups)) {
-    const { label, types } = teamViews[viewType];
-    return (
-      <EmptyState
-        title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}
-        action={<NewTask context={newTask} label="Create task" />}
-      >
-        {types ? "Create a task in" : "Create the first task of"} {project.name}
-        .
-      </EmptyState>
-    );
-  }
+  const { label, types } = teamViews[viewType];
+  const empty = (
+    <EmptyState
+      title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}
+      action={<NewTask context={newTask} label="Create task" />}
+    >
+      {types ? "Create a task in" : "Create the first task of"} {project.name}.
+    </EmptyState>
+  );
   const rows = taskRows(tasks, statuses, me.id);
   const grouping = onBoard
     ? boardGrouping(display.taskGrouping)
@@ -279,7 +276,10 @@ function ProjectTaskResults({
     statuses: groupStatuses,
     activityDate: localActivityDate,
   });
-  const groups = showEmptyGroups ? allGroups : withoutEmptyGroups(allGroups);
+  const groups =
+    showEmptyGroups && (onBoard || tasks.length > 0)
+      ? allGroups
+      : withoutEmptyGroups(allGroups);
   const presentation = {
     fields: display,
     statusInHeading: grouping === "status",
@@ -290,6 +290,7 @@ function ProjectTaskResults({
       <TaskBoard
         groups={groups}
         presentation={presentation}
+        empty={empty}
         onNewTaskIn={(status) =>
           openComposer({ projectId: project.id, statusId: status.id })
         }
@@ -298,7 +299,7 @@ function ProjectTaskResults({
   }
   return (
     <div className="mx-auto max-w-248">
-      <TaskList groups={groups} presentation={presentation} />
+      <TaskList groups={groups} presentation={presentation} empty={empty} />
     </div>
   );
 }

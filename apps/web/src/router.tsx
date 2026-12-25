@@ -322,7 +322,7 @@ const projectRoute = createRoute({
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        href: `${location.pathname.replace(/^\/teams\/[^/]+/, `/teams/${encodeURIComponent(project.key)}`)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+        href: `${location.pathname.replace(/^\/teams\/[^/]+/i, `/teams/${encodeURIComponent(project.key)}`)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
         replace: true,
       });
     }
