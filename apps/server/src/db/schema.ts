@@ -34,6 +34,7 @@ import {
   type TaskChangeId,
   type TaskChanges,
   type TaskId,
+  TeamViewType,
   TeamVisibility,
   type ViewPreferencesId,
   ViewPreferencesType,
@@ -1564,7 +1565,7 @@ export const viewPreferences = pgTable(
     ),
     check(
       "view_preferences_project",
-      sql`(${table.viewType} = 'allTasks') = (${table.projectId} IS NOT NULL)`,
+      sql`(${table.viewType} IN (${literalList(TeamViewType.options)})) = (${table.projectId} IS NOT NULL)`,
     ),
     unique("view_preferences_scope")
       .on(table.type, table.viewType, table.projectId, table.userId)
