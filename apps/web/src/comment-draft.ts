@@ -1,113 +1,49 @@
 import type { ActorId, TaskId } from "@resolay/schema";
 
-export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type Stored = { userId: string; drafts: Record<string, string> };
+const key = "resolay-comment-drafts";
 
-type StoredDrafts = {
-  userId: string;
-  drafts: Record<string, string>;
-};
-
-const storageKey = "resolay-comment-drafts";
-
-function defaultStorage(): DraftStorage | null {
+function read(): Stored | null {
   try {
-    return globalThis.sessionStorage ?? null;
+    const raw = globalThis.sessionStorage?.getItem(key);
+    return raw ? (JSON.parse(raw) as Stored) : null;
   } catch {
     return null;
   }
 }
 
-function remove(storage: DraftStorage | null): void {
+function write(stored: Stored | null): void {
   try {
-    storage?.removeItem(storageKey);
+    if (!stored || Object.keys(stored.drafts).length === 0)
+      globalThis.sessionStorage?.removeItem(key);
+    else globalThis.sessionStorage?.setItem(key, JSON.stringify(stored));
   } catch {}
 }
 
-function read(storage: DraftStorage | null): StoredDrafts | null {
-  let raw: string | null;
-  try {
-    raw = storage?.getItem(storageKey) ?? null;
-  } catch {
-    return null;
-  }
-  if (raw === null) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      typeof (parsed as { userId?: unknown }).userId !== "string"
-    ) {
-      remove(storage);
-      return null;
-    }
-    const entries = (parsed as { drafts?: unknown }).drafts;
-    if (
-      typeof entries !== "object" ||
-      entries === null ||
-      Array.isArray(entries)
-    ) {
-      remove(storage);
-      return null;
-    }
-    const drafts: Record<string, string> = {};
-    for (const [key, value] of Object.entries(entries)) {
-      if (typeof value === "string") drafts[key] = value;
-    }
-    return { userId: (parsed as { userId: string }).userId, drafts };
-  } catch {
-    remove(storage);
-    return null;
-  }
+export function keptCommentDraft(user: ActorId, task: TaskId): string {
+  const stored = read();
+  if (!stored) return "";
+  if (stored.userId === user) return stored.drafts[task] ?? "";
+  write(null);
+  return "";
 }
 
-function write(storage: DraftStorage | null, stored: StoredDrafts): void {
-  if (Object.keys(stored.drafts).length === 0) {
-    remove(storage);
-    return;
-  }
-  try {
-    storage?.setItem(storageKey, JSON.stringify(stored));
-  } catch {}
+export function keepCommentDraft(user: ActorId, task: TaskId, text: string) {
+  const stored = read();
+  const drafts = stored?.userId === user ? { ...stored.drafts } : {};
+  if (text.trim() === "") delete drafts[task];
+  else drafts[task] = text;
+  write({ userId: user, drafts });
 }
 
-export function keptCommentDraft(
-  userId: ActorId,
-  taskId: TaskId,
-  storage: DraftStorage | null = defaultStorage(),
-): string {
-  const stored = read(storage);
-  if (stored === null) return "";
-  if (stored.userId !== userId) {
-    remove(storage);
-    return "";
-  }
-  return Object.hasOwn(stored.drafts, taskId)
-    ? (stored.drafts[taskId] ?? "")
-    : "";
+export function forgetSentCommentDraft(
+  user: ActorId,
+  task: TaskId,
+  sent: string,
+) {
+  if (keptCommentDraft(user, task) === sent) keepCommentDraft(user, task, "");
 }
 
-export function keepCommentDraft(
-  userId: ActorId,
-  taskId: TaskId,
-  text: string,
-  storage: DraftStorage | null = defaultStorage(),
-): void {
-  const stored = read(storage);
-  const drafts = stored?.userId === userId ? { ...stored.drafts } : {};
-  if (text.trim() === "") delete drafts[taskId];
-  else drafts[taskId] = text;
-  write(storage, { userId, drafts });
-}
-
-export function forgetCommentDrafts(
-  keepForUserId?: string,
-  storage: DraftStorage | null = defaultStorage(),
-): void {
-  if (keepForUserId === undefined) {
-    remove(storage);
-    return;
-  }
-  const stored = read(storage);
-  if (stored !== null && stored.userId !== keepForUserId) remove(storage);
+export function forgetCommentDrafts(keepForUserId?: string): void {
+  if (!keepForUserId || read()?.userId !== keepForUserId) write(null);
 }

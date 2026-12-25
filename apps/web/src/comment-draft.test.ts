@@ -1,8 +1,8 @@
 import { ActorId, TaskId } from "@resolay/schema";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-  type DraftStorage,
   forgetCommentDrafts,
+  forgetSentCommentDraft,
   keepCommentDraft,
   keptCommentDraft,
 } from "./comment-draft.ts";
@@ -12,29 +12,29 @@ const grace = ActorId.parse("01938f3e-0000-7000-8000-000000000022");
 const firstTask = TaskId.parse("01938f3e-0000-7000-8000-000000000031");
 const secondTask = TaskId.parse("01938f3e-0000-7000-8000-000000000032");
 
-function memoryStorage(): DraftStorage & { data: Map<string, string> } {
+function installMemoryStorage() {
   const data = new Map<string, string>();
-  return {
-    data,
-    getItem: (key) => data.get(key) ?? null,
-    setItem: (key, value) => {
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
       data.set(key, value);
     },
-    removeItem: (key) => {
+    removeItem: (key: string) => {
       data.delete(key);
     },
-  };
+  });
+  return data;
 }
 
-function refusingStorage(): DraftStorage {
+function installRefusingStorage() {
   const refuse = () => {
     throw new DOMException("Storage refused", "QuotaExceededError");
   };
-  return {
+  vi.stubGlobal("sessionStorage", {
     getItem: refuse,
     setItem: refuse,
     removeItem: refuse,
-  };
+  });
 }
 
 afterEach(() => {
@@ -43,76 +43,82 @@ afterEach(() => {
 
 describe("comment draft store", () => {
   test("keeps one draft per task for the signed-in person and removes it when emptied", () => {
-    const storage = memoryStorage();
-    keepCommentDraft(ada, firstTask, "First comment", storage);
-    keepCommentDraft(ada, secondTask, "Second comment", storage);
+    const data = installMemoryStorage();
+    keepCommentDraft(ada, firstTask, "First comment");
+    keepCommentDraft(ada, secondTask, "Second comment");
 
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("First comment");
-    expect(keptCommentDraft(ada, secondTask, storage)).toBe("Second comment");
+    expect(keptCommentDraft(ada, firstTask)).toBe("First comment");
+    expect(keptCommentDraft(ada, secondTask)).toBe("Second comment");
 
-    keepCommentDraft(ada, firstTask, "   ", storage);
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("");
-    expect(keptCommentDraft(ada, secondTask, storage)).toBe("Second comment");
+    keepCommentDraft(ada, firstTask, "   ");
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
+    expect(keptCommentDraft(ada, secondTask)).toBe("Second comment");
 
-    keepCommentDraft(ada, secondTask, "", storage);
-    expect(keptCommentDraft(ada, secondTask, storage)).toBe("");
-    expect(storage.data.size).toBe(0);
+    keepCommentDraft(ada, secondTask, "");
+    expect(keptCommentDraft(ada, secondTask)).toBe("");
+    expect(data.size).toBe(0);
   });
 
   test("deletes the first person's drafts when another person reads or writes", () => {
-    const storage = memoryStorage();
-    keepCommentDraft(ada, firstTask, "Ada's note", storage);
+    const data = installMemoryStorage();
+    keepCommentDraft(ada, firstTask, "Ada's note");
 
-    expect(keptCommentDraft(grace, firstTask, storage)).toBe("");
-    expect(storage.data.size).toBe(0);
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("");
+    expect(keptCommentDraft(grace, firstTask)).toBe("");
+    expect(data.size).toBe(0);
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
 
-    keepCommentDraft(ada, firstTask, "Ada's second note", storage);
-    keepCommentDraft(grace, secondTask, "Grace's note", storage);
+    keepCommentDraft(ada, firstTask, "Ada's second note");
+    keepCommentDraft(grace, secondTask, "Grace's note");
 
-    expect(keptCommentDraft(grace, firstTask, storage)).toBe("");
-    expect(keptCommentDraft(grace, secondTask, storage)).toBe("Grace's note");
+    expect(keptCommentDraft(grace, firstTask)).toBe("");
+    expect(keptCommentDraft(grace, secondTask)).toBe("Grace's note");
   });
 
   test("forgets all drafts on sign-out and forgets only another person's drafts when keeping a person", () => {
-    const storage = memoryStorage();
-    keepCommentDraft(ada, firstTask, "Keep for Ada", storage);
+    const data = installMemoryStorage();
+    keepCommentDraft(ada, firstTask, "Keep for Ada");
 
-    forgetCommentDrafts(ada, storage);
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("Keep for Ada");
+    forgetCommentDrafts(ada);
+    expect(keptCommentDraft(ada, firstTask)).toBe("Keep for Ada");
 
-    forgetCommentDrafts(grace, storage);
-    expect(storage.data.size).toBe(0);
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("");
+    forgetCommentDrafts(grace);
+    expect(data.size).toBe(0);
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
 
-    keepCommentDraft(ada, firstTask, "Cleared on sign-out", storage);
-    forgetCommentDrafts(undefined, storage);
-    expect(storage.data.size).toBe(0);
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("");
+    keepCommentDraft(ada, firstTask, "Cleared on sign-out");
+    forgetCommentDrafts();
+    expect(data.size).toBe(0);
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
   });
 
-  test("ignores and clears corrupt stored data", () => {
-    const storage = memoryStorage();
-    storage.setItem("resolay-comment-drafts", "{not json");
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("");
-    expect(storage.data.size).toBe(0);
+  test("deletes a sent draft only when storage still holds the sent text", () => {
+    const data = installMemoryStorage();
+    keepCommentDraft(ada, firstTask, "New text typed after returning");
 
-    storage.setItem(
-      "resolay-comment-drafts",
-      JSON.stringify({ userId: ada, drafts: [] }),
+    forgetSentCommentDraft(ada, firstTask, "Earlier sent text");
+    expect(keptCommentDraft(ada, firstTask)).toBe(
+      "New text typed after returning",
     );
-    expect(keptCommentDraft(ada, firstTask, storage)).toBe("");
-    expect(storage.data.size).toBe(0);
+
+    forgetSentCommentDraft(ada, firstTask, "New text typed after returning");
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
+    expect(data.size).toBe(0);
+  });
+
+  test("treats unparseable stored data as empty", () => {
+    const data = installMemoryStorage();
+    data.set("resolay-comment-drafts", "{not json");
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
   });
 
   test("does not throw when storage is refused or sessionStorage is blocked", () => {
-    const refused = refusingStorage();
+    installRefusingStorage();
     expect(() =>
-      keepCommentDraft(ada, firstTask, "Still typing", refused),
+      keepCommentDraft(ada, firstTask, "Still typing"),
     ).not.toThrow();
-    expect(keptCommentDraft(ada, firstTask, refused)).toBe("");
-    expect(() => forgetCommentDrafts(undefined, refused)).not.toThrow();
-    expect(() => forgetCommentDrafts(ada, refused)).not.toThrow();
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
+    expect(() => forgetCommentDrafts()).not.toThrow();
+    expect(() => forgetCommentDrafts(ada)).not.toThrow();
 
     Object.defineProperty(globalThis, "sessionStorage", {
       configurable: true,

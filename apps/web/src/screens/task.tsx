@@ -52,7 +52,11 @@ import {
   usersQuery,
 } from "../api.ts";
 import { describeChange, type Names } from "../changes.ts";
-import { keepCommentDraft, keptCommentDraft } from "../comment-draft.ts";
+import {
+  forgetSentCommentDraft,
+  keepCommentDraft,
+  keptCommentDraft,
+} from "../comment-draft.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
 import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
@@ -1229,9 +1233,11 @@ function CommentForm({
         body: { body: text },
       }),
     onSuccess: async (_, sent) => {
+      forgetSentCommentDraft(me.id, taskId, sent);
       if (typed.current === sent) {
         editor.current?.setMarkdown("");
-        edit("");
+        typed.current = "";
+        setBody("");
       }
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
     },
