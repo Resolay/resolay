@@ -355,7 +355,7 @@ function Holder({
   return task.delegateId === null ? null : (
     <span
       id={id}
-      className={`min-w-0 max-w-full truncate text-xs text-ink-muted ${inRow ? "max-md:shrink-0 md:order-1 md:max-w-48" : ""}`}
+      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? "max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48" : ""}`}
     >
       Delegated to{" "}
       {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}

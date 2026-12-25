@@ -45,7 +45,7 @@ test("a client error is not retried", () => {
 
 describe("apiFetch", () => {
   const origin = "https://resolay.example.test";
-  const tasksUrl = "/api/v1/tasks?holder=me";
+  const tasksUrl = "/api/v1/tasks?assignee=me";
   const comment = { method: "POST", body: "{}" };
 
   function inABrowser({ onLine = true, controlled = true } = {}) {
@@ -168,7 +168,7 @@ describe("apiFetch", () => {
     ["on a page no worker controls", tasksUrl, {}, false],
     [
       "on another origin",
-      "https://other.example.test/api/v1/tasks?holder=me",
+      "https://other.example.test/api/v1/tasks?assignee=me",
       {},
       true,
     ],
