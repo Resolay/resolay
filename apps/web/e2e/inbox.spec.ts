@@ -397,58 +397,66 @@ test("an address such as /inbox?tab=priority marks the shown tab as current", as
   await expect(priority).not.toHaveAttribute("aria-current");
 });
 
-test("on an open Inbox page, the next light poll updates both counts after a new notification and leaves the list alone when nothing changed", async ({
-  page,
-}) => {
-  const { reader, assign, commentOnTaskOfReader } = await setUp();
-  await assign("Sign the lease");
-  await untilInbox(reader, [
-    { title: "Sign the lease", type: "taskAssignedToYou" },
-  ]);
+test.describe("while the page does not follow changes", () => {
+  test.use({ serviceWorkers: "block" });
 
-  let listReads = 0;
-  page.on("request", (request) => {
-    if (
-      request.method() === "GET" &&
-      request.url().includes("/api/v1/notifications?includeSnoozed=true")
-    ) {
-      listReads++;
-    }
+  test("on an open Inbox page, the next light poll updates both counts after a new notification and leaves the list alone when nothing changed", async ({
+    page,
+  }) => {
+    const { reader, assign, commentOnTaskOfReader } = await setUp();
+    await assign("Sign the lease");
+    await untilInbox(reader, [
+      { title: "Sign the lease", type: "taskAssignedToYou" },
+    ]);
+
+    let listReads = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "GET" &&
+        request.url().includes("/api/v1/notifications?includeSnoozed=true")
+      ) {
+        listReads++;
+      }
+    });
+
+    await page.clock.install();
+    await openInbox(page, reader);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const tabs = page.getByRole("navigation", { name: "Inbox" });
+    const priority = tabs.getByRole("link", { name: /^Priority/ });
+    const other = tabs.getByRole("link", { name: /^Other/ });
+    await expect(
+      nav.getByRole("link", { name: "Inbox 1 unread" }),
+    ).toBeVisible();
+    await expect(priority).toHaveAccessibleName("Priority 1 unread");
+    await expect(other).toHaveAccessibleName("Other");
+    const readsAfterOpen = listReads;
+    await stopFollowingChanges(page);
+
+    const unchangedPoll = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        response.url().includes("/api/v1/notifications?unreadOnly=true"),
+    );
+    await page.clock.fastForward(30_000);
+    expect((await unchangedPoll).status()).toBe(200);
+    expect(listReads).toBe(readsAfterOpen);
+
+    await commentOnTaskOfReader("Paint the lobby");
+    await untilInbox(reader, [
+      { title: "Paint the lobby", type: "taskNewComment" },
+      { title: "Sign the lease", type: "taskAssignedToYou" },
+    ]);
+
+    await page.clock.fastForward(30_000);
+
+    await expect(
+      nav.getByRole("link", { name: "Inbox 2 unread" }),
+    ).toBeVisible();
+    await expect(priority).toHaveAccessibleName("Priority 1 unread");
+    await expect(other).toHaveAccessibleName("Other 1 unread");
+    expect(listReads).toBe(readsAfterOpen + 1);
   });
-
-  await page.clock.install();
-  await openInbox(page, reader);
-  const nav = page.getByRole("navigation", { name: "Main" });
-  const tabs = page.getByRole("navigation", { name: "Inbox" });
-  const priority = tabs.getByRole("link", { name: /^Priority/ });
-  const other = tabs.getByRole("link", { name: /^Other/ });
-  await expect(nav.getByRole("link", { name: "Inbox 1 unread" })).toBeVisible();
-  await expect(priority).toHaveAccessibleName("Priority 1 unread");
-  await expect(other).toHaveAccessibleName("Other");
-  const readsAfterOpen = listReads;
-  await stopFollowingChanges(page);
-
-  const unchangedPoll = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      response.url().includes("/api/v1/notifications?unreadOnly=true"),
-  );
-  await page.clock.fastForward(30_000);
-  expect((await unchangedPoll).status()).toBe(200);
-  expect(listReads).toBe(readsAfterOpen);
-
-  await commentOnTaskOfReader("Paint the lobby");
-  await untilInbox(reader, [
-    { title: "Paint the lobby", type: "taskNewComment" },
-    { title: "Sign the lease", type: "taskAssignedToYou" },
-  ]);
-
-  await page.clock.fastForward(30_000);
-
-  await expect(nav.getByRole("link", { name: "Inbox 2 unread" })).toBeVisible();
-  await expect(priority).toHaveAccessibleName("Priority 1 unread");
-  await expect(other).toHaveAccessibleName("Other 1 unread");
-  expect(listReads).toBe(readsAfterOpen + 1);
 });
 
 test.describe("while the server's answer names no tab", () => {
