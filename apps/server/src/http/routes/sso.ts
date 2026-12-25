@@ -283,7 +283,7 @@ export function registerSsoRoutes(
               : "changed",
           sessionHash: flow.link.sessionHash,
         }
-      : { kind: "sign-in", slug, returnTo: flow.returnTo };
+      : { kind: "sign-in", slug, returnTo: flow.returnTo, replaced: presented };
     const found = await findProvider(db, slug);
     const provider = enabledWith(found, "oidc");
     const refuseAttempt = (reason: SsoDenyReason) =>

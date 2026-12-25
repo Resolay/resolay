@@ -32,7 +32,7 @@ import {
 } from "../../auth/sso/saml.ts";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
-import type { AppEnv } from "../caller.ts";
+import { type AppEnv, sessionHashOfCaller } from "../caller.ts";
 import { problem } from "../problem.ts";
 import {
   ReturnPath,
@@ -52,6 +52,7 @@ const SamlFlowCookie = z.object({
   slug: ProviderSlug,
   link: SessionLink.nullable(),
   returnTo: ReturnPath.nullable().default(null),
+  replaced: z.string().nullable().default(null),
   expiresAt: z.number(),
 });
 type SamlFlowCookie = z.infer<typeof SamlFlowCookie>;
@@ -124,6 +125,7 @@ export function samlFlow({
             }
           : null,
       returnTo: intent.kind === "sign-in" ? intent.returnTo : null,
+      replaced: intent.kind === "sign-in" ? sessionHashOfCaller(c) : null,
       expiresAt: Date.now() + samlFlowLifetimeSeconds * 1000,
     };
     setCookie(
@@ -186,7 +188,12 @@ export function registerSamlRoutes(
     const { slug } = c.req.valid("param");
     const { SAMLResponse } = c.req.valid("form");
     const flow = flows.take(c, slug);
-    const signIn: SsoAttempt = { kind: "sign-in", slug, returnTo: null };
+    const signIn: SsoAttempt = {
+      kind: "sign-in",
+      slug,
+      returnTo: null,
+      replaced: null,
+    };
     const started: SsoAttempt = flow?.link
       ? {
           kind: "link",
@@ -227,7 +234,7 @@ export function registerSamlRoutes(
     if (!flow.link || started.kind !== "link") {
       return complete(
         c,
-        { ...signIn, returnTo: flow.returnTo },
+        { ...signIn, returnTo: flow.returnTo, replaced: flow.replaced },
         bindingOf(provider),
         null,
         answer.claims,

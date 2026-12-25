@@ -157,6 +157,16 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
+  "session-replacement": {
+    actions: [
+      "holdSession",
+      "commitRegistration",
+      "lockReplacedSession",
+      "moveSubscription",
+      "endReplacedSession",
+    ],
+    invariants: ["registeredSubscriptionMoves"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -519,6 +529,11 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
+    singleWorker: true,
+  },
+  "formal/session-replacement.tla.ts": {
+    inventory: inventory["session-replacement"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/visibility.tla.ts": {
@@ -1043,6 +1058,13 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/session-replacement-move-before-lock.tla.ts": mutant(
+    "session-replacement",
+    "registeredSubscriptionMoves",
+    "holdSession moveSubscription commitRegistration lockReplacedSession endReplacedSession",
+    valueIs("registration", "registered"),
+    valueIs("subscription", "none"),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

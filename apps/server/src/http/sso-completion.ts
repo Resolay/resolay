@@ -31,7 +31,7 @@ export function returnPathOf(
 export type SignInIntent = { kind: "sign-in"; returnTo: ReturnPath | null };
 
 export type SsoAttempt =
-  | (SignInIntent & { slug: ProviderSlug })
+  | (SignInIntent & { slug: ProviderSlug; replaced: string | null })
   | {
       kind: "link";
       slug: ProviderSlug;

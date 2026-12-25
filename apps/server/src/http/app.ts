@@ -17,7 +17,6 @@ import {
   originCheck,
   refuseAnotherPerson,
   refuseUnknownCredentials,
-  renewSession,
   resolveCaller,
   resolveClient,
 } from "./caller.ts";
@@ -118,7 +117,6 @@ export function createApp(dependencies: AppDependencies) {
     originCheck(publicUrl),
     refuseUnknownCredentials,
     refuseAnotherPerson,
-    renewSession(db, publicUrl),
   );
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));

@@ -101,6 +101,7 @@ const me = {
   ...user,
   scopes: ["read", "admin"],
   projects: [],
+  session: null,
   hasPassword: true,
 };
 
@@ -722,6 +723,7 @@ describe("agents", () => {
         projects: [
           { id: ids.project, key: "ENG", name: "Eng", role: "member" },
         ],
+        session: null,
       }),
     );
     const caller = await createClient({
