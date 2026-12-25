@@ -30,12 +30,12 @@ import {
 } from "../src/email/digest.ts";
 import { emailUnsubscribeToken } from "../src/email/unsubscribe-token.ts";
 import {
-  chatMaxAttempts,
-  chatRetryDelaysSeconds,
   type DispatcherDependencies,
   dispatchOnce,
   fanOut,
+  maxAttempts,
   pruneExpired,
+  retryDelaysSeconds,
   sendDue,
 } from "../src/events/dispatcher.ts";
 import { fanOutEventsAfter, inboxCap } from "../src/events/inbox.ts";
@@ -2683,15 +2683,15 @@ describe("SMTP replies", () => {
     const team = await emailTeam();
     const { workspace, receiver } = team;
     const deps = await oneDigest(team);
-    for (let attempt = 1; attempt <= chatMaxAttempts + 1; attempt += 1) {
+    for (let attempt = 1; attempt <= maxAttempts + 1; attempt += 1) {
       receiver.refuseNext(451, "Try again later");
     }
-    for (let attempt = 1; attempt <= chatMaxAttempts; attempt += 1) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const before = await databaseSeconds(workspace);
       await dispatchOnce(deps);
       const after = await databaseSeconds(workspace);
       expect(receiver.dataAttempts()).toBe(attempt);
-      const scheduledDelay = chatRetryDelaysSeconds[attempt - 1];
+      const scheduledDelay = retryDelaysSeconds[attempt - 1];
       if (scheduledDelay === undefined) continue;
       const {
         rows: [retry],
@@ -2706,11 +2706,11 @@ describe("SMTP replies", () => {
       await makeDigestsDue(workspace);
     }
     expect(await digestRows(workspace)).toMatchObject([
-      { state: "dead", attempt: chatMaxAttempts, lastStatus: 451 },
+      { state: "dead", attempt: maxAttempts, lastStatus: 451 },
     ]);
     await makeDigestsDue(workspace);
     await dispatchOnce(deps);
-    expect(receiver.dataAttempts()).toBe(chatMaxAttempts);
+    expect(receiver.dataAttempts()).toBe(maxAttempts);
     expect(receiver.received).toEqual([]);
   }, 15_000);
 
@@ -2727,7 +2727,7 @@ describe("SMTP replies", () => {
     held.letThrough();
     await sending;
 
-    const [firstDelay = Number.NaN] = chatRetryDelaysSeconds;
+    const [firstDelay = Number.NaN] = retryDelaysSeconds;
     const {
       rows: [retry],
     } = await workspace.pool.query<{ due: number }>(
@@ -2753,6 +2753,22 @@ describe("SMTP replies", () => {
     );
     expect(await digestRows(team.workspace)).toMatchObject([
       { state: "succeeded", attempt: 2, lastStatus: 250, lastError: null },
+    ]);
+  });
+
+  test("a digest that waits for a retry does not hold back a later digest of the same person", async () => {
+    const team = await emailTeam();
+    const deps = await oneDigest(team);
+    team.receiver.refuseNext(451, "Try again later");
+    await dispatchOnce(deps);
+    await assignToBob(team, "Beta");
+    await dispatchOnce(deps);
+    expect(notificationLines(onlyMail(team.receiver))).toEqual([
+      "ada assigned ENG-2 Beta to you",
+    ]);
+    expect(await digestRows(team.workspace)).toMatchObject([
+      { state: "pending", attempt: 1, lastStatus: 451 },
+      { state: "succeeded", attempt: 1, lastStatus: 250 },
     ]);
   });
 

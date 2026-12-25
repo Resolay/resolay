@@ -625,8 +625,8 @@ const emailQueue: Queue<EmailPass> = {
   prevSeqColumn: sql.raw("NULL"),
   sendable: sql`true`,
   prunable: sql`${notificationEmail.state} <> 'pending'`,
-  retryDelays: chatRetryDelaysSeconds,
-  retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  retryDelays: retryDelaysSeconds,
+  retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
   prepare: async (deps) => (deps.email ? { ...deps, email: deps.email } : null),
   readBatch: async (pass, claimed) => {
     const digests = await digestsOf(
