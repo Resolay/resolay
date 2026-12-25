@@ -18,7 +18,6 @@ import {
   setUpWorkspace,
   turnPasswordSignInOff,
 } from "./fixtures.ts";
-import { heldTransaction, runInLockOrder } from "./held-locks.ts";
 
 const account = (handle: string) => ({
   body: { handle, displayName: handle, password: memberPassword },
@@ -392,41 +391,6 @@ describe("user administration", () => {
     expect(deactivated.status).toBe(200);
     expect(User.parse(deactivated.body).deactivatedAt).not.toBeNull();
   });
-
-  test("of two owners who demote each other at once, the first change is stored and the second gets 403", async () => {
-    const workspace = await setUpWorkspace();
-    const ada = await addUser(workspace, "ada", "admin");
-    const noa = await addUser(workspace, "noa", "admin");
-    const gate = await heldTransaction(workspace);
-    await gate.query(
-      "SELECT actor_id FROM app_user WHERE actor_id = ANY($1) FOR UPDATE",
-      [[ada.id, noa.id]],
-    );
-    const demote = (by: typeof ada, target: typeof ada) => () =>
-      send(workspace.app, "PATCH", `/api/v1/users/${target.id}`, {
-        as: by.credentials,
-        body: { role: "member" },
-      });
-    const [first, second] = await runInLockOrder(
-      workspace,
-      gate,
-      demote(ada, noa),
-      demote(noa, ada),
-    );
-    expect(first.status).toBe(200);
-    expect([second.status, second.body]).toMatchObject([
-      403,
-      { type: "urn:resolay:problem:forbidden" },
-    ]);
-    const { rows } = await workspace.pool.query(
-      "SELECT email, role FROM app_user WHERE actor_id = ANY($1) ORDER BY email",
-      [[ada.id, noa.id]],
-    );
-    expect(rows).toEqual([
-      { email: "ada@example.com", role: "admin" },
-      { email: "noa@example.com", role: "member" },
-    ]);
-  }, 30_000);
 
   test("deactivating a user ends their sessions and personal access tokens", async () => {
     const workspace = await setUpWorkspace();

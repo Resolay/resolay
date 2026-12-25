@@ -12,7 +12,12 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { heldTransaction, runInLockOrder } from "./held-locks.ts";
+import {
+  heldTransaction,
+  runInLockOrder,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { newTask, person, readTask } from "./task-fixtures.ts";
 import {
   auditRows,
@@ -27,7 +32,7 @@ function printedPassword(output: string): string {
 
 function lastOwner(email: string): UsageError {
   return new UsageError(
-    `${email} is the last active owner. Run \`admin transfer-break-glass --to <email>\` first.`,
+    `${email} is the last active owner. Make another person an admin first: on Members, or with \`admin transfer-break-glass\` or \`admin create\`.`,
   );
 }
 
@@ -43,6 +48,11 @@ async function holdOwnerRows(workspace: Workspace) {
   await gate.query("SELECT actor_id FROM app_user WHERE owner FOR UPDATE");
   return gate;
 }
+
+const forbidden = [
+  403,
+  expect.objectContaining({ type: "urn:resolay:problem:forbidden" }),
+];
 
 function deactivation(workspace: Workspace, email: string) {
   return () =>
@@ -285,6 +295,26 @@ describe("resolay-server admin", () => {
     30_000,
   );
 
+  test("deactivate refuses the only owner it holds when another person became an owner while it waited, and works when run again", async () => {
+    const workspace = await setUpWorkspace();
+    await addUser(workspace, "mia");
+    const deactivate = deactivation(workspace, "root@example.com");
+    const gate = await holdOwnerRows(workspace);
+    const waiting = deactivate();
+    settledBeforeTeardown(waiting);
+    await untilWaitingOnALock(workspace, {
+      waiters: [waiting],
+      blockedBy: gate.pid,
+    });
+    await gate.query(
+      "UPDATE app_user SET role = 'admin' WHERE email = 'mia@example.com'",
+    );
+    await gate.end("COMMIT");
+    expect(await waiting).toEqual(lastOwner("root@example.com"));
+    expect(await deactivate()).toBe("deactivated");
+    expect(await activeOwners(workspace)).toEqual(["mia@example.com"]);
+  }, 30_000);
+
   test.each(["the deactivation", "the demotion"] as const)(
     "a deactivation of an owner and that owner's demotion of the other owner at once leave an active owner, with %s first",
     async (first) => {
@@ -295,7 +325,7 @@ describe("resolay-server admin", () => {
         send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
           as: workspace.admin,
           body: { role: "member" },
-        }).then(({ status }) => status);
+        }).then(({ status, body }) => [status, body]);
       const shellFirst = first === "the deactivation";
       const outcomes = await runInLockOrder<unknown>(
         workspace,
@@ -305,8 +335,11 @@ describe("resolay-server admin", () => {
       );
       expect(outcomes).toEqual(
         shellFirst
-          ? ["deactivated", 403]
-          : [200, lastOwner("root@example.com")],
+          ? ["deactivated", forbidden]
+          : [
+              [200, expect.objectContaining({ role: "member" })],
+              lastOwner("root@example.com"),
+            ],
       );
       expect(await activeOwners(workspace)).toEqual([
         shellFirst ? "ada@example.com" : "root@example.com",
@@ -325,9 +358,9 @@ describe("resolay-server admin", () => {
       () =>
         send(workspace.app, "DELETE", `/api/v1/users/${ada.id}/totp`, {
           as: workspace.admin,
-        }).then(({ status }) => status),
+        }).then(({ status, body }) => [status, body]),
     );
-    expect(outcomes).toEqual(["deactivated", 403]);
+    expect(outcomes).toEqual(["deactivated", forbidden]);
   }, 30_000);
 
   test("deactivate works on the break-glass admin and ends its access", async () => {

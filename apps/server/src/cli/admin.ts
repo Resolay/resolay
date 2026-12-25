@@ -424,7 +424,7 @@ async function deactivate(db: Database, values: Values): Promise<void> {
     if (!row) return { result: false, events: [] };
     if (lastOwner) {
       throw new UsageError(
-        `${email} is the last active owner. Run \`admin transfer-break-glass --to <email>\` first.`,
+        `${email} is the last active owner. Make another person an admin first: on Members, or with \`admin transfer-break-glass\` or \`admin create\`.`,
       );
     }
     const before = toUser(row);

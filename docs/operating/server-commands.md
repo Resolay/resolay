@@ -23,4 +23,4 @@ The `admin` commands read the same [configuration](../install/configuration.md) 
 
 `create` and `reset-password` print a generated password, or read one from stdin with `--password-stdin`. `create` also takes `--display-name`, which defaults to the handle. Before setup it takes `--workspace-name`, which defaults to `Resolay`.
 
-`deactivate` refuses the last active workspace owner. Make another user an owner first with `transfer-break-glass`, or with `create` when there is nobody to transfer to.
+`deactivate` refuses the last active workspace owner. Make another person an admin first: change their role under **Members** in the settings, run `transfer-break-glass` for a person who has a password and no linked identity, or run `create` for a new admin. The command waits for writes by active owners that are under way. Run it again when it refuses although another owner was just made.
