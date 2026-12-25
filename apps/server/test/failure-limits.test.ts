@@ -6,12 +6,18 @@ import {
 import { sql } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
 import { audit } from "../src/auth/audit.ts";
+import {
+  knownBrowserCookieName,
+  knownBrowserFailuresInAll,
+} from "../src/auth/known-browsers.ts";
 import { rotateAdminClientSecret } from "../src/auth/oauth/clients.ts";
-import { sha256 } from "../src/auth/secrets.ts";
+import { hashPassword, sha256 } from "../src/auth/secrets.ts";
 import {
   enforceFailureLimits,
   failureLimits,
   failureWindowMinutes,
+  signInFailureLimit,
+  signInFailureWindowMinutes,
 } from "../src/auth/throttle.ts";
 import { rotateAgentSecret } from "../src/db/agents.ts";
 import { database, one, type Transaction } from "../src/db/client.ts";
@@ -20,7 +26,10 @@ import { appFor, type Sent, send, sendForm, type TestApp } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
+  addUser,
+  adminId,
   adminPassword,
+  memberPassword,
   oauthRefused,
   requestToken,
   setUpWorkspace,
@@ -118,6 +127,7 @@ function expectRetryAfterWithinAMinuteBefore(sent: Sent, seconds: number) {
 }
 
 const fiveMinutesIntoTheWindow = (failureWindowMinutes - 5) * 60;
+const fiveMinutesIntoTheSignInWindow = (signInFailureWindowMinutes - 5) * 60;
 
 async function ageFailures(workspace: Workspace, minutes: number) {
   await workspace.pool.query(
@@ -146,14 +156,14 @@ describe("password sign-in failure limits", () => {
       await tx.execute(sql`
         INSERT INTO auth_audit (action, outcome, detail)
         SELECT 'login', 'failure', ${JSON.stringify(attempt.detail)}::jsonb
-        FROM generate_series(1, ${failureLimits["account-ip"]}::int)
+        FROM generate_series(1, ${signInFailureLimit}::int)
       `);
       expect(await enforceFailureLimits(tx, attempt, client)).toBeGreaterThan(
         0,
       );
       await tx.execute(sql`
         UPDATE auth_audit
-        SET at = transaction_timestamp() - make_interval(mins => ${failureWindowMinutes})
+        SET at = transaction_timestamp() - make_interval(mins => ${signInFailureWindowMinutes})
           + (clock_timestamp() - transaction_timestamp()) / 2
         WHERE action = 'login' AND outcome = 'failure'
       `);
@@ -168,12 +178,12 @@ describe("password sign-in failure limits", () => {
     const client = { ip: "192.0.2.27", userAgent: null };
     const nextCheckAt = await db.transaction(async (tx) => {
       const { rows } = await tx.execute<{ at: string }>(sql`
-        SELECT (clock_timestamp() + make_interval(mins => ${failureWindowMinutes}))::text AS at
+        SELECT (clock_timestamp() + make_interval(mins => ${signInFailureWindowMinutes}))::text AS at
       `);
       await tx.execute(sql`
         INSERT INTO auth_audit (at, action, outcome, ip, detail)
         SELECT clock_timestamp(), 'login', 'failure', ${client.ip}::inet, ${JSON.stringify(attempt.detail)}::jsonb
-        FROM generate_series(1, ${failureLimits["account-ip"] - 1}::int)
+        FROM generate_series(1, ${signInFailureLimit - 1}::int)
       `);
       expect(await enforceFailureLimits(tx, attempt, client)).toBeNull();
       await audit(tx, {
@@ -233,7 +243,7 @@ describe("password sign-in failure limits", () => {
   });
 
   test(
-    `after ${failureLimits.account} failures for one email from any mix of addresses, the next attempt is refused with the same 429 whether or not the account exists, and the right password is not checked`,
+    `after ${signInFailureLimit} failures for one email from any mix of addresses, the next attempt is refused with the same 429 whether or not the account exists, and the right password is not checked`,
     slow,
     async () => {
       const workspace = await workspaceAtOneInstant();
@@ -243,7 +253,7 @@ describe("password sign-in failure limits", () => {
       ] as const) {
         await failSignIns(
           workspace.app,
-          spread(failureLimits.account, (n) => ({
+          spread(signInFailureLimit, (n) => ({
             email,
             peer: visitor(offset + n),
           })),
@@ -260,8 +270,14 @@ describe("password sign-in failure limits", () => {
       expect(secretChecks.passwords).toBe(checksBefore);
       expect(existing.status).toBe(429);
       expect(existing.body).toMatchObject({ title: expect.any(String) });
-      expectRetryAfterWithinAMinuteBefore(existing, fiveMinutesIntoTheWindow);
-      expectRetryAfterWithinAMinuteBefore(unknown, fiveMinutesIntoTheWindow);
+      expectRetryAfterWithinAMinuteBefore(
+        existing,
+        fiveMinutesIntoTheSignInWindow,
+      );
+      expectRetryAfterWithinAMinuteBefore(
+        unknown,
+        fiveMinutesIntoTheSignInWindow,
+      );
       expect(answerButTheCountdown(existing)).toEqual(
         answerButTheCountdown(unknown),
       );
@@ -299,7 +315,7 @@ describe("password sign-in failure limits", () => {
       const workspace = await setUpWorkspace();
       await failSignIns(
         workspace.app,
-        spread(failureLimits.account, (n) => ({
+        spread(signInFailureLimit, (n) => ({
           email: rootEmail,
           peer: visitor(n),
         })),
@@ -308,7 +324,7 @@ describe("password sign-in failure limits", () => {
         peer: visitor(500),
       });
       expect(blocked.status).toBe(429);
-      await ageFailures(workspace, failureWindowMinutes + 1);
+      await ageFailures(workspace, signInFailureWindowMinutes + 1);
       const signedIn = await signIn(workspace.app, rootEmail, adminPassword, {
         peer: visitor(500),
       });
@@ -324,7 +340,7 @@ describe("password sign-in failure limits", () => {
       const peer = visitor(1);
       await failSignIns(
         workspace.app,
-        spread(failureLimits["account-ip"], () => ({ email: rootEmail, peer })),
+        spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
       );
       for (let refused = 0; refused < 100; refused++) {
         const sent = await signIn(workspace.app, rootEmail, adminPassword, {
@@ -340,10 +356,280 @@ describe("password sign-in failure limits", () => {
           detail: {
             email: rootEmail,
             reason: "too-many-attempts",
-            limit: "account-ip",
+            limit: "account",
           },
         },
       ]);
+    },
+  );
+});
+
+describe("a browser that holds the known browser cookie of the account", () => {
+  function knownCookie(sent: Sent, userId: string): { cookie: string } {
+    const name = `${knownBrowserCookieName(userId)}=`;
+    const issued = sent.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith(name));
+    if (!issued) throw new Error(`No known browser cookie in ${sent.status}`);
+    return { cookie: issued.split(";")[0] ?? "" };
+  }
+
+  async function workspaceWithAKnownBrowser() {
+    const workspace = await workspaceAtOneInstant();
+    const rootId = await adminId(workspace);
+    const signedIn = await signIn(workspace.app, rootEmail, adminPassword);
+    const { rows } = await workspace.pool.query<{ id: string }>(
+      "SELECT id FROM known_browser WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+      [rootId],
+    );
+    return {
+      workspace,
+      rootId,
+      known: knownCookie(signedIn, rootId),
+      browser: one(rows).id,
+    };
+  }
+
+  const peer = visitor(1);
+
+  async function failFromThePeerAsOthers(workspace: Workspace, count: number) {
+    await workspace.pool.query(
+      `INSERT INTO auth_audit (action, outcome, ip, detail)
+       SELECT 'login', 'failure', $1, jsonb_build_object('email', 'member-' || n || '@example.test')
+       FROM generate_series(1, $2::int) AS n`,
+      [peer, count],
+    );
+  }
+
+  async function loginRows(workspace: Workspace) {
+    const { rows } = await workspace.pool.query(
+      "SELECT outcome, detail FROM auth_audit WHERE action = 'login' AND outcome <> 'success' ORDER BY id",
+    );
+    return rows;
+  }
+
+  test(
+    `still signs in after ${signInFailureLimit} failures for its email and ${failureLimits.ip} from its address in other browsers, which refuse the same request without the cookie, and the cookie it replaces counts no longer`,
+    slow,
+    async () => {
+      const { workspace, rootId, known } = await workspaceWithAKnownBrowser();
+      await failSignIns(
+        workspace.app,
+        spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
+      );
+      await failFromThePeerAsOthers(workspace, failureLimits.ip);
+      const withoutIt = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+      });
+      expect(withoutIt.status).toBe(429);
+      const checksBefore = secretChecks.passwords;
+      const withIt = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+        headers: known,
+      });
+      expect(withIt.status).toBe(200);
+      expect(secretChecks.passwords).toBe(checksBefore + 1);
+      expect(knownCookie(withIt, rootId)).not.toEqual(known);
+      const again = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+        headers: known,
+      });
+      expect(again.status).toBe(429);
+    },
+  );
+
+  test(
+    `is refused after ${signInFailureLimit} failures of its own within ${signInFailureWindowMinutes} minutes, which count neither for the email nor for the address`,
+    slow,
+    async () => {
+      const { workspace, known, browser } = await workspaceWithAKnownBrowser();
+      await failFromThePeerAsOthers(workspace, failureLimits.ip - 1);
+      await failSignIns(
+        workspace.app,
+        spread(signInFailureLimit, () => ({
+          email: rootEmail,
+          peer,
+          headers: known,
+        })),
+      );
+      const checksBefore = secretChecks.passwords;
+      const blocked = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+        headers: known,
+      });
+      expect(blocked.status).toBe(429);
+      expect(secretChecks.passwords).toBe(checksBefore);
+      expectRetryAfterWithinAMinuteBefore(
+        blocked,
+        signInFailureWindowMinutes * 60,
+      );
+      expect(await blockRows(workspace)).toEqual([
+        {
+          action: "login",
+          user_id: null,
+          ip: peer,
+          detail: {
+            email: rootEmail,
+            browser,
+            reason: "too-many-attempts",
+            limit: "browser",
+          },
+        },
+      ]);
+      const withoutIt = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+      });
+      expect(withoutIt.status).toBe(200);
+      await ageFailures(workspace, signInFailureWindowMinutes + 1);
+      const afterTheWindow = await signIn(
+        workspace.app,
+        rootEmail,
+        adminPassword,
+        { peer, headers: known },
+      );
+      expect(afterTheWindow.status).toBe(200);
+    },
+  );
+
+  test(
+    "an email without an account, a cookie of another account and a made-up cookie get the same answers as a sign-in without a cookie, below the limit and past it, and count for the email",
+    slow,
+    async () => {
+      const { workspace, rootId, known } = await workspaceWithAKnownBrowser();
+      const mia = await addUser(workspace, "mia");
+      const mias = knownCookie(
+        await signIn(workspace.app, "mia@example.com", memberPassword),
+        mia.id,
+      );
+      const rootsName = knownBrowserCookieName(rootId);
+      const attempts = [
+        { email: rootEmail },
+        { email: rootEmail, headers: mias },
+        {
+          email: rootEmail,
+          headers: { cookie: `${rootsName}=${mias.cookie.split("=")[1]}` },
+        },
+        {
+          email: rootEmail,
+          headers: { cookie: `${rootsName}=${"a".repeat(43)}` },
+        },
+        { email: unknownEmail, headers: known },
+      ];
+      const answers = async (password: string, firstVisitor: number) => {
+        const sent = [];
+        for (const [n, { email, ...cookie }] of attempts.entries()) {
+          sent.push(
+            await signIn(workspace.app, email, password, {
+              peer: visitor(firstVisitor + n),
+              ...cookie,
+            }),
+          );
+        }
+        return sent.map(answerButTheCountdown);
+      };
+
+      const [wrong, ...otherWrong] = await answers("wrong password", 1000);
+      expect(wrong?.status).toBe(401);
+      for (const other of otherWrong) expect(other).toEqual(wrong);
+      expect(await loginRows(workspace)).toEqual(
+        attempts.map(({ email }) => ({
+          outcome: "failure",
+          detail: { email },
+        })),
+      );
+
+      for (const [email, failed] of [
+        [rootEmail, attempts.length - 1],
+        [unknownEmail, 1],
+      ] as const) {
+        await failSignIns(
+          workspace.app,
+          spread(signInFailureLimit - failed, (n) => ({
+            email,
+            peer: visitor(2000 + n),
+          })),
+        );
+      }
+      await ageFailures(workspace, 5);
+      const checksBefore = secretChecks.passwords;
+      const [refused, ...otherRefused] = await answers(adminPassword, 3000);
+      expect(secretChecks.passwords).toBe(checksBefore);
+      expect(refused?.status).toBe(429);
+      for (const other of otherRefused) expect(other).toEqual(refused);
+    },
+  );
+
+  test(`counts each of its failures in its row, which is deleted at ${knownBrowserFailuresInAll}, and then counts as any other browser`, async () => {
+    const { workspace, known, browser } = await workspaceWithAKnownBrowser();
+    const failures = async () =>
+      (
+        await workspace.pool.query(
+          "SELECT failures FROM known_browser WHERE id = $1",
+          [browser],
+        )
+      ).rows;
+    const failOnce = () =>
+      failSignIns(workspace.app, [{ email: rootEmail, peer, headers: known }]);
+    await failOnce();
+    expect(await failures()).toEqual([{ failures: 1 }]);
+    await workspace.pool.query(
+      "UPDATE known_browser SET failures = $1 WHERE id = $2",
+      [knownBrowserFailuresInAll - 1, browser],
+    );
+    await failOnce();
+    expect(await failures()).toEqual([]);
+    await failOnce();
+    expect(await loginRows(workspace)).toEqual([
+      { outcome: "failure", detail: { email: rootEmail, browser } },
+      { outcome: "failure", detail: { email: rootEmail, browser } },
+      { outcome: "failure", detail: { email: rootEmail } },
+    ]);
+  });
+
+  test(`a parallel burst of wrong passwords with one cookie records at most ${signInFailureLimit} failures and blocks the rest`, async () => {
+    const { workspace, known, browser } = await workspaceWithAKnownBrowser();
+    const burst = await Promise.all(
+      spread(signInFailureLimit + 6, () =>
+        signIn(workspace.app, rootEmail, "wrong password", { headers: known }),
+      ),
+    );
+    const statuses = burst.map((sent) => sent.status).sort();
+    expect(statuses).toEqual([
+      ...spread(signInFailureLimit, () => 401),
+      ...spread(6, () => 429),
+    ]);
+    const { rows } = await workspace.pool.query(
+      "SELECT failures FROM known_browser WHERE id = $1",
+      [browser],
+    );
+    expect(rows).toEqual([{ failures: signInFailureLimit }]);
+  });
+
+  test(
+    "counts as any other browser once the password of the account has changed, also while its row is still stored",
+    slow,
+    async () => {
+      const { workspace, rootId, known, browser } =
+        await workspaceWithAKnownBrowser();
+      const newPassword = "a new password for root";
+      await workspace.pool.query(
+        "UPDATE app_user SET password_hash = $1 WHERE actor_id = $2",
+        [await hashPassword(newPassword), rootId],
+      );
+      await failSignIns(
+        workspace.app,
+        spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
+      );
+      const { rows } = await workspace.pool.query(
+        "SELECT failures FROM known_browser WHERE id = $1",
+        [browser],
+      );
+      expect(rows).toEqual([{ failures: 0 }]);
+      const sent = await signIn(workspace.app, rootEmail, newPassword, {
+        peer,
+        headers: known,
+      });
+      expect(sent.status).toBe(429);
     },
   );
 });
@@ -712,36 +998,6 @@ describe("failure limits and the client address", () => {
   const inAnother64 = "2001:db8:0:65::1";
 
   test(
-    `failures from ${failureLimits["account-ip"]} different addresses in one IPv6 /64 reach the account-ip limit: another address in that /64 gets 429, and an address in a different /64 still signs in`,
-    slow,
-    async () => {
-      const { workspace, app } = await behindProxy();
-      await failSignIns(
-        app,
-        spread(failureLimits["account-ip"], (n) => ({
-          email: rootEmail,
-          ...via(inOne64(n)),
-        })),
-      );
-      const neighbour = "2001:db8:0:64:ffff:ffff:ffff:fffe";
-      expect(await rootSignInVia(app, neighbour)).toBe(429);
-      expect(await rootSignInVia(app, inAnother64)).toBe(200);
-      expect(await blockRows(workspace)).toEqual([
-        {
-          action: "login",
-          user_id: null,
-          ip: neighbour,
-          detail: {
-            email: rootEmail,
-            reason: "too-many-attempts",
-            limit: "account-ip",
-          },
-        },
-      ]);
-    },
-  );
-
-  test(
     `failures from ${failureLimits.ip} different addresses in one IPv6 /64 across many emails reach the ip limit, and an address in a different /64 still signs in`,
     slow,
     async () => {
@@ -765,8 +1021,8 @@ describe("failure limits and the client address", () => {
       const { app } = await behindProxy();
       await failSignIns(
         app,
-        spread(failureLimits["account-ip"], (n) => ({
-          email: rootEmail,
+        spread(failureLimits.ip, (n) => ({
+          email: `person${n}@example.test`,
           ...via(n % 2 === 0 ? "198.51.100.7" : "::ffff:198.51.100.7"),
         })),
       );
@@ -805,8 +1061,8 @@ describe("failure limits and the client address", () => {
       const { app } = await behindProxy();
       await failSignIns(
         app,
-        spread(failureLimits["account-ip"], () => ({
-          email: rootEmail,
+        spread(failureLimits.ip, (n) => ({
+          email: `person${n}@example.test`,
           ...via("203.0.113.10"),
         })),
       );
@@ -823,8 +1079,8 @@ describe("failure limits and the client address", () => {
       const peer = "198.51.100.7";
       await failSignIns(
         app,
-        spread(failureLimits["account-ip"], (n) => ({
-          email: rootEmail,
+        spread(failureLimits.ip, (n) => ({
+          email: `person${n}@example.test`,
           peer,
           headers: { "x-forwarded-for": `203.0.113.${n + 1}` },
         })),
@@ -862,7 +1118,7 @@ test(
     ).toBe(200);
     await failSignIns(
       workspace.app,
-      spread(failureLimits["account-ip"], () => ({
+      spread(signInFailureLimit, () => ({
         email: rootEmail,
         peer: visitor(2),
       })),
@@ -886,29 +1142,36 @@ describe("failure limits beside the request rate limit", () => {
   );
 
   test(
-    `the ${failureLimits["account-ip"] + 1}th failed sign-in for one email from one address answers 429 too-many-attempts, not rate-limited, and is counted as one of the address's 600 requests an hour`,
+    `the ${signInFailureLimit + 1}th failed sign-in for one email answers 429 too-many-attempts, not rate-limited, says how many minutes to wait and that a browser which signed in before still works, and is counted as one of the address's 600 requests an hour`,
     slow,
     async () => {
       const workspace = await workspaceAtOneInstant();
       const peer = visitor(1);
       await failSignIns(
         workspace.app,
-        spread(failureLimits["account-ip"], () => ({ email: rootEmail, peer })),
+        spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
       );
       const blocked = await signIn(workspace.app, rootEmail, adminPassword, {
         peer,
       });
+      const tooManyAttempts = (wait: string) => ({
+        type: "urn:resolay:problem:too-many-attempts",
+        title: "Too many attempts in a short time",
+        status: 429,
+        detail: `Too many failed sign-ins. Try again in ${wait}. If you have signed in to this account in another browser, you can still sign in there.`,
+      });
       expect([blocked.status, blocked.body]).toEqual([
         429,
-        {
-          type: "urn:resolay:problem:too-many-attempts",
-          title: "Too many attempts in a short time",
-          status: 429,
-        },
+        tooManyAttempts(`${signInFailureWindowMinutes} minutes`),
       ]);
       expect(blocked.headers.get("x-ratelimit-requests-remaining")).toBe(
-        requestsLeftAfterTheBlock,
+        String(600 - signInFailureLimit - 1),
       );
+      await ageFailures(workspace, signInFailureWindowMinutes - 1);
+      const nearTheEnd = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+      });
+      expect(nearTheEnd.body).toEqual(tooManyAttempts("1 minute"));
     },
   );
 
