@@ -11,8 +11,9 @@
     {
       "type": "section",
       "text": {
-        "type": "mrkdwn",
-        "text": "Start from the task list view."
+        "type": "plain_text",
+        "text": "Start from the task list view.",
+        "emoji": false
       }
     }
   ]

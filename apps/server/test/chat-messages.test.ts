@@ -300,7 +300,7 @@ describe("Discord escaping", () => {
     [
       "a hash at a line start, which makes headings",
       "# big\n  ### small",
-      "\\# big\n\\### small",
+      "\\# big\n  \\### small",
     ],
     [
       "a hyphen at a line start, which makes bullets and subtext",
@@ -310,7 +310,7 @@ describe("Discord escaping", () => {
     [
       "a number and dot at a line start, which make numbered lists",
       "1. one\n 2. two",
-      "1\\. one\n2\\. two",
+      "1\\. one\n 2\\. two",
     ],
   ])("escapes %s", (_, text, description) => {
     const body = `\`\`\`\`\n${text}\n\`\`\`\``;
@@ -407,13 +407,13 @@ describe.each(Object.entries(placements))(
 );
 
 describe("excerpts", () => {
-  test("cuts a 501-character note to 500 with an ellipsis that links to the task", () => {
+  test("cuts a 501-character note to 500 with an ellipsis, which links to the task on Discord", () => {
     const body = "a".repeat(501);
     expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
       `${"a".repeat(499)}[…](${taskUrl})`,
     );
     expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(
-      `${"a".repeat(499)}<${taskUrl}|…>`,
+      `${"a".repeat(499)}…`,
     );
   });
 
@@ -422,6 +422,18 @@ describe("excerpts", () => {
     ["a link", "[notes](https://a.example/x)", "notes", "notes"],
     ["inline code", "run `a*b`", "run a\\*b", "run a*b"],
     ["a code block", "```\na < b\n- c\n```", "a \\< b\n\\- c", "a &lt; b\n- c"],
+    [
+      "the indentation and inner spaces of code",
+      "```\nif x:\n    a  = 1\n```\n`c  d`",
+      "if x:\n    a  = 1\nc  d",
+      "if x:\n    a  = 1\nc  d",
+    ],
+    [
+      "an image without a description",
+      "![](https://a.example/x)",
+      "Image",
+      "Image",
+    ],
     ["a list", "- one\n- two", "one\ntwo", "one\ntwo"],
     ["a table", "|a|b|\n|-|-|\n|c|d|", "a b\nc d", "a b\nc d"],
     ["a quote", "> one\n\ntwo", "one\ntwo", "one\ntwo"],
@@ -435,13 +447,25 @@ describe("excerpts", () => {
     }
   });
 
-  test("a note cut inside a link keeps the link's text and links the ellipsis to the task", () => {
+  test("Slack gets the text as plain text without emoji, so it reads no marks in it", () => {
+    const text = "*a* _b_ ~c~ `d` :tada: <!here> & e";
+    expect(slackMessage(commented(`\`\`${text}\`\``)).blocks[1]).toEqual({
+      type: "section",
+      text: {
+        type: "plain_text",
+        text: "*a* _b_ ~c~ `d` :tada: &lt;!here&gt; &amp; e",
+        emoji: false,
+      },
+    });
+  });
+
+  test("a note cut inside a link keeps the link's text", () => {
     const body = `One\n\n[Notes](https://a.example/${"b".repeat(3000)})`;
     expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
       `One\nNotes[…](${taskUrl})`,
     );
     expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(
-      `One\nNotes<${taskUrl}|…>`,
+      `One\nNotes…`,
     );
   });
 
@@ -457,7 +481,7 @@ describe("excerpts", () => {
       `${"a".repeat(498)}😀[…](${taskUrl})`,
     );
     expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(
-      `${"a".repeat(498)}😀<${taskUrl}|…>`,
+      `${"a".repeat(498)}😀…`,
     );
   });
 

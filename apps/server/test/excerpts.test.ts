@@ -82,6 +82,48 @@ test.each([
   expect(fastest(body) / small).toBeLessThan(16);
 });
 
+test("on one line, the spaces of code collapse", () => {
+  expect(excerpt("```\nif x:\n    a  = 1\n```\n\n`c  d`")).toBe(
+    "if x: a = 1 c d",
+  );
+});
+
+test("an image without a description shows as Image", () => {
+  expect(excerpt("![](https://a.example/x.png)")).toBe("Image");
+  expect(excerpt("![ ](https://a.example/x.png) of ![May](x)")).toBe(
+    "Image of May",
+  );
+});
+
+test.each([
+  [
+    "inline code with a star",
+    "Use `grep '*critical' logs`.",
+    "Use grep '*critical' logs.",
+  ],
+  ["inline code with a link opening", "`[foo](bar`", "[foo](bar"],
+  ["a code block", "```\n*a [b](c\n```", "*a [b](c"],
+  ["an earlier paragraph", "Files \\*a and [b](c", "Files *a and [b](c"],
+  ["a finished link", "[the *a](https://a.example)", "the *a"],
+])("the cut of a later link leaves %s as it is", (_name, before, text) => {
+  const label = `[Notes](https://a.example/${"x".repeat(3000)})`;
+  expect(excerpt(`${before}\n\n${label}`)).toBe(`${text} Notes…`);
+  expect(emailed(`${before}\n\n${label}`).quoted).toEqual([
+    `> ${text}`,
+    "> Notes…",
+  ]);
+});
+
+test("the cut leaves code and finished text in the last paragraph as they are", () => {
+  const tail = `${"x".repeat(3000)}`;
+  expect(excerpt(`Use \`*a\` and **the \\*b** ${tail}`)).toMatch(
+    /^Use \*a and the \*b x+…$/,
+  );
+  expect(excerpt(`[**Bold** \`*a\` Notes](https://a.example/${tail})`)).toBe(
+    "Bold *a Notes…",
+  );
+});
+
 const taskUrl = "https://resolay.example.test/tasks/ENG-42";
 const links = {
   settings: new URL("https://resolay.example.test/settings"),
@@ -97,7 +139,10 @@ function emailed(body: string) {
   const { text, html } = digestMessage([{ taskUrl, lines: [content] }], links);
   return {
     quoted: text.split("\n").filter((line) => line.startsWith(">")),
-    html: /<blockquote>(.*)<\/blockquote>/s.exec(html)?.[1] ?? null,
+    html:
+      /<blockquote style="white-space:pre-wrap">(.*)<\/blockquote>/s.exec(
+        html,
+      )?.[1] ?? null,
   };
 }
 
@@ -116,6 +161,12 @@ test.each([
   ["mentions", "**@bob** see ENG-7", ["@bob see ENG-7"]],
   ["an HTML comment", "one <!-- hidden --> two", ["one two"]],
   ["an image", "![Chart of May](https://a.example/x.png)", ["Chart of May"]],
+  ["an image without a description", "![](https://a.example/x.png)", ["Image"]],
+  [
+    "the indentation and inner spaces of code",
+    "Run  this:\n\n```\nif x:\n    a  = 1\n\n\tb\n```\n\nand  `c  d`",
+    ["Run this:", "if x:", "    a  = 1", "\tb", "and c  d"],
+  ],
 ])("an email shows %s as text", (_name, body, lines) => {
   expect(emailed(body)).toEqual({
     quoted: lines.map((line) => `> ${line}`),
@@ -153,14 +204,14 @@ test.each([
   ["open brackets", "["],
   ["empty links", "[]("],
   ["star markers", "*a "],
-  ["table cells", "|a"],
+  ["table rows", "| a | b |\n", "| - | - |\n"],
   ["quoted lines", "> a\n"],
   ["HTML comment openings", "<!--"],
 ])(
   "the work for an email quote does not grow with a long body of %s",
-  (_name, part) => {
+  (_name, part, delimiter = "") => {
     const fastest = (length: number) => {
-      const body = part.repeat(length / part.length);
+      const body = part + delimiter + part.repeat(length / part.length);
       return Math.min(
         ...Array.from({ length: 10 }, () => {
           const start = performance.now();

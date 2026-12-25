@@ -24,42 +24,48 @@ markdown.block.ruler.push(
   { alt: ["blockquote"] },
 );
 type Token = ReturnType<typeof markdown.parse>[number];
+type Keep = (text: string) => string;
 
-function inlineText(token: Token): string {
+function inlineText(token: Token, keep: Keep): string {
   switch (token.type) {
     case "softbreak":
     case "hardbreak":
       return " ";
     case "text":
+      if (token.level === 0) return token.content;
+      return token.content.replace(/\S+/gu, keep);
     case "code_inline":
-      return token.content;
-    case "image":
-      return token.children?.map(inlineText).join("") ?? "";
+      return keep(token.content);
+    case "image": {
+      const alt = token.children?.map((c) => inlineText(c, String)).join("");
+      return (alt?.trim() || "Image").replace(/\S+/gu, keep);
+    }
     default:
       return "";
   }
 }
 
-function blockText(token: Token): string {
+function blockText(token: Token, keep: Keep): string {
   switch (token.type) {
     case "inline":
-      return token.children?.map(inlineText).join("") ?? "";
+      return token.children?.map((c) => inlineText(c, keep)).join("") ?? "";
     case "fence":
     case "code_block":
-      return token.content;
+      return token.content.split("\n").map(keep).join("\n");
     case "td_open":
     case "td_close":
     case "th_open":
     case "th_close":
-      return " ";
+      return "\t";
     default:
       return "\n";
   }
 }
 
-const cutLink = /!?\[([^[\]]*)(?:\](?:\([^)]*|\[[^\]]*)?)?$/u;
+const cutLink =
+  /!?\[([^[\]\n\t]*)(?:\](?:\([^)\p{Cc}]*|\[[^\]\p{Cc}]*)?)?\s*$/u;
 const cutMark =
-  /(?<![\p{L}\p{N}*_~`])(\*+|_+|~~+|`+)(?=[\p{L}\p{N}])(?!.*\1)/gsu;
+  /(?<![\p{L}\p{N}\0*_~`])(\*+|_+|~~+|`+)(?=[\p{L}\p{N}\0])(?!.*\1)(?=[^\n\t]*\s*$)/gu;
 
 export function excerpt(
   body: string,
@@ -69,18 +75,23 @@ export function excerpt(
   const start = [...body.slice(0, 2 * parsedLength)]
     .slice(0, parsedLength)
     .join("");
+  const kept: string[] = [];
+  const keep = (text: string) => (text.trim() && kept.push(text) ? "\0" : " ");
   const raw = markdown
     .parse(start, { length })
-    .map(blockText)
-    .join("")
+    .map((token) => blockText(token, keep))
+    .join("");
+  const lines = (
+    start.length < body.length
+      ? raw.replace(cutLink, "$1").replace(cutMark, "")
+      : raw
+  )
     .split("\n")
     .map((line) => line.replace(/\s+/gu, " ").trim())
     .filter(Boolean)
-    .join(separator);
-  const text =
-    start.length < body.length
-      ? raw.replace(cutLink, "$1").replace(cutMark, "").trim()
-      : raw;
+    .join(separator)
+    .replaceAll("\0", () => kept.shift() ?? "");
+  const text = separator === " " ? lines.replace(/\s+/gu, " ").trim() : lines;
   const points = [...text];
   return start.length === body.length && points.length <= length
     ? { text, cut: false }
