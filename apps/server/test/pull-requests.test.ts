@@ -256,6 +256,8 @@ describe("pull request links on a task", () => {
         addedById: alice.id,
         addedAt: result.task.updatedAt,
         details: null,
+        automatic: false,
+        kind: "closes",
       },
       {
         url: first,
@@ -265,6 +267,8 @@ describe("pull request links on a task", () => {
         addedById: alice.id,
         addedAt: result.task.updatedAt,
         details: null,
+        automatic: false,
+        kind: "closes",
       },
     ]);
     expect(await linkHistory(target)).toEqual([
@@ -589,6 +593,8 @@ describe("the same pull request on tasks of different teams", () => {
         addedById: alice.id,
         addedAt: result.task.updatedAt,
         details: null,
+        automatic: false,
+        kind: "closes",
       },
     ]);
     const { rows } = await workspace.pool.query<{ id: string }>(

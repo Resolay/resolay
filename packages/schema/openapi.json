@@ -5231,6 +5231,19 @@
               "readAt"
             ],
             "description": "`null` unless the connected GitHub App is installed on the repository and listed it in the last 10 minutes."
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "`true` when the server added the link because the pull request names the task."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "closes",
+              "contributes",
+              "relates"
+            ],
+            "description": "How the pull request named the task when the link was added. A link that someone added answers `closes`."
           }
         },
         "required": [

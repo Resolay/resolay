@@ -1,19 +1,28 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
+import { pullsRead } from "../db/github.ts";
 import {
   claimPullRequest,
+  claimRepository,
   noDetails,
   type ReadValues,
   storeRead,
 } from "../db/pull-requests.ts";
 import { queryFailure } from "../db/query-failure.ts";
-import { systemActor } from "../events/log.ts";
+import { followName, tasksNamed } from "../db/tasks.ts";
+import {
+  type TaskNames,
+  taskNamesIn,
+} from "../domain/task-ids-in-pull-request.ts";
+import { systemActor, transactWithEvents } from "../events/log.ts";
 import type { AppDependencies } from "../http/app.ts";
 import { openedOrNull } from "../secret-box.ts";
-import type { GitHubAnswer } from "./client.ts";
+import type { GitHubAnswer, GitHubRequest } from "./client.ts";
 import { rsaKeyOf } from "./token.ts";
 
 const pageSize = 100;
+const pullsPerPage = 10;
+const pullPagesAtMost = 100;
 const titleMaxLength = 256;
 const closedReadMs = 30 * 24 * 60 * 60_000;
 const listEveryMs = 5 * 60_000;
@@ -87,30 +96,114 @@ const Status = z
     return { commitStatus: total_count === 0 ? "none" : value };
   });
 
+const Pulls = z.array(
+  z.object({
+    number: z.number().int(),
+    title: z.string(),
+    body: z.string().nullable(),
+    updated_at: z.iso.datetime(),
+    user: z.object({ type: z.string() }).nullable(),
+    head: z.object({
+      ref: z.string(),
+      repo: z.object({ id: z.number().int() }).nullable(),
+    }),
+    base: z.object({ repo: z.object({ id: z.number().int() }) }),
+  }),
+);
+
 type ReaderDependencies = Pick<
   AppDependencies,
   "db" | "secretKey" | "github" | "listRepositories"
 >;
+type LinkerDependencies = ReaderDependencies & { publicUrl: URL };
+
+type Claimed = {
+  repository: { githubId: number };
+  clientId: string;
+  privateKey: Buffer;
+  installationId: number | null;
+};
+
+function askingFor(
+  { secretKey, github }: ReaderDependencies,
+  { repository, clientId, installationId, ...claimed }: Claimed,
+) {
+  const privateKey = rsaKeyOf(openedOrNull(secretKey, claimed.privateKey));
+  if (!privateKey || installationId === null) return null;
+  const { githubId: repositoryId } = repository;
+  const auth = { kind: "repository", installationId, repositoryId } as const;
+  const client = github.as({ clientId, privateKey });
+  return (request: GitHubRequest) => client(auth, request);
+}
+
+export async function linkNamedTasks(
+  dependencies: LinkerDependencies,
+): Promise<boolean> {
+  const { db, publicUrl } = dependencies;
+  const claimed = await claimRepository(db, dependencies.github);
+  const ask = claimed && askingFor(dependencies, claimed);
+  if (!ask) return false;
+  const { githubId: repositoryId, owner, name } = claimed.repository;
+  let { pullsReadUntil: until, pullsEtag: etag } = claimed.repository;
+  const since = until;
+  const naming: { number: number; names: TaskNames }[] = [];
+  for (let page = 1; page <= pullPagesAtMost; page += 1) {
+    const path = `/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=${pullsPerPage}&page=${page}`;
+    const answer = await ask({ path, etag: page === 1 ? etag : null });
+    if (answer.kind !== "answered" || answer.status !== 200) return true;
+    if (page === 1) etag = answer.etag;
+    const changed = Pulls.parse(answer.body).filter(
+      (pull) => new Date(pull.updated_at) >= since,
+    );
+    for (const {
+      number,
+      title,
+      body,
+      user,
+      head,
+      base,
+      updated_at,
+    } of changed) {
+      const updatedAt = new Date(updated_at);
+      if (updatedAt > until) until = updatedAt;
+      if (head.repo?.id !== repositoryId || base.repo.id !== repositoryId) {
+        continue;
+      }
+      const description = user && user.type !== "Bot" ? body : null;
+      const texts = { branch: head.ref, title, description };
+      naming.push({ number, names: taskNamesIn(texts, publicUrl) });
+    }
+    if (changed.length < pullsPerPage) break;
+  }
+  for (const { number, names } of naming) {
+    const at = { repositoryId, number };
+    for (const [taskId, kind] of await tasksNamed(db, at, names)) {
+      await transactWithEvents(db, async (tx) => ({
+        result: null,
+        events: await followName(tx, at, taskId, kind),
+      }));
+    }
+  }
+  await pullsRead(db, repositoryId, until, etag);
+  return true;
+}
 
 export async function readDuePullRequest(
   dependencies: ReaderDependencies,
 ): Promise<boolean> {
-  const { db, secretKey, listRepositories } = dependencies;
+  const { db, listRepositories } = dependencies;
   const claimed = await claimPullRequest(db, dependencies.github);
-  if (!claimed) return false;
-  const { clientId, installationId, repository, row } = claimed;
-  const privateKey = rsaKeyOf(openedOrNull(secretKey, claimed.privateKey));
-  if (!privateKey) return false;
-  const github = dependencies.github.as({ clientId, privateKey });
+  const github = claimed && askingFor(dependencies, claimed);
+  if (!github) return false;
+  const { repository, row } = claimed;
   const { githubId: repositoryId, owner, name } = repository;
-  const auth = { kind: "repository", installationId, repositoryId } as const;
   const etags: Record<string, string> = {};
   const refused: GitHubAnswer[] = [];
   const ask = async <Schema extends z.ZodType>(at: string, schema: Schema) => {
     if (refused.length > 0) return null;
     const etag = row.etags[at] ?? null;
     const path = `/repos/${owner}/${name}${at}`;
-    const answer = await github(auth, { path, etag });
+    const answer = await github({ path, etag });
     etags[at] = (answer.kind === "answered" ? answer.etag : etag) ?? "";
     if (answer.kind === "unchanged") return null;
     const ok = answer.kind === "answered" && answer.status === 200;
@@ -143,7 +236,7 @@ export async function readDuePullRequest(
   return storeRead(db, row, failed ? null : read, wait, by);
 }
 
-export function startReader(dependencies: ReaderDependencies) {
+export function startReader(dependencies: LinkerDependencies) {
   const stopped = new AbortController();
   const loop = (async () => {
     for (let listAt = 0; !stopped.signal.aborted; ) {
@@ -153,7 +246,8 @@ export function startReader(dependencies: ReaderDependencies) {
           const listed = await dependencies.listRepositories();
           if (listed) listAt += listEveryMs - listAgainMs;
         }
-        if (await readDuePullRequest(dependencies)) continue;
+        const linked = await linkNamedTasks(dependencies);
+        if ((await readDuePullRequest(dependencies)) || linked) continue;
       } catch (error) {
         const failure = queryFailure(error) ?? error;
         process.stderr.write(`github reader: ${failure}\n`);
