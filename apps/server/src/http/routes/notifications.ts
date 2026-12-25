@@ -40,7 +40,13 @@ import { findUser } from "../../db/users.ts";
 import { effectiveSettings } from "../../domain/notification-settings.ts";
 import { unsubscribingUser } from "../../email/unsubscribe-token.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeHuman,
+  authorizeHumanVisit,
+  authorizeVisit,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -55,7 +61,7 @@ export function registerNotificationRoutes(
   const support = { emailConfigured };
 
   app.openapi(listNotificationsRoute, async (c) => {
-    const auth = authorizeHuman(c, "read");
+    const auth = await authorizeHumanVisit(c, db, "read");
     if ("denied" in auth) return auth.denied;
     const { limit, cursor, unreadOnly, includeSnoozed } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -74,7 +80,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(updateNotificationRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const named = await namedNotification(
       db,
@@ -95,7 +101,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(archiveNotificationRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const named = await namedNotification(
       db,
@@ -109,7 +115,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(readAllNotificationsRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { upToId, inboxTab } = c.req.valid("json");
     const seq = await ownNotificationSeq(db, auth.user, upToId);
@@ -119,7 +125,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(archiveReadNotificationsRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { upToId, inboxTab } = c.req.valid("json");
     const seq = await ownNotificationSeq(db, auth.user, upToId);
@@ -129,7 +135,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(listTaskSubscribersRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -138,6 +144,7 @@ export function registerNotificationRoutes(
     if (!located) return problem(c, "not-found");
     const rows = await readingSubscribersAfter(
       db,
+      auth.caller,
       located.id,
       start.after,
       limit,

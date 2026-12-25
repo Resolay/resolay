@@ -3858,6 +3858,19 @@
             "default": 0,
             "description": "The number of pull requests linked to the task."
           },
+          "pullRequestState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "open",
+              "closed",
+              "merged",
+              null
+            ],
+            "description": "`open` while one of the linked pull requests is open, else `merged` when one is merged, else `closed`. `null` when no link shows `details`. Events leave it out."
+          },
           "version": {
             "type": "integer",
             "minimum": 1,
@@ -22797,6 +22810,21 @@
             "required": false,
             "description": "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
             "name": "pullRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "merged"
+              ],
+              "description": "Keeps the tasks whose `pullRequestState` has this value."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `pullRequestState` has this value.",
+            "name": "pullRequestState",
             "in": "query"
           },
           {

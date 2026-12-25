@@ -20,7 +20,7 @@ import {
 import { auditCutoff } from "../../auth/audit.ts";
 import { liveGrant } from "../../auth/oauth/grant-access.ts";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
-import { reachesEveryTeam } from "../../db/projects.ts";
+import { reachesEveryTeam, visitsPublicTeams } from "../../db/projects.ts";
 import {
   connectionEvent,
   event,
@@ -78,7 +78,10 @@ export function registerEventRoutes(
           )
           .orderBy(asc(event.seq))
           .limit(limit);
-        const visibleOutcome = await outcomeVisibility(tx, auth.caller);
+        const visibleOutcome = await outcomeVisibility(tx, {
+          ...auth.caller,
+          visits: viewer.publicProjectIds.size > 0,
+        });
         return {
           data: rows.map((row) =>
             shownTo(viewer, toEvent(row), visibleOutcome),
@@ -114,9 +117,13 @@ export function registerEventRoutes(
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const { after } = start;
+    const caller = {
+      ...auth.caller,
+      visits: await visitsPublicTeams(db, auth.caller),
+    };
     const visible = or(
-      reachesEveryTeam(auth.caller),
-      sql`exists (select 1 from ${task} where ${task.id} = ${connectionEvent.taskId} and ${readableBy(auth.caller)})`,
+      reachesEveryTeam(caller),
+      sql`exists (select 1 from ${task} where ${task.id} = ${connectionEvent.taskId} and ${readableBy(caller)})`,
     );
     const [last] =
       after === null

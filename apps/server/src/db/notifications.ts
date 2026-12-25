@@ -56,7 +56,7 @@ const InboxRow = z.object({
   task_id: TaskId,
   comment_id: CommentId.nullable(),
   actor_id: ActorId.nullable(),
-  pull_request_url: z.string().nullable(),
+  pull_request_url: z.string().nullable().optional(),
   created_at: z.coerce.date(),
   archived_at: z.coerce.date().nullable(),
   emailed_at: z.coerce.date().nullable(),
@@ -190,7 +190,7 @@ export async function inboxGroups(
   );
 }
 
-async function shownNotifications(
+export async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
   reader: Reader,
@@ -217,7 +217,8 @@ async function shownNotifications(
             deletedAt: comment.deletedAt,
           })
           .from(comment)
-          .where(inArray(comment.id, commentIds)),
+          .innerJoin(task, eq(task.id, comment.taskId))
+          .where(and(inArray(comment.id, commentIds), visibleTo(reader))),
   ]);
   const excerpts = new Map(
     comments.map((each) => [

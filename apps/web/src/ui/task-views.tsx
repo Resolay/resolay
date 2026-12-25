@@ -267,10 +267,11 @@ export function TaskPropertySummary({
       ) : null}
       {task.pullRequestCount === 0 ? null : (
         <span className="flex shrink-0 items-center gap-0.5 text-xs text-ink-muted">
-          <PullRequestIcon />
+          <PullRequestIcon state={task.pullRequestState} />
           {task.pullRequestCount}
           <span className="sr-only">
             {task.pullRequestCount === 1 ? " pull request" : " pull requests"}
+            {task.pullRequestState ? `, ${task.pullRequestState}` : null}
           </span>
         </span>
       )}
