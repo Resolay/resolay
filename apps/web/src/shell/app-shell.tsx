@@ -344,7 +344,12 @@ const sidebarItem =
   "relative flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-1.5 aria-[current=page]:before:left-0 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
 
 function InboxLink() {
-  const { data: badge = null } = useQuery(unreadInboxBadgeQuery);
+  const onInbox =
+    useMatch({ from: "/app/inbox", shouldThrow: false }) !== undefined;
+  const { data: badge = null } = useQuery({
+    ...unreadInboxBadgeQuery,
+    enabled: !onInbox,
+  });
   return (
     <Link to="/inbox" className={sidebarItem}>
       <InboxIcon />

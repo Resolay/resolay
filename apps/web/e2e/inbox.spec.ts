@@ -348,6 +348,87 @@ test("an empty Priority tab links to the unread notifications in Other, and an e
   await expect(page.getByText("No other notifications")).toBeVisible();
 });
 
+test("archiving or snoozing the last row of a tab moves focus to the open tab", async ({
+  page,
+}) => {
+  const { reader, assign, commentOnTaskOfReader } = await setUp();
+  await assign("Sign the lease");
+  await commentOnTaskOfReader("Paint the lobby");
+  await untilInbox(reader, [
+    { title: "Paint the lobby", type: "taskNewComment" },
+    { title: "Sign the lease", type: "taskAssignedToYou" },
+  ]);
+
+  const row = await openInbox(page, reader);
+  const tabs = page.getByRole("navigation", { name: "Inbox" });
+  const priority = tabs.getByRole("link", { name: /^Priority/ });
+  const other = tabs.getByRole("link", { name: /^Other/ });
+
+  await row("Sign the lease").focus();
+  await page.keyboard.press("h");
+  const dialog = page.getByRole("dialog", { name: "Snooze until" });
+  await dialog.getByRole("button", { name: "1 hour" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row("Sign the lease")).toHaveCount(0);
+  await expect(priority).toBeFocused();
+
+  await other.click();
+  await expect(row("Paint the lobby")).toBeVisible();
+  await row("Paint the lobby").focus();
+  await page.keyboard.press("Backspace");
+  await expect(row("Paint the lobby")).toHaveCount(0);
+  await expect(other).toBeFocused();
+});
+
+test("an address such as /inbox?tab=priority marks the shown tab as current", async ({
+  page,
+}) => {
+  const { reader } = await setUp();
+  await signIn(page, reader.credentials);
+  await page.goto("/inbox?tab=priority");
+  const tabs = page.getByRole("navigation", { name: "Inbox" });
+  const priority = tabs.getByRole("link", { name: /^Priority/ });
+  const other = tabs.getByRole("link", { name: /^Other/ });
+  await expect(priority).toHaveAttribute("aria-current", "page");
+  await expect(other).not.toHaveAttribute("aria-current");
+
+  await page.goto("/inbox?tab=other&extra=1");
+  await expect(other).toHaveAttribute("aria-current", "page");
+  await expect(priority).not.toHaveAttribute("aria-current");
+});
+
+test("on an open Inbox page, the tab counts and the sidebar count update together when a new notification arrives", async ({
+  page,
+}) => {
+  const { reader, assign, commentOnTaskOfReader } = await setUp();
+  await assign("Sign the lease");
+  await untilInbox(reader, [
+    { title: "Sign the lease", type: "taskAssignedToYou" },
+  ]);
+
+  await page.clock.install();
+  await openInbox(page, reader);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const tabs = page.getByRole("navigation", { name: "Inbox" });
+  const priority = tabs.getByRole("link", { name: /^Priority/ });
+  const other = tabs.getByRole("link", { name: /^Other/ });
+  await expect(nav.getByRole("link", { name: "Inbox 1 unread" })).toBeVisible();
+  await expect(priority).toHaveAccessibleName("Priority 1 unread");
+  await expect(other).toHaveAccessibleName("Other");
+
+  await commentOnTaskOfReader("Paint the lobby");
+  await untilInbox(reader, [
+    { title: "Paint the lobby", type: "taskNewComment" },
+    { title: "Sign the lease", type: "taskAssignedToYou" },
+  ]);
+
+  await page.clock.fastForward(30_000);
+
+  await expect(nav.getByRole("link", { name: "Inbox 2 unread" })).toBeVisible();
+  await expect(priority).toHaveAccessibleName("Priority 1 unread");
+  await expect(other).toHaveAccessibleName("Other 1 unread");
+});
+
 test.describe("while the server's answer names no tab", () => {
   test.use({ serviceWorkers: "block" });
 

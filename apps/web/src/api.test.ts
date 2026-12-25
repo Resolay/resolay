@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   apiFetch,
+  inboxQuery,
   offlineMessage,
   shouldRetry,
   unreadInboxBadgeQuery,
@@ -370,4 +371,52 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
   expect(requested).toEqual([
     "/api/v1/notifications?unreadOnly=true&limit=100",
   ]);
+});
+
+test("inboxQuery and unreadInboxBadgeQuery share their poll interval and keep each other current", async () => {
+  expect(inboxQuery.refetchInterval).toBe(
+    unreadInboxBadgeQuery.refetchInterval,
+  );
+  vi.stubGlobal("location", {
+    href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
+  });
+  const notice = {
+    id: "01960000-0000-7000-8000-000000000001",
+    type: "taskAssignedToYou",
+    category: "assignments",
+    inboxTab: "priority",
+    createdAt: "2026-12-25T10:00:00.000Z",
+    readAt: null,
+    snoozedUntilAt: null,
+    archivedAt: null,
+    emailedAt: null,
+    actor: null,
+    comment: null,
+    pullRequest: null,
+    task: {
+      id: "01960000-0000-7000-8000-000000000002",
+      identifier: "ENG-1",
+      title: "Sign the lease",
+      priority: 0,
+      statusType: "unstarted",
+      holderId: null,
+      isBlocked: false,
+      parentId: null,
+      projectId: "01960000-0000-7000-8000-000000000004",
+      teamId: "01960000-0000-7000-8000-000000000004",
+      assigneeId: null,
+      delegateId: null,
+    },
+  };
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ data: [notice], nextCursor: null }),
+  );
+
+  const client = new QueryClient();
+  await client.fetchQuery(inboxQuery);
+  expect(client.getQueryData(unreadInboxBadgeQuery.queryKey)).toBe("1");
+
+  await client.fetchQuery(unreadInboxBadgeQuery);
+  expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(true);
 });

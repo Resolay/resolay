@@ -80,7 +80,7 @@ import {
   workerSavesTheRequest,
 } from "./connectivity.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
-import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
+import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { savedAnswerReasonOf } from "./offline.ts";
 import {
@@ -533,25 +533,36 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
+const inboxPollMs = 30_000;
+
 export const inboxQuery = queryOptions({
   queryKey: ["notifications", "inbox"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listNotificationsRoute, {
+  queryFn: async ({ client, signal }) => {
+    const items = await api.requestAll(listNotificationsRoute, {
       query: { includeSnoozed: "true", limit: 200 },
       signal,
-    }),
+    });
+    client.setQueryData(
+      unreadInboxBadgeQuery.queryKey,
+      unreadCountOf(undefined, items),
+    );
+    return items;
+  },
+  refetchInterval: inboxPollMs,
 });
 
 export const unreadInboxBadgeQuery = queryOptions({
   queryKey: ["notifications", "unread-count"],
-  queryFn: async ({ signal }) =>
-    unreadBadgeOf(
+  queryFn: async ({ client, signal }) => {
+    void client.invalidateQueries({ queryKey: inboxQuery.queryKey });
+    return unreadBadgeOf(
       await api.request(listNotificationsRoute, {
         query: { unreadOnly: "true", limit: unreadBadgePageSize },
         signal,
       }),
-    ),
-  refetchInterval: 30_000,
+    );
+  },
+  refetchInterval: inboxPollMs,
 });
 
 export const pushSubscriptionsQuery = queryOptions({
