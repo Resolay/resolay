@@ -3,7 +3,7 @@ import { serverUrl } from "./e2e/instance.ts";
 import { unrecorded } from "./e2e/unrecorded.ts";
 
 const firstRun = /first-run\.spec\.ts$/;
-const onEveryBrowser = /\/(inbox|push|offline)\.spec\.ts$/;
+const onEveryBrowser = /\/(inbox|push|offline|board-card-drag)\.spec\.ts$/;
 const notificationsDenied = 2;
 
 const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;

@@ -8,6 +8,7 @@ import {
 } from "@resolay/schema";
 import { expect, test } from "vitest";
 import {
+  cardDropWrite,
   groupRows,
   holdingRole,
   identifierWidth,
@@ -336,4 +337,81 @@ test("the active view holds the statuses to do and in progress, the backlog view
   expect(namesIn("activeTasks")).toEqual(["In Review", "Todo", "In Progress"]);
   expect(namesIn("backlog")).toEqual(["Backlog", "Triage"]);
   expect(namesIn("allTasks")).toEqual(every.map(({ name }) => name));
+});
+
+test("dropping a card on a status column writes that status for the card's team, ignores its own column, and refuses another team's status", () => {
+  const [row] = rowsOf([task(1, todo, mine)]);
+  const otherTeamStatus = Status.parse({
+    ...inProgress,
+    id: "0190f6a0-0000-7000-8000-000000000598",
+    projectId: "0190f6a0-0000-7000-8000-0000000000e2",
+  });
+  expect(row).toBeDefined();
+  if (row === undefined) return;
+  expect(cardDropWrite(row, { kind: "status", status: inProgress })).toEqual({
+    statusId: inProgress.id,
+  });
+  expect(cardDropWrite(row, { kind: "status", status: todo })).toBe("same");
+  expect(cardDropWrite(row, { kind: "status", status: otherTeamStatus })).toBe(
+    "refused",
+  );
+});
+
+test("dropping a card on a priority column writes that priority and ignores its own priority", () => {
+  const [row] = rowsOf([task(1, todo, mine, { priority: 3 })]);
+  expect(row).toBeDefined();
+  if (row === undefined) return;
+  expect(
+    cardDropWrite(row, { kind: "priority", priority: 1, label: "Urgent" }),
+  ).toEqual({ priority: 1 });
+  expect(
+    cardDropWrite(row, { kind: "priority", priority: 3, label: "Medium" }),
+  ).toBe("same");
+});
+
+test("dropping a card on a status type column writes when the team has one status of that type, ignores its own, and refuses zero or multiple", () => {
+  const [row] = rowsOf([task(1, todo, mine)]);
+  const [startedRow] = rowsOf([task(2, inProgress, mine)]);
+  expect(row).toBeDefined();
+  expect(startedRow).toBeDefined();
+  if (row === undefined || startedRow === undefined) return;
+  expect(
+    cardDropWrite(row, {
+      kind: "statusType",
+      type: "completed",
+      label: "Done",
+    }),
+  ).toEqual({ statusId: done.id });
+  expect(
+    cardDropWrite(row, {
+      kind: "statusType",
+      type: "unstarted",
+      label: "Todo",
+    }),
+  ).toBe("same");
+  expect(
+    cardDropWrite(row, {
+      kind: "statusType",
+      type: "started",
+      label: "In Progress",
+    }),
+  ).toBe("refused");
+  expect(
+    cardDropWrite(row, { kind: "statusType", type: "triage", label: "Triage" }),
+  ).toBe("refused");
+  expect(
+    cardDropWrite(startedRow, {
+      kind: "statusType",
+      type: "started",
+      label: "In Progress",
+    }),
+  ).toBe("same");
+});
+
+test("dropping a card on a text or ungrouped column is refused", () => {
+  const [row] = rowsOf([task(1, todo, mine)]);
+  expect(row).toBeDefined();
+  if (row === undefined) return;
+  expect(cardDropWrite(row, { kind: "text", label: "Other" })).toBe("refused");
+  expect(cardDropWrite(row, null)).toBe("refused");
 });
