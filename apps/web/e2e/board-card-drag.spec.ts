@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveTaskRoute,
   createOutcomeRoute,
   createProjectRoute,
   createStatusRoute,
@@ -81,52 +82,203 @@ function cardIn(page: Page, scope: ReturnType<Page["locator"]>, task: Task) {
     .filter({ has: page.getByRole("link", { name: task.identifier }) });
 }
 
-test("dragging a card moves it immediately between status columns, saves it, and clicking afterward opens the task", async ({
-  page,
-}) => {
-  const { project, reader, statusId, newTask, stored } =
-    await setupTeam("Drag");
-  const task = await newTask("Move across columns");
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+async function dragCard(
+  page: Page,
+  browserName: string,
+  source: ReturnType<Page["locator"]>,
+  target: ReturnType<Page["locator"]>,
+) {
+  if (browserName !== "webkit") {
+    await source.dragTo(target);
+    return;
+  }
+  const sourceHandle = await source.elementHandle();
+  const targetHandle = await target.elementHandle();
+  if (!sourceHandle || !targetHandle) throw new Error("Missing drag element");
+  await page.evaluate(
+    async ([from, to]) => {
+      const frame = () =>
+        new Promise<void>((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r())),
+        );
+      const dt = new DataTransfer();
+      from.dispatchEvent(
+        new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }),
+      );
+      await frame();
+      const enter = new DragEvent("dragenter", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+      });
+      to.dispatchEvent(enter);
+      const over = new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+      });
+      to.dispatchEvent(over);
+      if (enter.defaultPrevented || over.defaultPrevented) {
+        to.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          }),
+        );
+      }
+      from.dispatchEvent(
+        new DragEvent("dragend", { bubbles: true, dataTransfer: dt }),
+      );
+    },
+    [sourceHandle, targetHandle] as const,
+  );
+}
 
-  let releasePatch: (() => void) | undefined;
-  const patchHeld = new Promise<void>((resolve) => {
-    releasePatch = resolve;
+test.describe("with controlled task writes", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("dragging a card moves it immediately between status columns, saves it, and clicking afterward opens the task", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    const { project, reader, statusId, newTask, stored } =
+      await setupTeam("Drag");
+    const task = await newTask("Move across columns");
+    await signIn(page, reader.credentials);
+    await page.goto(`/teams/${project.key}?view=board`);
+
+    let releasePatch: (() => void) | undefined;
+    const patchHeld = new Promise<void>((resolve) => {
+      releasePatch = resolve;
+    });
+    let patchStarted: (() => void) | undefined;
+    const sawPatch = new Promise<void>((resolve) => {
+      patchStarted = resolve;
+    });
+    await context.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      patchStarted?.();
+      await patchHeld;
+      await route.continue();
+    });
+
+    const todoCol = column(page, "Todo");
+    const inProgressCol = column(page, "In Progress");
+    await expect(cardIn(page, todoCol, task)).toBeVisible();
+
+    await dragCard(
+      page,
+      browserName,
+      cardIn(page, todoCol, task),
+      inProgressCol,
+    );
+    await sawPatch;
+    await expect(cardIn(page, inProgressCol, task)).toBeVisible();
+    await expect(cardIn(page, todoCol, task)).toHaveCount(0);
+    await expect(todoCol.getByRole("heading", { level: 2 })).toContainText("0");
+    await expect(
+      inProgressCol.getByRole("heading", { level: 2 }),
+    ).toContainText("1");
+
+    releasePatch?.();
+    await expect
+      .poll(async () => (await stored(task.identifier)).statusId)
+      .toBe(statusId("In Progress"));
+    await expect(cardIn(page, inProgressCol, task)).toBeVisible();
+
+    await cardIn(page, inProgressCol, task)
+      .getByRole("link", { name: task.identifier })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
   });
-  let patchStarted: (() => void) | undefined;
-  const sawPatch = new Promise<void>((resolve) => {
-    patchStarted = resolve;
+
+  test("two drops of different cards keep the first moved when it answers last, and a moving card is locked while others stay enabled", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    const { project, reader, statusId, newTask, stored } =
+      await setupTeam("Concurrent");
+    const first = await newTask("First slow card");
+    const second = await newTask("Second fast card");
+    await signIn(page, reader.credentials);
+    await page.goto(`/teams/${project.key}?view=board`);
+
+    let releaseFirst: (() => void) | undefined;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let firstStarted: (() => void) | undefined;
+    const sawFirst = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    await context.route(
+      `**/api/v1/tasks/${first.identifier}`,
+      async (route) => {
+        if (route.request().method() !== "PATCH") return route.continue();
+        firstStarted?.();
+        await firstHeld;
+        await route.continue();
+      },
+    );
+
+    const todoCol = column(page, "Todo");
+    const inProgressCol = column(page, "In Progress");
+    await expect(cardIn(page, todoCol, first)).toBeVisible();
+    await expect(cardIn(page, todoCol, second)).toBeVisible();
+
+    await dragCard(
+      page,
+      browserName,
+      cardIn(page, todoCol, first),
+      inProgressCol,
+    );
+    await sawFirst;
+
+    const movingFirst = cardIn(page, inProgressCol, first);
+    await expect(movingFirst).toBeVisible();
+    await expect(movingFirst).toHaveAttribute("draggable", "false");
+    await expect(
+      movingFirst.getByRole("button", { name: /^Status:/ }),
+    ).toBeDisabled();
+    await expect(
+      movingFirst.getByRole("button", { name: /^Priority:/ }),
+    ).toBeDisabled();
+
+    const idleSecond = cardIn(page, todoCol, second);
+    await expect(idleSecond).toHaveAttribute("draggable", "true");
+    await expect(
+      idleSecond.getByRole("button", { name: /^Status:/ }),
+    ).toBeEnabled();
+
+    await dragCard(page, browserName, idleSecond, inProgressCol);
+    await expect
+      .poll(async () => (await stored(second.identifier)).statusId)
+      .toBe(statusId("In Progress"));
+    await expect(cardIn(page, inProgressCol, first)).toBeVisible();
+    await expect(cardIn(page, inProgressCol, second)).toBeVisible();
+    await expect(
+      inProgressCol.getByRole("heading", { level: 2 }),
+    ).toContainText("2");
+    await expect(todoCol.getByRole("heading", { level: 2 })).toContainText("0");
+
+    releaseFirst?.();
+    await expect
+      .poll(async () => (await stored(first.identifier)).statusId)
+      .toBe(statusId("In Progress"));
+    await expect(movingFirst).toHaveAttribute("draggable", "true");
+    await expect(
+      movingFirst.getByRole("button", { name: /^Status:/ }),
+    ).toBeEnabled();
   });
-  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
-    if (route.request().method() !== "PATCH") return route.continue();
-    patchStarted?.();
-    await patchHeld;
-    await route.continue();
-  });
-
-  const todoCol = column(page, "Todo");
-  const inProgressCol = column(page, "In Progress");
-  await expect(cardIn(page, todoCol, task)).toBeVisible();
-
-  await cardIn(page, todoCol, task).dragTo(inProgressCol);
-  await sawPatch;
-  await expect(cardIn(page, inProgressCol, task)).toBeVisible();
-  await expect(cardIn(page, todoCol, task)).toHaveCount(0);
-
-  releasePatch?.();
-  await expect
-    .poll(async () => (await stored(task.identifier)).statusId)
-    .toBe(statusId("In Progress"));
-  await expect(cardIn(page, inProgressCol, task)).toBeVisible();
-
-  await cardIn(page, inProgressCol, task)
-    .getByRole("link", { name: task.identifier })
-    .click();
-  await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
 });
 
-test("dragging a card moves it between priority columns", async ({ page }) => {
+test("dragging a card moves it between priority columns", async ({
+  page,
+  browserName,
+}) => {
   const { project, reader, newTask, stored } = await setupTeam("Priority");
   const task = await newTask("Raise priority", { priority: 2 });
   await signIn(page, reader.credentials);
@@ -143,7 +295,7 @@ test("dragging a card moves it between priority columns", async ({ page }) => {
   const highCol = column(page, "High");
   const urgentCol = column(page, "Urgent");
   await expect(cardIn(page, highCol, task)).toBeVisible();
-  await cardIn(page, highCol, task).dragTo(urgentCol);
+  await dragCard(page, browserName, cardIn(page, highCol, task), urgentCol);
 
   await expect(cardIn(page, urgentCol, task)).toBeVisible();
   await expect
@@ -151,8 +303,9 @@ test("dragging a card moves it between priority columns", async ({ page }) => {
     .toBe(1);
 });
 
-test("dropping on the same column, outside a column, or pressing Escape changes nothing", async ({
+test("dropping on the same column, outside a column, canceling a drag, or dragging selected text changes nothing", async ({
   page,
+  browserName,
 }) => {
   const { project, reader, newTask } = await setupTeam("Noop");
   const task = await newTask("Stay put");
@@ -165,10 +318,87 @@ test("dropping on the same column, outside a column, or pressing Escape changes 
   const card = cardIn(page, todoCol, task);
   await expect(card).toBeVisible();
 
-  await card.dragTo(todoCol);
+  await dragCard(page, browserName, card, todoCol);
   await expect(card).toBeVisible();
 
-  await card.dragTo(page.getByRole("heading", { level: 1 }));
+  await dragCard(
+    page,
+    browserName,
+    card,
+    page.getByRole("heading", { level: 1 }),
+  );
+  await expect(card).toBeVisible();
+
+  await card.evaluate((el) => {
+    const dt = new DataTransfer();
+    el.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }),
+    );
+  });
+  await inProgressCol.evaluate((el) => {
+    const dt = new DataTransfer();
+    el.dispatchEvent(
+      new DragEvent("dragenter", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+      }),
+    );
+  });
+  await expect(inProgressCol).toHaveAttribute("data-drop-state", "accept");
+  await card.evaluate((el) => {
+    el.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+  });
+  await expect(inProgressCol).not.toHaveAttribute("data-drop-state");
+
+  await card.evaluate((el) => {
+    const title = el.querySelector("a[data-row] span");
+    if (!title?.firstChild) throw new Error("Missing card title text");
+    const range = document.createRange();
+    range.selectNodeContents(title.firstChild);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    const dt = new DataTransfer();
+    title.firstChild.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }),
+    );
+  });
+  await inProgressCol.evaluate((el) => {
+    const dt = new DataTransfer();
+    el.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+      }),
+    );
+  });
+  await expect(inProgressCol).not.toHaveAttribute("data-drop-state");
+  await expect(card).toBeVisible();
+  expect(patches).toEqual([]);
+});
+
+test("a refresh that removes the dragged card ends the drag and stops edge scroll", async ({
+  page,
+}) => {
+  const { api, project, reader, newTask } = await setupTeam("Refresh");
+  for (const name of ["Stage 1", "Stage 2", "Stage 3", "Stage 4"]) {
+    await api.request(createStatusRoute, {
+      params: { key: project.key },
+      body: { name, type: "started", color: "#5e6ad2" },
+    });
+  }
+  const task = await newTask("Disappears mid drag");
+  await page.clock.install();
+  await page.setViewportSize({ width: 800, height: 700 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}?view=board`);
+
+  const boardEl = board(page);
+  const todoCol = column(page, "Todo");
+  const inProgressCol = column(page, "In Progress");
+  const card = cardIn(page, todoCol, task);
   await expect(card).toBeVisible();
 
   await card.evaluate((el) => {
@@ -188,14 +418,36 @@ test("dropping on the same column, outside a column, or pressing Escape changes 
     );
   });
   await expect(inProgressCol).toHaveAttribute("data-drop-state", "accept");
-  await page.keyboard.press("Escape");
+
+  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  await expect(card).toHaveCount(0);
   await expect(inProgressCol).not.toHaveAttribute("data-drop-state");
-  await expect(card).toBeVisible();
-  expect(patches).toEqual([]);
+
+  const scrollBefore = await boardEl.evaluate((el) => el.scrollLeft);
+  await boardEl.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const dt = new DataTransfer();
+    el.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.right - 16,
+        clientY: rect.top + 80,
+        dataTransfer: dt,
+      }),
+    );
+  });
+  await expect(boardEl).toHaveJSProperty("scrollLeft", scrollBefore);
 });
 
 test("columns that cannot take a card refuse the drop while valid ones accept", async ({
   page,
+  browserName,
 }) => {
   const { api, project, reader, newTask, stored, statusId } =
     await setupTeam("Alpha");
@@ -247,11 +499,21 @@ test("columns that cannot take a card refuse the drop while valid ones accept", 
   await expect(cardIn(page, todoCol, todoTask)).toBeVisible();
   await expect(cardIn(page, startedCol, startedTask)).toBeVisible();
 
-  await cardIn(page, todoCol, todoTask).dragTo(startedCol);
+  await dragCard(
+    page,
+    browserName,
+    cardIn(page, todoCol, todoTask),
+    startedCol,
+  );
   await expect(cardIn(page, todoCol, todoTask)).toBeVisible();
   expect(patches).toEqual([]);
 
-  await cardIn(page, startedCol, startedTask).dragTo(todoCol);
+  await dragCard(
+    page,
+    browserName,
+    cardIn(page, startedCol, startedTask),
+    todoCol,
+  );
   await expect(cardIn(page, todoCol, startedTask)).toBeVisible();
   await expect
     .poll(async () => (await stored(startedTask.identifier)).statusId)
@@ -275,63 +537,101 @@ test("columns that cannot take a card refuse the drop while valid ones accept", 
   await expect(cardIn(page, alphaTodo, todoTask)).toBeVisible();
   await expect(betaTodo).toBeVisible();
   const countBefore = patches.length;
-  await cardIn(page, alphaTodo, todoTask).dragTo(betaTodo);
+  await dragCard(
+    page,
+    browserName,
+    cardIn(page, alphaTodo, todoTask),
+    betaTodo,
+  );
   await expect(cardIn(page, alphaTodo, todoTask)).toBeVisible();
   expect(patches.length).toBe(countBefore);
 });
 
-test("a server refusal returns the card and shows the reason, and a stale task shows the conflict message", async ({
-  page,
-}) => {
-  const { api, project, reader, newTask } = await setupTeam("Refusal");
-  const task = await newTask("Server checks");
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+test.describe("with server refusal", () => {
+  test.use({ serviceWorkers: "block" });
 
-  const todoCol = column(page, "Todo");
-  const inProgressCol = column(page, "In Progress");
-  await expect(cardIn(page, todoCol, task)).toBeVisible();
+  test("a server refusal returns the card and shows the reason, and a stale task shows the conflict message", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    const { api, project, reader, newTask } = await setupTeam("Refusal");
+    const task = await newTask("Server checks");
+    await signIn(page, reader.credentials);
+    await page.goto(`/teams/${project.key}?view=board`);
 
-  await page.route(
-    `**/api/v1/tasks/${task.identifier}`,
-    async (route) => {
-      if (route.request().method() !== "PATCH") return route.continue();
-      await route.fulfill({
-        status: 403,
-        contentType: "application/problem+json",
-        body: JSON.stringify({
-          type: problemType("forbidden"),
-          title: "Cannot update this task",
+    const todoCol = column(page, "Todo");
+    const inProgressCol = column(page, "In Progress");
+    await expect(cardIn(page, todoCol, task)).toBeVisible();
+
+    let releaseRefusal: (() => void) | undefined;
+    const refusalHeld = new Promise<void>((resolve) => {
+      releaseRefusal = resolve;
+    });
+    let refusalStarted: (() => void) | undefined;
+    const sawRefusal = new Promise<void>((resolve) => {
+      refusalStarted = resolve;
+    });
+    await context.route(
+      `**/api/v1/tasks/${task.identifier}`,
+      async (route) => {
+        if (route.request().method() !== "PATCH") return route.continue();
+        refusalStarted?.();
+        await refusalHeld;
+        await route.fulfill({
           status: 403,
-        }),
-      });
-    },
-    { times: 1 },
-  );
+          contentType: "application/problem+json",
+          body: JSON.stringify({
+            type: problemType("forbidden"),
+            title: "Cannot update this task",
+            status: 403,
+          }),
+        });
+      },
+      { times: 1 },
+    );
 
-  await cardIn(page, todoCol, task).dragTo(inProgressCol);
-  await expect(page.getByRole("alert")).toContainText(
-    "Cannot update this task",
-  );
-  await expect(cardIn(page, todoCol, task)).toBeVisible();
-  await expect(cardIn(page, inProgressCol, task)).toHaveCount(0);
+    await dragCard(
+      page,
+      browserName,
+      cardIn(page, todoCol, task),
+      inProgressCol,
+    );
+    await sawRefusal;
+    await expect(cardIn(page, inProgressCol, task)).toBeVisible();
+    releaseRefusal?.();
 
-  await api.request(updateTaskRoute, {
-    params: { ref: task.identifier },
-    body: { priority: 2 },
+    await expect(page.getByRole("alert")).toContainText(
+      "Cannot update this task",
+    );
+    await expect(cardIn(page, todoCol, task)).toBeVisible();
+    await expect(cardIn(page, inProgressCol, task)).toHaveCount(0);
+
+    await api.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body: { priority: 2 },
+    });
+    await dragCard(
+      page,
+      browserName,
+      cardIn(page, todoCol, task),
+      inProgressCol,
+    );
+    await expect(page.getByRole("alert")).toContainText(
+      `${task.identifier} changed since the list loaded`,
+    );
+    await expect(
+      cardIn(page, todoCol, task).getByRole("button", {
+        name: "Priority: High",
+      }),
+    ).toBeVisible();
   });
-  await cardIn(page, todoCol, task).dragTo(inProgressCol);
-  await expect(page.getByRole("alert")).toContainText(
-    `${task.identifier} changed since the list loaded`,
-  );
-  await expect(
-    cardIn(page, todoCol, task).getByRole("button", { name: "Priority: High" }),
-  ).toBeVisible();
 });
 
 test("dragging a card while offline changes nothing", async ({
   page,
   context,
+  browserName,
 }) => {
   const { project, reader, newTask } = await setupTeam("Offline");
   const task = await newTask("Offline card");
@@ -347,7 +647,7 @@ test("dragging a card while offline changes nothing", async ({
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();
-  await cardIn(page, todoCol, task).dragTo(inProgressCol);
+  await dragCard(page, browserName, cardIn(page, todoCol, task), inProgressCol);
   await expect(cardIn(page, todoCol, task)).toBeVisible();
   await expect(cardIn(page, inProgressCol, task)).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);

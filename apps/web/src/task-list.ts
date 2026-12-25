@@ -67,24 +67,18 @@ export type CardDrop = UpdateTask | "same" | "refused";
 
 export function cardDropWrite(
   { task, statusChoices }: Pick<TaskRowData, "task" | "statusChoices">,
-  heading: GroupHeading | null,
+  h: GroupHeading | null,
 ): CardDrop {
-  if (!heading || heading.kind === "text") return "refused";
-  if (heading.kind === "priority")
-    return heading.priority === task.priority
-      ? "same"
-      : { priority: heading.priority };
-  const matches = statusChoices.filter(
+  if (!h || h.kind === "text") return "refused";
+  if (h.kind === "priority")
+    return h.priority === task.priority ? "same" : { priority: h.priority };
+  const hit = statusChoices.filter(
     (s) =>
       s.projectId === task.projectId &&
-      (heading.kind === "status"
-        ? s.id === heading.status.id
-        : s.type === heading.type),
+      (h.kind === "status" ? s.id === h.status.id : s.type === h.type),
   );
-  if (matches.some((s) => s.id === task.statusId)) return "same";
-  return matches.length === 1 && matches[0]
-    ? { statusId: matches[0].id }
-    : "refused";
+  if (hit.some((s) => s.id === task.statusId)) return "same";
+  return hit.length === 1 && hit[0] ? { statusId: hit[0].id } : "refused";
 }
 
 export type TaskGroup<Row> = {

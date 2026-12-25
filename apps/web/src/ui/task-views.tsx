@@ -9,6 +9,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   type CSSProperties,
+  type DragEvent,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -47,7 +48,7 @@ export type TaskPresentation = {
 
 type TaskWrite = {
   available: boolean;
-  change: (task: ListedTask, body: UpdateTask) => void;
+  change: (task: ListedTask, body: UpdateTask) => Promise<void>;
   problem: string | null;
   followFocus: (task: ListedTask) => void;
 };
@@ -98,22 +99,8 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     followingFocus.current?.disconnect();
     followingFocus.current = focusAfterTheListMoves(region, task);
   };
-  const patchTask = (task: ListedTask, patch: UpdateTask | ListedTask) =>
-    queryClient.setQueriesData({ queryKey: ["tasks"] }, (data: unknown) =>
-      Array.isArray(data)
-        ? data.map((t) =>
-            t?.id === task.id && t.version === task.version
-              ? { ...t, ...patch }
-              : t,
-          )
-        : data,
-    );
   const write = useMutation({
-    onMutate: ({ task, body }: { task: ListedTask; body: UpdateTask }) => {
-      patchTask(task, body);
-      void queryClient.cancelQueries({ queryKey: ["tasks"] });
-      return captureSession(queryClient);
-    },
+    onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
       api.request(updateTaskRoute, {
         params: { ref: task.identifier },
@@ -128,7 +115,6 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     },
     onError: (error, { task }, session) => {
       if (!session?.isCurrent()) return;
-      patchTask(task, task);
       setProblem(
         isProblem(error, "precondition-failed")
           ? `${task.identifier} changed since the list loaded, so your change was not saved. The list now shows the latest.`
@@ -144,7 +130,9 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   });
   return {
     available,
-    change: (task, body) => write.mutate({ task, body }),
+    change: async (task, body) => {
+      await write.mutateAsync({ task, body }).catch(() => {});
+    },
     problem,
     followFocus,
   };
@@ -403,39 +391,37 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
   );
 }
 
-type BoardDrag = { row: TaskRowData; over: string | null };
+type BoardDrag = { id: string; from: string; over: string | null };
 
-function dropStateOf(drop: CardDrop | null, over: boolean) {
+function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
   if (!drop || drop === "same") return undefined;
   if (drop === "refused") return over ? "refused-over" : "refused";
   return over ? "accept" : undefined;
 }
 
-function TaskCard({
-  row,
-  presentation,
-  write,
-  onOpen,
-  onDrag,
-  dragging,
-}: ItemProps & { dragging: boolean; onDrag: (r: TaskRowData | null) => void }) {
+function TaskCard(
+  props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
+) {
+  const { row, presentation, write, onOpen, active, onDrag } = props;
   const { task } = row;
   const ids = useRowIds();
   return (
     <li
       draggable={write.available}
-      data-dragging={dragging ? "" : undefined}
+      data-dragging={active ? "" : undefined}
       onDragStart={(e) => {
-        if (e.target instanceof Element && e.target.closest("button"))
-          return e.preventDefault();
-        if (!write.available) return;
+        const src = e.target;
+        if (!write.available || !(src instanceof Element)) return;
+        if (src !== e.currentTarget && !src.matches("a[data-row]")) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.containsNode(src, true)) return;
         const url = new URL(`/tasks/${task.identifier}`, location.href).href;
-        e.dataTransfer.effectAllowed = "linkMove";
+        e.dataTransfer.effectAllowed = "all";
         e.dataTransfer.setData("text/uri-list", url);
         e.dataTransfer.setData("text/plain", url);
-        onDrag(row);
+        onDrag(true);
       }}
-      onDragEnd={() => onDrag(null)}
+      onDragEnd={() => onDrag(false)}
       className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40"
     >
       <div className="flex min-w-0 items-center gap-2">
@@ -591,21 +577,36 @@ export function TaskBoard({
   const write = useTaskWrite(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
-  const dragging = drag?.row ?? null;
+  const [moves, setMoves] = useState<Readonly<Record<string, string>>>({});
+  const rows = groups.flatMap((g) => g.rows);
+  const keys = new Set(groups.map((g) => g.key));
+  const dest = (id: string) => (keys.has(moves[id] ?? "") ? moves[id] : null);
+  const shown = groups.map((g) => ({
+    ...g,
+    rows: [
+      ...g.rows.filter((r) => (dest(r.task.id) ?? g.key) === g.key),
+      ...rows.filter((r) => dest(r.task.id) === g.key && !g.rows.includes(r)),
+    ],
+  }));
+  const from = drag && groups.find((g) => g.key === drag.from);
+  const dragging = from?.rows.find((r) => r.task.id === drag?.id);
+  const stale = drag !== null && !dragging;
   const edgeSpeed = useRef(0);
+  const lockedWrite = { ...write, available: false };
+  const left = (e: DragEvent) =>
+    !e.currentTarget.contains(e.relatedTarget as Node | null);
+  const onCardDrag = (id: string, fromKey: string) => (on: boolean) =>
+    setDrag(on ? { id, from: fromKey, over: null } : null);
   useEffect(() => {
-    if (!dragging) return;
+    if (!dragging) return void (stale && setDrag(null));
     const timer = window.setInterval(() => {
       if (boardRef.current) boardRef.current.scrollLeft += edgeSpeed.current;
     }, 16);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrag(null);
-    window.addEventListener("keydown", onKey);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("keydown", onKey);
       edgeSpeed.current = 0;
     };
-  }, [dragging, boardRef]);
+  }, [stale, dragging, boardRef]);
   useEffect(() => {
     const board = boardRef.current;
     const lanes = lanesRef.current;
@@ -649,44 +650,45 @@ export function TaskBoard({
               e.clientX - left < 72 ? -12 : right - e.clientX < 72 ? 12 : 0;
           }}
           onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-              edgeSpeed.current = 0;
+            if (left(e)) edgeSpeed.current = 0;
           }}
           className="overflow-x-auto pb-4"
         >
           <div ref={lanesRef} className="flex w-max items-start gap-3">
-            {groups.map((group) => {
+            {shown.map((group) => {
               const label =
                 group.heading === null ? "" : headingLabel(group.heading);
               const drop = dragging && cardDropWrite(dragging, group.heading);
               const over = drag?.over === group.key;
+              const onTarget = (e: DragEvent) => {
+                if (!drop) return;
+                const ok = typeof drop !== "string";
+                if (ok) e.preventDefault();
+                e.dataTransfer.dropEffect = ok ? "move" : "none";
+                if (!over) setDrag((d) => d && { ...d, over: group.key });
+              };
               return (
                 <section
                   key={group.key}
                   aria-label={label}
                   data-row-column
                   data-drop-state={dropStateOf(drop, over)}
-                  onDragOver={(e) => {
-                    if (!drop) return;
-                    const ok = typeof drop !== "string";
-                    if (ok) e.preventDefault();
-                    e.dataTransfer.dropEffect = ok ? "move" : "none";
-                    if (!over) setDrag((d) => d && { ...d, over: group.key });
-                  }}
-                  onDragLeave={(e) => {
-                    if (
-                      over &&
-                      !e.currentTarget.contains(e.relatedTarget as Node | null)
-                    )
-                      setDrag((d) => d && { ...d, over: null });
-                  }}
+                  onDragEnter={onTarget}
+                  onDragOver={onTarget}
+                  onDragLeave={(e) =>
+                    over && left(e) && setDrag((d) => d && { ...d, over: null })
+                  }
                   onDrop={(e) => {
                     if (!dragging || !drop || typeof drop === "string") return;
                     e.preventDefault();
-                    write.change(dragging.task, drop);
+                    const { task } = dragging;
                     setDrag(null);
+                    setMoves((m) => ({ ...m, [task.id]: group.key }));
+                    void write
+                      .change(task, drop)
+                      .finally(() => setMoves(({ [task.id]: _, ...r }) => r));
                   }}
-                  className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2 transition-colors data-[drop-state=accept]:bg-tint data-[drop-state=accept]:outline-2 data-[drop-state=accept]:outline-dashed data-[drop-state=accept]:outline-focus data-[drop-state=accept]:-outline-offset-2 data-[drop-state=refused]:opacity-50 data-[drop-state=refused-over]:bg-danger-surface/60 data-[drop-state=refused-over]:opacity-60 data-[drop-state=refused-over]:outline-2 data-[drop-state=refused-over]:outline-dotted data-[drop-state=refused-over]:outline-danger data-[drop-state=refused-over]:-outline-offset-2"
+                  className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2 data-[drop-state=accept]:bg-tint data-[drop-state=accept]:outline-2 data-[drop-state=accept]:outline-dashed data-[drop-state=accept]:outline-focus data-[drop-state=accept]:-outline-offset-2 data-[drop-state=refused]:opacity-50 data-[drop-state=refused-over]:bg-danger-surface/60 data-[drop-state=refused-over]:opacity-60 data-[drop-state=refused-over]:outline-2 data-[drop-state=refused-over]:outline-dotted data-[drop-state=refused-over]:outline-danger data-[drop-state=refused-over]:-outline-offset-2"
                 >
                   {group.heading === null ? null : (
                     <div className="flex items-center justify-between gap-2">
@@ -708,10 +710,10 @@ export function TaskBoard({
                         key={row.task.id}
                         row={row}
                         presentation={presentation}
-                        write={write}
+                        write={row.task.id in moves ? lockedWrite : write}
                         onOpen={onOpen}
-                        dragging={dragging?.task.id === row.task.id}
-                        onDrag={(r) => setDrag(r && { row: r, over: null })}
+                        active={dragging?.task.id === row.task.id}
+                        onDrag={onCardDrag(row.task.id, group.key)}
                       />
                     ))}
                   </ul>
