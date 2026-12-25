@@ -8,10 +8,12 @@ import {
 import type { Client } from "@resolay/sdk";
 import {
   activeFocusStop,
+  dateFieldStops,
   expectFocusShown,
   type FocusKey,
   type FocusStop,
   moveFocusTo,
+  onDateField,
   tabbableControls,
 } from "./acceptance/keyboard.ts";
 import {
@@ -166,6 +168,12 @@ class KeyboardOnly {
     for (let press = 0; press < limit; press++) {
       await this.press(key);
       const stop = await activeFocusStop(this.#page);
+      if (stop.id !== null && stop.id === stops.at(-1)?.id) {
+        if (await onDateField(this.#page)) {
+          expect(stop.missingIndicator).toBeNull();
+          continue;
+        }
+      }
       if (stop.id === null) {
         const pageHasFocus = await this.#page.evaluate(() =>
           document.hasFocus(),
@@ -603,11 +611,22 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
     composer.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await keys.type(title);
+  const due = composer.getByLabel("Due date");
+  const unfocusedDue = await due.screenshot();
   await keys.tabThrough([
     composer.getByRole("textbox", { name: "Description" }),
     propertyChip(composer, "Status"),
     propertyChip(composer, "Priority"),
     propertyChip(composer, "Assignee"),
+    ...Array<Locator>(dateFieldStops).fill(due),
+  ]);
+  await keys.press("Shift+Tab");
+  await keys.press("Tab");
+  expect(
+    await due.screenshot(),
+    "the calendar button shows its focus",
+  ).not.toEqual(unfocusedDue);
+  await keys.tabThrough([
     projectField,
     composer.getByRole("button", { name: "Discard" }),
     composer.getByRole("button", { name: "Cancel" }),
