@@ -113,7 +113,7 @@ import {
   visibleTo,
 } from "./matching.ts";
 import { messageEventsOf } from "./message-events.ts";
-import { matchableOf, viewerOf } from "./viewer.ts";
+import { matchableOf, publicTeamIds, viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
   5, 300, 1800, 7200, 18000, 36000, 50400, 72000, 86400,
@@ -408,9 +408,19 @@ const chatQueue: EventFedQueue = {
       notices.set(seq, notice);
       return notice;
     };
+    const hasPublicEvent = [...events.values()].some((row) => row.teamPublic);
+    let publicTeams: Promise<ReadonlySet<string>> | undefined;
+    const openTeams = () => {
+      if (!publicTeams) publicTeams = publicTeamIds(deps.db);
+      return publicTeams;
+    };
     const readers = new Map<string, Promise<Viewer>>();
     const readerOf = (userId: string): Promise<Viewer> => {
-      const reader = readers.get(userId) ?? viewerOf(deps.db, userId);
+      const reader =
+        readers.get(userId) ??
+        (hasPublicEvent
+          ? openTeams().then((open) => viewerOf(deps.db, userId, open))
+          : viewerOf(deps.db, userId));
       readers.set(userId, reader);
       return reader;
     };
@@ -995,7 +1005,13 @@ async function fanOutChatIntegration(
     const recipient =
       integration.userId === null
         ? null
-        : await viewerOf(tx, integration.userId);
+        : await viewerOf(
+            tx,
+            integration.userId,
+            events.some((row) => row.teamPublic)
+              ? await publicTeamIds(tx)
+              : undefined,
+          );
     const posted = events.filter((row) =>
       chatScopeMatches(integration, recipient, row),
     );

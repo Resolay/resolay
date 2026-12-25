@@ -24,6 +24,7 @@ export type Viewer = {
   isOwner: boolean;
   isAgent: boolean;
   projectIds: ReadonlySet<string>;
+  publicProjectIds: ReadonlySet<string>;
 };
 
 export type VisibleEvent = {
@@ -31,11 +32,11 @@ export type VisibleEvent = {
   subject: { type: string; id: string };
   projectId: string | null;
   removedActorId: string | null;
+  teamPublic: boolean;
 };
 
 export type MatchableEvent = VisibleEvent & {
   involvedActorIds: readonly string[];
-  teamPublic: boolean;
 };
 
 export type ChatMatchableEvent = VisibleEvent & {
@@ -53,12 +54,12 @@ export const visibleColumns = {
   subject: { type: event.subjectType, id: event.subjectId },
   projectId: event.projectId,
   removedActorId,
+  teamPublic: event.teamPublic,
 };
 
 export const matchableColumns = {
   ...visibleColumns,
   involvedActorIds: event.involvedActorIds,
-  teamPublic: event.teamPublic,
 };
 
 export const chatMatchableColumns = {
@@ -280,11 +281,14 @@ export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
       (viewer.isAdmin && event.projectId === null) ||
       (event.subject.type === "actor" && event.subject.id === viewer.id) ||
       removesViewer(viewer, event) ||
-      (event.projectId !== null && viewer.projectIds.has(event.projectId)))
+      (event.projectId !== null &&
+        (viewer.projectIds.has(event.projectId) ||
+          (event.teamPublic && viewer.publicProjectIds.has(event.projectId)))))
   );
 }
 
 export function visibleCondition(viewer: Viewer): SQL | undefined {
+  if (!viewer.active) return sql`false`;
   if (viewer.isOwner) return undefined;
   const ownSubject = and(
     eq(event.subjectType, "actor"),
@@ -296,6 +300,12 @@ export function visibleCondition(viewer: Viewer): SQL | undefined {
     viewer.projectIds.size === 0
       ? undefined
       : inArray(event.projectId, [...viewer.projectIds]),
+    viewer.publicProjectIds.size === 0
+      ? undefined
+      : and(
+          eq(event.teamPublic, true),
+          inArray(event.projectId, [...viewer.publicProjectIds]),
+        ),
   );
 }
 
