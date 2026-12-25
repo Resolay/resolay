@@ -43,6 +43,7 @@ import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
   authorizeHuman,
+  authorizeHumanVisit,
   authorizeVisit,
   authorizeWrite,
 } from "../caller.ts";
@@ -60,7 +61,7 @@ export function registerNotificationRoutes(
   const support = { emailConfigured };
 
   app.openapi(listNotificationsRoute, async (c) => {
-    const auth = authorizeHuman(c, "read");
+    const auth = await authorizeHumanVisit(c, db, "read");
     if ("denied" in auth) return auth.denied;
     const { limit, cursor, unreadOnly, includeSnoozed } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -79,7 +80,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(updateNotificationRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const named = await namedNotification(
       db,
@@ -100,7 +101,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(archiveNotificationRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const named = await namedNotification(
       db,
@@ -114,7 +115,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(readAllNotificationsRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { upToId, inboxTab } = c.req.valid("json");
     const seq = await ownNotificationSeq(db, auth.user, upToId);
@@ -124,7 +125,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(archiveReadNotificationsRoute, async (c) => {
-    const auth = authorizeHuman(c, "tasks:write");
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { upToId, inboxTab } = c.req.valid("json");
     const seq = await ownNotificationSeq(db, auth.user, upToId);
@@ -143,6 +144,7 @@ export function registerNotificationRoutes(
     if (!located) return problem(c, "not-found");
     const rows = await readingSubscribersAfter(
       db,
+      auth.caller,
       located.id,
       start.after,
       limit,

@@ -188,7 +188,7 @@ export async function inboxGroups(
   );
 }
 
-async function shownNotifications(
+export async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
   reader: Reader,
@@ -215,7 +215,8 @@ async function shownNotifications(
             deletedAt: comment.deletedAt,
           })
           .from(comment)
-          .where(inArray(comment.id, commentIds)),
+          .innerJoin(task, eq(task.id, comment.taskId))
+          .where(and(inArray(comment.id, commentIds), visibleTo(reader))),
   ]);
   const excerpts = new Map(
     comments.map((each) => [

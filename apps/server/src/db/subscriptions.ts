@@ -1,16 +1,16 @@
 import type { ActorId, TaskId } from "@resolay/schema";
 import { and, asc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
+import type { Reader } from "../auth/scopes.ts";
 import type { Queryable } from "./client.ts";
 import { actorSummaries, readsTeam } from "./projects.ts";
-import { actor, appUser, project, task, taskSubscriber } from "./schema.ts";
+import { actor, appUser, task, taskSubscriber } from "./schema.ts";
 
 export function canReadTask(userId: SQL | ActorId, taskId: SQL | TaskId): SQL {
   return sql`EXISTS (
     SELECT 1 FROM ${appUser} u JOIN ${actor} a ON a.id = u.actor_id
     JOIN ${task} t ON t.id = ${taskId}
     WHERE u.actor_id = ${userId} AND a.deactivated_at IS NULL
-      AND (${readsTeam({ account: sql`u.actor_id` }, sql`t.project_id`)}
-        OR EXISTS (SELECT 1 FROM ${project} p WHERE p.id = t.project_id AND p.visibility = 'public')))`;
+      AND ${readsTeam({ account: sql`u.actor_id`, visits: true }, sql`t.project_id`)})`;
 }
 
 export async function subscribeReaders(
@@ -61,15 +61,18 @@ export async function peopleAmong(
 
 export function readingSubscribersAfter(
   db: Queryable,
+  reader: Reader,
   taskId: TaskId,
   after: string | null,
   limit: number,
 ) {
   return actorSummaries(db)
     .innerJoin(taskSubscriber, eq(taskSubscriber.userId, actor.id))
+    .innerJoin(task, eq(task.id, taskSubscriber.taskId))
     .where(
       and(
         eq(taskSubscriber.taskId, taskId),
+        readsTeam(reader, task.projectId),
         canReadTask(sql`${taskSubscriber.userId}`, taskId),
         after === null
           ? undefined

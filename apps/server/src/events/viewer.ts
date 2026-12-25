@@ -4,15 +4,41 @@ import type { Queryable } from "../db/client.ts";
 import {
   actor,
   appUser,
+  project,
   projectMember,
   type webhookSubscription,
 } from "../db/schema.ts";
 import type { Caller } from "../http/caller.ts";
 import type { MatchableSubscription, Viewer } from "./matching.ts";
 
+const noTeams: ReadonlySet<string> = new Set();
+
+function unjoined(
+  publicTeams: ReadonlySet<string>,
+  joined: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (publicTeams.size === 0) return noTeams;
+  const open = new Set<string>();
+  for (const id of publicTeams) {
+    if (!joined.has(id)) open.add(id);
+  }
+  return open.size === 0 ? noTeams : open;
+}
+
+export async function publicTeamIds(
+  db: Queryable,
+): Promise<ReadonlySet<string>> {
+  const rows = await db
+    .select({ id: project.id })
+    .from(project)
+    .where(eq(project.visibility, "public"));
+  return rows.length === 0 ? noTeams : new Set(rows.map((row) => row.id));
+}
+
 export async function viewerOf(
   db: Queryable,
   actorId: string,
+  publicTeams: ReadonlySet<string> = noTeams,
 ): Promise<Viewer> {
   const [found] = await db
     .select({
@@ -28,13 +54,18 @@ export async function viewerOf(
     .select({ projectId: projectMember.projectId })
     .from(projectMember)
     .where(eq(projectMember.actorId, actorId));
+  const projectIds = new Set(memberships.map((row) => row.projectId));
+  const isOwner = found?.owner === true;
+  const isAgent = found?.kind === "agent";
   return {
     id: actorId,
     active: found !== undefined && found.deactivatedAt === null,
     isAdmin: found?.role === "admin",
-    isOwner: found?.owner === true,
-    isAgent: found?.kind === "agent",
-    projectIds: new Set(memberships.map((row) => row.projectId)),
+    isOwner,
+    isAgent,
+    projectIds,
+    publicProjectIds:
+      isOwner || isAgent ? noTeams : unjoined(publicTeams, projectIds),
   };
 }
 
@@ -60,9 +91,19 @@ export async function viewerOfCaller(
   caller: Caller,
 ): Promise<Viewer> {
   const viewer = await viewerOf(db, caller.actor.id);
+  const isAdmin = viewer.isAdmin && actsAsWorkspaceAdmin(caller);
+  const isOwner = viewer.isOwner && actsAsWorkspaceOwner(caller);
+  const visits =
+    caller.authority === "full" &&
+    !isOwner &&
+    !viewer.isAgent &&
+    (caller.credential.kind === "session" || isAdmin);
   return {
     ...viewer,
-    isAdmin: viewer.isAdmin && actsAsWorkspaceAdmin(caller),
-    isOwner: viewer.isOwner && actsAsWorkspaceOwner(caller),
+    isAdmin,
+    isOwner,
+    publicProjectIds: visits
+      ? unjoined(await publicTeamIds(db), viewer.projectIds)
+      : noTeams,
   };
 }

@@ -305,6 +305,17 @@ export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
   return { caller: auth.caller, user: actor } as const;
 }
 
+export async function authorizeHumanVisit(
+  c: Context<AppEnv>,
+  db: Database,
+  scope: Scope,
+) {
+  const auth = authorizeHuman(c, scope);
+  if (!auth.caller) return auth;
+  const visits = await visitsPublicTeams(db, auth.caller);
+  return { ...auth, caller: { ...auth.caller, visits } };
+}
+
 export function authorizeOwner(c: Context<AppEnv>) {
   const auth = authorizeHuman(c, "admin");
   if (auth.caller && !auth.caller.owner) {
