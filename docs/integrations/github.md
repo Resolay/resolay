@@ -6,7 +6,7 @@ The connection lists the repositories that the app is installed on. [Linking a p
 
 ## Before you start
 
-- You are a workspace owner and signed in to Resolay in a browser. An API key can read the connection, and cannot change it.
+- You are a workspace owner and signed in to Resolay in a browser. An API key with the `admin` scope can read the connection. Only a browser session can change it.
 - On GitHub, you can create a GitHub App for the account that will own it. For an organization, be one of its owners.
 - The server can open `https://api.github.com`. GitHub does not need to reach the server.
 - You open Resolay at `RESOLAY_PUBLIC_URL`, because GitHub sends the browser back to that address.
