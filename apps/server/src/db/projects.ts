@@ -157,7 +157,7 @@ export async function visitsPublicTeams(
 export function readsTeam(
   reader: TeamReader,
   teamId: SQLWrapper,
-  mode: "read" | "lock" | "joined" = "read",
+  mode: "read" | "joined" = "read",
 ): SQL {
   const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
   if (mode === "joined") return sql`${teamId} in (${joined})`;
@@ -166,12 +166,7 @@ export function readsTeam(
     : teamId === task.projectId
       ? sql`(${teamId} = any(array(${joined})) or ${teamId} = any(array(select ${project.id} from ${project} where ${project.visibility} = 'public')))`
       : sql`(${teamId} in (${joined}) or exists (select 1 from ${project} as open_team where open_team.id = ${teamId} and open_team.visibility = 'public'))`;
-  return or(
-    reachesEveryTeam(reader),
-    mode === "lock"
-      ? sql`exists (${joined} and ${projectMember.projectId} = ${teamId} for key share)`
-      : read,
-  ) as SQL;
+  return or(reachesEveryTeam(reader), read) as SQL;
 }
 
 export function joinsTeam(reader: Reader): SQL<boolean> {
@@ -195,7 +190,7 @@ export async function projectFor(
   reader: Reader,
   where: SQL,
   need: "read" | "manage",
-  options: { lock?: boolean } = {},
+  options: { lock?: "no key update" | "update" } = {},
 ): Promise<ProjectLookup> {
   const query = db
     .select({
@@ -217,7 +212,7 @@ export async function projectFor(
     )
     .where(where);
   const [visible] = options.lock
-    ? await query.for("no key update", { of: project })
+    ? await query.for(options.lock, { of: project })
     : await query;
   if (!visible?.reads) return { problem: "not-found" };
   const manages =

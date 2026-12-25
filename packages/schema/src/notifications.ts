@@ -17,6 +17,7 @@ import {
   ActorRef,
   BooleanQuery,
   CommentId,
+  PullRequestLink,
   TaskRef,
   TaskSummary,
 } from "./tasks.ts";
@@ -39,12 +40,23 @@ export const NotificationType = z
     "taskStatusChanged",
     "taskPriorityUrgent",
     "taskUnblocked",
+    "pullRequestMerged",
+    "pullRequestClosed",
+    "pullRequestChecksFailed",
+    "pullRequestChangesRequested",
+    "pullRequestApproved",
   ])
   .openapi("NotificationType");
 export type NotificationType = z.infer<typeof NotificationType>;
 
 export const NotificationCategory = z
-  .enum(["assignments", "mentions", "commentsAndReplies", "statusChanges"])
+  .enum([
+    "assignments",
+    "mentions",
+    "commentsAndReplies",
+    "statusChanges",
+    "pullRequests",
+  ])
   .openapi("NotificationCategory");
 export type NotificationCategory = z.infer<typeof NotificationCategory>;
 
@@ -67,11 +79,16 @@ export const notificationCategoryOf: Record<
   taskStatusChanged: "statusChanges",
   taskPriorityUrgent: "statusChanges",
   taskUnblocked: "statusChanges",
+  pullRequestMerged: "pullRequests",
+  pullRequestClosed: "pullRequests",
+  pullRequestChecksFailed: "pullRequests",
+  pullRequestChangesRequested: "pullRequests",
+  pullRequestApproved: "pullRequests",
 };
 
 export const InboxTab = z.enum(["priority", "other"]).openapi("InboxTab", {
   description:
-    "`priority` while the group holds an assignment, a delegation, a hand-back, or a mention, read or not. Every other group is `other`.",
+    "`priority` while the group holds an assignment, a delegation, a hand-back, a mention, or failed pull request checks, read or not. Every other group is `other`.",
 });
 export type InboxTab = z.infer<typeof InboxTab>;
 
@@ -81,11 +98,16 @@ export const inboxTabOf: Record<NotificationType, InboxTab> = {
   taskReturnedToYou: "priority",
   taskMention: "priority",
   taskCommentMention: "priority",
+  pullRequestChecksFailed: "priority",
   taskUnassignedFromYou: "other",
   taskNewComment: "other",
   taskStatusChanged: "other",
   taskPriorityUrgent: "other",
   taskUnblocked: "other",
+  pullRequestMerged: "other",
+  pullRequestClosed: "other",
+  pullRequestChangesRequested: "other",
+  pullRequestApproved: "other",
 };
 
 export const commentExcerptLength = 500;
@@ -118,6 +140,17 @@ export const Notification = z
         }),
       })
       .nullable(),
+    pullRequest: PullRequestLink.pick({
+      url: true,
+      repository: true,
+      number: true,
+    })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "The linked pull request for a pull request notification, or `null`.",
+      }),
   })
   .openapi("Notification", {
     description:
@@ -183,6 +216,7 @@ export const NotificationSettings = z
         mentions: NotificationChannelPreferences,
         commentsAndReplies: NotificationChannelPreferences,
         statusChanges: NotificationChannelPreferences,
+        pullRequests: NotificationChannelPreferences,
       })
       .openapi({
         description:
@@ -206,6 +240,7 @@ export const UpdateNotificationSettings = z
         mentions: ChannelPreferencesChange,
         commentsAndReplies: ChannelPreferencesChange,
         statusChanges: ChannelPreferencesChange,
+        pullRequests: ChannelPreferencesChange,
       })
       .partial()
       .optional(),
@@ -363,7 +398,7 @@ export const subscribeToTaskRoute = createRoute({
     403: missingScopeResponse,
     404: taskNotFound,
     422: problemResponse(
-      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the person is not a member of the task's project, and is not the caller.",
+      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor the caller.",
     ),
   },
 });

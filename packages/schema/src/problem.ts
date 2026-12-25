@@ -181,7 +181,7 @@ export const problemCatalog = {
   "actor-not-member": {
     status: 422,
     title:
-      "An assignee, delegate, or subscriber must be an active member of the project",
+      "An assignee, delegate, or subscriber must be active and able to use the team",
   },
   "handoff-without-change": {
     status: 422,

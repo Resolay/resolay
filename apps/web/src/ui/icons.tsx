@@ -129,6 +129,11 @@ const notificationShapes: Record<NotificationType, string> = {
     "M4 2.5h8A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5M8 5v3.5M8 11v.01",
   taskUnblocked:
     "M4 7.5h8a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1M5.5 7.5V5a2.5 2.5 0 0 1 4.9-.7",
+  pullRequestMerged: pullRequestShapes.merged,
+  pullRequestClosed: pullRequestShapes.closed,
+  pullRequestChecksFailed: pullRequestShapes.open,
+  pullRequestChangesRequested: pullRequestShapes.open,
+  pullRequestApproved: pullRequestShapes.open,
 };
 
 export function NotificationIcon({ type }: { type: NotificationType }) {

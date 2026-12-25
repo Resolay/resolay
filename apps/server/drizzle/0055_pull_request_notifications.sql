@@ -1,0 +1,6 @@
+ALTER TABLE "notification" DROP CONSTRAINT "notification_type";--> statement-breakpoint
+ALTER TABLE "notification" ADD COLUMN "pull_request_url" text;--> statement-breakpoint
+ALTER TABLE "notification" ADD COLUMN "pull_request_head_sha" text;--> statement-breakpoint
+CREATE INDEX "notification_pr_checks_failed" ON "notification" USING btree ("user_id","task_id","pull_request_url") WHERE "notification"."type" = 'pullRequestChecksFailed';--> statement-breakpoint
+ALTER TABLE "notification" ADD CONSTRAINT "notification_type" CHECK ("notification"."type" IN ('taskAssignedToYou', 'taskDelegatedToYou', 'taskReturnedToYou', 'taskUnassignedFromYou', 'taskMention', 'taskCommentMention', 'taskNewComment', 'taskStatusChanged', 'taskPriorityUrgent', 'taskUnblocked', 'pullRequestMerged', 'pullRequestClosed', 'pullRequestChecksFailed', 'pullRequestChangesRequested', 'pullRequestApproved'));--> statement-breakpoint
+UPDATE "notification_settings" SET "category_preferences" = '{"pullRequests":{"desktop":true,"mobile":true,"email":true}}'::jsonb || "category_preferences" WHERE NOT ("category_preferences" ? 'pullRequests');

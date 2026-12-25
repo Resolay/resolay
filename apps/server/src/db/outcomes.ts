@@ -24,7 +24,7 @@ import {
   lt,
   sql,
 } from "drizzle-orm";
-import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
+import { actsAsWorkspaceOwner, narrowed, type Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
@@ -36,7 +36,8 @@ import {
   readSnapshot,
   type Transaction,
 } from "./client.ts";
-import { lockActor, lockTaskGraph } from "./locks.ts";
+import { holdTeams } from "./held-teams.ts";
+import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
 import { projectFor, projectKeyIs, readsTeam } from "./projects.ts";
 import {
   outcome,
@@ -68,7 +69,7 @@ export async function callerInSnapshot<C extends Reader>(
   const actor =
     kind === "human" ? user && toUser(user) : await findAgent(tx, id);
   if (!actor || actor.deactivatedAt) return null;
-  return { ...caller, actor, owner: caller.owner && user?.owner === true };
+  return { ...narrowed(caller, user), actor };
 }
 
 const zero: TaskCounts = {
@@ -241,34 +242,12 @@ async function canNameTeams(
   tx: Transaction,
   caller: Caller,
   ids: Set<ProjectId>,
-  mode: "read" | "lock",
 ) {
   const rows = await tx
     .select({ id: project.id })
     .from(project)
-    .where(
-      and(inArray(project.id, [...ids]), readsTeam(caller, project.id, mode)),
-    );
+    .where(and(inArray(project.id, [...ids]), readsTeam(caller, project.id)));
   return rows.length === ids.size;
-}
-
-async function lockLeadMemberships(
-  tx: Transaction,
-  id: ActorId,
-  teams: Set<ProjectId>,
-) {
-  const members = await tx
-    .select({ teamId: projectMember.projectId })
-    .from(projectMember)
-    .where(
-      and(
-        eq(projectMember.actorId, id),
-        inArray(projectMember.projectId, [...teams]),
-      ),
-    )
-    .orderBy(projectMember.projectId)
-    .for("share");
-  return new Set(members.map(({ teamId }) => teamId));
 }
 
 function datesInvalid({
@@ -337,16 +316,12 @@ export async function participatingTeams(
   tx: Queryable,
   caller: Caller,
   id: OutcomeId,
-  mode: "read" | "lock",
 ) {
   const rows = await tx
     .select({ id: outcomeTeam.teamId })
     .from(outcomeTeam)
     .where(
-      and(
-        eq(outcomeTeam.outcomeId, id),
-        readsTeam(caller, outcomeTeam.teamId, mode),
-      ),
+      and(eq(outcomeTeam.outcomeId, id), readsTeam(caller, outcomeTeam.teamId)),
     );
   return new Set(rows.map((row) => row.id));
 }
@@ -360,13 +335,12 @@ export async function canReplayOutcome(
     const caller = await callerInSnapshot(tx, authenticated);
     if (!caller) return false;
     if (actsAsWorkspaceOwner(caller)) return true;
-    const visible = await participatingTeams(tx, caller, created.id, "read");
+    const visible = await participatingTeams(tx, caller, created.id);
     if (!visible.size) return false;
     return canNameTeams(
       tx,
       caller,
       new Set(created.teams.map((team) => team.id)),
-      "read",
     );
   }, readSnapshot);
 }
@@ -408,37 +382,48 @@ async function lockOutcomeWrite(
     leadId?: ActorId | null | undefined;
   },
 ) {
+  const people = leadId ? [leadId] : [];
+  const holding = await holdCallerRole(tx, authenticated, people);
   const actorIds = new Set([authenticated.actor.id]);
   if (leadId) actorIds.add(leadId);
-  let leadActive = false;
   for (const actorId of [...actorIds].sort()) {
-    const locked = await lockActor(tx, actorId, "share");
-    if (actorId === leadId) leadActive = locked?.deactivatedAt === null;
+    await lockActor(tx, actorId, "share");
   }
-  const caller = await callerInSnapshot(tx, authenticated);
+  const caller = await callerInSnapshot(tx, holding);
   if (!caller) return null;
 
   const original =
-    id && requested && (await participatingTeams(tx, caller, id, "read"));
+    id && requested && (await participatingTeams(tx, caller, id));
   await lockTaskGraph(tx);
 
-  const current = id
-    ? await participatingTeams(tx, caller, id, "lock")
-    : new Set<ProjectId>();
+  const linked = id
+    ? await tx
+        .select({ id: outcomeTeam.teamId })
+        .from(outcomeTeam)
+        .where(eq(outcomeTeam.outcomeId, id))
+    : [];
+  const wanted = requested ?? new Set<ProjectId>();
+  const teams = new Set([...linked.map(({ id }) => id), ...wanted]);
+  if (leadTeamId) teams.add(leadTeamId);
+  const held = await holdTeams(tx, caller, teams, {
+    actorIds: people,
+    memberships: and(
+      inArray(projectMember.actorId, people),
+      inArray(projectMember.projectId, [...teams]),
+    ),
+  });
+  if (!held) return null;
+  const current = held.reached.intersection(new Set(linked.map((at) => at.id)));
   if (id && !current.size) return null;
-  const canNameRequested =
-    !requested || (await canNameTeams(tx, caller, requested, "lock"));
-  const canNameLeadTeam =
-    !leadTeamId ||
-    (await canNameTeams(tx, caller, new Set([leadTeamId]), "lock"));
-  const leadTeams =
-    leadId && leadActive && canNameRequested
-      ? await lockLeadMemberships(
-          tx,
-          leadId,
-          requested ? current.union(requested) : current,
-        )
-      : new Set<ProjectId>();
+  const canNameRequested = wanted.isSubsetOf(held.reached);
+  const canNameLeadTeam = !leadTeamId || held.reached.has(leadTeamId);
+  const leadTeams = new Set(
+    [...teams].filter(
+      (team) =>
+        leadId &&
+        (held.membersOf(team).has(leadId) || held.visitorsOf(team).has(leadId)),
+    ),
+  );
 
   const [row] = id
     ? await tx.select().from(outcome).where(eq(outcome.id, id)).for("update")

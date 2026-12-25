@@ -719,6 +719,7 @@ describe("email digests", () => {
 });
 
 const lineOfCategory: Record<NotificationCategory, string> = {
+  pullRequests: "acme/web#7 was merged on ENG-5 Epsilon",
   statusChanges: "ada completed ENG-4 Delta",
   commentsAndReplies: "ada commented on ENG-3 Gamma",
   mentions: "ada mentioned you in ENG-2 Beta",
@@ -758,7 +759,7 @@ describe("the email column of the preference grid decides email delivery", () =>
     await oneNotificationPerCategory(team);
     await dispatchOnce(team.dispatcher());
     expect(team.receiver.received).toEqual([]);
-    expect(await inboxOf(team.workspace, team.bob.credentials)).toHaveLength(4);
+    expect(await inboxOf(team.workspace, team.bob.credentials)).toHaveLength(5);
   });
 });
 
@@ -1099,6 +1100,7 @@ describe("notifications from before email was turned on are never emailed", () =
     });
     await dispatchOnce(dispatcher());
     expect(notificationLines(onlyMail(receiver))).toEqual([
+      lineOfCategory.pullRequests,
       lineOfCategory.statusChanges,
       lineOfCategory.commentsAndReplies,
       lineOfCategory.mentions,

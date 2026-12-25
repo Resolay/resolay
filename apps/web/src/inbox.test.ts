@@ -263,4 +263,35 @@ describe("inboxSentence", () => {
       "Resolay unblocked it",
     );
   });
+
+  test("names the pull request address and what happened without a title from GitHub", () => {
+    const pullRequest = {
+      url: "https://github.com/acme/web/pull/7",
+      repository: "acme/web",
+      number: 7,
+    };
+    expect(
+      inboxSentence({ actor: null, type: "pullRequestApproved", pullRequest }),
+    ).toBe("acme/web#7 was approved");
+    expect(
+      inboxSentence({
+        actor: null,
+        type: "pullRequestChangesRequested",
+        pullRequest,
+      }),
+    ).toBe("Changes were requested on acme/web#7");
+    expect(
+      inboxSentence({ actor: null, type: "pullRequestMerged", pullRequest }),
+    ).toBe("acme/web#7 was merged");
+    expect(
+      inboxSentence({ actor: null, type: "pullRequestClosed", pullRequest }),
+    ).toBe("acme/web#7 was closed");
+    expect(
+      inboxSentence({
+        actor: null,
+        type: "pullRequestChecksFailed",
+        pullRequest,
+      }),
+    ).toBe("Checks failed on acme/web#7");
+  });
 });

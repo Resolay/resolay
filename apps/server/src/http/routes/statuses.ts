@@ -124,7 +124,7 @@ async function lockedStatuses(
     caller,
     eq(project.id, found.projectId),
     "manage",
-    { lock: true },
+    { lock: "no key update" },
   );
   if ("problem" in lookup) return lookup;
   const all = await statusesOf(tx, found.projectId);
@@ -175,7 +175,7 @@ export function registerStatusRoutes(
               auth.caller,
               projectKeyIs(key),
               "manage",
-              { lock: true },
+              { lock: "no key update" },
             );
             if ("problem" in lookup) return { result: lookup, events: [] };
             const projectId = lookup.found.row.id;

@@ -70,6 +70,7 @@ const categories: { key: NotificationCategory; label: string }[] = [
   { key: "mentions", label: "Mentions" },
   { key: "commentsAndReplies", label: "Comments and replies" },
   { key: "statusChanges", label: "Status changes" },
+  { key: "pullRequests", label: "Pull requests" },
 ];
 
 function ChannelPreferences() {

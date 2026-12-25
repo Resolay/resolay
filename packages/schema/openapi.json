@@ -4565,7 +4565,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "An active member of the task's project, or null."
+            "description": "An active member of the task's project, an active person when the project is public, or null."
           },
           "delegateId": {
             "type": [
@@ -4573,7 +4573,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null."
+            "description": "An active member of the task's project, an active person when the project is public, or null to hand the task back to its assignee. The assignee itself is stored as null."
           },
           "parentId": {
             "anyOf": [
@@ -5258,7 +5258,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "An active member of the task's project, or null."
+            "description": "An active member of the task's project, an active person when the project is public, or null."
           },
           "delegateId": {
             "type": [
@@ -5266,7 +5266,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null."
+            "description": "An active member of the task's project, an active person when the project is public, or null to hand the task back to its assignee. The assignee itself is stored as null."
           },
           "parentId": {
             "anyOf": [
@@ -5833,6 +5833,31 @@
               "id",
               "excerpt"
             ]
+          },
+          "pullRequest": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "repository": {
+                "type": "string",
+                "example": "acme/web"
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "url",
+              "repository",
+              "number"
+            ],
+            "description": "The linked pull request for a pull request notification, or `null`."
           }
         },
         "required": [
@@ -5866,7 +5891,12 @@
           "taskNewComment",
           "taskStatusChanged",
           "taskPriorityUrgent",
-          "taskUnblocked"
+          "taskUnblocked",
+          "pullRequestMerged",
+          "pullRequestClosed",
+          "pullRequestChecksFailed",
+          "pullRequestChangesRequested",
+          "pullRequestApproved"
         ]
       },
       "NotificationCategory": {
@@ -5875,7 +5905,8 @@
           "assignments",
           "mentions",
           "commentsAndReplies",
-          "statusChanges"
+          "statusChanges",
+          "pullRequests"
         ]
       },
       "InboxTab": {
@@ -5884,7 +5915,7 @@
           "priority",
           "other"
         ],
-        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, or a mention, read or not. Every other group is `other`."
+        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, a mention, or failed pull request checks, read or not. Every other group is `other`."
       },
       "UpdateNotification": {
         "type": "object",
@@ -5947,13 +5978,17 @@
               },
               "statusChanges": {
                 "$ref": "#/components/schemas/NotificationChannelPreferences"
+              },
+              "pullRequests": {
+                "$ref": "#/components/schemas/NotificationChannelPreferences"
               }
             },
             "required": [
               "assignments",
               "mentions",
               "commentsAndReplies",
-              "statusChanges"
+              "statusChanges",
+              "pullRequests"
             ],
             "description": "Per category, the channels it uses. A notification goes to a channel only when its category and the channel are both on. The Inbox gets every notification."
           },
@@ -6041,6 +6076,20 @@
                 }
               },
               "statusChanges": {
+                "type": "object",
+                "properties": {
+                  "desktop": {
+                    "type": "boolean"
+                  },
+                  "mobile": {
+                    "type": "boolean"
+                  },
+                  "email": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "pullRequests": {
                 "type": "object",
                 "properties": {
                   "desktop": {
@@ -23058,7 +23107,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23328,7 +23377,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24765,7 +24814,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the person is not a member of the task's project, and is not the caller.",
+            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

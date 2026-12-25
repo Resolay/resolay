@@ -1,5 +1,5 @@
 import { asc, eq, inArray, sql } from "drizzle-orm";
-import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
+import { narrowed, type Reader } from "../auth/scopes.ts";
 import type { Connection, Transaction } from "./client.ts";
 import {
   actor,
@@ -115,17 +115,19 @@ export function lockUserAccount(
 export async function holdCallerRole<Caller extends Reader>(
   tx: Transaction,
   caller: Caller,
+  people: readonly string[] = [],
 ): Promise<Caller> {
-  if (!actsAsWorkspaceAdmin(caller)) return caller;
-  const [held] = await tx
-    .select({ role: appUser.role, owner: appUser.owner })
+  const me = caller.actor.id;
+  const held = await tx
+    .select({ id: appUser.actorId, role: appUser.role, owner: appUser.owner })
     .from(appUser)
-    .where(eq(appUser.actorId, caller.actor.id))
+    .where(inArray(appUser.actorId, [me, ...people]))
+    .orderBy(asc(appUser.actorId))
     .for("share");
-  const narrowed = { ...caller, owner: caller.owner && held?.owner === true };
-  return held?.role === "admin"
-    ? narrowed
-    : { ...narrowed, authority: "member" };
+  return narrowed(
+    caller,
+    held.find(({ id }) => id === me),
+  );
 }
 
 export async function lockAccountForChange(
