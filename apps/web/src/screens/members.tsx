@@ -6,11 +6,15 @@ import {
   type User,
   updateUserRoute,
   type WorkspaceRole,
+  type WorkspaceRoleWithOwner,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   type QueryKey,
+  queryOptions,
+  type UseQueryResult,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -25,8 +29,12 @@ import {
   actorsQuery,
   api,
   invitesQuery,
+  membersQuery,
   meQuery,
+  projectChatIntegrationsQuery,
+  projectsQuery,
   usersQuery,
+  webhooksQuery,
   workspaceQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
@@ -61,6 +69,7 @@ import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
+import { webhookStatusOf } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadMembers(queryClient: QueryClient): Promise<void> {
@@ -82,6 +91,7 @@ type Choice<Value extends string> = { value: Value; label: string };
 
 const roleChoices: readonly Choice<MemberFilter["role"]>[] = [
   { value: "any", label: "All roles" },
+  { value: "owner", label: roleLabels.owner },
   { value: "admin", label: roleLabels.admin },
   { value: "member", label: roleLabels.member },
 ];
@@ -372,7 +382,7 @@ function dialogOf(
     case "change-role":
       return {
         title: "Change role",
-        description: `Choose the workspace role of ${action.user.displayName}. Admins manage the workspace settings and every team. When an admin becomes a member, the app connections they approved for agents end.`,
+        description: `Choose the workspace role of ${action.user.displayName}. Owners manage sign-in, OAuth clients and the audit log, and open every team. Admins manage members, agents and the teams they have joined. When an owner becomes an admin, or an admin a member, the app connections they approved for agents end.`,
         body: <ChangeRole user={action.user} onDone={onDone} />,
       };
     case "suspend":
@@ -445,12 +455,97 @@ function dialogOf(
   }
 }
 
+function leftRunningQuery(user: User) {
+  return queryOptions({
+    queryKey: ["admin", "users", user.id, "left-running"],
+    queryFn: async ({ client }) => {
+      const [teams, webhooks] = await Promise.all([
+        client.fetchQuery(projectsQuery),
+        client.fetchQuery(webhooksQuery),
+      ]);
+      const perTeam = await Promise.all(
+        teams.map(async ({ id, key, name, visibility }) => {
+          if (visibility !== "private") return [];
+          const members = await client.fetchQuery(membersQuery(key));
+          if (members.some(({ actor }) => actor.id === user.id)) return [];
+          const channels = await client.fetchQuery(
+            projectChatIntegrationsQuery(key),
+          );
+          return [
+            ...webhooks
+              .filter((row) => row.teamId === id && row.ownerId === user.id)
+              .map((row) => ({ ...row, kind: "webhook" })),
+            ...channels
+              .filter(({ createdById }) => createdById === user.id)
+              .map((row) => ({ ...row, kind: "chat channel" })),
+          ].map((row) => ({
+            id: row.id,
+            text: `${name}: ${row.kind} ${row.url}, ${webhookStatusOf(row.disabledReason).label}`,
+          }));
+        }),
+      );
+      return perTeam.flat();
+    },
+  });
+}
+
+function LeftRunning({
+  user,
+  read,
+}: {
+  user: User;
+  read: UseQueryResult<{ id: string; text: string }[]>;
+}) {
+  if (read.isFetching)
+    return (
+      <p role="status" className="text-[13px] text-ink-muted">
+        Checking what {user.displayName} set up in private teams…
+      </p>
+    );
+  if (read.error)
+    return (
+      <div className="grid justify-items-start gap-2">
+        <ErrorAlert error={read.error} />
+        <Button onClick={() => void read.refetch()}>Try again</Button>
+      </div>
+    );
+  if (!read.data?.length) return null;
+  return (
+    <div className="grid gap-1 text-[13px]">
+      <p>
+        {user.displayName} set these up in private teams they have not joined.
+        They stay as they are, and another owner can delete them or change their
+        URL.
+      </p>
+      <ul className="list-disc pl-5">
+        {read.data.map(({ id, text }) => (
+          <li key={id} className="wrap-anywhere">
+            {text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
-  const [role, setRole] = useState(user.role);
-  const update = useInvalidatingWrite(shownPeople, (role: WorkspaceRole) =>
-    updateUser(user, { role }),
+  const { data: me } = useSuspenseQuery(meQuery);
+  const [role, setRole] = useState(user.workspaceRole);
+  const demotesOwner = user.workspaceRole === "owner" && role !== "owner";
+  const leftRunning = useQuery({
+    ...leftRunningQuery(user),
+    enabled: demotesOwner,
+  });
+  const update = useInvalidatingWrite(
+    shownPeople,
+    (workspaceRole: WorkspaceRoleWithOwner) =>
+      updateUser(user, { workspaceRole }),
   );
   const errors = fieldErrors(update.error);
+  const choices =
+    me.workspaceRole === "owner"
+      ? [...roleOptions, { value: "owner" as const, label: roleLabels.owner }]
+      : roleOptions;
   return (
     <form
       className="grid gap-4"
@@ -461,17 +556,25 @@ function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
     >
       <ChoiceField
         label="Role"
-        choices={roleOptions}
+        choices={choices}
         value={role}
         onChange={setRole}
-        error={errors.get("/role")}
+        error={errors.get("/workspaceRole")}
       />
+      {demotesOwner ? <LeftRunning user={user} read={leftRunning} /> : null}
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex justify-end gap-2">
         <DialogClose asChild>
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={update.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={
+            update.isPending ||
+            (demotesOwner && (!leftRunning.isSuccess || leftRunning.isFetching))
+          }
+        >
           Save
         </Button>
       </div>

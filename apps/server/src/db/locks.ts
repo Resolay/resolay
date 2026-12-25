@@ -143,11 +143,10 @@ export async function holdCallerRole<
     .for("share");
   if (!asAdmin) return caller;
   const row = held.find(({ id }) => id === me);
-  if (row?.role === "admin") {
-    return { ...caller, owner: caller.owner && row.owner };
-  }
+  const owner = caller.owner && row?.owner === true;
+  if (row?.role === "admin") return { ...caller, owner };
   const visits = caller.visits && caller.credential?.kind === "session";
-  return { ...caller, authority: "member", visits };
+  return { ...caller, owner, authority: "member", visits };
 }
 
 export async function lockAccountForChange(

@@ -11,6 +11,7 @@ import {
   ProjectSnapshot,
   Status,
   suggestTeamKey,
+  type WorkspaceRoleWithOwner,
   withTeamId,
 } from "@resolay/schema";
 import {
@@ -33,6 +34,7 @@ import { one, type Queryable, type Transaction } from "./client.ts";
 import {
   actor,
   agent,
+  appUser,
   project,
   projectKey,
   projectMember,
@@ -103,10 +105,15 @@ export function actorSummaries(db: Queryable) {
 
 export function membersQuery(db: Queryable) {
   return db
-    .select({ ...actorSummaryColumns, role: projectMember.role })
+    .select({
+      ...actorSummaryColumns,
+      role: projectMember.role,
+      workspaceRole: sql<WorkspaceRoleWithOwner | null>`case when ${appUser.owner} then 'owner' else ${appUser.role} end`,
+    })
     .from(projectMember)
     .innerJoin(actor, eq(actor.id, projectMember.actorId))
-    .leftJoin(agent, eq(agent.actorId, actor.id));
+    .leftJoin(agent, eq(agent.actorId, actor.id))
+    .leftJoin(appUser, eq(appUser.actorId, actor.id));
 }
 
 export function toProjectMember(

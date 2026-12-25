@@ -21,7 +21,7 @@ A workspace admin can connect an MCP client as an agent through the browser, wit
 2. On the consent page, choose the agent under **Connect as**, choose the access, and press **Approve as @coder**, which names the agent you chose.
 3. Call `whoami` from the client and check that it names the agent.
 
-The connection acts as the agent and belongs to the admin who approved it. It ends for good when that admin is deactivated or stops being a workspace admin, when `resolay-server admin reset-password` resets their password, or when the agent is deactivated. Rotating the agent's client secret does not end it. To stop everything that acts as an agent, deactivate the agent, or rotate its secret and also revoke its connections.
+The connection acts as the agent and belongs to the admin who approved it. It ends for good when that admin is deactivated, stops being a workspace admin, or goes from workspace owner to admin, when `resolay-server admin reset-password` resets their password, or when the agent is deactivated. Rotating the agent's client secret does not end it. To stop everything that acts as an agent, deactivate the agent, or rotate its secret and also revoke its connections.
 
 The agent's page under **Settings > Administration > Agents** lists its live connections with the person who approved each one. **Revoke** there ends a connection, whoever approved it.
 

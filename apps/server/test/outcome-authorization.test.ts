@@ -37,7 +37,7 @@ async function setup(role: WorkspaceRole = "admin") {
     input: { name: "Private", leadTeamId: team.id },
     demote: (tx: Transaction) =>
       tx.execute(
-        sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${user.id}`,
+        sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${user.id}`,
       ),
   };
 }

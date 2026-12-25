@@ -270,6 +270,11 @@ const roleLabels: Record<ProjectRole, string> = {
   member: "Member",
 };
 
+const workspaceRoleLabels = {
+  owner: "Workspace owner",
+  admin: "Workspace admin",
+};
+
 function Members({ project }: { project: Project }) {
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: actors } = useSuspenseQuery(actorsQuery);
@@ -290,11 +295,18 @@ function Members({ project }: { project: Project }) {
   return (
     <Section title="Members">
       <ul className={rows}>
-        {members.map(({ actor, role }) => (
+        {members.map(({ actor, role, workspaceRole }) => (
           <li key={actor.id} className={row}>
-            <span className="min-w-0 flex-1 truncate">
-              {actor.displayName}{" "}
-              <span className="text-ink-muted">@{actor.handle}</span>
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="min-w-0 truncate">
+                {actor.displayName}{" "}
+                <span className="text-ink-muted">@{actor.handle}</span>
+              </span>
+              {workspaceRole === "owner" || workspaceRole === "admin" ? (
+                <span className="whitespace-nowrap rounded border border-line px-1.5 text-[11px] text-ink-muted">
+                  {workspaceRoleLabels[workspaceRole]}
+                </span>
+              ) : null}
             </span>
             <select
               aria-label={`Role of ${actor.displayName}`}
@@ -323,6 +335,11 @@ function Members({ project }: { project: Project }) {
           </li>
         ))}
       </ul>
+      {project.visibility === "private" ? (
+        <p className="text-[13px] text-ink-muted">
+          Workspace owners can view this team.
+        </p>
+      ) : null}
       <ErrorAlert error={setRole.error ?? remove.error} />
       <AddMember project={project} candidates={candidates} />
     </Section>

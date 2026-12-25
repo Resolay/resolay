@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, ActorSummary } from "./actors.ts";
+import { ActorId, ActorSummary, WorkspaceRoleWithOwner } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
@@ -133,6 +133,13 @@ export const ProjectMember = z
   .openapi("ProjectMember");
 export type ProjectMember = z.infer<typeof ProjectMember>;
 
+export const ListedProjectMember = ProjectMember.extend({
+  workspaceRole: z.union([WorkspaceRoleWithOwner, z.null()]).openapi({
+    description: "Null for an agent.",
+  }),
+}).openapi("ListedProjectMember");
+export type ListedProjectMember = z.infer<typeof ListedProjectMember>;
+
 export const SetProjectMember = z
   .object({ role: ProjectRole })
   .openapi("SetProjectMember");
@@ -244,7 +251,7 @@ export const listProjectMembersRoute = createRoute({
   responses: {
     200: {
       description: "The project's members, humans and agents alike.",
-      ...json(page(ProjectMember)),
+      ...json(page(ListedProjectMember)),
     },
     400: validationResponse,
     401: unauthenticatedResponse,

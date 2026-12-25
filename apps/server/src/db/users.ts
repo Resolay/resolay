@@ -35,6 +35,7 @@ export type UserRow = {
 export function toUser(row: UserRow): User {
   return User.parse({
     ...row,
+    workspaceRole: row.owner ? "owner" : row.role,
     kind: "human",
     createdAt: row.createdAt.toISOString(),
     deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
@@ -78,6 +79,7 @@ export type NewUser = {
   handle: Handle;
   displayName: string;
   role: WorkspaceRole;
+  owner: boolean;
   passwordHash: string | null;
   breakGlass: boolean;
 };
@@ -107,6 +109,7 @@ export async function createUser(
         email: newUser.email,
         emailTrusted: newUser.emailTrusted,
         role: newUser.role,
+        owner: newUser.owner,
         passwordHash: newUser.passwordHash,
         breakGlass: newUser.breakGlass,
       });

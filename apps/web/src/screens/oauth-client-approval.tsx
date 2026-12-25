@@ -332,7 +332,7 @@ export async function loadOAuthClientApproval(
   id: string,
 ) {
   const me = await queryClient.ensureQueryData(meQuery);
-  if (me.role === "admin") {
+  if (me.workspaceRole === "owner") {
     await Promise.all([
       queryClient.ensureQueryData(oauthClientApprovalQuery(id)),
       queryClient.ensureQueryData(oauthClientPolicyQuery),
@@ -342,7 +342,7 @@ export async function loadOAuthClientApproval(
 
 export function OAuthClientApprovalScreen({ id }: { id: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  return me.role === "admin" ? (
+  return me.workspaceRole === "owner" ? (
     <ApprovalDetail key={id} id={id} />
   ) : (
     <NotFound />

@@ -148,7 +148,7 @@ test("a project write reads the caller's current role after waiting for a change
     request: () => api.create({ name: "Private", leadTeamId: team.id }),
     beforeCommit: (tx) =>
       tx.execute(
-        sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${user.id}`,
+        sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${user.id}`,
       ),
   });
   refused(write, "not-found");

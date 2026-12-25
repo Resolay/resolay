@@ -44,11 +44,25 @@ export async function loadWorkspaceSettings(
 
 export function WorkspaceSettingsScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
-  return me.role === "admin" ? <WorkspaceSettings /> : <NotFound />;
+  return me.role === "admin" ? (
+    <WorkspaceSettings owner={me.workspaceRole === "owner"} />
+  ) : (
+    <NotFound />
+  );
 }
 
-function WorkspaceSettings() {
+function WorkspaceSettings({ owner }: { owner: boolean }) {
   const { data: workspace } = useSuspenseQuery(workspaceQuery);
+  if (!owner) {
+    return (
+      <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
+        <header>
+          <h1 className="text-xl font-semibold tracking-tight">Workspace</h1>
+        </header>
+        <AgentGuidance saved={workspace.agentGuidance} />
+      </div>
+    );
+  }
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header>

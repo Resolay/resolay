@@ -588,7 +588,7 @@ test("an agent's page lists the app connections that act as the agent with their
   const reader = await newReader(api, project);
   await api.request(updateUserRoute, {
     params: { id: reader.user.id },
-    body: { role: "admin" },
+    body: { workspaceRole: "owner" },
   });
   await api.request(setProjectMemberRoute, {
     params: { key: project.key, actorId: agent.id },

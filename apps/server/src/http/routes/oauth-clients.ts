@@ -48,7 +48,7 @@ import {
   type AppEnv,
   authorizeOwner,
   clientInfo,
-  holdScope,
+  holdOwner,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
@@ -78,7 +78,7 @@ export function registerOAuthClientRoutes(
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const policy = await db.transaction(async (tx) => {
       await readOAuthClientPolicy(tx, { lock: "update" });
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       return applyOAuthClientPolicy(tx, change, dependencies, by);
     });
     return policy === "oauth-registration-changed"
@@ -121,7 +121,7 @@ export function registerOAuthClientRoutes(
     if (errors.length > 0) return problem(c, "validation", { errors });
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const registered = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       return registerAdminClient(tx, input, by);
     });
     c.header("Cache-Control", "no-store");
@@ -142,7 +142,7 @@ export function registerOAuthClientRoutes(
     const change = c.req.valid("json");
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const client = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       if ("maximumAccess" in change)
         return changeAdminClientMaximum(tx, id, change.maximumAccess, by);
       return change.disabled
@@ -158,7 +158,7 @@ export function registerOAuthClientRoutes(
     const { id } = c.req.valid("param");
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const rotated = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       return rotateAdminClientSecret(tx, id, by);
     });
     if (rotated === null) return problem(c, "not-found");
@@ -224,7 +224,7 @@ function registerApprovalRoutes(
     const input = c.req.valid("json");
     const by = previewAdmin(c, auth.user.id);
     const result = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       return approveDocument(tx, input, by, dependencies);
     });
     if ("invalid" in result)
@@ -264,7 +264,7 @@ function registerApprovalRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     const approval = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       return "maximumAccess" in change
         ? changeApprovalMaximum(tx, id, change.maximumAccess, by)
         : disableApproval(tx, id, by);

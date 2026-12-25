@@ -1066,6 +1066,17 @@ describe("a grant approved for an agent", () => {
         change(workspace, `users/${mia.id}`, { role: "admin" }),
     },
     {
+      ending: "making the approver, who was an owner, an admin",
+      ends: ["viaMia"],
+      by: "admin",
+      reason: "approver-lost-admin",
+      end: async ({ workspace, mia }) => {
+        const role = `users/${mia.id}`;
+        await change(workspace, role, { workspaceRole: "owner" });
+        await change(workspace, role, { workspaceRole: "admin" });
+      },
+    },
+    {
       ending:
         "deactivating the approver and taking the admin role in one request",
       ends: ["viaMia", "own"],

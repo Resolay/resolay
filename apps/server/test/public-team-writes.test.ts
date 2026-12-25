@@ -1,11 +1,13 @@
 import { type ProblemSlug, problemStatus, problemType } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { type Sent, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
+  addUser,
   createProject,
   setMember,
   setUpWorkspace,
@@ -217,6 +219,67 @@ test("a write that depends on a public team waits for the change to private and 
     ).toBeLessThan(300);
   }
 }, 120_000);
+
+test("an admin who is not an owner writes in a team they have not joined only while it is public, also when they stop being an owner during the write", async () => {
+  const { workspace, lead, ops, shared, blocker } = await openTeam();
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+  const olga = await addUser(workspace, "olga", "admin");
+  const mine = await createProject(workspace, ada.credentials, "ADA");
+  const own = await newTask(workspace, ada.credentials, {
+    projectId: mine.id,
+    title: "Own",
+  });
+  const outcome = await send(workspace.app, "POST", "/api/v1/outcomes", {
+    as: lead.credentials,
+    body: { name: "Keys", leadTeamId: ops.id },
+  });
+  const { id: outcomeId } = outcome.body as { id: string };
+  const at = `tasks/${shared.id}`;
+  const writes: [method: string, path: string, body?: unknown][] = [
+    ["POST", "tasks", { projectId: ops.id, title: "New" }],
+    ["PATCH", at, { title: "Renamed" }],
+    ["POST", `${at}/comments`, { body: "Noted" }],
+    ["PUT", `${at}/subscribers/me`],
+    ["POST", `tasks/${own.id}/dependencies`, { blockerId: blocker.id }],
+    ["PATCH", `tasks/${own.id}`, { parentId: shared.id }],
+    ["PATCH", `outcomes/${outcomeId}`, { description: "All of them" }],
+    ["POST", `outcomes/${outcomeId}/archive`],
+    ["POST", `${at}/archive`],
+    ["PATCH", `tasks/${own.id}`, { projectId: ops.id }],
+  ];
+  const statuses = async () => {
+    const sent: number[] = [];
+    for (const [method, path, body] of writes) {
+      const { status } = await send(workspace.app, method, `/api/v1/${path}`, {
+        as: ada.credentials,
+        ...(body === undefined ? {} : { body }),
+      });
+      sent.push(status);
+    }
+    return sent;
+  };
+  const demotedWhileWriting = (title: string) =>
+    requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = false WHERE actor_id = ${olga.id}`,
+        ),
+      request: () =>
+        postTask(workspace, olga.credentials, { projectId: ops.id, title }),
+    });
+  await setVisibility(workspace, ops.id, "private");
+  expect(await statuses()).toEqual(writes.map(() => 404));
+  refused(await demotedWhileWriting("Private"), "not-found");
+  await workspace.pool.query(
+    "UPDATE app_user SET owner = true WHERE actor_id = $1",
+    [olga.id],
+  );
+  await setVisibility(workspace, ops.id, "public");
+  written(await demotedWhileWriting("Public"), 201);
+  expect(await statuses()).toEqual([
+    201, 200, 201, 204, 201, 200, 200, 200, 200, 200,
+  ]);
+}, 30_000);
 
 test("a change to private waits for a delegation to a person who has not joined, and then sees it", async () => {
   const { workspace, lead, vera, ops, shared } = await openTeam();

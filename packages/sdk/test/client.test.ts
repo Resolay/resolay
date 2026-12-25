@@ -92,6 +92,7 @@ const user = {
   displayName: "Ada",
   email: "ada@example.test",
   role: "admin",
+  workspaceRole: "owner",
   breakGlass: true,
   createdAt: at,
   deactivatedAt: null,

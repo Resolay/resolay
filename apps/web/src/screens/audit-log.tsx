@@ -69,7 +69,7 @@ export async function loadAuditLog(
   search: AuditLogSearch,
 ): Promise<void> {
   const me = await queryClient.ensureQueryData(meQuery);
-  if (me.role !== "admin") return;
+  if (me.workspaceRole !== "owner") return;
   try {
     const denial = queryClient.getQueryData(auditAccessDeniedKey);
     if (denial) {
@@ -124,7 +124,7 @@ export function AuditLogScreen({ search }: { search: AuditLogSearch }) {
   });
   useEffect(() => {
     if (
-      me.role === "admin" ||
+      me.workspaceRole === "owner" ||
       !deniedFor ||
       (deniedFor.userId !== me.id && deniedFor.userId !== undefined)
     )
@@ -137,8 +137,8 @@ export function AuditLogScreen({ search }: { search: AuditLogSearch }) {
     };
     window.addEventListener("focus", revalidate);
     return () => window.removeEventListener("focus", revalidate);
-  }, [deniedFor, me.id, me.role, queryClient]);
-  return me.role === "admin" ? (
+  }, [deniedFor, me.id, me.workspaceRole, queryClient]);
+  return me.workspaceRole === "owner" ? (
     <AuthorizedAuditLog search={search} />
   ) : (
     <DeniedAuditLog />

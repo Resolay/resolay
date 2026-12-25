@@ -254,7 +254,13 @@ export function registerProjectRoutes(
         )
         .orderBy(asc(projectMember.actorId))
         .limit(limit + 1);
-      return c.json(pageOf(rows, limit, toProjectMember), 200);
+      return c.json(
+        pageOf(rows, limit, (row) => ({
+          ...toProjectMember(row),
+          workspaceRole: row.workspaceRole,
+        })),
+        200,
+      );
     },
   );
 
