@@ -616,10 +616,10 @@ test("a delivery whose body is not complete after 10 seconds answers 408 and lea
     const waiting = Promise.withResolvers<void>();
     let sent = false;
     const body = new ReadableStream({
-      pull: (controller) => {
+      pull: async (controller) => {
         if (sent) {
           waiting.resolve();
-          return new Promise(() => {});
+          await new Promise(() => {});
         }
         sent = true;
         controller.enqueue(new Uint8Array(8));
