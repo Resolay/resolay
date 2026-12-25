@@ -180,6 +180,7 @@ export function MarkdownEditor({
   const view = useRef<EditorView | null>(null);
   const latest = useRef({ mentions, placeholder, onChange, onBlur, onSubmit });
   const menuRef = useRef<Menu | null>(null);
+  const refreshMenuRef = useRef<(people?: unknown) => void>(() => {});
   const [bar, setBar] = useState<SelectionBar | null>(null);
   const [link, setLink] = useState<LinkEditor | null>(null);
   const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
@@ -210,6 +211,10 @@ export function MarkdownEditor({
   useLayoutEffect(() => {
     latest.current = { mentions, placeholder, onChange, onBlur, onSubmit };
   });
+
+  useEffect(() => {
+    refreshMenuRef.current(mentions.people);
+  }, [mentions.people]);
 
   useImperativeHandle(ref, () => ({
     setMarkdown: (markdown) => {
@@ -276,6 +281,7 @@ export function MarkdownEditor({
     };
     const refreshMenu = (editor: EditorView) => {
       const trigger = editor.hasFocus() ? triggerAt(editor.state) : null;
+      if (trigger?.kind === "mention") latest.current.mentions.onOpen?.();
       const items = trigger === null ? [] : itemsFor(trigger);
       const screen = window.visualViewport;
       if (trigger === null || screen === null || items.length === 0) {
@@ -514,6 +520,7 @@ export function MarkdownEditor({
       },
     );
     view.current = editor;
+    refreshMenuRef.current = () => refreshMenu(editor);
     if (initial.current.focusOnMount) editor.focus();
     const followCaret = () => {
       if (menuRef.current !== null) refreshMenu(editor);

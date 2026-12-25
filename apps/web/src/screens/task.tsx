@@ -10,6 +10,7 @@ import {
   type OutcomeId,
   type Project,
   type ProjectId,
+  type ProjectMember,
   restoreTaskRoute,
   subscribeToTaskRoute,
   type TaskDetail,
@@ -81,7 +82,7 @@ import {
 import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
-import { ActorChoices } from "../ui/actor-picker.tsx";
+import { ActorChoices, useTeamActors } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import {
   DetailDisclosure,
@@ -380,9 +381,9 @@ function Properties({
   mentions: MentionSource;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [picker, setPicker] = useState<"status" | "priority" | "due" | null>(
-    null,
-  );
+  const [picker, setPicker] = useState<
+    "status" | "priority" | "due" | "assignee" | null
+  >(null);
   const write = useTaskWrite(task, project);
   usePageCommands(task.identifier, () =>
     (
@@ -400,7 +401,7 @@ function Properties({
       },
     })),
   );
-  const pickerState = (name: "status" | "priority" | "due") => ({
+  const pickerState = (name: "status" | "priority" | "due" | "assignee") => ({
     open: picker === name,
     onOpenChange: (open: boolean) => setPicker(open ? name : null),
   });
@@ -410,8 +411,10 @@ function Properties({
   const status = statuses.find((each) => each.id === task.statusId);
   const statusName = status?.name ?? "Unknown";
   const priorityLabel = priorityOf(task.priority).label;
-  const activeMembers = members.filter(
-    ({ actor }) => actor.deactivatedAt === null,
+  const { groups: assigneeGroups } = useTeamActors(
+    project,
+    members,
+    picker === "assignee",
   );
   const actorText = useActorText();
   const assignee =
@@ -464,7 +467,7 @@ function Properties({
         />
       </Property>
       <Property label="Assignee">
-        <Menu>
+        <Menu {...pickerState("assignee")}>
           <MenuTrigger
             className={pickerTrigger}
             aria-label={`Assignee: ${assignee}`}
@@ -479,8 +482,14 @@ function Properties({
           </MenuTrigger>
           <MenuContent align="start">
             <ActorChoices
-              actors={activeMembers.map(({ actor }) => actor)}
+              actors={assigneeGroups.members}
+              others={assigneeGroups.others}
               emptyLabel="No assignee"
+              emptyMessage={
+                project.visibility === "public"
+                  ? "No active people can be assigned to this task."
+                  : "No active members in this private team."
+              }
               onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
             />
           </MenuContent>
@@ -515,14 +524,10 @@ function Properties({
       <div className="mt-2 flex flex-wrap gap-2">
         <Handoff
           task={task}
+          project={project}
+          members={members}
           mentions={mentions}
           title="Delegate to…"
-          candidates={activeMembers
-            .map(({ actor }) => actor)
-            .filter(
-              (actor) =>
-                actor.id !== task.assigneeId && actor.id !== task.delegateId,
-            )}
         />
       </div>
     </DetailDisclosure>
@@ -993,7 +998,8 @@ type HandoffProps = {
       description: string;
     }
   | {
-      candidates: { id: ActorId; displayName: string }[];
+      project: Project;
+      members: readonly ProjectMember[];
     }
 );
 
@@ -1002,7 +1008,7 @@ function Handoff(props: HandoffProps) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant={"candidates" in props ? "secondary" : "ghost"}>
+        <Button variant={"project" in props ? "secondary" : "ghost"}>
           {props.title}
         </Button>
       </DialogTrigger>
@@ -1013,8 +1019,18 @@ function Handoff(props: HandoffProps) {
 
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const write = useTaskWrite(props.task);
-  const candidates = "candidates" in props ? props.candidates : null;
+  const isDelegation = "project" in props;
+  const { groups, loading } = useTeamActors(
+    isDelegation ? props.project : null,
+    isDelegation ? props.members : [],
+    isDelegation,
+    [props.task.assigneeId, props.task.delegateId],
+  );
+  const [delegateId, setDelegateId] = useState<ActorId | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const allCandidates = [...groups.members, ...groups.others];
+  const chosen = allCandidates.find(({ id }) => id === delegateId);
+  const noCandidates = isDelegation && !loading && allCandidates.length === 0;
   return (
     <DialogContent
       title={props.title}
@@ -1025,37 +1041,55 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const note = textOf(form, "note").trim();
-          const delegateId =
-            candidates === null
-              ? null
-              : (candidates.find((actor) => actor.id === textOf(form, "to"))
-                  ?.id ?? null);
+          if (isDelegation && delegateId === null) return;
+          const note = textOf(new FormData(event.currentTarget), "note").trim();
           write.mutate(
             () => ({
-              delegateId,
+              delegateId: isDelegation ? delegateId : null,
               ...(note === "" ? {} : { handoffNote: note }),
             }),
             { onSuccess: props.onDone },
           );
         }}
       >
-        {candidates === null ? null : (
-          <SelectField label="Delegate" name="to" required defaultValue="">
-            <option value="" disabled>
-              Choose a member
-            </option>
-            {candidates.map((actor) => (
-              <option key={actor.id} value={actor.id}>
-                {actor.displayName}
-              </option>
-            ))}
-          </SelectField>
+        {!isDelegation ? null : noCandidates ? (
+          <p className="text-[13px] text-ink-muted">
+            {props.project.visibility === "public"
+              ? "No other active people can take this task."
+              : "No other active members of this private team can take this task."}
+          </p>
+        ) : (
+          <div className="grid gap-1.5">
+            <span className="text-[13px] font-medium">Delegate</span>
+            <Menu>
+              <MenuTrigger
+                disabled={loading}
+                aria-label={`Delegate: ${chosen?.displayName ?? "Choose a person"}`}
+                className="flex h-9 w-full items-center justify-between rounded-md border border-field-boundary bg-surface px-2.5 text-sm text-ink hover:bg-hover disabled:opacity-50"
+              >
+                <span className="truncate">
+                  {loading
+                    ? "Loading people…"
+                    : (chosen?.displayName ?? "Choose a person")}
+                </span>
+                <span aria-hidden className="text-ink-muted">
+                  ▾
+                </span>
+              </MenuTrigger>
+              <MenuContent align="start" collisionPadding={8}>
+                <ActorChoices
+                  actors={groups.members}
+                  others={groups.others}
+                  onChoose={setDelegateId}
+                />
+              </MenuContent>
+            </Menu>
+          </div>
         )}
         <MarkdownField
           onSubmit={() => {
-            if (!write.isPending) formRef.current?.requestSubmit();
+            if (!write.isPending && (!isDelegation || delegateId !== null))
+              formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
           name="note"
@@ -1063,8 +1097,17 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           mentions={props.mentions}
         />
         <ErrorAlert error={write.error} />
-        <Button type="submit" variant="primary" disabled={write.isPending}>
-          {candidates === null ? "Hand back" : "Delegate"}
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={
+            write.isPending ||
+            noCandidates ||
+            loading ||
+            (isDelegation && delegateId === null)
+          }
+        >
+          {isDelegation ? "Delegate" : "Hand back"}
         </Button>
       </form>
     </DialogContent>

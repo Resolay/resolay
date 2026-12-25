@@ -55,7 +55,7 @@ import {
   refusedFields,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
-import { ActorChoices } from "./actor-picker.tsx";
+import { ActorChoices, useTeamActors } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
@@ -90,7 +90,11 @@ function openingDraft(
   if (project === undefined) return stillVisible;
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(stillVisible, project.id, activeMemberIds(members));
+  return inProject(
+    stillVisible,
+    project.id,
+    project.visibility === "private" ? activeMemberIds(members) : undefined,
+  );
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -114,6 +118,7 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
+  const [assigneeOpen, setAssigneeOpen] = useState(false);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const projectFieldId = useId();
@@ -137,14 +142,27 @@ export function TaskComposeDialog({
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
     )?.id ?? null;
+  const needsActors =
+    sessionIsCurrent &&
+    (assigneeOpen ||
+      (draft.assigneeId !== null &&
+        !(members?.data ?? []).some(
+          ({ actor }) =>
+            actor.id === draft.assigneeId && actor.deactivatedAt === null,
+        )));
+  const { groups: assigneeGroups, loading: loadingActors } = useTeamActors(
+    project,
+    members?.data ?? [],
+    needsActors,
+  );
   const checkingAssignee =
-    draft.assigneeId !== null && (members?.isPending || members?.isFetching);
+    draft.assigneeId !== null &&
+    (members?.isPending || members?.isFetching || loadingActors);
   const assigneeId =
     members?.isSuccess &&
-    !members.isFetching &&
-    members.data.some(
-      ({ actor }) =>
-        actor.id === draft.assigneeId && actor.deactivatedAt === null,
+    !checkingAssignee &&
+    [...assigneeGroups.members, ...assigneeGroups.others].some(
+      ({ id }) => id === draft.assigneeId,
     )
       ? draft.assigneeId
       : null;
@@ -413,7 +431,9 @@ export function TaskComposeDialog({
           <div className="flex flex-wrap items-start gap-2">
             <PropertyRow
               statuses={statuses?.data ?? []}
-              members={members?.data ?? []}
+              assigneeGroups={assigneeGroups}
+              onAssigneeOpen={setAssigneeOpen}
+              isPublic={project?.visibility === "public"}
               draft={{ ...draft, statusId }}
               problems={problems}
               edit={edit}
@@ -562,7 +582,9 @@ function DescriptionEditor({
 
 function PropertyRow({
   statuses,
-  members,
+  assigneeGroups,
+  onAssigneeOpen,
+  isPublic,
   draft,
   problems,
   edit,
@@ -572,7 +594,9 @@ function PropertyRow({
   retryMembers,
 }: {
   statuses: readonly Status[];
-  members: readonly ProjectMember[];
+  assigneeGroups: ReturnType<typeof useTeamActors>["groups"];
+  onAssigneeOpen: (open: boolean) => void;
+  isPublic: boolean;
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
@@ -585,9 +609,7 @@ function PropertyRow({
   const defaultLabel =
     fallback === null ? "Default" : `Default (${fallback.name})`;
   const status = statuses.find(({ id }) => id === draft.statusId);
-  const active = members
-    .map(({ actor }) => actor)
-    .filter(({ deactivatedAt }) => deactivatedAt === null);
+  const allAssignees = [...assigneeGroups.members, ...assigneeGroups.others];
   return (
     <>
       <PropertyChip
@@ -636,16 +658,23 @@ function PropertyRow({
           </svg>
         }
         value={
-          active.find(({ id }) => id === draft.assigneeId)?.displayName ??
+          allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
           "No assignee"
         }
-        disabled={membersError || members.length === 0}
+        onOpenChange={onAssigneeOpen}
+        disabled={membersError}
         problem={problems.assigneeId}
         retry={membersError ? retryMembers : undefined}
       >
         <ActorChoices
-          actors={active}
+          actors={assigneeGroups.members}
+          others={assigneeGroups.others}
           emptyLabel="No assignee"
+          emptyMessage={
+            isPublic
+              ? "No active people can be assigned to this task."
+              : "No active members in this private team."
+          }
           onChoose={(assigneeId) => edit({ assigneeId })}
         />
       </PropertyChip>
@@ -658,6 +687,7 @@ function PropertyChip({
   label,
   icon,
   value,
+  onOpenChange,
   disabled = false,
   problem,
   retry,
@@ -667,6 +697,7 @@ function PropertyChip({
   label: string;
   icon: ReactNode;
   value: string;
+  onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   problem: string | undefined;
   retry?: (() => void) | undefined;
@@ -679,7 +710,7 @@ function PropertyChip({
       data-field={field}
       className="flex max-w-56 flex-col items-start gap-1"
     >
-      <Menu>
+      <Menu {...(onOpenChange ? { onOpenChange } : {})}>
         <MenuTrigger
           disabled={disabled}
           aria-label={`${label}: ${value}`}

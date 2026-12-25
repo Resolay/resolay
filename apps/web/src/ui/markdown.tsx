@@ -1,6 +1,13 @@
 import type { Project } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { lazy, type ReactNode, type Ref, Suspense } from "react";
+import {
+  lazy,
+  type ReactNode,
+  type Ref,
+  Suspense,
+  useMemo,
+  useState,
+} from "react";
 import {
   actorsQuery,
   membersQuery,
@@ -9,12 +16,14 @@ import {
 } from "../api.ts";
 import type { Person, TaskOption } from "../markdown/suggest.ts";
 import { usePersonNames } from "../names.ts";
+import { useTeamActors } from "./actor-picker.tsx";
 
 export type MentionSource = {
   people: readonly Person[];
   tasks: readonly TaskOption[];
   projectKeys: readonly string[];
   personName: (handle: string) => string | undefined;
+  onOpen?: () => void;
 };
 
 type MentionableActor = {
@@ -26,32 +35,49 @@ type MentionableActor = {
 function useMentionsOf(
   actors: readonly MentionableActor[],
   tasks: readonly TaskOption[],
+  personName: (handle: string) => string | undefined,
+  onOpen?: () => void,
 ): MentionSource {
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const people = useMemo(
+    () =>
+      actors
+        .filter((actor) => actor.deactivatedAt === null)
+        .map((actor) => ({ handle: actor.handle, name: actor.displayName })),
+    [actors],
+  );
   return {
-    people: actors
-      .filter((actor) => actor.deactivatedAt === null)
-      .map((actor) => ({ handle: actor.handle, name: actor.displayName })),
+    people,
     tasks,
     projectKeys: projects.map(({ key }) => key),
-    personName: usePersonNames(),
+    personName,
+    ...(onOpen ? { onOpen } : {}),
   };
 }
 
 export function useMentionSource(project: Project): MentionSource {
+  const [opened, setOpened] = useState(false);
   const { data: members = [] } = useQuery(membersQuery(project.key));
+  const { groups } = useTeamActors(project, members, opened);
   const { data: tasks = [] } = useQuery(
     projectTasksQuery(project.key, "priority"),
   );
+  const eligible = useMemo(
+    () => [...groups.members, ...groups.others],
+    [groups.members, groups.others],
+  );
   return useMentionsOf(
-    members.map(({ actor }) => actor),
+    eligible,
     tasks.map(({ identifier, title }) => ({ identifier, title })),
+    (handle) =>
+      eligible.find((a) => a.handle === handle.toLowerCase())?.displayName,
+    () => setOpened(true),
   );
 }
 
 export function useWorkspaceMentionSource(): MentionSource {
   const { data: actors } = useSuspenseQuery(actorsQuery);
-  return useMentionsOf(actors, []);
+  return useMentionsOf(actors, [], usePersonNames());
 }
 
 export type MarkdownEditorHandle = {

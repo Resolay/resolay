@@ -98,7 +98,8 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await ada.getByRole("button", { name: "Delegate to…" }).click();
   await ada.setViewportSize({ width: 390, height: 844 });
   const delegate = ada.getByRole("dialog");
-  await delegate.getByLabel("Delegate").selectOption({ label: "Bob Builder" });
+  await delegate.getByRole("button", { name: /^Delegate: / }).click();
+  await ada.getByRole("menuitem", { name: "Bob Builder", exact: true }).click();
   await delegate.getByLabel("Hand-off note").fill("Please check the copy.");
   const note = delegate.getByLabel("Hand-off note");
   await note.press("ControlOrMeta+A");
