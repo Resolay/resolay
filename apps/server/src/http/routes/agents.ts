@@ -47,6 +47,7 @@ import {
   authorizeHuman,
   authorizeSession,
   clientInfo,
+  holdScope,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
@@ -84,6 +85,7 @@ export function registerAgentRoutes(
     const { result } = await transactWithEvents<
       Awaited<ReturnType<typeof createAgent>>
     >(db, async (tx) => {
+      await holdScope(tx, auth.caller);
       const created = await createAgent(tx, user.id, request);
       return created === "handle-taken"
         ? { result: created, events: [] }
@@ -109,12 +111,13 @@ export function registerAgentRoutes(
     const { result } = await transactWithEvents<Agent | Refusal>(
       db,
       async (tx) => {
+        const caller = await holdScope(tx, auth.caller);
         const before = await lockAgentForChange(tx, id);
         if (!before) return { result: "not-found", events: [] };
         if (
           deactivated === false &&
           before.deactivatedAt !== null &&
-          !(await managesCredentials(tx, auth.caller, id, "lock"))
+          !(await managesCredentials(tx, caller, id, "lock"))
         ) {
           return { result: "workspace-owner-required", events: [] };
         }
@@ -172,9 +175,10 @@ export function registerAgentRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const rotated = await db.transaction(async (tx) => {
+      const caller = await holdScope(tx, auth.caller);
       const found = await lockAgentForChange(tx, c.req.valid("param").id);
       if (!found) return "not-found";
-      return (await managesCredentials(tx, auth.caller, found.id, "lock"))
+      return (await managesCredentials(tx, caller, found.id, "lock"))
         ? rotateAgentSecret(tx, found.id)
         : "workspace-owner-required";
     });
@@ -186,10 +190,12 @@ export function registerAgentRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id, tokenId } = c.req.valid("param");
-    const found = await findAgent(db, id);
-    if (!found || !(await revokeToken(db, found.id, tokenId))) {
-      return problem(c, "not-found");
-    }
+    const revoked = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      const found = await findAgent(tx, id);
+      return found !== null && revokeToken(tx, found.id, tokenId);
+    });
+    if (!revoked) return problem(c, "not-found");
     return c.body(null, 204);
   });
 
@@ -219,10 +225,13 @@ export function registerAgentRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id, grantId } = c.req.valid("param");
-    const revoked = await revokeGrant(db, grantId, eq(oauthGrant.agentId, id), {
-      by: auth.user.id,
-      from: clientInfo(c),
-    });
+    const revoked = await revokeGrant(
+      db,
+      grantId,
+      eq(oauthGrant.agentId, id),
+      { by: auth.user.id, from: clientInfo(c) },
+      (tx) => holdScope(tx, auth.caller),
+    );
     if (!revoked) return problem(c, "not-found");
     return c.body(null, 204);
   });
@@ -251,9 +260,10 @@ export function registerAgentRoutes(
       return problem(c, "egress-blocked");
     }
     const set = await db.transaction(async (tx) => {
+      const caller = await holdScope(tx, auth.caller);
       const found = await lockAgentForChange(tx, c.req.valid("param").id);
       if (!found) return "not-found";
-      if (!(await managesCredentials(tx, auth.caller, found.id, "lock"))) {
+      if (!(await managesCredentials(tx, caller, found.id, "lock"))) {
         return "workspace-owner-required";
       }
       const [changed] = await tx
@@ -285,9 +295,10 @@ export function registerAgentRoutes(
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const refusal = await db.transaction(async (tx) => {
+      const caller = await holdScope(tx, auth.caller);
       const found = await findAgent(tx, c.req.valid("param").id);
       if (!found) return "not-found";
-      if (!(await managesCredentials(tx, auth.caller, found.id, "lock"))) {
+      if (!(await managesCredentials(tx, caller, found.id, "lock"))) {
         return "workspace-owner-required";
       }
       const deleted = await tx

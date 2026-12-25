@@ -44,7 +44,7 @@ import {
 import { matchableOf } from "../../events/viewer.ts";
 import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, type Caller } from "../caller.ts";
+import { type AppEnv, authorize, type Caller, holdScope } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import { withTeamBody } from "../team-input.ts";
@@ -185,13 +185,14 @@ export function registerWebhookRoutes(
       return problem(c, "egress-blocked");
     }
     const { actor } = auth.caller;
-    const created = await db.transaction((tx) =>
-      insertSubscription(tx, secretKey, {
+    const created = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return insertSubscription(tx, secretKey, {
         ...request,
         ownerId: actor.id,
         ownerKind: actor.kind,
-      }),
-    );
+      });
+    });
     return c.json(created, 201);
   });
 
@@ -218,19 +219,21 @@ export function registerWebhookRoutes(
     if (url && !(await urlAllowed(egressAllow, url))) {
       return problem(c, "egress-blocked");
     }
-    const [row] =
-      Object.keys(change).length === 0
-        ? [await findOwned(db, auth.caller, id)].filter(
-            (found) => found !== null,
-          )
-        : await db
-            .update(webhookSubscription)
-            .set({
-              ...settings,
-              ...(url && destinationUpdate(secretKey, url, customHeaders)),
-            })
-            .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
-            .returning();
+    const row = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      if (Object.keys(change).length === 0) {
+        return findOwned(tx, auth.caller, id);
+      }
+      const [updated] = await tx
+        .update(webhookSubscription)
+        .set({
+          ...settings,
+          ...(url && destinationUpdate(secretKey, url, customHeaders)),
+        })
+        .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
+        .returning();
+      return updated;
+    });
     if (!row) return problem(c, "not-found");
     return c.json(toSubscription(row), 200);
   });
@@ -238,15 +241,18 @@ export function registerWebhookRoutes(
   app.openapi(deleteWebhookRoute, async (c) => {
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
-    const deleted = await db
-      .delete(webhookSubscription)
-      .where(
-        and(
-          eq(webhookSubscription.id, c.req.valid("param").id),
-          ownedBy(auth.caller),
-        ),
-      )
-      .returning({ id: webhookSubscription.id });
+    const deleted = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return tx
+        .delete(webhookSubscription)
+        .where(
+          and(
+            eq(webhookSubscription.id, c.req.valid("param").id),
+            ownedBy(auth.caller),
+          ),
+        )
+        .returning({ id: webhookSubscription.id });
+    });
     if (deleted.length === 0) return problem(c, "not-found");
     return c.body(null, 204);
   });
@@ -256,6 +262,7 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const secret = newSecret();
     const row = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
       const [current] = await tx
         .select({
           id: webhookSubscription.id,
@@ -351,6 +358,7 @@ export function registerWebhookRoutes(
       );
       if (matching.length === 0) continue;
       await db.transaction(async (tx) => {
+        await holdScope(tx, auth.caller);
         await tx
           .select({ id: webhookSubscription.id })
           .from(webhookSubscription)
@@ -387,6 +395,7 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { result, seqs } = await transactWithEvents(db, async (tx) => {
+      await holdScope(tx, auth.caller);
       const subscription = await findOwned(tx, auth.caller, id);
       if (!subscription) return { result: false, events: [] };
       return {
