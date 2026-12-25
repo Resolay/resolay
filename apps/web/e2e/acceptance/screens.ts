@@ -790,7 +790,7 @@ export const screens: readonly Screen[] = [
       await showAsPublicTeam(page, world);
       await openVisibilityDialog(page, world, "private");
       await expect(
-        page.getByRole("button", { name: /^Add .* as a member$/ }).first(),
+        page.getByRole("button", { name: /^Add as member: / }).first(),
       ).toBeVisible();
     },
   },

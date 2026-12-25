@@ -293,7 +293,7 @@ function CloseTeam({ project, change }: DialogProps) {
                 </span>
               </span>
               <Button
-                aria-label={`Add ${displayName} as a member`}
+                aria-label={`Add as member: ${displayName}`}
                 disabled={add.isPending || change.isPending}
                 onClick={() => add.mutate(id)}
               >

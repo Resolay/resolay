@@ -295,7 +295,7 @@ test("Make private lists the people with open tasks who have not joined, adds on
 
   await dialog
     .getByRole("button", {
-      name: `Add ${assignee.user.displayName} as a member`,
+      name: `Add as member: ${assignee.user.displayName}`,
     })
     .click();
   await expect(people).toHaveCount(1);
