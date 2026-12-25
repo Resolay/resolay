@@ -65,18 +65,18 @@ A connection that acts as an agent writes `oauthRevoke` in every one of these ca
 
 ### OAuth client administration
 
-| Type                         | Records                                                                                                           | Metadata                                                                                                                                   |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `oauthClientPolicyChange`    | An admin turned Only OAuth clients allowed by an admin on or off.                                                 | `registeredClientsOnly` with `from` and `to`, and on turning the mode off, `dynamicRegistrationResumes`.                                   |
-| `oauthClientDocumentApprove` | An admin approved an OAuth client's metadata document, or approved it again, for MCP sign-in.                     | `approvalId`, `clientId`, `name`, `redirectUris`, `previousRedirectUris` (null on first approval), `wasDisabled`, `grantsEnded`, `people`. |
-| `oauthClientDocumentDisable` | An admin disabled the approval of an OAuth client's metadata document, which ended every connection made with it. | `approvalId`, `clientId`, `name`, `grantsEnded`, `people`.                                                                                 |
-| `oauthClientAccessChange`    | An admin changed the maximum access of an OAuth client or of an approved metadata document.                       | `clientId`, `name`, `approvalId` (null for a registered client), `maximumAccess` with `from` and `to`, `grantsNarrowed`, `people`.         |
-| `oauthClientRegister`        | An admin registered an OAuth client for MCP sign-in.                                                              | `clientId`, `name`, `redirectUris`, `tokenEndpointAuthMethod`, `maximumAccess`.                                                            |
-| `oauthClientDisable`         | An admin disabled an OAuth client, which ended every connection made with it.                                     | `clientId`, `name`, `grantsEnded`, `people`.                                                                                               |
-| `oauthClientEnable`          | An admin enabled an OAuth client again.                                                                           | `clientId`, `name`.                                                                                                                        |
-| `oauthClientSecretRotate`    | An admin replaced an OAuth client's secret.                                                                       | `clientId`, `name`.                                                                                                                        |
+| Type                         | Records                                                                                                                    | Metadata                                                                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `oauthClientPolicyChange`    | A workspace owner turned Only OAuth clients allowed by an admin on or off.                                                 | `registeredClientsOnly` with `from` and `to`, and on turning the mode off, `dynamicRegistrationResumes`.                                   |
+| `oauthClientDocumentApprove` | A workspace owner approved an OAuth client's metadata document, or approved it again, for MCP sign-in.                     | `approvalId`, `clientId`, `name`, `redirectUris`, `previousRedirectUris` (null on first approval), `wasDisabled`, `grantsEnded`, `people`. |
+| `oauthClientDocumentDisable` | A workspace owner disabled the approval of an OAuth client's metadata document, which ended every connection made with it. | `approvalId`, `clientId`, `name`, `grantsEnded`, `people`.                                                                                 |
+| `oauthClientAccessChange`    | A workspace owner changed the maximum access of an OAuth client or of an approved metadata document.                       | `clientId`, `name`, `approvalId` (null for a registered client), `maximumAccess` with `from` and `to`, `grantsNarrowed`, `people`.         |
+| `oauthClientRegister`        | A workspace owner registered an OAuth client for MCP sign-in.                                                              | `clientId`, `name`, `redirectUris`, `tokenEndpointAuthMethod`, `maximumAccess`.                                                            |
+| `oauthClientDisable`         | A workspace owner disabled an OAuth client, which ended every connection made with it.                                     | `clientId`, `name`, `grantsEnded`, `people`.                                                                                               |
+| `oauthClientEnable`          | A workspace owner enabled an OAuth client again.                                                                           | `clientId`, `name`.                                                                                                                        |
+| `oauthClientSecretRotate`    | A workspace owner replaced an OAuth client's secret.                                                                       | `clientId`, `name`.                                                                                                                        |
 
-The admin is the actor in each entry. A maximum access change counts the grants it narrowed and their distinct people. Raising the maximum records zero for both counts.
+The workspace owner is the actor in each entry. A maximum access change counts the grants it narrowed and their distinct people. Raising the maximum records zero for both counts.
 
 ## GitHub connection
 
@@ -108,4 +108,4 @@ Events that members, webhooks, chat channels, notifications, and MCP clients rec
 
 The API never lists entries or changes older than that, so a shorter time hides them at once. The next hourly cleanup of a server running the `all` or `worker` role deletes them, which cannot be undone. If every server runs the `api` role, expired entries remain in the database.
 
-Each change of the setting records an `auditRetentionChange` entry. Its `metadata` has the days before and after as `from` and `to`, and the admin is the actor.
+Each change of the setting records an `auditRetentionChange` entry. Its `metadata` has the days before and after as `from` and `to`, and the workspace owner is the actor.

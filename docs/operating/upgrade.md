@@ -114,12 +114,12 @@ The restore rewinds more than the data. [What a restore rewinds](backup-and-rest
 
 ### Never go back with the image alone
 
-The backup goes back together with the image. Version 0.5.0 starts on a database that 0.6.0 has updated, and `/readyz` answers `200`, but:
+The backup goes back together with the image. Version 0.7.0 starts on a database that 0.8.0 has updated, and `/readyz` answers `200`, but demoting an owner, setup, or transferring break-glass to a non-owner fails, `GET /api/v1/events` and webhook deliveries fail on `pull_request.updated`, Inbox, email, and push fail on pull request notifications, and saving notification settings drops `pullRequests`. Earlier versions fail on additional changes too:
 
-- **Connections that act as an agent.** It reads one as a connection of the admin who approved it, and can then connect the same client as that admin without showing the consent page.
-- **Audit log.** A page of audit entries that holds a change of the audit log retention fails with `500`.
+- **Connections that act as an agent.** Version 0.5.0 or earlier reads one as a connection of the admin who approved it, and can then connect the same client as that admin without showing the consent page.
+- **Audit log.** On version 0.5.0 or earlier, a page of audit entries that holds a change of the audit log retention fails with `500`.
 - **Who can create teams.** Version 0.6.0 or earlier lets everyone create teams, whatever is set, and drops the setting without an audit entry when it saves another workspace setting. A page of audit entries that holds a change of the setting fails with `500`.
-- **Audit log retention.** It deletes audit entries, and the records of changes made through an app connection, after 90 days, whatever is set.
+- **Audit log retention.** Version 0.5.0 or earlier deletes audit entries, and the records of changes made through an app connection, after 90 days, whatever is set.
 - **GitHub connection.** A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on version 0.6.0 or earlier. On version 0.7.0 or earlier, `GET /api/v1/events` and a webhook delivery that meet a `pull_request.updated` event fail. The Inbox of a server, and the SDK, MCP server, and CLI, of version 0.7.0 or earlier do not know the new notification types either, so update them together with the server.
 - **Workspace roles.** Version 0.6.0 or earlier treats every workspace admin as an owner, so an admin who is not an owner opens every private team and the owner-only settings. Version 0.7.0 keeps owners and other admins apart in what they may do, but its Members page shows both as Admin. Version 0.7.0 or earlier answers `200` to a `PATCH /api/v1/users/{id}` that carries only `workspaceRole` and changes nothing. It fails when it demotes an owner, runs setup, or transfers break-glass to a person who is not an owner, and an admin it creates is not an owner.
 - **Webhooks and notifications.** Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
