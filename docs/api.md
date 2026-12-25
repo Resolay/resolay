@@ -180,7 +180,7 @@ Two lists page by sequence number instead:
 - `GET /api/v1/events` takes `after` and `limit`, from 1 to 500 and 100 by default, and answers `{ "data": […], "lastSeq": … }`. See [Events and webhooks](webhooks.md).
 - `GET /api/v1/webhooks/{id}/deliveries` takes `beforeSeq` and `limit`, from 1 to 200 and 50 by default, and answers `{ "data": […] }`, newest first.
 
-Workspace admins can list the events written through an app connection at `GET /api/v1/connection-events`, which takes `cursor`, `limit`, and an optional `taskId`. See [Changes made through an app connection](operating/audit-log.md#changes-made-through-an-app-connection).
+Workspace admins can list the events written through an app connection at `GET /api/v1/connection-events`, which takes `cursor`, `limit`, and an optional `taskId`. An admin who is not an owner gets only the events about tasks they can read. See [Changes made through an app connection](operating/audit-log.md#changes-made-through-an-app-connection).
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
