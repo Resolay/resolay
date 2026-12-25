@@ -17,7 +17,6 @@ import { asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 import { audit } from "../../auth/audit.ts";
-import { knownBrowserCookieName } from "../../auth/known-browsers.ts";
 import {
   countKnownBrowserFailure,
   knownBrowserCookieName,
