@@ -428,11 +428,15 @@ test("an owner signed in with a password is told the way back that their linked 
         email: `second-${suffix}@example.test`,
         password: passphrases.colleague,
       };
-      await joinByInvite(api, {
+      const { id } = await joinByInvite(api, {
         ...credentials,
         handle: `second-${suffix}`,
         displayName: `Second ${suffix}`,
         role: "admin",
+      });
+      await api.request(updateUserRoute, {
+        params: { id },
+        body: { workspaceRole: "owner" },
       });
       await signIn(page, credentials);
       const { passwordSignIn, confirmation } = await openSecurity(page);
