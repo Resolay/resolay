@@ -381,7 +381,8 @@ async function showAsPublicTeam(page: Page, world: World) {
       const response = await fetchFromItsOwnAddress(route, page.context());
       const members: { data: ListedProjectMember[] } = await response.json();
       const data = members.data.filter(
-        ({ actor }) => actor.handle !== personas.member.handle,
+        ({ actor }) =>
+          actor.kind === "agent" || actor.handle === personas.viewer.handle,
       );
       await route.fulfill({ response, json: { ...members, data } });
     },
@@ -788,6 +789,9 @@ export const screens: readonly Screen[] = [
     async open(page, world) {
       await showAsPublicTeam(page, world);
       await openVisibilityDialog(page, world, "private");
+      await expect(
+        page.getByRole("button", { name: /^Add .* as a member$/ }).first(),
+      ).toBeVisible();
     },
   },
   {
