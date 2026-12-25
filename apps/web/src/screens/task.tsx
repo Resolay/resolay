@@ -75,6 +75,7 @@ import {
 } from "../ui/markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
+import { PullRequests } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -181,7 +182,7 @@ function useNames(task: TaskDetail): Names {
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
-function useTaskWrite(task: TaskDetail, project?: Project) {
+export function useTaskWrite(task: TaskDetail, project?: Project) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
@@ -261,6 +262,7 @@ function TaskDetailView({
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties task={task} project={project} mentions={mentions} />
+        <PullRequests task={task} />
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">

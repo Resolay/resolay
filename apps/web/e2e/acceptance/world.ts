@@ -28,6 +28,7 @@ import {
   setProjectMemberRoute,
   subscribeToTaskRoute,
   type TaskIdentifier,
+  type UpdateTask,
   updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -123,6 +124,7 @@ type Story = {
   createdBy: Exclude<Teller, "agent">;
   opening: Holding & { status: StatusName; priority: Priority };
   labels?: readonly LabelName[];
+  pullRequests?: UpdateTask["pullRequests"];
   steps?: readonly [...Step[], Comment];
   readByViewer?: true;
 };
@@ -178,6 +180,10 @@ const stories = [
     description: `${taskText.description}\n\n- Keep every existing image URL working\n- Compare the cache hit rate for a week after the move`,
     createdBy: "viewer",
     opening: { status: "Todo", priority: 0, assignee: "viewer" },
+    pullRequests: [
+      { url: "https://github.com/acme/web/pull/128", title: "Use the new CDN" },
+      { url: "https://github.com/acme/image-pipeline/pull/7" },
+    ],
     steps: [
       { by: "member", change: { priority: 2 } },
       {
@@ -361,6 +367,7 @@ export async function seedAcceptanceWorld(browser: Browser): Promise<World> {
       body: {
         projectId: project.id,
         title: story.title,
+        pullRequests: story.pullRequests,
         ...(story.description === undefined
           ? {}
           : { description: story.description }),
