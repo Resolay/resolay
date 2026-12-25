@@ -159,9 +159,13 @@ test("an open menu stays open while its task moves, and the list shows the move 
   const menu = page.getByRole("menu", { name: "Priority" });
   await expect(menu).toBeVisible();
   await change(task.identifier, { statusId: status("In Progress") });
-  const answered = page.waitForResponse(/changesOnly=true/);
-  await nextQuestion(page);
-  expect(await (await answered).json()).toMatchObject({ changed: true });
+  for (const question of ["first", "after the first is done"]) {
+    const answered = page.waitForResponse(/changesOnly=true/);
+    await nextQuestion(page);
+    expect(await (await answered).json(), question).toMatchObject({
+      changed: true,
+    });
+  }
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");
   await nextQuestion(page);
