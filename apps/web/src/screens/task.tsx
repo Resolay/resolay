@@ -205,7 +205,7 @@ function useNames(task: TaskDetail): Names {
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
-export function useTaskWrite(task: TaskDetail, project?: Project) {
+export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
@@ -242,8 +242,9 @@ export function useTaskWrite(task: TaskDetail, project?: Project) {
       return captureSession(queryClient);
     },
     onSuccess: async (_, __, session) => {
-      if (session?.isCurrent())
-        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      if (!session?.isCurrent()) return;
+      const lists = queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      if (wait) await lists;
     },
     onError: (caught, _, session) => {
       if (!session?.isCurrent()) return;

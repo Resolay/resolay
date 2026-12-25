@@ -7,6 +7,7 @@ import {
   getTaskRoute,
   getTaskTimelineRoute,
   listTasksRoute,
+  type Project,
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -97,6 +98,15 @@ async function chooseFrom(page: Page, menu: string, item: string) {
     .getByRole("menu", { name: menu })
     .getByRole("menuitem", { name: item })
     .click();
+}
+
+async function leaveAndReturn(page: Page, task: Task, project: Project) {
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: project.name })
+    .click();
+  await expect(page).toHaveURL(`/teams/${project.key}`);
+  await page.getByRole("link", { name: task.identifier }).click();
 }
 
 async function editComment(page: Page) {
@@ -386,6 +396,27 @@ test("while a title is being saved the field takes no other text and Escape does
   expect((await storedTask(reader, task)).title).toBe("Sow early peas");
 });
 
+test("a saved title can be edited again while the lists are still being read", async ({
+  page,
+}) => {
+  const { task } = await openedTask(page, "Tie beans");
+  const title = titleField(page);
+  const path = `**/api/v1/tasks/${task.identifier}`;
+  const save = await holdFirst(page, "PATCH", path);
+  await title.fill("Tie up beans");
+  await title.press("Enter");
+  await save.arrived;
+  const lists = await holdFirst(page, "GET", "**/api/v1/tasks?**");
+  save.release();
+  await lists.arrived;
+  await expect(title).toBeEditable();
+  await expect(title).toHaveValue("Tie up beans");
+  await title.fill("Tie up all beans");
+  await title.press("Escape");
+  await expect(title).toHaveValue("Tie up beans");
+  lists.release();
+});
+
 test("a title is saved after the page was left, also when another change to the task came first", async ({
   page,
 }) => {
@@ -420,17 +451,9 @@ test("a refused or conflicting title is there again with its message after leavi
   const { api, task, params, project } = await openedTask(page, "Dry herbs");
   const title = titleField(page);
   const alert = page.getByRole("alert");
-  const leaveAndReturn = async () => {
-    await page
-      .getByRole("navigation", { name: "Breadcrumb" })
-      .getByRole("link", { name: project.name })
-      .click();
-    await expect(page).toHaveURL(`/teams/${project.key}`);
-    await page.getByRole("link", { name: task.identifier }).click();
-  };
   await refuseTitles(page, task);
   await title.fill("Dry the herbs");
-  await leaveAndReturn();
+  await leaveAndReturn(page, task, project);
   await expect(title).toHaveValue("Dry the herbs");
   await expect(alert).toContainText("Not allowed here");
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -438,13 +461,43 @@ test("a refused or conflicting title is there again with its message after leavi
   await api.request(updateTaskRoute, { params, body: { title: "Sell herbs" } });
   await title.press("Enter");
   await expect(alert).toContainText("The newer title: Sell herbs");
-  await leaveAndReturn();
+  await leaveAndReturn(page, task, project);
   await expect(title).toHaveValue("Dry the herbs");
   await expect(alert).toContainText("The newer title: Sell herbs");
   await title.press("Escape");
-  await leaveAndReturn();
+  await leaveAndReturn(page, task, project);
   await expect(title).toHaveValue("Sell herbs");
   await expect(alert).toHaveCount(0);
+});
+
+test("a refused title is sent again by Enter or after a new edit, not by leaving the field or the page", async ({
+  page,
+}) => {
+  const { task, project } = await openedTask(page, "Mow the lawn");
+  const title = titleField(page);
+  const alert = page.getByRole("alert");
+  const sent: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") sent.push(request.postDataJSON().title);
+  });
+  await refuseTitles(page, task);
+  await title.fill("Mow lawn");
+  await title.press("Enter");
+  await expect(alert).toContainText("Not allowed here");
+  await leaveAndReturn(page, task, project);
+  await expect(title).toHaveValue("Mow lawn");
+  await expect(alert).toContainText("Not allowed here");
+  await title.focus();
+  await title.blur();
+  expect(sent).toEqual(["Mow lawn"]);
+
+  await title.press("Enter");
+  await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn"]);
+  await expect(title).toBeEditable();
+  await title.fill("Mow it");
+  await title.blur();
+  await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn", "Mow it"]);
+  await expect(alert).toContainText("Not allowed here");
 });
 
 test("a title that was refused does not count as known when someone else sets it", async ({

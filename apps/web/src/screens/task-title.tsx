@@ -1,6 +1,6 @@
 import type { TaskDetail, TaskId } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import { useQueryClient } from "@tanstack/react-query";
+import { notifyManager, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 import { taskQuery } from "../api.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
@@ -27,7 +27,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   const { id, title } = task;
   const queryClient = useQueryClient();
   const field = useRef<HTMLTextAreaElement>(null);
-  const { mutateAsync } = useTaskWrite(task);
+  const { mutateAsync } = useTaskWrite(task, undefined, false);
   const draft = useSyncExternalStore(watch, () => drafts.get(id));
   const shown = draft?.text ?? title;
   const conflict =
@@ -36,6 +36,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
     { id: "rename", label: "Rename task", run: () => field.current?.focus() },
   ]);
   const save = async (base: string) => {
+    if (drafts.get(id)?.saving) return;
     const text = shown.trim();
     if (text === "" || text === title) return keep(id, null);
     keep(id, { text, base, saving: true });
@@ -51,13 +52,13 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         await queryClient.fetchQuery(taskQuery(task.identifier));
         await send();
       });
-      keep(id, null);
+      notifyManager.schedule(() => keep(id, null));
     } catch (error) {
       keep(id, { text, base, error: error as Error });
     }
   };
   const leave = () => {
-    if (draft && !draft.saving && !conflict) void save(draft.base);
+    if (draft && !draft.error && !conflict) void save(draft.base);
   };
   const leaveThePage = useEffectEvent(leave);
   useEffect(() => () => leaveThePage(), []);
@@ -85,6 +86,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
             if (event.key === "Escape" && !draft?.saving) keep(id, null);
             if (event.key !== "Enter") return;
             event.preventDefault();
+            if (draft?.error && !conflict) void save(draft.base);
             event.currentTarget.blur();
           }}
         />
