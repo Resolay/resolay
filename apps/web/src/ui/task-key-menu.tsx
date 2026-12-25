@@ -71,7 +71,6 @@ export function TaskKeyMenu({ groups, write }: Props) {
         align="start"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          link.focus();
           write.followFocus(task);
         }}
       >

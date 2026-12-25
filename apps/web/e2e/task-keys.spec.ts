@@ -101,11 +101,15 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   await expect(property(page, "Assignee")).toHaveText(me.user.displayName);
 });
 
-test("at 200% zoom the assignee menu shows a present assignee from far down the list, also when the key opens it from the end of the page", async ({
+test("at 200% zoom the assignee menu shows a present assignee from far down the list, also when the key opens it from the top of a long page", async ({
   page,
 }) => {
-  const { me, other, newTask, assign } = await team("public");
+  const { api, me, other, newTask, assign } = await team("public");
   const task = await newTask("Sound the horn");
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { description: "Three long blasts.\n\n".repeat(30) },
+  });
   await assign(task, other.user.id);
   await page.route(/\/api\/v1\/actors(\?|$)/, (route) =>
     route.fulfill({
@@ -132,7 +136,8 @@ test("at 200% zoom the assignee menu shows a present assignee from far down the 
   await signIn(page, me.credentials);
   await open(page, `/tasks/${task.identifier}`);
   await expect(page.getByRole("button", { name: "Properties" })).toBeVisible();
-  await page.getByRole("button", { name: "Subscribe" }).focus();
+  await expect(page.getByText("Three long blasts.").last()).toBeAttached();
+  await page.getByRole("button", { name: "Task actions" }).focus();
   await page.keyboard.press("a");
   await expect(focusedItem(page)).toHaveText("Crew 40✓");
   await expect(focusedItem(page)).toBeInViewport({ ratio: 1 });
@@ -161,6 +166,10 @@ test("the status, priority and assignee menus mark the present value and no othe
   await open(page, `/tasks/${task.identifier}`);
   await expectMarks();
   await open(page, `/teams/${project.key}`);
+  await expect(page.locator("a[data-row]")).toBeVisible();
+  await page.keyboard.press("j");
+  await expectMarks();
+  await open(page, "/my-tasks/assigned");
   await expect(page.locator("a[data-row]")).toBeVisible();
   await page.keyboard.press("j");
   await expectMarks();
@@ -248,6 +257,18 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   await page.keyboard.type("High");
   await page.keyboard.press("Enter");
   await expect(property(page, "Priority")).toHaveText("High");
+  expect((await stored(task)).assigneeId).toBeNull();
+
+  await open(page, `/teams/${shed.key}`);
+  await expect(page.locator("a[data-row]")).toBeVisible();
+  await page.keyboard.press("j");
+  await page.keyboard.press("i");
+  await page.keyboard.press("p");
+  await page.keyboard.type("Low");
+  await page.keyboard.press("Enter");
+  await expect(property(page, "Priority")).toHaveAccessibleName(
+    "Priority: Low",
+  );
   expect((await stored(task)).assigneeId).toBeNull();
 });
 
