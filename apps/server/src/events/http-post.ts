@@ -45,7 +45,10 @@ export async function httpPost(
       responseBody: "preview",
       canWrite,
     },
-  );
+  ).catch((error: Error) => ({
+    kind: "failed" as const,
+    error: error.message,
+  }));
   if (result.kind === "failed") return result;
   return {
     kind: "response",

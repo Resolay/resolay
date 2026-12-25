@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { Resolver } from "node:dns/promises";
 import { BlockList, isIP, type LookupFunction } from "node:net";
@@ -146,21 +147,35 @@ export type ResolveName = (
   callback: Answered,
 ) => void;
 type NameAnswer = Parameters<Answered>;
+type RunningLookup = {
+  answer: Promise<NameAnswer>;
+  person: string | undefined;
+};
+
+export const personAsking = new AsyncLocalStorage<string | undefined>();
 
 export class NameTimeoutError extends Error {}
 
 export function boundedLookup(resolveName: ResolveName, places: number) {
-  const running = new Map<string, Promise<NameAnswer>>();
-  return async (hostname: string, timeoutMs: number): Promise<NameAnswer> => {
+  const running = new Map<string, RunningLookup>();
+  const mustWait = (hostname: string, person: string | undefined) =>
+    !running.has(hostname) &&
+    (running.size >= places ||
+      running.values().some((lookup) => lookup.person === person));
+  return async (
+    hostname: string,
+    timeoutMs: number,
+    person?: string,
+  ): Promise<NameAnswer> => {
     const late: NameAnswer = [new NameTimeoutError("timeout"), []];
     const expires = performance.now() + timeoutMs;
     const deadline = Promise.withResolvers<NameAnswer>();
     const timer = setTimeout(deadline.resolve, timeoutMs, late);
     try {
-      while (!running.has(hostname) && running.size >= places) {
+      while (mustWait(hostname, person)) {
         const ended = await Promise.race([
           deadline.promise,
-          ...running.values(),
+          ...running.values().map((lookup) => lookup.answer),
         ]);
         if (ended === late) return late;
       }
@@ -168,14 +183,14 @@ export function boundedLookup(resolveName: ResolveName, places: number) {
       if (!lookup) {
         if (performance.now() >= expires) return late;
         const answer = Promise.withResolvers<NameAnswer>();
-        lookup = answer.promise;
+        lookup = { answer: answer.promise, person };
         running.set(hostname, lookup);
         resolveName(hostname, { all: true }, (error, addresses) => {
           running.delete(hostname);
           answer.resolve([error, addresses]);
         });
       }
-      return await Promise.race([deadline.promise, lookup]);
+      return await Promise.race([deadline.promise, lookup.answer]);
     } finally {
       clearTimeout(timer);
     }
@@ -213,6 +228,7 @@ async function lookupName(
   return (silent ? lookupSilent : lookupAnswered)(
     hostname,
     timeoutMs - (performance.now() - began),
+    personAsking.getStore(),
   );
 }
 
