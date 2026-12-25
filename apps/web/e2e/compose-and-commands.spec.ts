@@ -357,17 +357,18 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
         ctrlKey: true,
         ...init,
       });
-    await expect(dialog).toBeVisible();
+    await dialog.getByRole("textbox", { name: "Title" }).fill(`By ${name}`);
+    await field.focus();
     await page.keyboard.press(`${modifier}+Enter`);
     await expect(
-      page.getByRole("heading", { name: `From ${name}` }),
+      page.getByRole("heading", { name: `By ${name}` }),
     ).toBeVisible();
   }
   const { data } = await api.request(listTasksRoute, {
     query: { project: garden.key, sort: "createdAt" },
   });
   expect(data.map(({ title }) => title)).toEqual(
-    fields.map(([name]) => `From ${name}`),
+    fields.map(([name]) => `By ${name}`),
   );
   expect(data[2]?.dueOn).toBe("2027-03-01");
 });

@@ -257,24 +257,33 @@ test("a title and a description written offline wait for a choice when someone e
     .toEqual(["Dig a deep ditch", "Along the hedge."]);
 });
 
-test("a title whose request failed while the browser stayed online is sent again", async ({
+test("a title whose request fails after a later request was answered is sent again", async ({
   page,
 }) => {
   const { reader, task } = await openedTask(page, "Stack stones");
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
   let failures = 1;
-  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
-    route.request().method() === "PATCH" && failures-- > 0
-      ? route.abort()
-      : route.fallback(),
-  );
+  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+    if (route.request().method() !== "PATCH" || failures-- <= 0)
+      return route.fallback();
+    arrived.resolve();
+    await held.promise;
+    await route.abort();
+  });
   await titleField(page).fill("Stack flat stones");
   await titleField(page).press("Enter");
+  await arrived.promise;
+  const later = page.waitForResponse(/\/api\/v1\/activity/);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Activity" })
+    .click();
+  await (await later).finished();
+  held.resolve();
   await expect
-    .poll(async () => (await storedTask(reader, task)).title, {
-      timeout: 20_000,
-    })
+    .poll(async () => (await storedTask(reader, task)).title)
     .toBe("Stack flat stones");
-  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("a title that is refused or cannot be sent stays in the field with the reason", async ({

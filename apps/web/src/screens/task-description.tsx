@@ -88,7 +88,6 @@ function descriptionSync({
   const shown = (): Shown => ({ conflict: draft.conflict, error });
   const settle = (next: DescriptionDraft) => {
     draft = next;
-    if (draft.conflict !== null) error = null;
     screen?.show(shown());
     if (screen === null && !hasUnsaved()) syncByTask.delete(taskId);
   };
