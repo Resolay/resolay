@@ -1754,22 +1754,23 @@
                 "$ref": "#/components/schemas/WorkspaceRole"
               },
               {
-                "description": "`admin` leaves an owner an owner and makes a member an admin who is not an owner."
+                "description": "`admin` leaves an owner an owner and makes a member an admin who is not an owner. A request that also has `workspaceRole` answers `400`."
               }
             ]
           },
           "workspaceRole": {
-            "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+              },
+              {
+                "description": "The role to give. Only an owner gives `owner`. A request that also has `role` answers `400`."
+              }
+            ]
           },
           "deactivated": {
             "type": "boolean"
           }
-        },
-        "not": {
-          "required": [
-            "role",
-            "workspaceRole"
-          ]
         }
       },
       "AuthPolicyState": {

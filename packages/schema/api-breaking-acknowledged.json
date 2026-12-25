@@ -1,18 +1,1 @@
-[
-  {
-    "baseTag": "v0.6.0",
-    "file": "packages/schema/openapi.json",
-    "id": "request-body-not-added",
-    "at": "PATCH /api/v1/users/{id}",
-    "text": "added 'not' constraint to the request body [a07f204063c0]",
-    "reason": "workspaceRole is new in this release. v0.6.0 does not define it on this request and ignores it, so no request that v0.6.0 documents holds both names. The server answers 400 to a request that does."
-  },
-  {
-    "baseTag": "v0.6.0",
-    "file": "packages/schema/openapi.json",
-    "id": "request-input-schema-changed",
-    "at": "PATCH /api/v1/users/{id}",
-    "text": "the `application/json` request body: `not` changed [cbe82a7e4f4e]",
-    "reason": "workspaceRole is new in this release. v0.6.0 does not define it on this request and ignores it, so no request that v0.6.0 documents holds both names. The server answers 400 to a request that does."
-  }
-]
+[]

@@ -74,9 +74,12 @@ export const UpdateUser = z
   .object({
     role: WorkspaceRole.openapi({
       description:
-        "`admin` leaves an owner an owner and makes a member an admin who is not an owner.",
+        "`admin` leaves an owner an owner and makes a member an admin who is not an owner. A request that also has `workspaceRole` answers `400`.",
     }),
-    workspaceRole: WorkspaceRoleWithOwner,
+    workspaceRole: WorkspaceRoleWithOwner.openapi({
+      description:
+        "The role to give. Only an owner gives `owner`. A request that also has `role` answers `400`.",
+    }),
     deactivated: z.boolean(),
   })
   .partial()
@@ -84,7 +87,7 @@ export const UpdateUser = z
     error: "Send role or workspaceRole, not both.",
     path: ["workspaceRole"],
   })
-  .openapi("UpdateUser", { not: { required: ["role", "workspaceRole"] } });
+  .openapi("UpdateUser");
 export type UpdateUser = z.infer<typeof UpdateUser>;
 
 export const AuthPolicy = z
