@@ -187,8 +187,8 @@ describe("workspace settings", () => {
     const older = await lastSeq(workspace);
     await addUser(workspace, "noa");
     await workspace.pool.query(
-      "UPDATE event SET occurred_at = now() - interval '31 days' WHERE seq > $1 AND seq <= $2",
-      [from, older],
+      "UPDATE event SET occurred_at = now() - interval '31 days' WHERE seq <= $1",
+      [older],
     );
     await workspace.pool.query(
       "UPDATE event SET occurred_at = now() - interval '29 days' WHERE seq > $1",

@@ -322,7 +322,11 @@ function smtpFailureOutcome(error: unknown): Outcome {
   const failure = error instanceof Error ? (error as NodemailerError) : null;
   const status = failure?.responseCode ?? null;
   const reply = failure?.response ?? failure?.message ?? String(error);
-  if (status !== null && status >= 500 && status < 600) {
+  const refusesRecipientOrMessage =
+    failure?.permanent &&
+    failure.command !== "MAIL FROM" &&
+    (failure.code === "EENVELOPE" || failure.code === "EMESSAGE");
+  if (status !== null && refusesRecipientOrMessage) {
     return { kind: "rejected", status, error: reply };
   }
   return { kind: "failed", status, error: reply, retryAfterSeconds: null };

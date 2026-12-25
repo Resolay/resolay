@@ -309,8 +309,11 @@ type SmtpReceiver = {
   received: ReceivedMail[];
   dataAttempts: () => number;
   refuseNext: (code: number, text: string) => void;
+  refuseNextAt: (stage: RefusedStage, code: number, text: string) => void;
   holdNext: () => HeldMail;
 };
+
+type RefusedStage = "sign-in" | "sender" | "recipient";
 
 type HeldMail = { arrived: Promise<void>; letThrough: () => void };
 
@@ -318,12 +321,25 @@ async function smtpReceiver(): Promise<SmtpReceiver> {
   const received: ReceivedMail[] = [];
   const refusals: { code: number; text: string }[] = [];
   const holds: { arrive: () => void; passed: Promise<void> }[] = [];
+  const stageRefusals = new Map<RefusedStage, Error>();
+  const takeRefusal = (stage: RefusedStage) => {
+    const refusal = stageRefusals.get(stage);
+    stageRefusals.delete(stage);
+    return refusal;
+  };
   let dataAttempts = 0;
   const server = new SMTPServer({
     disabledCommands: ["STARTTLS"],
     allowInsecureAuth: true,
+    onMailFrom: (_address, _session, callback) =>
+      callback(takeRefusal("sender")),
+    onRcptTo: (_address, _session, callback) =>
+      callback(takeRefusal("recipient")),
     onAuth(auth, _session, callback) {
-      if (auth.username === smtpUser && auth.password === smtpPassword) {
+      const refusal = takeRefusal("sign-in");
+      if (refusal) {
+        callback(refusal);
+      } else if (auth.username === smtpUser && auth.password === smtpPassword) {
         callback(null, { user: auth.username });
       } else {
         callback(new Error("Authentication failed"));
@@ -366,6 +382,11 @@ async function smtpReceiver(): Promise<SmtpReceiver> {
     received,
     dataAttempts: () => dataAttempts,
     refuseNext: (code, text) => refusals.push({ code, text }),
+    refuseNextAt: (stage, code, text) =>
+      stageRefusals.set(
+        stage,
+        Object.assign(new Error(text), { responseCode: code }),
+      ),
     holdNext: () => {
       const arrival = Promise.withResolvers<void>();
       const passage = Promise.withResolvers<void>();
@@ -2735,18 +2756,61 @@ describe("SMTP replies", () => {
     ]);
   });
 
-  test("a 5xx reply is dead at once with its reply code and text, and is never retried", async () => {
+  test.each([
+    ["sign-in", 535, "Authentication credentials invalid"],
+    ["sender", 530, "Authentication required"],
+  ] as const)(
+    "a refused %s with the reply %i is retried on the schedule, and the next attempt delivers the digest",
+    async (stage, code, text) => {
+      const team = await emailTeam();
+      const deps = await oneDigest(team);
+      team.receiver.refuseNextAt(stage, code, text);
+      await dispatchOnce(deps);
+      expect(team.receiver.received).toEqual([]);
+      expect(await digestRows(team.workspace)).toMatchObject([
+        {
+          state: "pending",
+          attempt: 1,
+          lastStatus: code,
+          lastError: expect.stringContaining(text),
+        },
+      ]);
+      await makeDigestsDue(team.workspace);
+      await dispatchOnce(deps);
+      expect(onlyMail(team.receiver).headers.get("subject")).toBe(
+        "1 unread notification in Resolay",
+      );
+      expect(await digestRows(team.workspace)).toMatchObject([
+        { state: "succeeded", attempt: 2, lastStatus: 250, lastError: null },
+      ]);
+    },
+  );
+
+  test("a refused recipient is dead at once with its reply code and text, and is never retried", async () => {
     const team = await emailTeam();
     const deps = await oneDigest(team);
-    team.receiver.refuseNext(550, "Mailbox unavailable");
+    team.receiver.refuseNextAt("recipient", 550, "Mailbox unavailable");
+    await dispatchOnce(deps);
+    await makeDigestsDue(team.workspace);
+    await dispatchOnce(deps);
+    expect(team.receiver.received).toEqual([]);
+    const [row] = await digestRows(team.workspace);
+    expect(row).toMatchObject({ state: "dead", attempt: 1, lastStatus: 550 });
+    expect(row.lastError).toContain("Mailbox unavailable");
+  });
+
+  test("a message refused with a 5xx reply is dead at once with its reply code and text, and is never retried", async () => {
+    const team = await emailTeam();
+    const deps = await oneDigest(team);
+    team.receiver.refuseNext(554, "Message refused");
     await dispatchOnce(deps);
     await makeDigestsDue(team.workspace);
     await dispatchOnce(deps);
     expect(team.receiver.dataAttempts()).toBe(1);
     expect(team.receiver.received).toEqual([]);
     const [row] = await digestRows(team.workspace);
-    expect(row).toMatchObject({ state: "dead", attempt: 1, lastStatus: 550 });
-    expect(row.lastError).toContain("Mailbox unavailable");
+    expect(row).toMatchObject({ state: "dead", attempt: 1, lastStatus: 554 });
+    expect(row.lastError).toContain("Message refused");
   });
 });
 

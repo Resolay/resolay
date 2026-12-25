@@ -1381,8 +1381,10 @@ export async function pruneExpired(db: Database): Promise<void> {
   const workspace = await readWorkspace(db);
   if (!workspace) return;
   await db.delete(event).where(
-    sql`${event.seq} <= (SELECT max(${event.seq}) FROM ${event}
-          WHERE ${event.occurredAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays}))`,
+    sql`${event.seq} < coalesce(
+          (SELECT min(${event.seq}) FROM ${event}
+            WHERE ${event.occurredAt} >= now() - make_interval(days => ${workspace.settings.eventRetentionDays})),
+          (SELECT max(${event.seq}) + 1 FROM ${event}))`,
   );
   for (const queue of queues) {
     await db.delete(queue.deliveries).where(queue.prunable);
