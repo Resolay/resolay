@@ -1678,6 +1678,49 @@
           }
         }
       },
+      "AuthPolicyState": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuthPolicy"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "passwordSessions": {
+                "type": "object",
+                "properties": {
+                  "sessions": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "people": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "includesYours": {
+                    "type": "boolean",
+                    "description": "Whether the session that sent this request is one of them. `false` for a token."
+                  }
+                },
+                "required": [
+                  "sessions",
+                  "people",
+                  "includesYours"
+                ],
+                "description": "The sessions that turning password sign-in off ends: those opened with a password, and those whose way in is not stored."
+              },
+              "canTurnOffPasswordSignIn": {
+                "type": "boolean",
+                "description": "Whether an active workspace owner has an identity at an enabled identity provider. While it is `false`, turning password sign-in off answers `sign-in-lockout`."
+              }
+            },
+            "required": [
+              "passwordSessions",
+              "canTurnOffPasswordSignIn"
+            ]
+          }
+        ]
+      },
       "AuthPolicy": {
         "type": "object",
         "properties": {
@@ -1688,6 +1731,26 @@
         },
         "required": [
           "passwordSignIn"
+        ]
+      },
+      "UpdatedAuthPolicy": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuthPolicyState"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sessionsEnded": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The sessions that this request ended. More than 0 only when it turned password sign-in from on to off."
+              }
+            },
+            "required": [
+              "sessionsEnded"
+            ]
+          }
         ]
       },
       "OAuthClientApproval": {
@@ -2529,6 +2592,17 @@
           "id": {
             "$ref": "#/components/schemas/WebhookId"
           },
+          "resource": {
+            "$ref": "#/components/schemas/WebhookResource"
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The Team of a `team` webhook, which `filter.projectIds` repeats. Null on every other kind."
+          },
           "ownerId": {
             "$ref": "#/components/schemas/ActorId"
           },
@@ -2577,6 +2651,8 @@
         },
         "required": [
           "id",
+          "resource",
+          "teamId",
           "ownerId",
           "url",
           "description",
@@ -2589,6 +2665,16 @@
       "WebhookId": {
         "type": "string",
         "format": "uuid"
+      },
+      "WebhookResource": {
+        "type": "string",
+        "enum": [
+          "team",
+          "workspace",
+          "agent",
+          "legacy"
+        ],
+        "description": "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` was created without `resource` and sends what its owner may read."
       },
       "SubscriptionFilter": {
         "allOf": [
@@ -11477,6 +11563,24 @@
       "CreateWebhook": {
         "type": "object",
         "properties": {
+          "resource": {
+            "type": "string",
+            "enum": [
+              "team",
+              "workspace"
+            ],
+            "description": "The kind to create. A request without it creates a `legacy` webhook."
+          },
+          "teamId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "description": "The Team of a `team` webhook. No other kind takes it."
+              }
+            ]
+          },
           "url": {
             "type": "string",
             "maxLength": 2048,
@@ -11488,7 +11592,7 @@
             "default": ""
           },
           "filter": {
-            "$ref": "#/components/schemas/WebhookFilterInput"
+            "$ref": "#/components/schemas/CreateWebhookFilter"
           },
           "customHeaders": {
             "$ref": "#/components/schemas/WebhookCustomHeadersInput"
@@ -11497,6 +11601,44 @@
         "required": [
           "url"
         ]
+      },
+      "CreateWebhookFilter": {
+        "type": "object",
+        "properties": {
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventTypePattern"
+            },
+            "maxItems": 100,
+            "default": [],
+            "description": "Event types or globs to send. Empty sends every type."
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "maxItems": 100,
+            "default": [],
+            "deprecated": true,
+            "description": "Deprecated: use `resource` and `teamId` instead. A later release refuses a list that is not empty."
+          },
+          "teamIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "maxItems": 100,
+            "description": "Deprecated: use `resource` and `teamId` instead. A later release refuses a list that is not empty.",
+            "deprecated": true
+          }
+        },
+        "default": {
+          "types": [],
+          "projectIds": []
+        },
+        "additionalProperties": false
       },
       "UpdateWebhook": {
         "type": "object",
@@ -16534,7 +16676,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthPolicy"
+                  "$ref": "#/components/schemas/AuthPolicyState"
                 }
               }
             }
@@ -16586,11 +16728,11 @@
         },
         "responses": {
           "200": {
-            "description": "The policy now in force.",
+            "description": "The policy now in force. Turning password sign-in from on to off ends, in the same request, every session in `passwordSessions`, the caller's own included. Sessions from single sign-on and from a sign-in link stay.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthPolicy"
+                  "$ref": "#/components/schemas/UpdatedAuthPolicy"
                 }
               }
             }
@@ -16626,7 +16768,7 @@
             }
           },
           "409": {
-            "description": "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
+            "description": "sign-in-lockout: turning password sign-in off needs an enabled identity provider, and an active workspace owner with an identity at an enabled one. The `detail` says which is missing.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25888,7 +26030,7 @@
     "/api/v1/webhooks": {
       "get": {
         "operationId": "listWebhooks",
-        "description": "Deprecated: access with a key that lacks `read`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks `admin`, which a later release leaves out. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks `admin`, which a later release leaves out. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -25985,7 +26127,7 @@
       },
       "post": {
         "operationId": "createWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: a request without `resource`, which a later release refuses. Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26036,7 +26178,17 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+            "description": "The credentials lack `webhooks:manage`, or `read` for a `team` or `workspace` webhook, the caller may not manage the Team or the workspace's webhooks, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller cannot read the Team in `teamId`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26074,7 +26226,7 @@
     "/api/v1/webhooks/{id}": {
       "get": {
         "operationId": "getWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26151,7 +26303,7 @@
       },
       "patch": {
         "operationId": "updateWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26258,7 +26410,7 @@
       },
       "delete": {
         "operationId": "deleteWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26330,7 +26482,7 @@
     "/api/v1/webhooks/{id}/rotate-secret": {
       "post": {
         "operationId": "rotateWebhookSecret",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26409,7 +26561,7 @@
     "/api/v1/webhooks/{id}/deliveries": {
       "get": {
         "operationId": "listWebhookDeliveries",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26519,7 +26671,7 @@
     "/api/v1/webhooks/{id}/replay": {
       "post": {
         "operationId": "replayWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26628,7 +26780,7 @@
     "/api/v1/webhooks/{id}/ping": {
       "post": {
         "operationId": "pingWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -27605,7 +27757,7 @@
             }
           },
           "409": {
-            "description": "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
+            "description": "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included, or password sign-in is on and no active workspace owner has an identity at another enabled provider.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -16,11 +16,15 @@ import {
   type WebhookWithSecret,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, or, sql } from "drizzle-orm";
+import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { credentialsOpenTo } from "../../db/agents.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
+import { projectFor, reachesEveryTeam } from "../../db/projects.ts";
 import {
   event,
+  project,
+  projectMember,
   webhookDelivery,
   webhookSubscription,
 } from "../../db/schema.ts";
@@ -52,9 +56,15 @@ import { withTeamBody } from "../team-input.ts";
 type SubscriptionRow = typeof webhookSubscription.$inferSelect;
 
 export function toSubscription(row: SubscriptionRow): WebhookSubscription {
+  const ofAgent = row.ownerKind === "agent";
   return WebhookSubscription.parse({
     ...row,
-    filter: { ...row.filter, involvesOwner: row.ownerKind === "agent" },
+    resource: ofAgent ? "agent" : row.resource,
+    filter: {
+      ...row.filter,
+      ...(row.teamId && { projectIds: [row.teamId] }),
+      involvesOwner: ofAgent,
+    },
     createdAt: row.createdAt.toISOString(),
   });
 }
@@ -97,7 +107,10 @@ export async function insertSubscription(
   }: Pick<
     SubscriptionRow,
     "ownerId" | "ownerKind" | "url" | "description" | "filter"
-  > & { customHeaders?: WebhookCustomHeadersInput | undefined },
+  > &
+    Partial<Pick<SubscriptionRow, "resource" | "teamId">> & {
+      customHeaders?: WebhookCustomHeadersInput | undefined;
+    },
 ): Promise<WebhookWithSecret> {
   const secret = newSecret();
   const row = one(
@@ -125,18 +138,38 @@ export async function urlAllowed(
 
 function ownedBy(caller: Caller) {
   const { id } = caller.actor;
-  return caller.owner
-    ? holdsOwnerFlag(id)
-    : and(
-        holdsAdminRole(id),
-        or(
-          eq(webhookSubscription.ownerId, id),
-          and(
-            eq(webhookSubscription.ownerKind, "agent"),
-            credentialsOpenTo(caller, webhookSubscription.ownerId),
+  const { resource, teamId, ownerId, ownerKind } = webhookSubscription;
+  const asAdmin = actsAsWorkspaceAdmin(caller)
+    ? holdsAdminRole(id)
+    : sql<boolean>`false`;
+  const asTeamManager = sql`exists (select 1 from ${projectMember} where ${and(
+    eq(projectMember.projectId, teamId),
+    eq(projectMember.actorId, id),
+    or(eq(projectMember.role, "admin"), asAdmin),
+  )})`;
+  return or(
+    and(
+      eq(resource, "legacy"),
+      caller.owner
+        ? holdsOwnerFlag(id)
+        : and(
+            holdsAdminRole(id),
+            or(
+              eq(ownerId, id),
+              and(eq(ownerKind, "agent"), credentialsOpenTo(caller, ownerId)),
+            ),
           ),
-        ),
-      );
+    ),
+    caller.scopes.has("read")
+      ? or(
+          and(eq(resource, "workspace"), asAdmin),
+          and(
+            eq(resource, "team"),
+            or(reachesEveryTeam(caller), asTeamManager),
+          ),
+        )
+      : undefined,
+  );
 }
 
 async function findOwned(db: Queryable, caller: Caller, id: string) {
@@ -180,19 +213,43 @@ export function registerWebhookRoutes(
   app.openapi(createWithTeam, async (c) => {
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
-    const request = c.req.valid("json");
+    const { caller } = auth;
+    const {
+      resource = "legacy",
+      teamId = null,
+      ...request
+    } = c.req.valid("json");
+    if (
+      resource !== "legacy" &&
+      !(
+        caller.scopes.has("read") &&
+        (resource === "team" || actsAsWorkspaceAdmin(caller))
+      )
+    ) {
+      return problem(c, "forbidden");
+    }
     if (!(await urlAllowed(egressAllow, request.url))) {
       return problem(c, "egress-blocked");
     }
-    const { actor } = auth.caller;
     const created = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      const held = await holdScope(tx, caller);
+      const team =
+        teamId &&
+        (await projectFor(tx, held, eq(project.id, teamId), "manage"));
+      if (team && "problem" in team) return team;
       return insertSubscription(tx, secretKey, {
         ...request,
-        ownerId: actor.id,
-        ownerKind: actor.kind,
+        resource,
+        teamId,
+        ownerId: held.actor.id,
+        ownerKind: held.actor.kind,
       });
     });
+    if ("problem" in created) {
+      return problem(c, created.problem, {
+        detail: "The team is gone, or you may not manage its webhooks.",
+      });
+    }
     return c.json(created, 201);
   });
 
@@ -219,10 +276,19 @@ export function registerWebhookRoutes(
     if (url && !(await urlAllowed(egressAllow, url))) {
       return problem(c, "egress-blocked");
     }
+    const teams = settings.filter?.projectIds ?? [];
     const row = await db.transaction(async (tx) => {
       const caller = await holdScope(tx, auth.caller);
       if (Object.keys(change).length === 0) {
         return findOwned(tx, caller, id);
+      }
+      const kept = teams.length > 0 && (await findOwned(tx, caller, id));
+      if (kept === null) return null;
+      if (kept && kept.resource !== "legacy" && settings.filter) {
+        if (teams.some((team) => team.toLowerCase() !== kept.teamId)) {
+          return "team-filter" as const;
+        }
+        settings.filter.projectIds = [];
       }
       const [updated] = await tx
         .update(webhookSubscription)
@@ -234,6 +300,18 @@ export function registerWebhookRoutes(
         .returning();
       return updated;
     });
+    if (row === "team-filter") {
+      const sent: { filter: object } = await c.req.json();
+      return problem(c, "validation", {
+        errors: [
+          {
+            in: "body" as const,
+            pointer: `/filter/${"teamIds" in sent.filter ? "teamIds" : "projectIds"}`,
+            detail: "A team or workspace webhook takes no team filter.",
+          },
+        ],
+      });
+    }
     if (!row) return problem(c, "not-found");
     return c.json(toSubscription(row), 200);
   });
