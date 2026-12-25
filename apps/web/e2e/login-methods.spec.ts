@@ -1,25 +1,44 @@
 import { randomBytes } from "node:crypto";
 import {
+  CreatedInvite,
+  createIdentityProviderRoute,
   createInviteRoute,
   deleteIdentityProviderRoute,
   InvitePreview,
   listIdentityProvidersRoute,
   updateAuthPolicyRoute,
+  updateIdentityProviderRoute,
 } from "@resolay/schema";
+import {
+  type FakeOidcProvider,
+  startFakeOidcProvider,
+} from "../../server/test/fake-oidc-provider.ts";
 import { answered, signedInApi } from "./api.ts";
 import { breakGlassLink } from "./break-glass.ts";
 import { withEnabledProvider } from "./enabled-provider.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
-import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
+import {
+  type Browser,
+  expect,
+  fromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 test.use(unrecorded);
 
+let idp: FakeOidcProvider;
+test.beforeAll(async () => {
+  idp = await startFakeOidcProvider("resolay");
+});
+test.afterAll(() => idp.close());
+
 async function openSecurity(page: Page) {
-  await signIn(page, admin);
   const nav = await openSettings(page);
   await nav.getByRole("link", { name: "Security", exact: true }).click();
   const section = page.getByRole("region", {
@@ -32,40 +51,150 @@ async function openSecurity(page: Page) {
   };
 }
 
-test("an admin turns password sign-in off, the choice survives a reload, invites for members and admins alike ask for single sign-on, and the sign-in page has no password form", async ({
+async function sentFrom(
+  page: Page,
+  method: string,
+  path: string,
+  body: unknown,
+): Promise<{ status: number; body: unknown }> {
+  return page.evaluate(
+    async ([method, path, body]) => {
+      const answer = await fetch(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      return { status: answer.status, body: await answer.json() };
+    },
+    [method, path, JSON.stringify(body)] as const,
+  );
+}
+
+async function withLinkedOwner(
+  browser: Browser,
+  run: (setup: { owner: Page; displayName: string }) => Promise<void>,
+) {
+  const suffix = randomBytes(4).toString("hex");
+  const displayName = `Owner SSO ${suffix}`;
+  const email = `owner-${suffix}@example.test`;
+  const api = await signedInApi(admin);
+  const { id } = await api.request(createIdentityProviderRoute, {
+    body: {
+      preset: "generic-oidc",
+      slug: `owner-${suffix}`,
+      displayName,
+      fields: {
+        issuer: idp.issuer,
+        clientId: idp.clientId,
+        clientSecret: idp.clientSecret,
+      },
+    },
+  });
+  await api.request(createInviteRoute, { body: { email, role: "admin" } });
+  const context = await browser.newContext();
+  await fromItsOwnAddress(context);
+  const owner = await context.newPage();
+  try {
+    idp.signInAs({
+      sub: `owner-${suffix}`,
+      email,
+      email_verified: true,
+      preferred_username: `owner-${suffix}`,
+    });
+    await owner.goto("/sign-in");
+    await owner
+      .getByRole("link", { name: `Continue with ${displayName}` })
+      .click();
+    await expect(
+      owner.getByRole("heading", { name: "My tasks" }),
+    ).toBeVisible();
+    await run({ owner, displayName });
+  } finally {
+    const restored = await sentFrom(
+      owner,
+      "PATCH",
+      updateAuthPolicyRoute.path,
+      {
+        passwordSignIn: true,
+      },
+    );
+    await context.close();
+    expect(restored.status).toBe(200);
+    await (await signedInApi(admin)).request(updateIdentityProviderRoute, {
+      params: { id },
+      body: { enabled: false },
+    });
+  }
+}
+
+async function turnOffIn(page: Page) {
+  const { passwordSignIn } = await openSecurity(page);
+  const saved = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
+  await passwordSignIn.uncheck();
+  const response = await saved;
+  return { passwordSignIn, response };
+}
+
+test("an owner turns password sign-in off, keeps a single sign-on session while a password session ends, and the page that asks for a new sign-in, the sign-in page and invites then ask for single sign-on", async ({
   page,
   browser,
 }) => {
   await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api, displayName }) => {
-      const { passwordSignIn } = await openSecurity(page);
-      await expect(passwordSignIn).toBeChecked();
-      await expect(passwordSignIn).toBeEnabled();
+    withLinkedOwner(browser, async ({ owner, displayName }) => {
+      await signIn(page, admin);
+      const asAdmin = await openSecurity(page);
+      await expect(asAdmin.passwordSignIn).toBeEnabled();
 
-      const saved = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
-      await passwordSignIn.uncheck();
-      const response = await saved;
-      expect([response.status(), await response.json()]).toEqual([
-        200,
-        { passwordSignIn: false },
-      ]);
-      await page.reload();
+      const { passwordSignIn, response } = await turnOffIn(owner);
+      expect(response.status()).toBe(200);
+      const answer = await response.json();
+      expect(answer).toMatchObject({
+        passwordSignIn: false,
+        passwordSessions: { sessions: 0, people: 0, includesYours: false },
+      });
+      expect(answer.sessionsEnded).toBeGreaterThan(0);
+      await owner.reload();
       await expect(passwordSignIn).not.toBeChecked();
+
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("link", { name: "Webhooks", exact: true })
+        .click();
+      const asksOnlyForSingleSignOn = async (asked: Locator) => {
+        await expect(
+          asked.getByRole("link", { name: `Continue with ${displayName}` }),
+        ).toBeVisible();
+        await expect(asked.getByLabel("Password")).toHaveCount(0);
+        await expect(
+          asked.getByRole("button", { name: "Sign in" }),
+        ).toHaveCount(0);
+      };
+      await asksOnlyForSingleSignOn(
+        page.getByRole("dialog", { name: "Sign in again" }),
+      );
+      await page.reload();
+      await asksOnlyForSingleSignOn(page.getByRole("main"));
 
       const suffix = randomBytes(4).toString("hex");
       const visitor = await browser.newPage();
       await fromItsOwnAddress(visitor.context());
       try {
         for (const role of ["member", "admin"] as const) {
-          const invite = await api.request(createInviteRoute, {
-            body: { email: `${role}-${suffix}@example.test`, role },
-          });
+          const invited = await sentFrom(
+            owner,
+            "POST",
+            createInviteRoute.path,
+            {
+              email: `${role}-${suffix}@example.test`,
+              role,
+            },
+          );
           const previewed = answered(
             visitor,
             "POST",
             /^\/api\/v1\/invite-preview$/,
           );
-          await visitor.goto(invite.url);
+          await visitor.goto(CreatedInvite.parse(invited.body).url);
           const preview = InvitePreview.parse(await (await previewed).json());
           expect(preview).toMatchObject({ role, passwordSignIn: false });
           await expect(
@@ -75,15 +204,6 @@ test("an admin turns password sign-in off, the choice survives a reload, invites
           ).toBeVisible();
           await expect(visitor.getByLabel("Password")).toHaveCount(0);
         }
-
-        await visitor.goto("/sign-in");
-        await expect(
-          visitor.getByRole("link", { name: `Continue with ${displayName}` }),
-        ).toBeVisible();
-        await expect(visitor.getByLabel("Password")).toHaveCount(0);
-        await expect(
-          visitor.getByRole("button", { name: "Sign in" }),
-        ).toHaveCount(0);
       } finally {
         await visitor.close();
       }
@@ -99,6 +219,7 @@ test("while no identity provider is enabled the switch stays on, cannot be turne
     const providers = await api.requestAll(listIdentityProvidersRoute);
     expect(providers.filter(({ enabled }) => enabled)).toEqual([]);
 
+    await signIn(page, admin);
     const { section, passwordSignIn } = await openSecurity(page);
     await expect(passwordSignIn).toBeChecked();
     await expect(passwordSignIn).toBeDisabled();
@@ -109,14 +230,49 @@ test("while no identity provider is enabled the switch stays on, cannot be turne
   });
 });
 
-test("while password sign-in is off, disabling or deleting the last enabled identity provider is refused and the screen shows why", async ({
+test("while a provider is enabled but no workspace owner has an identity at it, the switch stays on and says to link one", async ({
   page,
 }) => {
   await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ displayName }) => {
+    withEnabledProvider(async () => {
+      await signIn(page, admin);
       const { passwordSignIn } = await openSecurity(page);
-      await passwordSignIn.uncheck();
-      await expect(passwordSignIn).not.toBeChecked();
+      await expect(passwordSignIn).toBeChecked();
+      await expect(passwordSignIn).toBeDisabled();
+      await expect(passwordSignIn).toHaveAccessibleDescription(
+        "Link a workspace owner's account to an enabled identity provider before turning password sign-in off.",
+      );
+    }),
+  );
+});
+
+test("disabling and enabling the provider of the only linked owner makes the switch unusable and usable again without a reload", async ({
+  browser,
+}) => {
+  await holdingSignInPolicy(() =>
+    withLinkedOwner(browser, async ({ owner: page, displayName }) => {
+      const { passwordSignIn } = await openSecurity(page);
+      await expect(passwordSignIn).toBeEnabled();
+      const provider = page.getByRole("region", { name: displayName });
+      const edit = provider.getByRole("form", { name: "Edit configuration" });
+      for (const enabled of [false, true]) {
+        await provider
+          .getByRole("button", { name: "Edit configuration" })
+          .click();
+        await edit.getByLabel("Enabled", { exact: true }).setChecked(enabled);
+        await edit.getByRole("button", { name: "Save" }).click();
+        await expect(passwordSignIn).toBeEnabled({ enabled });
+      }
+    }),
+  );
+});
+
+test("while password sign-in is off, disabling or deleting the last enabled identity provider is refused and the screen shows why", async ({
+  browser,
+}) => {
+  await holdingSignInPolicy(() =>
+    withLinkedOwner(browser, async ({ owner: page, displayName }) => {
+      const { passwordSignIn } = await turnOffIn(page);
       await expect(passwordSignIn).toBeEnabled();
       const provider = page.getByRole("region", { name: displayName });
       await expect(
@@ -152,13 +308,14 @@ test("while password sign-in is off, disabling or deleting the last enabled iden
   );
 });
 
-test("adding an identity provider with password sign-in unchecked adds it and turns password sign-in off together", async ({
+test("adding the first identity provider with password sign-in unchecked is refused, says that an owner needs an identity first, and adds nothing", async ({
   page,
 }) => {
   await holdingSignInPolicy(async () => {
     const api = await signedInApi(admin);
     const slug = `added-${randomBytes(4).toString("hex")}`;
     try {
+      await signIn(page, admin);
       const { passwordSignIn } = await openSecurity(page);
       await expect(passwordSignIn).toBeDisabled();
       await page.getByRole("button", { name: "Add identity provider" }).click();
@@ -184,14 +341,13 @@ test("adding an identity provider with password sign-in unchecked adds it and tu
         /^\/api\/v1\/admin\/identity-providers$/,
       );
       await form.getByRole("button", { name: "Add identity provider" }).click();
-      expect((await created).status()).toBe(201);
-      await expect(page.getByRole("region", { name: slug })).toBeVisible();
-      await expect(passwordSignIn).not.toBeChecked();
-      await expect(passwordSignIn).toBeEnabled();
+      expect((await created).status()).toBe(409);
+      await expect(form.getByRole("alert")).toHaveText(
+        "No active workspace owner has an identity at an enabled identity provider, so with password sign-in off no owner could sign in again without the server's shell. Link an owner's account to an enabled provider first.",
+      );
+      await expect(page.getByRole("region", { name: slug })).toHaveCount(0);
+      await expect(passwordSignIn).toBeChecked();
     } finally {
-      await api.request(updateAuthPolicyRoute, {
-        body: { passwordSignIn: true },
-      });
       const providers = await api.requestAll(listIdentityProvidersRoute);
       for (const provider of providers.filter((p) => p.slug === slug)) {
         await api.request(deleteIdentityProviderRoute, {
@@ -207,10 +363,11 @@ test("a break-glass link opens a page naming the admin, signs in only when its b
   browser,
 }) => {
   await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api }) => {
-      await api.request(updateAuthPolicyRoute, {
-        body: { passwordSignIn: false },
+    withLinkedOwner(browser, async ({ owner }) => {
+      const off = await sentFrom(owner, "PATCH", updateAuthPolicyRoute.path, {
+        passwordSignIn: false,
       });
+      expect(off.status).toBe(200);
       const link = await breakGlassLink(admin.email);
       expect(new URL(link).pathname).toBe("/sign-in/link");
 

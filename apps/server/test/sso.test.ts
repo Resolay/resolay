@@ -22,6 +22,7 @@ import {
   personalToken,
   setUpWorkspace,
   type Workspace,
+  withSessionsThatStay,
 } from "./fixtures.ts";
 import {
   authorizedAtProvider,
@@ -85,6 +86,8 @@ async function rowCount(workspace: Workspace, query: string): Promise<number> {
   return rows[0].n;
 }
 
+const identitiesOfPeople = "user_identity WHERE subject <> 'linked-owner'";
+
 async function accountRowCounts(workspace: Workspace) {
   return {
     users: await rowCount(workspace, "app_user"),
@@ -97,6 +100,7 @@ async function setPasswordSignIn(
   workspace: Workspace,
   passwordSignIn: boolean,
 ): Promise<void> {
+  if (!passwordSignIn) await withSessionsThatStay(workspace);
   const sent = await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
     as: workspace.admin,
     body: { passwordSignIn },
@@ -1543,7 +1547,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(refused.body).toMatchObject({
       type: "urn:resolay:problem:last-sign-in-method",
     });
-    expect(await rowCount(workspace, "user_identity")).toBe(2);
+    expect(await rowCount(workspace, identitiesOfPeople)).toBe(2);
     expect(await auditRows(workspace, "ssoUnlink")).toEqual([
       {
         outcome: "denied",
@@ -1560,7 +1564,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     await setProviderEnabled(workspace, "corp-two", false);
 
     expect((await unlinkAtCorp()).status).toBe(204);
-    expect(await rowCount(workspace, "user_identity")).toBe(1);
+    expect(await rowCount(workspace, identitiesOfPeople)).toBe(1);
   });
 
   test("deleting a provider is refused while it is someone's only way to sign in", async () => {
@@ -1574,11 +1578,11 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       link: true,
       slug: "corp-two",
     });
-    expect(await rowCount(workspace, "user_identity")).toBe(2);
+    expect(await rowCount(workspace, identitiesOfPeople)).toBe(2);
 
     expect((await deleteProvider(workspace, "corp")).status).toBe(204);
     expectProviderInUse(await deleteProvider(workspace, "corp-two"));
-    expect(await rowCount(workspace, "user_identity")).toBe(1);
+    expect(await rowCount(workspace, identitiesOfPeople)).toBe(1);
 
     const deactivated = await send(
       workspace.app,
@@ -1588,7 +1592,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     );
     expect(deactivated.status).toBe(200);
     expect((await deleteProvider(workspace, "corp-two")).status).toBe(204);
-    expect(await rowCount(workspace, "user_identity")).toBe(0);
+    expect(await rowCount(workspace, identitiesOfPeople)).toBe(0);
   });
 
   test("deleting a provider counts a member's password only while password sign-in is on", async () => {
@@ -1603,7 +1607,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     await signedInUser(workspace.app, await ssoRoundTrip(workspace.app));
     await setPasswordSignIn(workspace, false);
     expectProviderInUse(await deleteProvider(workspace, "corp"));
-    expect(await rowCount(workspace, "user_identity")).toBe(1);
+    expect(await rowCount(workspace, identitiesOfPeople)).toBe(1);
 
     await setPasswordSignIn(workspace, true);
     expect((await deleteProvider(workspace, "corp")).status).toBe(204);
@@ -1645,7 +1649,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     await setProviderEnabled(workspace, "corp-two", false);
 
     expectProviderInUse(await deleteProvider(workspace, "corp"));
-    expect(await rowCount(workspace, "user_identity")).toBe(2);
+    expect(await rowCount(workspace, identitiesOfPeople)).toBe(2);
 
     await setProviderEnabled(workspace, "corp-two", true);
     expect((await deleteProvider(workspace, "corp")).status).toBe(204);

@@ -95,7 +95,11 @@ function SessionEndLine({ endsAt }: { endsAt: string }) {
 }
 
 function SignInAgainDialog({ onClose }: { onClose?: () => void }) {
-  const { data: instance, isFetched, refetch } = useQuery(instanceQuery);
+  const {
+    data: instance,
+    isFetched,
+    refetch,
+  } = useQuery({ ...instanceQuery, refetchOnMount: "always" });
   const hasProvider =
     instance !== undefined && instance.ssoProviders.length > 0;
   const email = useQueryClient().getQueryData(meQuery.queryKey)?.email;

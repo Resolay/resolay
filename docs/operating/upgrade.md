@@ -17,9 +17,10 @@ Stop every replica older than 0.6.0 before an admin uses one of these:
 - [Connections that act as an agent](../agents.md#app-connections): it answers their requests with `401`, and reads them as connections of the admin who approved them.
 - [Audit log retention](audit-log.md#retention): it still deletes entries after 90 days, and drops the setting when it saves another workspace setting.
 
-Stop every replica older than 0.7.0 before an owner changes this setting:
+Stop every replica older than 0.7.0 before an owner changes one of these settings:
 
 - [Who can create teams](../guide/teams.md#create-a-team): it lets everyone create teams, and drops the setting when it saves another workspace setting. No audit entry records that. A page of audit entries that holds a change of the setting fails with `500` there.
+- [Password sign-in](../sign-in/password.md#turning-it-off): it turns it off without ending a session and without asking for a linked owner. The sessions that it opens do not record how they were opened, so turning the switch off ends them too.
 
 Stop them as well before a workspace owner connects the server to GitHub. A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on an older replica.
 
@@ -64,6 +65,17 @@ Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, b
    ```
 
 The server applies pending migrations on start, under a Postgres advisory lock, so several replicas can start at once.
+
+## Password sign-in after 0.7.0
+
+The upgrade signs nobody out. From 0.7.0, two requests that earlier versions accepted answer `409 sign-in-lockout`:
+
+- `PATCH /api/v1/admin/auth-policy` with `passwordSignIn: false` while password sign-in is on and no active workspace owner has an identity at an enabled identity provider.
+- `POST /api/v1/admin/identity-providers` with `passwordSignIn: false` while password sign-in is on and no active workspace owner has an identity at another enabled provider. Nobody has an identity at the new provider yet, so with the first provider this is always refused.
+
+A script that adds its first provider and turns password sign-in off in one request now adds the provider, has an owner link their account, and then turns it off.
+
+Turning password sign-in off now [ends sessions](../sign-in/password.md#turning-it-off), those from before the upgrade included. If it is already off when you upgrade, those sessions stay until they expire. Turning it on and off again ends them.
 
 ## Go back to the earlier version
 
