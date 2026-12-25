@@ -15,15 +15,16 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
 import {
   type NewNotification,
   queuePushDeliveries,
 } from "../src/push/fan-out.ts";
 import { pushPayloadJson } from "../src/push/send.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
-import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
+import { parseSecretKey, type SecretKey, seal } from "../src/secret-box.ts";
 import { storeAsAdminNotOwner } from "./admin-not-owner.ts";
-import { dispatcherFor, publicUrl } from "./client.ts";
+import { dispatcherFor, publicUrl, secretKey } from "./client.ts";
 import {
   expectExpiredClaimIgnored,
   expectLeaseExpiresWhileBlocked,
@@ -297,6 +298,33 @@ describe("the push service's answer", () => {
     expect(await subscriptionsOf(workspace, bob.credentials)).toEqual([]);
     expect(await deliveryRows(workspace)).toEqual([]);
   });
+
+  test.each([
+    ["a private address", (url: string) => url],
+    [
+      "plain http",
+      (url: string) => url.replace("127.0.0.1", "push.example.test"),
+    ],
+  ])(
+    "a stored endpoint over %s gets no request and loses its subscription, also when RESOLAY_EGRESS_ALLOW lists its host",
+    async (_, endpointOf) => {
+      const team = await pushTeam();
+      const { workspace, bob, deps } = team;
+      const endpoint = endpointOf(team.laptop.endpoint);
+      await workspace.pool.query("UPDATE push_subscription SET endpoint = $1", [
+        seal(secretKey, endpoint),
+      ]);
+      await assignToBob(team);
+      await dispatchOnce({
+        ...deps,
+        egressAllow: parseEgressAllow("127.0.0.1,push.example.test"),
+        pushEgressAllow: parseEgressAllow(undefined),
+      });
+      expect(workspace.pushService.requestsStarted).toBe(0);
+      expect(await subscriptionsOf(workspace, bob.credentials)).toEqual([]);
+      expect(await deliveryRows(workspace)).toEqual([]);
+    },
+  );
 
   test("413 is dead at once with its status, is never retried, and keeps the subscription", async () => {
     const team = await pushTeam();

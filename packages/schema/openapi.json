@@ -25895,7 +25895,7 @@
             }
           },
           "422": {
-            "description": "`egress-blocked`: the endpoint is not https or not an allowed destination.",
+            "description": "`egress-blocked`: the endpoint is not https or not a public address. `RESOLAY_EGRESS_ALLOW` does not apply to it.",
             "content": {
               "application/problem+json": {
                 "schema": {
