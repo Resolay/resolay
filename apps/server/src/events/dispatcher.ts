@@ -1447,19 +1447,19 @@ export async function startDispatcher(
     notified = true;
   };
   let listener: pg.PoolClient | null = null;
+  const loseListener = (error: unknown) => {
+    process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+    listener?.off("error", loseListener).release(true);
+    listener = null;
+  };
   const listen = async () => {
     try {
-      const client = await pool.connect();
-      client.on("notification", () => wake());
-      client.on("error", (error) => {
-        process.stderr.write(`dispatcher listener: ${String(error)}\n`);
-        if (listener === client) listener = null;
-        client.release(error);
-      });
-      await client.query(`LISTEN ${eventsChannel}`);
-      listener = client;
+      listener = await pool.connect();
+      listener.on("notification", () => wake());
+      listener.on("error", loseListener);
+      await listener.query(`LISTEN ${eventsChannel}`);
     } catch (error) {
-      process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+      loseListener(error);
     }
   };
   await listen();
@@ -1503,7 +1503,7 @@ export async function startDispatcher(
     running = false;
     wake();
     await loop;
-    listener?.release();
+    listener?.off("error", loseListener).release();
     await Promise.allSettled(inFlight.keys());
   };
 }
