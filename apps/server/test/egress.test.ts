@@ -20,7 +20,7 @@ import {
 import { typeMatches } from "../src/events/matching.ts";
 import { urlAllowed } from "../src/http/routes/webhooks.ts";
 import { appFor, send } from "./client.ts";
-import { fakeDeadlines, heldNames, holdDnsLookups } from "./dns.ts";
+import { heldNames, holdDnsLookups } from "./dns.ts";
 import { setUpWorkspace } from "./fixtures.ts";
 
 const octet = fc.integer({ min: 0, max: 255 });
@@ -166,6 +166,13 @@ describe("the outbound address rule", () => {
   });
 });
 
+function fakeDeadlines() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
 const found = (address: string) => [null, [{ address, family: 4 }]];
 const timedOut = [{ message: "timeout" }, []];
 
@@ -178,7 +185,7 @@ describe("name lookups for outbound requests", () => {
     const deliveries = Array.from({ length: maxInFlightPerReceiver }, () =>
       lookup("slow.example.test", 15_000),
     );
-    const other = lookup("other.example.test", 15_000);
+    const other = lookup("other.example.test", 15_000, "bob");
     expect(names.asked).toEqual(["slow.example.test", "other.example.test"]);
 
     names.answer("other.example.test", "203.0.113.7");
@@ -202,7 +209,9 @@ describe("name lookups for outbound requests", () => {
       { length: 12 },
       (_, index) => `name-${index}.example.test`,
     );
-    const waits = hostnames.map((hostname) => lookup(hostname, 15_000));
+    const waits = hostnames.map((hostname) =>
+      lookup(hostname, 15_000, hostname),
+    );
     expect(names.asked).toEqual(hostnames.slice(0, 2));
 
     for (const [index, hostname] of hostnames.entries()) {

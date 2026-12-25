@@ -1,9 +1,8 @@
 import { Resolver } from "node:dns/promises";
-import { describe, expect, onTestFinished, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { fanOut, startDue } from "../src/events/dispatcher.ts";
-import { parseEgressAllow, personAsking } from "../src/events/egress.ts";
-import { urlAllowed } from "../src/http/routes/webhooks.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
 import {
   appFor,
   type Credentials,
@@ -11,7 +10,7 @@ import {
   type Sent,
   send,
 } from "./client.ts";
-import { fakeDeadlines, holdDnsLookups } from "./dns.ts";
+import { holdDnsLookups } from "./dns.ts";
 import {
   addAgentCreatedBy,
   addUser,
@@ -33,7 +32,7 @@ async function twoPeople() {
   const ada = await addUser(workspace, "ada", "admin");
   const bob = await addUser(workspace, "bob", "admin");
   const agent = await addAgentCreatedBy(workspace, ada, "ada-agent");
-  await createProject(workspace, ada.credentials, "ENG");
+  const team = await createProject(workspace, ada.credentials, "ENG");
   await setMember(workspace, "ENG", agent.id, "admin");
   return {
     ...workspace,
@@ -41,6 +40,7 @@ async function twoPeople() {
     ada: ada.credentials,
     bob: bob.credentials,
     agent,
+    team,
   };
 }
 
@@ -65,6 +65,13 @@ function saveTeamChannel(
   });
 }
 
+async function firstAnswerTo(hostname: string): Promise<void> {
+  await vi.waitFor(
+    () => expect(Resolver.prototype.resolve4).toHaveBeenCalledWith(hostname),
+    { timeout: 3000 },
+  );
+}
+
 async function written(sending: Promise<Sent>): Promise<string> {
   const sent = await sending;
   expect([200, 201, 202], JSON.stringify(sent.body)).toContain(sent.status);
@@ -73,10 +80,10 @@ async function written(sending: Promise<Sent>): Promise<string> {
 
 async function queueWebhookPing(
   { app, ada }: TwoPeople,
-  url: string,
+  body: Record<string, unknown>,
 ): Promise<void> {
   const id = await written(
-    send(app, "POST", "/api/v1/webhooks", { as: ada, body: { url } }),
+    send(app, "POST", "/api/v1/webhooks", { as: ada, body }),
   );
   await written(send(app, "POST", `/api/v1/webhooks/${id}/ping`, { as: ada }));
 }
@@ -94,7 +101,15 @@ const queuedForAda: Record<
   string,
   (people: TwoPeople, url: string) => Promise<void>
 > = {
-  webhook: queueWebhookPing,
+  webhook: (people, url) => queueWebhookPing(people, { url }),
+  "Team webhook": (people, url) =>
+    queueWebhookPing(people, {
+      url,
+      resource: "team",
+      teamId: people.team.id,
+    }),
+  "workspace webhook": (people, url) =>
+    queueWebhookPing(people, { url, resource: "workspace" }),
   "agent's webhook": async ({ app, pool, ada, agent }, url) => {
     const id = await written(
       send(app, "PUT", `/api/v1/agents/${agent.id}/webhook`, {
@@ -144,9 +159,7 @@ describe("host names that answer the first question and are slow afterwards", ()
       saveTeamChannel(people, agent, "https://c.example.test/"),
     ];
     for (const waiting of ["b.example.test", "c.example.test"]) {
-      await vi.waitFor(() =>
-        expect(Resolver.prototype.resolve4).toHaveBeenCalledWith(waiting),
-      );
+      await firstAnswerTo(waiting);
     }
 
     const other = saveWebhook(people, people.bob, "https://bob.example.test/");
@@ -191,9 +204,7 @@ describe("host names that answer the first question and are slow afterwards", ()
       vi.mocked(Resolver.prototype.resolve4).mockClear();
       const sends: Promise<void>[] = [];
       await startDue(deps, new Map(), (sent) => sends.push(sent));
-      await vi.waitFor(() =>
-        expect(Resolver.prototype.resolve4).toHaveBeenCalledWith(`ada.${zone}`),
-      );
+      await firstAnswerTo(`ada.${zone}`);
       await names.started(`bob.${zone}`);
       names.answer(`bob.${zone}`, "127.0.0.1");
       await receiver.waitFor(1);
@@ -208,72 +219,49 @@ describe("host names that answer the first question and are slow afterwards", ()
     },
   );
 
-  test("a name whose lookup took a second shares the place of silent names for ten minutes, and the same person's other names do not wait for it", async () => {
-    fakeDeadlines();
-    let now = 0;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-    onTestFinished(() => clock.mockRestore());
+  test("sign-ins at two providers have one lookup under way together, and a person's URL is saved meanwhile", async () => {
+    const people = await twoPeople();
     const names = holdDnsLookups();
-    const asks = (hostname: string) =>
-      personAsking.run("ada", () =>
-        urlAllowed(testNames, `https://${hostname}/`),
+    names.answering = "203.0.113.7";
+    for (const slug of ["corp", "partner"]) {
+      await written(
+        send(people.app, "POST", "/api/v1/admin/identity-providers", {
+          as: people.admin,
+          body: {
+            preset: "generic-oidc",
+            slug,
+            displayName: slug,
+            enabled: true,
+            fields: {
+              issuer: `https://${slug}.example.test/`,
+              clientId: "resolay-client",
+              clientSecret: "client-secret-value",
+            },
+          },
+        }),
       );
-
-    const slow = asks("slow.example.test");
-    await names.started("slow.example.test");
-    now += 1_000;
-    names.answer("slow.example.test", "203.0.113.7");
-    expect(await slow).toBe(true);
-
-    const silent = asks("silent.example.test");
-    await names.started("silent.example.test");
-    const again = asks("slow.example.test");
-    names.answering = "203.0.113.7";
-    expect(await asks("quick.example.test")).toBe(true);
-    expect(names.asked).toEqual([
-      "slow.example.test",
-      "silent.example.test",
-      "quick.example.test",
-    ]);
-    names.fail("silent.example.test");
-    expect(await silent).toBe(false);
-    expect(await again).toBe(true);
-
-    names.fallSilent();
-    const stillSilent = asks("silent.example.test");
-    await names.started("silent.example.test");
-    now += 10 * 60 * 1_000;
-    names.answering = "203.0.113.7";
-    expect(await asks("slow.example.test")).toBe(true);
-    names.fail("silent.example.test");
-    expect(await stillSilent).toBe(false);
-  });
-
-  test("the thousand names that were slow last are remembered", async () => {
-    let now = 0;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-    onTestFinished(() => clock.mockRestore());
-    const names = holdDnsLookups();
-    const asks = (hostname: string) =>
-      urlAllowed(testNames, `https://${hostname}/`);
-    for (let index = 0; index <= 1_000; index += 1) {
-      const slow = asks(`slow-${index}.example.test`);
-      await names.started(`slow-${index}.example.test`);
-      now = 1_000;
-      names.answer(`slow-${index}.example.test`, "203.0.113.7");
-      expect(await slow).toBe(true);
-      now = 0;
     }
 
     names.fallSilent();
-    const silent = asks("silent.example.test");
-    await names.started("silent.example.test");
-    const remembered = asks("slow-1.example.test");
-    names.answering = "203.0.113.7";
-    expect(await asks("slow-0.example.test")).toBe(true);
-    expect(names.asked).toEqual(["silent.example.test", "slow-0.example.test"]);
-    names.fail("silent.example.test");
-    expect(await silent).toBe(false);
-    expect(await remembered).toBe(true);
+    const slow = people.app.request("/api/v1/auth/sso/corp/start");
+    await names.started("corp.example.test");
+    vi.mocked(Resolver.prototype.resolve4).mockClear();
+    const waiting = people.app.request("/api/v1/auth/sso/partner/start");
+    await firstAnswerTo("partner.example.test");
+    const saving = saveWebhook(
+      people,
+      people.ada,
+      "https://hook.example.test/",
+    );
+    await names.started("hook.example.test");
+    names.answer("hook.example.test", "203.0.113.7");
+    expect((await saving).status).toBe(201);
+    expect(names.asked).toEqual(["corp.example.test", "hook.example.test"]);
+
+    names.fail("corp.example.test");
+    await slow;
+    await names.started("partner.example.test");
+    names.fail("partner.example.test");
+    await waiting;
   });
 });

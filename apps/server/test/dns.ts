@@ -108,10 +108,3 @@ export function holdDnsLookups() {
   });
   return names;
 }
-
-export function fakeDeadlines() {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-}

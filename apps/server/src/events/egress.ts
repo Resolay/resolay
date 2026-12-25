@@ -161,8 +161,7 @@ export function boundedLookup(resolveName: ResolveName, places: number) {
   const mustWait = (hostname: string, person: string | undefined) =>
     !running.has(hostname) &&
     (running.size >= places ||
-      (person !== undefined &&
-        running.values().some((lookup) => lookup.person === person)));
+      running.values().some((lookup) => lookup.person === person));
   return async (
     hostname: string,
     timeoutMs: number,
@@ -203,26 +202,8 @@ export function lookupPlaces(threadPoolSize: string | undefined): number {
   return Math.max(1, Math.min(3, Math.floor((threads + 1) / 2) - 2));
 }
 
-const slowLookupMs = 1_000;
-const slowNameLifetimeMs = 10 * 60 * 1000;
-const slowNamesKept = 1_000;
-const slowUntil = new Map<string, number>();
-
-const resolveName: ResolveName = (hostname, options, callback) => {
-  const began = performance.now();
-  dnsLookup(hostname, options, (error, addresses) => {
-    const ended = performance.now();
-    if (ended - began >= slowLookupMs) {
-      slowUntil.delete(hostname);
-      const [oldest] = slowUntil.keys();
-      if (oldest !== undefined && slowUntil.size >= slowNamesKept) {
-        slowUntil.delete(oldest);
-      }
-      slowUntil.set(hostname, ended + slowNameLifetimeMs);
-    }
-    callback(error, addresses);
-  });
-};
+const resolveName: ResolveName = (hostname, options, callback) =>
+  dnsLookup(hostname, options, callback);
 const lookupAnswered = boundedLookup(
   resolveName,
   lookupPlaces(process.env.UV_THREADPOOL_SIZE),
@@ -240,12 +221,10 @@ async function lookupName(
     nameServer.resolve4(hostname),
     nameServer.resolve6(hostname),
   ]);
-  const silent =
-    performance.now() < (slowUntil.get(hostname) ?? 0) ||
-    asked.some(
-      (answer) =>
-        answer.status === "rejected" && answer.reason.code === "ETIMEOUT",
-    );
+  const silent = asked.some(
+    (answer) =>
+      answer.status === "rejected" && answer.reason.code === "ETIMEOUT",
+  );
   return (silent ? lookupSilent : lookupAnswered)(
     hostname,
     timeoutMs - (performance.now() - began),
