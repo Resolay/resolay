@@ -8,6 +8,7 @@ import {
   createProjectRoute,
   createTaskRoute,
   createTokenRoute,
+  createWebhookRoute,
   deleteInviteRoute,
   listAgentsRoute,
   listCommentsRoute,
@@ -21,6 +22,7 @@ import {
   listTasksRoute,
   listTokensRoute,
   listUsersRoute,
+  listWebhooksRoute,
   type Priority,
   type Project,
   rotateAgentSecretRoute,
@@ -32,6 +34,7 @@ import {
   updateNotificationRoute,
   updateTaskRoute,
   updateUserRoute,
+  updateWebhookRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi, signedInApi } from "../api.ts";
@@ -457,6 +460,27 @@ export async function seedAcceptanceWorld(browser: Browser): Promise<World> {
   if (!keys.some((key) => key.name === personalApiKey.name)) {
     await viewerApi.request(createTokenRoute, {
       body: { ...personalApiKey, expiresInDays: null },
+    });
+  }
+  const webhooks = await viewerApi.requestAll(listWebhooksRoute, {
+    query: { limit: 200 },
+  });
+  if (
+    !webhooks.some(
+      (webhook) => webhook.resource === "team" && webhook.teamId === project.id,
+    )
+  ) {
+    const created = await viewerApi.request(createWebhookRoute, {
+      body: {
+        resource: "team",
+        teamId: project.id,
+        url: "http://127.0.0.1:9/hooks/web",
+        description: "Deploy alerts",
+      },
+    });
+    await viewerApi.request(updateWebhookRoute, {
+      params: { id: created.id },
+      body: { disabledReason: "paused" },
     });
   }
   await ensureUnusedGrant(browser, viewerApi);

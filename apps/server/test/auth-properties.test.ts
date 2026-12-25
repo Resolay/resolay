@@ -52,11 +52,11 @@ describe("scope grants", () => {
     );
   });
 
-  test("members and agents never hold the admin or webhooks:manage scope", () => {
-    for (const holder of ["member", "agent"] as const) {
-      expect(scopesHeldBy(holder).has("admin")).toBe(false);
-      expect(scopesHeldBy(holder).has("webhooks:manage")).toBe(false);
-    }
+  test("members hold webhooks:manage but never admin, and agents never hold admin or webhooks:manage", () => {
+    expect(scopesHeldBy("member").has("admin")).toBe(false);
+    expect(scopesHeldBy("member").has("webhooks:manage")).toBe(true);
+    expect(scopesHeldBy("agent").has("admin")).toBe(false);
+    expect(scopesHeldBy("agent").has("webhooks:manage")).toBe(false);
     expect(new Set(scopesHeldBy("admin"))).toEqual(new Set(Scope.options));
   });
 });

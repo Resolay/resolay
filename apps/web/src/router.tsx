@@ -89,8 +89,10 @@ import {
 } from "./screens/team-settings.tsx";
 import { TeamsScreen } from "./screens/teams.tsx";
 import {
+  loadTeamWebhook,
   loadWebhook,
   loadWebhooks,
+  TeamWebhookScreen,
   WebhookScreen,
   WebhooksScreen,
 } from "./screens/webhooks.tsx";
@@ -408,6 +410,34 @@ const projectSettingsRoute = createRoute({
   },
 });
 
+const projectWebhookRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/teams/$key/settings/webhooks/$id",
+  beforeLoad: async ({ context: { queryClient }, params, location }) => {
+    const project = await findProject(queryClient, params.key);
+    if (project !== undefined && project.key !== params.key) {
+      throw redirect({
+        href: `/teams/${encodeURIComponent(project.key)}/settings/webhooks/${encodeURIComponent(params.id)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+        replace: true,
+      });
+    }
+    return { project };
+  },
+  loader: async ({ context: { queryClient, project }, params }) => {
+    if (project === undefined) return null;
+    await loadTeamWebhook(queryClient, project, params.id);
+    return project.id;
+  },
+  component: function ProjectWebhookRoute() {
+    return (
+      <TeamWebhookScreen
+        projectId={projectWebhookRoute.useLoaderData()}
+        id={projectWebhookRoute.useParams().id}
+      />
+    );
+  },
+});
+
 const legacyProjectSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/projects/$key/settings",
@@ -670,6 +700,7 @@ const routeTree = rootRoute.addChildren([
       agentRoute,
       auditLogRoute,
       projectSettingsRoute,
+      projectWebhookRoute,
       legacyProjectSettingsRoute,
       unknownSettingsRoute,
     ]),

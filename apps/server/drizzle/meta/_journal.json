@@ -393,6 +393,13 @@
       "when": 1798194771063,
       "tag": "0055_pull_request_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798196195008,
+      "tag": "0056_remove_member_webhook_scope",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,8 @@ import {
   deleteWebhookRoute,
   type EventSeq,
   getWebhookRoute,
+  type Project,
+  type ProjectId,
   pingWebhookRoute,
   type ReplayRequest,
   replayWebhookRoute,
@@ -24,13 +26,15 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   actorsQuery,
   agentWebhookQuery,
   api,
+  managesProject,
   meQuery,
+  projectById,
   projectsQuery,
   webhookDeliveriesQuery,
   webhookQuery,
@@ -114,6 +118,63 @@ function WebhookOrNotFound({ id }: { id: WebhookId }) {
   return webhook === null ? <NotFound /> : <WebhookDetail webhook={webhook} />;
 }
 
+export async function loadTeamWebhook(
+  queryClient: QueryClient,
+  project: Project,
+  id: string,
+): Promise<void> {
+  const me = await queryClient.ensureQueryData(meQuery);
+  const webhookId = WebhookId.safeParse(id);
+  if (!managesProject(project, me) || !webhookId.success) return;
+  await Promise.all([
+    queryClient.ensureQueryData(webhookQuery(webhookId.data)),
+    queryClient.ensureQueryData(actorsQuery),
+    queryClient
+      .ensureInfiniteQueryData(webhookDeliveriesQuery(webhookId.data))
+      .catch(() => undefined),
+  ]);
+}
+
+export function TeamWebhookScreen({
+  projectId,
+  id,
+}: {
+  projectId: ProjectId | null;
+  id: string;
+}) {
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { data: me } = useSuspenseQuery(meQuery);
+  const project =
+    projectId === null ? undefined : projectById(projects, projectId);
+  const webhookId = WebhookId.safeParse(id);
+  return project && managesProject(project, me) && webhookId.success ? (
+    <TeamWebhookOrNotFound
+      key={webhookId.data}
+      project={project}
+      id={webhookId.data}
+    />
+  ) : (
+    <NotFound />
+  );
+}
+
+function TeamWebhookOrNotFound({
+  project,
+  id,
+}: {
+  project: Project;
+  id: WebhookId;
+}) {
+  const { data: webhook } = useSuspenseQuery(webhookQuery(id));
+  return webhook === null ||
+    webhook.resource !== "team" ||
+    webhook.teamId !== project.id ? (
+    <NotFound />
+  ) : (
+    <WebhookDetail webhook={webhook} team={project} />
+  );
+}
+
 function shownBy(webhook: WebhookSubscription): QueryKey[] {
   return [
     webhooksQuery.queryKey,
@@ -128,10 +189,24 @@ function nameOf(webhook: WebhookSubscription): string {
   return webhook.description === "" ? webhook.url : webhook.description;
 }
 
+export function TeamWebhooks({ project }: { project: Project }) {
+  const { data: allWebhooks } = useSuspenseQuery(webhooksQuery);
+  const webhooks = allWebhooks.filter(
+    (webhook) => webhook.resource === "team" && webhook.teamId === project.id,
+  );
+  return (
+    <Section title="Webhooks">
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        Webhooks send this team's events to a URL as they happen, each delivery
+        signed with the webhook's signing secret.
+      </p>
+      <WebhookList webhooks={webhooks} team={project} />
+    </Section>
+  );
+}
+
 function Webhooks() {
   const { data: webhooks } = useSuspenseQuery(webhooksQuery);
-  const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useState<WebhookWithSecret | null>(null);
   return (
     <section
       aria-label="Webhooks"
@@ -144,15 +219,31 @@ function Webhooks() {
           delivery signed with the webhook's signing secret.
         </p>
       </header>
+      <WebhookList webhooks={webhooks} />
+    </section>
+  );
+}
+
+function WebhookList({
+  webhooks,
+  team,
+}: {
+  webhooks: readonly WebhookSubscription[];
+  team?: Project | undefined;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<WebhookWithSecret | null>(null);
+  return (
+    <>
       {created === null ? null : (
         <ShownOnce label="Signing secret" value={created.secret}>
-          <Link
-            to="/settings/admin/webhooks/$id"
-            params={{ id: created.id }}
+          <WebhookLink
+            webhook={created}
+            team={team}
             className="font-medium underline"
           >
             Open {nameOf(created)}
-          </Link>
+          </WebhookLink>
         </ShownOnce>
       )}
       {webhooks.length === 0 ? (
@@ -160,12 +251,13 @@ function Webhooks() {
       ) : (
         <ul aria-label="Webhooks" className={rows}>
           {webhooks.map((webhook) => (
-            <WebhookRow key={webhook.id} webhook={webhook} />
+            <WebhookRow key={webhook.id} webhook={webhook} team={team} />
           ))}
         </ul>
       )}
       {creating ? (
         <NewWebhookForm
+          team={team}
           onClose={() => setCreating(false)}
           onCreated={(webhook) => {
             setCreated(webhook);
@@ -185,32 +277,71 @@ function Webhooks() {
           </Button>
         </div>
       )}
-    </section>
+    </>
   );
 }
 
-function WebhookRow({ webhook }: { webhook: WebhookSubscription }) {
+function WebhookLink({
+  webhook,
+  team,
+  className,
+  children,
+}: {
+  webhook: WebhookSubscription;
+  team?: Project | undefined;
+  className: string;
+  children: ReactNode;
+}) {
+  return team === undefined ? (
+    <Link
+      to="/settings/admin/webhooks/$id"
+      params={{ id: webhook.id }}
+      className={className}
+    >
+      {children}
+    </Link>
+  ) : (
+    <Link
+      to="/teams/$key/settings/webhooks/$id"
+      params={{ key: team.key, id: webhook.id }}
+      className={className}
+    >
+      {children}
+    </Link>
+  );
+}
+
+function WebhookRow({
+  webhook,
+  team,
+}: {
+  webhook: WebhookSubscription;
+  team?: Project | undefined;
+}) {
   return (
     <li className={`${row} flex-wrap`}>
       <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
-        <Link
-          to="/settings/admin/webhooks/$id"
-          params={{ id: webhook.id }}
+        <WebhookLink
+          webhook={webhook}
+          team={team}
           className="break-words font-medium hover:underline"
         >
           {nameOf(webhook)}
-        </Link>
+        </WebhookLink>
         {webhook.description === "" ? null : (
           <span className="break-all font-mono text-xs text-ink-muted">
             {webhook.url}
           </span>
         )}
-        <span className="min-w-0 break-words text-xs text-ink-muted">
-          <Kind webhook={webhook} />
-        </span>
+        {team === undefined ? (
+          <span className="min-w-0 break-words text-xs text-ink-muted">
+            <Kind webhook={webhook} />
+          </span>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-ink-muted">
+          {team === undefined ? null : "Created by "}
           <Owner webhook={webhook} />
         </span>
         <Status webhook={webhook} />
@@ -256,9 +387,11 @@ function Status({ webhook }: { webhook: WebhookSubscription }) {
 }
 
 function NewWebhookForm({
+  team,
   onClose,
   onCreated,
 }: {
+  team?: Project | undefined;
   onClose: () => void;
   onCreated: (webhook: WebhookWithSecret) => void;
 }) {
@@ -270,7 +403,7 @@ function NewWebhookForm({
   const errors = fieldErrors(create.error);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const [resource, setResource] = useState<NewKind>(
-    projects.length === 0 ? "workspace" : "team",
+    team === undefined && projects.length === 0 ? "workspace" : "team",
   );
   return (
     <form
@@ -278,16 +411,29 @@ function NewWebhookForm({
       className="grid gap-4 rounded-xl border border-line p-5"
       onSubmit={(event) => {
         event.preventDefault();
+        const body = webhookBodyOf(
+          new FormData(event.currentTarget),
+          replacement,
+        );
         create.mutate(
-          webhookBodyOf(new FormData(event.currentTarget), replacement),
+          team === undefined
+            ? body
+            : { ...body, resource: "team", teamId: team.id },
           { onSuccess: onCreated },
         );
       }}
     >
       <h3 className="text-[15px] font-semibold">New webhook</h3>
-      <KindFields chosen={resource} onChoose={setResource} errors={errors} />
+      {team === undefined ? (
+        <KindFields chosen={resource} onChoose={setResource} errors={errors} />
+      ) : null}
       <WebhookFields
-        defaults={{ description: "", url: "", types: [], resource }}
+        defaults={{
+          description: "",
+          url: "",
+          types: [],
+          resource: team === undefined ? resource : "team",
+        }}
         errors={errors}
       />
       <CustomHeadersField
@@ -494,7 +640,13 @@ function CheckboxGroup({
   );
 }
 
-function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
+function WebhookDetail({
+  webhook,
+  team,
+}: {
+  webhook: WebhookSubscription;
+  team?: Project | undefined;
+}) {
   const { stoppedBecause } = webhookStatusOf(webhook.disabledReason);
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
@@ -502,9 +654,20 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
         <nav aria-label="Breadcrumb">
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
             <li className="flex items-center gap-2">
-              <Link to="/settings/admin/webhooks" className="hover:text-ink">
-                Webhooks
-              </Link>
+              {team === undefined ? (
+                <Link to="/settings/admin/webhooks" className="hover:text-ink">
+                  Webhooks
+                </Link>
+              ) : (
+                <Link
+                  to="/teams/$key/settings"
+                  params={{ key: team.key }}
+                  hash="webhooks"
+                  className="hover:text-ink"
+                >
+                  {team.name} settings
+                </Link>
+              )}
               <span aria-hidden>›</span>
             </li>
             <li aria-current="page">Webhook</li>
@@ -530,7 +693,7 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
           </div>
           <div className="flex items-center gap-2">
             <EnabledSwitch webhook={webhook} />
-            <DeleteWebhook webhook={webhook} />
+            <DeleteWebhook webhook={webhook} team={team} />
           </div>
         </div>
         {stoppedBecause === null ? null : (
@@ -586,7 +749,13 @@ function EnabledSwitch({ webhook }: { webhook: WebhookSubscription }) {
   );
 }
 
-function DeleteWebhook({ webhook }: { webhook: WebhookSubscription }) {
+function DeleteWebhook({
+  webhook,
+  team,
+}: {
+  webhook: WebhookSubscription;
+  team?: Project | undefined;
+}) {
   const [confirming, setConfirming] = useState(false);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -597,7 +766,15 @@ function DeleteWebhook({ webhook }: { webhook: WebhookSubscription }) {
       queryClient.setQueryData(webhooksQuery.queryKey, (listed) =>
         listed?.filter(({ id }) => id !== webhook.id),
       );
-      await navigate({ to: "/settings/admin/webhooks" });
+      await navigate(
+        team === undefined
+          ? { to: "/settings/admin/webhooks" }
+          : {
+              to: "/teams/$key/settings",
+              params: { key: team.key },
+              hash: "webhooks",
+            },
+      );
       queryClient.removeQueries({
         queryKey: webhookQuery(webhook.id).queryKey,
       });

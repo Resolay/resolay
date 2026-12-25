@@ -88,6 +88,7 @@ import {
   type Json,
   type Manifest,
   manifestGaps,
+  memberAccountSince,
   messageOf,
   numberAt,
   type OptionsArgument,
@@ -149,6 +150,7 @@ type SnapshotRequest = {
   caller: CallerName;
   path: string;
   without: readonly FieldPath[];
+  expected: (body: Json) => Json;
 };
 
 function read<R extends ContractRoute & { method: "get" }>(
@@ -156,7 +158,8 @@ function read<R extends ContractRoute & { method: "get" }>(
   route: R,
   ...options: OptionsArgument<R>
 ): SnapshotRequest {
-  return { caller, path: pathOf(route, options[0]), without: [] };
+  const path = pathOf(route, options[0]);
+  return { caller, path, without: [], expected: (body) => body };
 }
 
 const whole = { limit: 200 } as const;
@@ -429,6 +432,7 @@ const sections: Section[] = [
           {
             ...read("member", meRoute),
             without: [sessionEndMovesWhenTheCheckSignsIn],
+            expected: (me) => memberAccountSince(me, startPoint),
           },
           read("admin", listUsersRoute, { query: whole }),
           read("admin", listInvitesRoute, { query: whole }),
@@ -1286,7 +1290,7 @@ try {
         section,
         caller: request.caller,
         path: request.path,
-        body: request.without.reduce(withoutField, body),
+        body: request.expected(request.without.reduce(withoutField, body)),
       });
     }
   }
