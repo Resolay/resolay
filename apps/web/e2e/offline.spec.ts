@@ -106,7 +106,7 @@ function pathAndQuery(url: string): string {
 
 function savedApiAnswers(page: Page): Promise<string[]> {
   return page.evaluate<string[]>(`(async () => {
-    const saved = await (await caches.open("resolay-api")).keys();
+    const saved = await (await caches.open("resolay-api-2")).keys();
     return saved
       .map(({ url }) => new URL(url))
       .map(({ pathname, search }) => pathname + search)
@@ -118,7 +118,7 @@ type SavedAnswer = { key: string; status: number; body: string };
 
 function savedApiAnswersInFull(page: Page): Promise<SavedAnswer[]> {
   return page.evaluate<SavedAnswer[]>(`(async () => {
-    const cache = await caches.open("resolay-api");
+    const cache = await caches.open("resolay-api-2");
     const saved = await Promise.all(
       (await cache.keys()).map(async (request) => {
         const { pathname, search } = new URL(request.url);
@@ -375,7 +375,7 @@ test("the app opens offline with a team list that an earlier version saved witho
     "/api/v1/projects?limit=200",
   ]);
   const savedWithoutVisibility = await page.evaluate<number>(`(async () => {
-    const cache = await caches.open("resolay-api");
+    const cache = await caches.open("resolay-api-2");
     let teams = 0;
     for (const request of await cache.keys()) {
       if (new URL(request.url).pathname !== "/api/v1/projects") continue;
@@ -696,7 +696,7 @@ test("the worker removes the saved answer header from a precached answer", async
   await untilControlled(page);
   expect(
     await page.evaluate(`(async () => {
-      const [name] = (await caches.keys()).filter((name) => name !== "resolay-api");
+      const [name] = (await caches.keys()).filter((name) => name !== "resolay-api-2");
       const precache = await caches.open(name);
       const storedOnlyInThePrecache = "<!-- stored by the test -->";
       const shell =
@@ -726,6 +726,18 @@ test("the worker removes the saved answer header from a precached answer", async
     returnedHeader: null,
     returnedFromThePrecache: true,
   });
+});
+
+test("the worker deletes the saved answers of an earlier version when it takes over", async ({
+  page,
+}) => {
+  await page.goto("/favicon.svg");
+  await page.evaluate(`caches.open("resolay-api").then(() => null)`);
+
+  await page.goto("/sign-in");
+  await untilControlled(page);
+
+  expect(await page.evaluate("caches.keys()")).not.toContain("resolay-api");
 });
 
 test.describe("when the worker's own requests fail", () => {

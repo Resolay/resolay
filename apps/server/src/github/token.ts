@@ -1,4 +1,4 @@
-import { type KeyObject, sign } from "node:crypto";
+import { createPrivateKey, type KeyObject, sign } from "node:crypto";
 import { z } from "zod";
 
 export type GitHubApp = { clientId: string; privateKey: KeyObject };
@@ -16,6 +16,15 @@ const renewBeforeEndMs = 5 * 60_000;
 
 function encoded(value: object): string {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
+}
+
+export function rsaKeyOf(pem: string | null): KeyObject | null {
+  try {
+    const key = createPrivateKey(pem ?? "");
+    return key.asymmetricKeyType === "rsa" ? key : null;
+  } catch {
+    return null;
+  }
 }
 
 export function appToken({ clientId, privateKey }: GitHubApp, now: number) {

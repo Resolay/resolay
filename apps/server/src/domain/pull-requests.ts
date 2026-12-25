@@ -1,5 +1,6 @@
 import {
   type ActorId,
+  type PullRequestDetails,
   type PullRequestLink,
   pullRequestsPerTask,
   pullRequestUrlPattern,
@@ -15,6 +16,7 @@ export type StoredLink = {
   title: string | null;
   createdBy: ActorId;
   createdAt: string;
+  details?: PullRequestDetails | null;
 };
 
 export type LinkEdits = {
@@ -57,6 +59,7 @@ export function linksInOrder(stored: readonly StoredLink[]): PullRequestLink[] {
         title: link.title,
         addedById: link.createdBy,
         addedAt: link.createdAt,
+        details: link.details ?? null,
       };
     });
 }

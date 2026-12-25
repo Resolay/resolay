@@ -254,6 +254,7 @@ describe("pull request links on a task", () => {
         title: null,
         addedById: alice.id,
         addedAt: result.task.updatedAt,
+        details: null,
       },
       {
         url: first,
@@ -262,6 +263,7 @@ describe("pull request links on a task", () => {
         title: "Add the exporter",
         addedById: alice.id,
         addedAt: result.task.updatedAt,
+        details: null,
       },
     ]);
     expect(await linkHistory(target)).toEqual([
@@ -585,6 +587,7 @@ describe("the same pull request on tasks of different teams", () => {
         title: null,
         addedById: alice.id,
         addedAt: result.task.updatedAt,
+        details: null,
       },
     ]);
     const { rows } = await workspace.pool.query<{ id: string }>(
