@@ -210,6 +210,7 @@ describe("the tabs of the Inbox", () => {
     ];
     expect(unreadCountOf("priority", items)).toBe("1");
     expect(unreadCountOf("other", items)).toBe("2");
+    expect(unreadCountOf(undefined, items)).toBe("3");
   });
 
   test("a tab shows 99+ from 100 unread groups, and no count without any", () => {

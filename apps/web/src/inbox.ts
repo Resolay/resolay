@@ -115,12 +115,14 @@ export function everyItemHasATab(
 }
 
 export function unreadCountOf(
-  tab: InboxTab,
+  tab: InboxTab | undefined,
   items: readonly Tabbed[],
 ): string | null {
   const unread = items.filter(
     ({ inboxTab, readAt, snoozedUntilAt }) =>
-      inboxTab === tab && readAt === null && snoozedUntilAt === null,
+      (tab === undefined || inboxTab === tab) &&
+      readAt === null &&
+      snoozedUntilAt === null,
   );
   return unreadBadgeOf({ data: unread, nextCursor: null });
 }

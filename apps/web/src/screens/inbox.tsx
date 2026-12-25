@@ -34,6 +34,7 @@ import {
   snoozeChoices,
   unreadCountOf,
 } from "../inbox.ts";
+import { focusPageHeading } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
@@ -99,6 +100,14 @@ type Focused = {
   row: HTMLElement;
   neighbor: HTMLElement | null;
 };
+
+function focusAfterLeaving(neighbor: HTMLElement | null) {
+  const next =
+    neighbor ??
+    document.querySelector<HTMLElement>('main [aria-current="page"]');
+  if (next !== null) next.focus();
+  else focusPageHeading();
+}
 
 const inboxTabs = [
   {
@@ -175,7 +184,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
     },
     archive: (focused) => {
       if (focused === null) return;
-      focused.neighbor?.focus();
+      focusAfterLeaving(focused.neighbor);
       inbox.archive(focused.item.id);
     },
     archiveRead: () => upToNewestShown(inbox.archiveRead),
@@ -226,6 +235,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
                 to="/inbox"
                 search={search}
                 activeOptions={{ exact: true }}
+                aria-current={tab === inboxTab ? "page" : undefined}
                 className={headerLink}
               >
                 {label}
@@ -288,7 +298,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
             onChoose={(until) => snooze(snoozing, until)}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              focusAfterSnooze.current?.focus();
+              focusAfterLeaving(focusAfterSnooze.current);
             }}
           />
         )}
