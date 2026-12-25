@@ -1,19 +1,31 @@
 import type { SignInPaths } from "@resolay/schema";
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
-import { appUser, identityProvider, userIdentity } from "../db/schema.ts";
+import {
+  actor,
+  appUser,
+  identityProvider,
+  userIdentity,
+} from "../db/schema.ts";
 import {
   defaultWorkspaceSettings,
   readWorkspace,
   updateWorkspaceSettings,
   type WorkspaceLock,
-  type WorkspaceSettings,
 } from "../db/workspace.ts";
 import { audit } from "./audit.ts";
-import type { ClientInfo } from "./sessions.ts";
+import {
+  type ClientInfo,
+  endedWithPasswordSignIn,
+  endSessions,
+  passwordSessionsOf,
+} from "./sessions.ts";
 
 export const noProviderEnabled =
   "No identity provider is enabled, so with password sign-in off members could not sign in. Enable one first.";
+
+export const ownerNotLinked =
+  "No active workspace owner has an identity at an enabled identity provider, so with password sign-in off no owner could sign in again without the server's shell. Link an owner's account to an enabled provider first.";
 
 export function lastProviderDetail(change: "Disabling" | "Deleting"): string {
   return `${change} this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.`;
@@ -45,17 +57,52 @@ export async function applyPasswordSignIn(
   tx: Transaction,
   passwordSignIn: boolean,
   by: { userId: string; client: ClientInfo },
-): Promise<WorkspaceSettings | "sign-in-lockout"> {
+): Promise<number | "sign-in-lockout" | "owner-not-linked"> {
+  const turnsOff = (await passwordSignInOf(tx)) && !passwordSignIn;
   if (!(await membersCanSignIn(tx, passwordSignIn))) return "sign-in-lockout";
+  if (turnsOff && !(await ownerIsLinked(tx))) return "owner-not-linked";
+  const sessionsEnded = turnsOff
+    ? await endSessions(tx, endedWithPasswordSignIn)
+    : 0;
   await audit(tx, {
     action: "setPolicy",
     outcome: "success",
     actorId: by.userId,
     userId: by.userId,
     client: by.client,
-    detail: { passwordSignIn },
+    detail: { passwordSignIn, sessionsEnded },
   });
-  return updateWorkspaceSettings(tx, { passwordSignIn });
+  await updateWorkspaceSettings(tx, { passwordSignIn });
+  return sessionsEnded;
+}
+
+async function ownerIsLinked(db: Queryable): Promise<boolean> {
+  const owners = await db
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId))
+    .innerJoin(userIdentity, eq(userIdentity.userId, appUser.actorId))
+    .innerJoin(
+      identityProvider,
+      eq(identityProvider.id, userIdentity.providerId),
+    )
+    .where(
+      and(
+        eq(appUser.owner, true),
+        isNull(actor.deactivatedAt),
+        eq(identityProvider.enabled, true),
+      ),
+    )
+    .limit(1);
+  return owners.length > 0;
+}
+
+export async function authPolicyOf(tx: Transaction, sessionId: string | null) {
+  return {
+    passwordSignIn: await passwordSignInOf(tx),
+    passwordSessions: await passwordSessionsOf(tx, sessionId),
+    canTurnOffPasswordSignIn: await ownerIsLinked(tx),
+  };
 }
 
 export async function membersCanSignIn(
