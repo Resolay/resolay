@@ -25,6 +25,7 @@ import {
   type ProjectId,
   ProjectRole,
   type PullRequestDetails,
+  type PullRequestLinkKind,
   PushChannel,
   type PushSubscriptionId,
   projectKeyPattern,
@@ -1347,6 +1348,7 @@ export const taskPullRequest = pgTable(
       .references(() => actor.id)
       .$type<ActorId>(),
     createdAt: instant().notNull(),
+    kind: text().$type<PullRequestLinkKind>(),
   },
   (table) => [
     primaryKey({ columns: [table.taskId, table.pullRequestId] }),
@@ -1355,6 +1357,25 @@ export const taskPullRequest = pgTable(
       sql`char_length(${table.title}) BETWEEN 1 AND 256`,
     ),
     index("task_pull_request_pull_request").on(table.pullRequestId),
+  ],
+);
+
+export const removedPullRequest = pgTable(
+  "removed_pull_request",
+  {
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    pullRequestId: uuid()
+      .notNull()
+      .references(() => pullRequest.id),
+    githubRepositoryId: bigint({ mode: "number" }),
+  },
+  (table) => [
+    unique("removed_pull_request_once")
+      .on(table.taskId, table.pullRequestId, table.githubRepositoryId)
+      .nullsNotDistinct(),
   ],
 );
 
@@ -1780,6 +1801,9 @@ export const githubRepository = pgTable(
     owner: text().notNull(),
     name: text().notNull(),
     private: boolean().notNull(),
+    pullsReadUntil: instant().notNull().defaultNow(),
+    pullsDueAt: instant().notNull().defaultNow(),
+    pullsEtag: text(),
   },
   (table) => [
     check(

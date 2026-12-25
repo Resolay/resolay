@@ -362,6 +362,26 @@ test.each(["pull_request", "pull_request_review"])(
   },
 );
 
+test("a pull_request delivery alone has the pull requests of its repository listed within seconds, also for one that no task links", async () => {
+  const { workspace, link, statusOf } = await serverWithWebhook();
+  await link(7);
+  await workspace.pool.query(
+    "UPDATE github_repository SET pulls_due_at = now() + interval '5 minutes'",
+  );
+  const soon = async () => {
+    const { rows } = await workspace.pool.query(
+      "SELECT github_id::int AS id FROM github_repository WHERE pulls_due_at <= now() + interval '5 seconds'",
+    );
+    return rows.map(({ id }) => id);
+  };
+
+  expect(await statusOf({ event: "pull_request_review" })).toBe(202);
+  expect(await statusOf({ payload: pullDelivery(9, 99) })).toBe(202);
+  expect(await soon()).toEqual([]);
+  expect(await statusOf({ payload: pullDelivery(9) })).toBe(202);
+  expect(await soon()).toEqual([42]);
+});
+
 test("an event that Resolay does not know, another pull request and a repository that is not in the list answer 202 and ask for no read", async () => {
   const { link, statusOf, read, pass } = await serverWithWebhook();
   await link(7);

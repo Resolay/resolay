@@ -95,6 +95,9 @@ export const PullRequestDetails = z
   .openapi("PullRequestDetails");
 export type PullRequestDetails = z.infer<typeof PullRequestDetails>;
 
+export const PullRequestLinkKind = z.enum(["closes", "contributes", "relates"]);
+export type PullRequestLinkKind = z.infer<typeof PullRequestLinkKind>;
+
 export const PullRequestLink = z
   .object({
     url: z.string(),
@@ -106,6 +109,14 @@ export const PullRequestLink = z
     details: z.nullable(PullRequestDetails).optional().openapi({
       description:
         "`null` unless the connected GitHub App is installed on the repository and listed it in the last 10 minutes.",
+    }),
+    automatic: z.boolean().optional().openapi({
+      description:
+        "`true` when the server added the link because the pull request names the task.",
+    }),
+    kind: PullRequestLinkKind.optional().openapi({
+      description:
+        "How the pull request named the task when the link was added. A link that someone added answers `closes`.",
     }),
   })
   .openapi("PullRequestLink", {

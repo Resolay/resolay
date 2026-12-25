@@ -24,7 +24,36 @@ When GitHub does not answer a read, the page keeps the last list and its time, a
 
 ## Who sees what
 
-Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see. In an organization, a repository's admin can add it too, unless an owner turned that off in step 5. To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
+Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them. Anyone who can open a pull request between branches of these repositories can link it to tasks of every Team by naming them, even without an account here: people who can push, members of the organization, and readers of a private repository. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see. In an organization, a repository's admin can add it too, unless an owner turned that off in step 5. To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
+
+## Links that pull requests add
+
+A pull request is linked to each task that it names. The link says **Added automatically**, and nothing is written on GitHub. The server looks for new names every 5 minutes, and within seconds with the [webhook](#turn-on-the-webhook). It starts with changes made after the repository came into the list, or after the upgrade to the first version with automatic links.
+
+| Where        | What names `ENG-42`                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------------------- |
+| Branch name  | The identifier in any case, such as `eng-42` or `ada/eng-42-csv-export`                                    |
+| Title        | `ENG-42` in upper case, or the address of the task on this server                                          |
+| Description  | The same, but only after one of the words below. Comments, code, quotes and descriptions of bots are not read |
+
+A word before the identifier sets the kind of the link. In the title and the branch name, an identifier without a word closes.
+
+| Kind        | Words                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| Closes      | close, fix, resolve, complete, implement, and their other forms, such as `Fixes ENG-42`  |
+| Contributes | `ref`, `refs`, `references`, `part of`, `contributes to`, `toward`, `towards`            |
+| Relates     | `relates to`, `related to`                                                               |
+| No link     | `skip`, `ignore`                                                                         |
+
+A word also counts for a list, as in `Fixes ENG-42, ENG-43 and ENG-44`. If a pull request names a task twice, `skip` and `ignore` win, then the higher row.
+
+- An earlier identifier of a task counts, from before it moved to another Team or before its Team got a new key.
+- A date or a version, such as `web-2024-10-01` or `eng-42.1`, names no task.
+- A pull request from a fork links nothing. Each pull request links the first 10 tasks that it names. An archived task and a task with 20 links get no link.
+- A later change of the text adds links and removes none, except that `skip` or `ignore` before an identifier removes the automatic link. That link comes back when the word is gone.
+- A link that a person or an agent removed does not come back by itself, also after the repository was renamed. There is one exception: the link was removed while the repository was missing from the list, and the repository came back under a new name while another repository had its old one.
+
+The server keeps none of the branch names and descriptions that it reads.
 
 ## What the app may do
 

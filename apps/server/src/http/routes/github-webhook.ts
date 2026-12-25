@@ -6,7 +6,7 @@ import {
   noteDelivery,
   type StoredGitHubApp,
 } from "../../db/github.ts";
-import { type ReadHint, wantReads } from "../../db/pull-requests.ts";
+import { type ReadHint, wantPulls, wantReads } from "../../db/pull-requests.ts";
 import { jsonOf } from "../../github/client.ts";
 import { isSigned } from "../../github/webhook-secrets.ts";
 import type { AppDependencies } from "../app.ts";
@@ -138,6 +138,7 @@ export function registerGitHubWebhook(
       const hint = Delivery.safeParse(jsonOf(body)).data;
       if (!hint) return c.body(null, 400);
       await wantReads(db, hint);
+      if (event === "pull_request") await wantPulls(db, hint.repositoryId);
     }
     return c.body(null, 202);
   }

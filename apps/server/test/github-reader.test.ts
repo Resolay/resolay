@@ -173,6 +173,7 @@ async function readerWithGitHub() {
   const reader = {
     ...access,
     listRepositories: repositoryLister({ ...access, now: () => new Date() }),
+    publicUrl: new URL("https://resolay.example"),
   };
   const team = await createProject(workspace, workspace.admin, "ENG");
   const due = () =>

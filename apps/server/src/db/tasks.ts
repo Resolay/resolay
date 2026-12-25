@@ -59,6 +59,12 @@ import {
 } from "../domain/graph.ts";
 import { addressOf } from "../domain/pull-requests.ts";
 import {
+  keepStrongest,
+  type NamedKind,
+  type TaskNames,
+  tasksNamedAtMost,
+} from "../domain/task-ids-in-pull-request.ts";
+import {
   applyTaskPatch,
   archiveTask,
   type Departure,
@@ -94,10 +100,13 @@ import {
   type TeamReader,
 } from "./projects.ts";
 import {
+  addressToLink,
   linksOf,
   lockPullRequests,
+  type PullRequestAt,
   pullRequestStateOf,
   saveLinks,
+  wasRemoved,
 } from "./pull-requests.ts";
 import {
   actor,
@@ -1041,7 +1050,7 @@ export async function createTask(
     pullRequests && { stored: [], edits: { pullRequests } },
   );
   if ("refusal" in written) return written;
-  await saveLinks(tx, written.result, by.id, pullRequestIds);
+  await saveLinks(tx, written.result, by, pullRequestIds);
   return withDependencyEdits(tx, caller, ids.task, located, written);
 }
 
@@ -1189,7 +1198,7 @@ export async function updateTask(
     stored && { stored, edits: { pullRequests, removePullRequests } },
   );
   if ("refusal" in written) return written;
-  await saveLinks(tx, written.result, by.id, pullRequestIds);
+  await saveLinks(tx, written.result, by, pullRequestIds);
   const subTaskEvents = await moveSubTasks(
     tx,
     subTasks,
@@ -1206,6 +1215,93 @@ export async function updateTask(
     written,
     subTaskEvents,
   );
+}
+
+export async function tasksNamed(
+  db: Queryable,
+  { repositoryId, number }: PullRequestAt,
+  names: TaskNames,
+): Promise<[TaskId, NamedKind][]> {
+  if (names.size === 0) return [];
+  const wanted = [...names.keys()].map((name) => name.split("-"));
+  const found = await db
+    .select({
+      id: task.id,
+      name: sql<string>`${projectKey.key} || '-' || ${taskAlias.number}`,
+      linked: sql<boolean>`EXISTS (SELECT 1 FROM ${taskPullRequest} JOIN ${pullRequest} ON ${pullRequest.id} = ${taskPullRequest.pullRequestId} WHERE ${taskPullRequest.taskId} = ${task.id} AND ${pullRequest.githubRepositoryId} = ${repositoryId} AND ${pullRequest.number} = ${number})`,
+    })
+    .from(taskAlias)
+    .innerJoin(projectKey, eq(projectKey.projectId, taskAlias.projectId))
+    .innerJoin(task, eq(task.id, taskAlias.taskId))
+    .where(
+      and(
+        isNull(task.archivedAt),
+        inArray(
+          sql`(${projectKey.key}, ${taskAlias.number})`,
+          wanted.map(([key, at]) => sql`(${key}, ${Number(at)})`),
+        ),
+      ),
+    );
+  const tasks = new Map(found.map((row) => [row.name, row.id]));
+  const linked = new Set(found.flatMap((row) => (row.linked ? row.id : [])));
+  const kinds = new Map<TaskId, NamedKind>();
+  for (const [name, kind] of names) {
+    const id = tasks.get(name);
+    if (id) keepStrongest(kinds, id, kind);
+  }
+  const all = [...kinds];
+  const added = all
+    .filter(([, kind]) => kind !== "skip")
+    .slice(0, tasksNamedAtMost);
+  return [
+    ...all.filter(([id, kind]) => kind === "skip" && linked.has(id)),
+    ...added.filter(([id]) => !linked.has(id)),
+  ];
+}
+
+export async function followName(
+  tx: Transaction,
+  at: PullRequestAt,
+  taskId: TaskId,
+  kind: NamedKind,
+): Promise<NewEvent[]> {
+  const url = await addressToLink(tx, at);
+  if (!url) return [];
+  const skipped = kind === "skip";
+  const ids = await lockPullRequests(tx, skipped ? [] : [{ url }]);
+  const before = await lockTask(tx, taskId);
+  const stored = await linksOf(tx, taskId);
+  const same = stored.filter(
+    (link) =>
+      link.repositoryId === at.repositoryId &&
+      addressOf(link.url).number === at.number,
+  );
+  const removePullRequests = same.flatMap((link) =>
+    link.kind === null ? [] : [link.url],
+  );
+  const settled = skipped
+    ? removePullRequests.length === 0
+    : same.length > 0 || (await wasRemoved(tx, taskId, at));
+  if (before.task.archivedAt || settled) return [];
+  for (const link of stored) ids.set(link.url, link.id);
+  const system = await systemActor(tx);
+  const by = { id: ActorId.parse(system.id), kind: system.kind };
+  const written = await writeTask(
+    tx,
+    before,
+    {},
+    by,
+    new Set(),
+    new Map(),
+    undefined,
+    null,
+    skipped
+      ? { stored, edits: { removePullRequests } }
+      : { stored, edits: { pullRequests: [{ url }] }, kind },
+  );
+  if ("refusal" in written) return [];
+  await saveLinks(tx, written.result, by, ids);
+  return written.events;
 }
 
 export async function setTaskArchived(

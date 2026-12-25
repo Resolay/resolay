@@ -1,0 +1,76 @@
+import type { PullRequestLinkKind } from "@resolay/schema";
+
+export type NamedKind = PullRequestLinkKind | "skip";
+export type TaskNames = ReadonlyMap<string, NamedKind>;
+
+export const tasksNamedAtMost = 10;
+
+const strongestFirst: NamedKind[] = [
+  "skip",
+  "closes",
+  "contributes",
+  "relates",
+];
+const end = "(?![A-Za-z0-9]|[.-][0-9]+(?![A-Za-z0-9]))";
+const inBranch = new RegExp(
+  `(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{1,9}-[1-9][0-9]{0,8}${end}`,
+  "g",
+);
+const name = `(?<![A-Za-z0-9-])[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}${end}`;
+const gap = "[ \\t]*";
+const separator = `(?:${gap}[,&]${gap}(?:and[ \\t]+)?|[ \\t]+and[ \\t]+)`;
+const words = [
+  "(?<skip>skip|ignore)",
+  "(?<closes>clos(?:e|es|ed|ing)|fix(?:es|ed|ing)?|resolv(?:e|es|ed|ing)|complet(?:e|es|ed|ing)|implement(?:s|ed|ing)?)",
+  "(?<contributes>refs?|references|part of|contributes to|towards?)",
+  "(?<relates>(?:relates|related) to)",
+].join("|");
+const inText = new RegExp(
+  `(?:(?<![A-Za-z0-9-])(?:${words})(?:${gap}:${gap}|[ \\t]+))?(?<names>${name}(?:${separator}${name})*)`,
+  "gi",
+);
+const eachName = new RegExp(name, "g");
+const address = /https?:\/\/[^\s<>()[\],]+/gi;
+const notProse =
+  /<!--[\s\S]*?(?:-->|(?![\s\S]))|(```|~~~)[\s\S]*?(?:\1|(?![\s\S]))|`[^`\n]*`|^ {0,3}>.*/gm;
+
+export function keepStrongest<Key>(
+  kinds: Map<Key, NamedKind>,
+  key: Key,
+  kind: NamedKind,
+): void {
+  const known = kinds.get(key) ?? kind;
+  kinds.set(
+    key,
+    strongestFirst.find((each) => each === known || each === kind) ?? kind,
+  );
+}
+
+export function taskNamesIn(
+  texts: { branch: string; title: string; description: string | null },
+  publicUrl: URL,
+): TaskNames {
+  const kinds = new Map<string, NamedKind>();
+  const tasks = new URL("/tasks/", publicUrl).href;
+  const read = (text: string, bare: NamedKind | null) => {
+    const plain = text
+      .replace(address, (url) =>
+        url.startsWith(tasks)
+          ? url.slice(tasks.length).replace(/[/?#].*/, "")
+          : "|",
+      )
+      .replace(/[*_[\]]/g, "");
+    for (const { groups = {} } of plain.matchAll(inText)) {
+      const kind = strongestFirst.find((each) => groups[each]) ?? bare;
+      for (const [found] of (groups.names ?? "").matchAll(eachName)) {
+        if (kind) keepStrongest(kinds, found, kind);
+      }
+    }
+  };
+  for (const [found] of texts.branch.matchAll(inBranch)) {
+    keepStrongest(kinds, found.toUpperCase(), "closes");
+  }
+  read(texts.title, "closes");
+  read((texts.description ?? "").replace(notProse, "|"), null);
+  return kinds;
+}

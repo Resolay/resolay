@@ -1,4 +1,4 @@
-import type { ActorId, CreateTask, TaskId } from "@resolay/schema";
+import type { CreateTask, TaskId } from "@resolay/schema";
 import {
   type AnyColumn,
   and,
@@ -14,7 +14,7 @@ import {
   type StoredLink,
   urlOf,
 } from "../domain/pull-requests.ts";
-import type { TaskWrite } from "../domain/tasks.ts";
+import type { TaskWrite, Writer } from "../domain/tasks.ts";
 import {
   type EventActor,
   newEvent,
@@ -27,6 +27,7 @@ import {
   githubApp,
   githubRepository,
   pullRequest,
+  removedPullRequest,
   task,
   taskChange,
   taskPullRequest,
@@ -35,7 +36,8 @@ import {
 type PullRequestRow = typeof pullRequest.$inferSelect;
 
 const eventsPerTeam = 50;
-const listed = sql<boolean>`EXISTS (SELECT 1 FROM ${githubRepository} JOIN ${githubApp} ON ${githubApp.id} = ${githubRepository.app} WHERE ${githubRepository.githubId} = ${pullRequest.githubRepositoryId} AND ${githubApp.listedAt} > now() - interval '10 minutes')`;
+const fresh = sql`${githubApp.listedAt} > now() - interval '10 minutes'`;
+const listed = sql<boolean>`EXISTS (SELECT 1 FROM ${githubRepository} JOIN ${githubApp} ON ${githubApp.id} = ${githubRepository.app} WHERE ${githubRepository.githubId} = ${pullRequest.githubRepositoryId} AND ${fresh})`;
 const linked = sql`EXISTS (SELECT 1 FROM ${taskPullRequest} WHERE ${taskPullRequest.pullRequestId} = ${pullRequest.id})`;
 
 export const noDetails = {
@@ -127,6 +129,68 @@ export async function claimPullRequest(db: Database, { paused }: GitHubLink) {
     const { clientId, privateKey, installationId } = app;
     return claimed && { ...claimed, clientId, privateKey, installationId };
   });
+}
+
+export async function claimRepository(db: Database, { paused }: GitHubLink) {
+  const [app] = await db.select().from(githubApp).where(fresh);
+  if (!app?.installationId || paused(app.installationId)) return null;
+  const { githubId, pullsDueAt } = githubRepository;
+  const due = db
+    .select({ githubId })
+    .from(githubRepository)
+    .where(sql`${pullsDueAt} <= now()`)
+    .orderBy(pullsDueAt)
+    .limit(1)
+    .for("update", { skipLocked: true });
+  const [repository] = await db
+    .update(githubRepository)
+    .set({ pullsDueAt: sql`now() + interval '5 minutes'` })
+    .where(eq(githubId, sql`(${due})`))
+    .returning();
+  const { clientId, privateKey, installationId } = app;
+  return repository && { repository, clientId, privateKey, installationId };
+}
+
+export async function wantPulls(db: Queryable, repositoryId: number) {
+  const { githubId, pullsDueAt } = githubRepository;
+  await db
+    .update(githubRepository)
+    .set({
+      pullsDueAt: sql`least(${pullsDueAt}, now() + interval '5 seconds')`,
+    })
+    .where(eq(githubId, repositoryId));
+}
+
+export type PullRequestAt = { repositoryId: number; number: number };
+
+export async function addressToLink(
+  tx: Transaction,
+  { repositoryId, number }: PullRequestAt,
+): Promise<string | null> {
+  const [app] = await tx.select().from(githubApp).where(fresh).for("share");
+  const [repository] = await tx
+    .select()
+    .from(githubRepository)
+    .where(eq(githubRepository.githubId, repositoryId));
+  return app && repository ? urlOf({ ...repository, number }) : null;
+}
+
+export async function wasRemoved(
+  tx: Transaction,
+  taskId: TaskId,
+  { repositoryId, number }: PullRequestAt,
+): Promise<boolean> {
+  const removed = await tx
+    .select({ id: pullRequest.id })
+    .from(removedPullRequest)
+    .innerJoin(
+      pullRequest,
+      eq(pullRequest.id, removedPullRequest.pullRequestId),
+    )
+    .where(
+      sql`${removedPullRequest.taskId} = ${taskId} AND ${pullRequest.number} = ${number} AND coalesce(${removedPullRequest.githubRepositoryId}, ${pullRequest.githubRepositoryId}) = ${repositoryId}`,
+    );
+  return removed.length > 0;
 }
 
 export type ReadHint = { repositoryId: number } & (
@@ -238,7 +302,7 @@ export async function lockPullRequests(
 export async function linksOf(
   db: Queryable,
   taskId: TaskId,
-): Promise<(StoredLink & { id: string })[]> {
+): Promise<(StoredLink & { id: string; repositoryId: number | null })[]> {
   const rows = await db
     .select({ at: pullRequest, link: taskPullRequest, shown: listed })
     .from(taskPullRequest)
@@ -246,10 +310,12 @@ export async function linksOf(
     .where(eq(taskPullRequest.taskId, taskId));
   return rows.map(({ at, link, shown }) => ({
     id: at.id,
+    repositoryId: at.githubRepositoryId,
     url: urlOf(at),
     title: link.title,
     createdBy: link.createdBy,
     createdAt: link.createdAt.toISOString(),
+    kind: link.kind,
     details: shown ? detailsOf(at) : null,
   }));
 }
@@ -268,7 +334,7 @@ export function pullRequestStateOf(db: Queryable, taskId: TaskId | AnyColumn) {
 export async function saveLinks(
   tx: Transaction,
   { task, links }: TaskWrite,
-  actorId: ActorId,
+  by: Writer,
   ids: ReadonlyMap<string, string>,
 ): Promise<void> {
   if (!links) return;
@@ -278,6 +344,17 @@ export async function saveLinks(
     inArray(pullRequest.id, changed.map(idOf)),
     sql`NOT ${linked}`,
   );
+  if (links.removed.length > 0 && by.kind !== "system") {
+    const { id, githubRepositoryId } = pullRequest;
+    const removed = await tx
+      .select({ pullRequestId: id, githubRepositoryId })
+      .from(pullRequest)
+      .where(inArray(id, links.removed.map(idOf)));
+    await tx
+      .insert(removedPullRequest)
+      .values(removed.map((row) => ({ ...row, taskId: task.id })))
+      .onConflictDoNothing();
+  }
   await tx.update(pullRequest).set(cleared).where(inOrder(tx, unlinked));
   await tx
     .delete(taskPullRequest)
@@ -295,6 +372,7 @@ export async function saveLinks(
         title: link.title,
         createdBy: link.createdBy,
         createdAt: new Date(link.createdAt),
+        kind: link.kind,
       })),
     );
   }
@@ -302,7 +380,7 @@ export async function saveLinks(
   await tx.insert(taskChange).values(
     links.history.map((changes) => ({
       taskId: task.id,
-      actorId,
+      actorId: by.id,
       changes,
       createdAt: new Date(task.updatedAt),
     })),
