@@ -75,7 +75,7 @@ A stage with **No change** uses the status of the stage above it, except **Merge
 - **Old merges.** A merge from before the repository came into the list, or from before someone added the link, changes nothing.
 - **Waiting.** The task stays as it is until the server has read each of its pull requests once. One that GitHub answers with `403` or `404` does not count.
 
-The server's own actor makes the change, and the history names the pull request.
+The server's own actor makes the change, and the history names the pull request. When a merge also moves the task to a completed status, a subscriber gets one notification, the one for the status.
 
 ## What the app may do
 

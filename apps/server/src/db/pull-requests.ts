@@ -1,4 +1,9 @@
-import type { CreateTask, PullRequestStage, TaskId } from "@resolay/schema";
+import type {
+  CreateTask,
+  ProjectId,
+  PullRequestStage,
+  TaskId,
+} from "@resolay/schema";
 import {
   type AnyColumn,
   and,
@@ -6,6 +11,7 @@ import {
   desc,
   eq,
   inArray,
+  lte,
   notInArray,
   or,
   type SQL,
@@ -42,7 +48,7 @@ import { followStages } from "./tasks.ts";
 
 type PullRequestRow = typeof pullRequest.$inferSelect;
 
-const eventsPerTeam = 50;
+const tasksPerTeam = 50;
 const fresh = sql`${githubApp.listedAt} > now() - interval '10 minutes'`;
 const listed = sql<boolean>`EXISTS (SELECT 1 FROM ${githubRepository} JOIN ${githubApp} ON ${githubApp.id} = ${githubRepository.app} WHERE ${githubRepository.githubId} = ${pullRequest.githubRepositoryId} AND ${fresh})`;
 const linked = sql`EXISTS (SELECT 1 FROM ${taskPullRequest} WHERE ${taskPullRequest.pullRequestId} = ${pullRequest.id})`;
@@ -222,6 +228,26 @@ export async function wantReads(db: Queryable, hint: ReadHint): Promise<void> {
   await db.update(pullRequest).set(readSoon).where(inOrder(db, hinted));
 }
 
+export async function oldestLinked(
+  tx: Transaction,
+  pullRequestIds: readonly string[],
+): Promise<{ id: TaskId; teamId: ProjectId }[]> {
+  const { taskId, pullRequestId, createdAt } = taskPullRequest;
+  const { id, projectId } = task;
+  const place = sql<number>`row_number() OVER (PARTITION BY ${pullRequestId}, ${projectId} ORDER BY ${createdAt}, ${id})`;
+  const ranked = tx
+    .select({ id, teamId: projectId, createdAt, place: place.as("place") })
+    .from(taskPullRequest)
+    .innerJoin(task, eq(id, taskId))
+    .where(inArray(pullRequestId, [...pullRequestIds]))
+    .as("ranked");
+  return tx
+    .select({ id: ranked.id, teamId: ranked.teamId })
+    .from(ranked)
+    .where(lte(ranked.place, tasksPerTeam))
+    .orderBy(asc(ranked.createdAt), asc(ranked.id));
+}
+
 export async function storeRead(
   db: Database,
   row: PullRequestRow,
@@ -254,24 +280,15 @@ export async function storeRead(
       })
       .where(eq(id, row.id))
       .returning();
-    const moved = read ? await followStages(tx, [row.id]) : [];
+    const links = await oldestLinked(tx, [row.id]);
+    const moved = read ? await followStages(tx, links) : [];
     const [was, is] = [valuesOf(before), valuesOf(after)];
     const previous = was && is ? previousValues(was, is) : {};
     if (!is || Object.keys(previous).length === 0) {
       return { result: true, events: moved };
     }
-    const { taskId, pullRequestId, createdAt } = taskPullRequest;
-    const links = await tx
-      .select({ id: task.id, teamId: task.projectId })
-      .from(taskPullRequest)
-      .innerJoin(task, eq(task.id, taskId))
-      .where(eq(pullRequestId, row.id))
-      .orderBy(asc(createdAt), asc(task.id));
     const data = { object: { url: urlOf(after), ...is }, previous };
-    const sent = new Map<string, number>();
-    const events = links.flatMap(({ id, teamId }) => {
-      sent.set(teamId, (sent.get(teamId) ?? 0) + 1);
-      if ((sent.get(teamId) ?? 0) > eventsPerTeam) return [];
+    const events = links.map(({ id, teamId }) => {
       const subject = { type: "task" as const, id };
       return newEvent("pull_request.updated", by, subject, data, teamId, id);
     });
@@ -400,7 +417,6 @@ export async function saveLinks(
     );
     await tx.update(pullRequest).set(readSoon).where(inOrder(tx, affected));
   }
-  if (links.live.length === 0) await saveStage(tx, task.id, null);
   const unlinked = and(
     inArray(pullRequest.id, changed.map(idOf)),
     sql`NOT ${linked}`,
@@ -440,6 +456,11 @@ export async function saveLinks(
         kind: link.kind,
       })),
     );
+  }
+  const [app] = await tx.select().from(githubApp).where(fresh);
+  const nothingCounts = app && (await stageOf(tx, task.id)) === null;
+  if (links.live.length === 0 || nothingCounts) {
+    await saveStage(tx, task.id, null);
   }
   if (links.history.length === 0) return;
   await tx.insert(taskChange).values(

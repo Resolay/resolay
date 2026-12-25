@@ -2,7 +2,7 @@ import { and, asc, eq, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { transactWithEvents } from "../events/log.ts";
 import type { Database, Queryable, Transaction } from "./client.ts";
 import { lockTaskGraph } from "./locks.ts";
-import { bindPullRequests } from "./pull-requests.ts";
+import { bindPullRequests, oldestLinked } from "./pull-requests.ts";
 import { githubApp, githubRepository } from "./schema.ts";
 import { followStages } from "./tasks.ts";
 
@@ -124,7 +124,8 @@ export async function saveRepositoryList(
         });
     }
     const changed = await bindPullRequests(tx);
-    return { result: null, events: await followStages(tx, changed) };
+    const linked = await oldestLinked(tx, changed);
+    return { result: null, events: await followStages(tx, linked) };
   });
 }
 

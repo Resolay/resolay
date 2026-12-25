@@ -1,5 +1,5 @@
 {
-  "id": "6e747d3b-0c5b-4048-8785-ea064ea4fbf0",
+  "id": "2e7d14fd-0fc6-4de9-8dad-4c48ff88eb10",
   "prevId": "42c75219-68e1-4552-a7fa-92e5e3f03254",
   "version": "7",
   "dialect": "postgresql",
@@ -2011,7 +2011,29 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "github_repository_owner_name": {
+          "name": "github_repository_owner_name",
+          "columns": [
+            {
+              "expression": "owner",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "github_repository_app_github_app_id_fk": {
           "name": "github_repository_app_github_app_id_fk",

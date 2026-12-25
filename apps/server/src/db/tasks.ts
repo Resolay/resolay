@@ -1223,16 +1223,13 @@ async function systemWriter(tx: Transaction): Promise<Writer> {
 
 export async function followStages(
   tx: Transaction,
-  pullRequestIds: readonly string[],
+  linked: readonly { id: TaskId }[],
 ): Promise<NewEvent[]> {
-  const linked = tx
-    .select({ id: taskPullRequest.taskId })
-    .from(taskPullRequest)
-    .where(inArray(taskPullRequest.pullRequestId, [...pullRequestIds]));
+  const ids = linked.map(({ id }) => id);
   const locked = await tx
     .select({ id: task.id, last: task.pullRequestStage })
     .from(task)
-    .where(inArray(task.id, linked))
+    .where(inArray(task.id, ids))
     .orderBy(asc(task.id))
     .for("update");
   const events: NewEvent[] = [];

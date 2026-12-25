@@ -410,6 +410,67 @@ test("a link that was removed last lets the next one start again", async () => {
   expect(await statusOf(one)).toBe("Done");
 });
 
+test("a merge moves the 50 tasks of each team that were linked first", async () => {
+  const { workspace, task, read, named } = await team();
+  const other = await createProject(workspace, workspace.admin, "OPS");
+  const theirs = await projectStatuses(workspace, "OPS");
+  const tasks = [];
+  for (let count = 0; count < 51; count += 1) tasks.push(await task());
+  const elsewhere = await newTask(workspace, workspace.admin, {
+    projectId: other.id,
+    title: "Export",
+    pullRequests: [{ url: address(1) }],
+  });
+  await read(1, merged());
+  const { rows } = await workspace.pool.query(
+    "SELECT id FROM task WHERE status_id = ANY($1)",
+    [[named("Done"), named("Done", theirs)]],
+  );
+  expect(rows.map(({ id }) => id).sort()).toEqual(
+    [...tasks.slice(0, 50), elsewhere].map(({ id }) => id).sort(),
+  );
+});
+
+test("when only a link outside the list is left, the next pull request starts the task again, but not after an edit while the list is out of date", async () => {
+  const { workspace, task, read, write, list, statusOf, named } = await team();
+  const outside = "https://github.com/other/site/pull/9";
+  const one = await task("Todo", [address(1), outside]);
+  await read(1, open);
+  await write(one, {
+    statusId: named("Todo"),
+    removePullRequests: [address(1)],
+  });
+  await write(one, { pullRequests: [{ url: address(2) }] });
+  await read(2, open);
+  expect(await statusOf(one)).toBe("In Progress");
+
+  await write(one, { statusId: named("Todo") });
+  await workspace.pool.query(
+    "UPDATE github_app SET listed_at = now() - interval '11 minutes'",
+  );
+  await write(one, { removePullRequests: [outside] });
+  await list();
+  await read(2, open);
+  expect(await statusOf(one)).toBe("Todo");
+});
+
+test("a removal waits for the task graph before it holds the task or the pull request", async () => {
+  const { workspace, task, write } = await team();
+  const one = await task();
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT pg_advisory_xact_lock(1, 0)");
+  const removal = write(one, { removePullRequests: [address(1)] });
+  settledBeforeTeardown(removal);
+  await untilWaitingOnALock(workspace, {
+    waiters: [removal],
+    blockedBy: gate.pid,
+  });
+  await gate.query("SELECT FROM pull_request FOR UPDATE NOWAIT");
+  await gate.query("SELECT FROM task FOR UPDATE NOWAIT");
+  await gate.end("COMMIT");
+  await removal;
+});
+
 test("two merges that are stored at once complete the task", async () => {
   const { workspace, task, read, claim, store, statusOf } = await team();
   const one = await task("Todo", [address(1), address(2)]);
@@ -445,7 +506,7 @@ test("the upgrade records the stage of each open pull request that the server ha
     "UPDATE task SET status_id = (SELECT id FROM status WHERE name = 'Todo' AND project_id = task.project_id)",
   );
   await pool.query(
-    "DROP TABLE team_pull_request_status; ALTER TABLE task DROP COLUMN pull_request_stage; ALTER TABLE github_repository DROP COLUMN connected_at",
+    "DROP TABLE team_pull_request_status; ALTER TABLE task DROP COLUMN pull_request_stage; ALTER TABLE github_repository DROP COLUMN connected_at; DROP INDEX github_repository_owner_name",
   );
   const folder = new URL("../drizzle/", import.meta.url);
   const migration = new URL("0058_pull_request_statuses.sql", folder);

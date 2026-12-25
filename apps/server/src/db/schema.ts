@@ -1838,6 +1838,7 @@ export const githubRepository = pgTable(
       "github_repository_lower_case",
       sql`${table.owner} = lower(${table.owner}) AND ${table.name} = lower(${table.name})`,
     ),
+    index("github_repository_owner_name").on(table.owner, table.name),
   ],
 );
 
