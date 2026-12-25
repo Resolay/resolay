@@ -1,4 +1,5 @@
 import {
+  type AuthPolicyState,
   type ClaimMapping,
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
@@ -19,6 +20,7 @@ import {
   identityProviderPresetsQuery,
   identityProvidersQuery,
   instanceQuery,
+  linkedIdentitiesQuery,
   meQuery,
   workspaceQuery,
 } from "../api.ts";
@@ -55,6 +57,7 @@ export async function loadWorkspaceSecurity(
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
     queryClient.ensureQueryData(authPolicyQuery),
+    queryClient.ensureQueryData(linkedIdentitiesQuery),
   ]);
 }
 
@@ -122,16 +125,21 @@ const shownPasswordSignIn = [
 
 function LoginMethods() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
-  const { data: policy } = useSuspenseQuery(authPolicyQuery);
+  const { data: policy, refetch } = useSuspenseQuery(authPolicyQuery);
   const update = useInvalidatingWrite(
     shownPasswordSignIn,
     (passwordSignIn: boolean) =>
       api.request(updateAuthPolicyRoute, { body: { passwordSignIn } }),
   );
   const [chosen, choose] = useState<boolean | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const shownOn = chosen ?? policy.passwordSignIn;
   const keptOn = policy.passwordSignIn && !policy.canTurnOffPasswordSignIn;
   const hintId = useId();
+  const set = (on: boolean) => {
+    choose(on);
+    update.mutate(on, { onSettled: () => choose(null) });
+  };
   return (
     <Section title="Login methods">
       <div className="grid gap-1">
@@ -143,9 +151,9 @@ function LoginMethods() {
             checked={shownOn}
             disabled={keptOn || chosen !== null}
             onChange={(event) => {
-              const on = event.currentTarget.checked;
-              choose(on);
-              update.mutate(on, { onSettled: () => choose(null) });
+              if (event.currentTarget.checked) return set(true);
+              void refetch();
+              setConfirming(true);
             }}
             aria-describedby={hintId}
           />
@@ -160,7 +168,76 @@ function LoginMethods() {
         </p>
       </div>
       <ErrorAlert error={update.error} />
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        {confirming ? (
+          <TurnOffPasswordSignIn
+            ended={policy.passwordSessions}
+            onConfirm={() => {
+              setConfirming(false);
+              set(false);
+            }}
+          />
+        ) : null}
+      </Dialog>
     </Section>
+  );
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function TurnOffPasswordSignIn({
+  ended: { sessions, people, includesYours },
+  onConfirm,
+}: {
+  ended: AuthPolicyState["passwordSessions"];
+  onConfirm: () => void;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: providers } = useSuspenseQuery(identityProvidersQuery);
+  const { data: identities } = useSuspenseQuery(linkedIdentitiesQuery);
+  const canReturn = identities.some(({ provider }) =>
+    providers.some(({ id, enabled }) => enabled && id === provider.id),
+  );
+  return (
+    <DialogContent
+      title="Turn off password sign-in?"
+      description={
+        sessions === 0
+          ? "No session ends, because none was opened with a password."
+          : `This signs out ${counted(sessions, "session", "sessions")} of ${counted(people, "person", "people")} at once: every session that was opened with a password or does not record how it was opened.`
+      }
+    >
+      <div className="grid gap-4 text-[13px]">
+        {includesYours ? (
+          <p>
+            <strong>Your own session is one of them.</strong>{" "}
+            {canReturn
+              ? "Sign in again through your identity provider."
+              : me.breakGlass
+                ? "Your account never signs in through an identity provider, so you come back only with a sign-in link from the server's shell."
+                : "Your account has no identity at an enabled identity provider. Link one first, or you come back only with a sign-in link from the server's shell."}
+          </p>
+        ) : null}
+        <p>
+          API keys and connected apps keep working. To end those of one person
+          as well, run{" "}
+          <code className="font-mono text-xs">
+            resolay-server admin reset-password
+          </code>{" "}
+          for their account.
+        </p>
+        <div className="flex justify-end gap-2">
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
+          <Button variant="primary" onClick={onConfirm}>
+            Turn off and end sessions
+          </Button>
+        </div>
+      </div>
+    </DialogContent>
   );
 }
 

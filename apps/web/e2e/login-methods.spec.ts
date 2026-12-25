@@ -47,6 +47,9 @@ async function openSecurity(page: Page) {
   return {
     section,
     passwordSignIn: section.getByRole("switch", { name: "Password sign-in" }),
+    confirmation: page.getByRole("dialog", {
+      name: "Turn off password sign-in?",
+    }),
   };
 }
 
@@ -127,14 +130,18 @@ async function withLinkedOwner(
 }
 
 async function turnOffIn(page: Page) {
-  const { passwordSignIn } = await openSecurity(page);
+  const { passwordSignIn, confirmation } = await openSecurity(page);
+  await passwordSignIn.click();
   const saved = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
-  await passwordSignIn.uncheck();
+  await confirmation
+    .getByRole("button", { name: "Turn off and end sessions" })
+    .click();
   const response = await saved;
+  await expect(passwordSignIn).not.toBeChecked();
   return { passwordSignIn, response };
 }
 
-test("an owner turns password sign-in off, keeps a single sign-on session while a password session ends, and invites and the sign-in page then ask for single sign-on", async ({
+test("an owner turns password sign-in off after a dialog names the sessions that end, keeps a single sign-on session while a password session ends, and invites and the sign-in page then ask for single sign-on", async ({
   page,
   browser,
 }) => {
@@ -143,6 +150,24 @@ test("an owner turns password sign-in off, keeps a single sign-on session while 
       await signIn(page, admin);
       const asAdmin = await openSecurity(page);
       await expect(asAdmin.passwordSignIn).toBeEnabled();
+      await asAdmin.passwordSignIn.click();
+      await expect(asAdmin.confirmation).toContainText(
+        /This signs out \d+ sessions? of \d+ (person|people) at once/,
+      );
+      await expect(asAdmin.confirmation).toContainText(
+        "Your own session is one of them. Your account never signs in through an identity provider, so you come back only with a sign-in link from the server's shell.",
+      );
+      await asAdmin.confirmation
+        .getByRole("button", { name: "Cancel" })
+        .click();
+      await expect(asAdmin.passwordSignIn).toBeChecked();
+
+      const asOwner = await openSecurity(owner);
+      await asOwner.passwordSignIn.click();
+      await expect(asOwner.confirmation).toContainText("API keys");
+      await expect(asOwner.confirmation).not.toContainText("Your own session");
+      await owner.keyboard.press("Escape");
+      await expect(asOwner.passwordSignIn).toBeChecked();
 
       const { passwordSignIn, response } = await turnOffIn(owner);
       expect(response.status()).toBe(200);

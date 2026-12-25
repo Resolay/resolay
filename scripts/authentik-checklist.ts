@@ -956,7 +956,13 @@ async function passwordSignInOff(
         ]);
         checklist.ledger.offRequestConfirmed = offRequestConfirmed;
         try {
-          await passwordSignIn.uncheck();
+          await passwordSignIn.click();
+          await page
+            .getByRole("button", {
+              name: expectedText.turnOffAndEndSessions,
+              exact: true,
+            })
+            .click();
           await passwordSignInIs(checklist, false);
         } finally {
           await offRequestConfirmed;
