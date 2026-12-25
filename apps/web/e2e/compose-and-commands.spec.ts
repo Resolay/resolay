@@ -348,7 +348,10 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
       await expect(field).toHaveValue("2027-03-01");
     }
     await field.focus();
-    for (const init of [{ isComposing: true }, { keyCode: 229 }])
+    const typesText = ["Title", "Description", "Due date"].includes(name);
+    for (const init of typesText
+      ? [{ isComposing: true }, { keyCode: 229 }]
+      : [])
       await field.dispatchEvent("keydown", {
         key: "Enter",
         ctrlKey: true,

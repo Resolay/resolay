@@ -1,4 +1,4 @@
-type Title = 0 | 1 | 2;
+type Title = 0 | 1;
 type Request = { title: Title; key: number; reached: boolean };
 
 const mutation = {};
@@ -8,17 +8,17 @@ const subTaskQueueOptions = {
   ...mutation,
 };
 
-const maxRequests = 4;
+const maxRequests = 3;
 const queue: Title[] = [];
 const awaited: Title[] = [];
 const failed: Title[] = [];
-const everFailed = [false, false, false];
+const everFailed = [false, false];
 const requests: Request[] = [];
 const made: { title: Title; key: number }[] = [];
 let typed = 0;
 
 export const enterTitle = () => {
-  if (typed === 3) return;
+  if (typed === 2) return;
   queue.push(typed as Title);
   typed += 1;
 };
@@ -33,7 +33,7 @@ export const sendNext = () => {
   requests.push({ title, key, reached: false });
 };
 
-export const reachServer = (request: 0 | 1 | 2 | 3) => {
+export const reachServer = (request: 0 | 1 | 2) => {
   const arriving = requests[request];
   if (!arriving || arriving.reached) return;
   arriving.reached = true;

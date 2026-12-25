@@ -626,7 +626,7 @@ export const checks = {
   },
   "formal/sub-task-queue.tla.ts": {
     inventory: inventory["sub-task-queue"],
-    minimumStates: 100,
+    minimumStates: 400,
     singleWorker: true,
   },
   "formal/visibility.tla.ts": {
@@ -1230,7 +1230,7 @@ export const checks = {
   "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
     "sub-task-queue",
     "noSubTaskIsMadeTwice",
-    "enterTitle sendNext loseAnswer(0) sendAgain(0) sendNext reachServer(0) reachServer(1)",
+    "enterTitle sendNext reachServer(0) loseAnswer(0) sendAgain(0) sendNext reachServer(1)",
     valueIs("made", 0, 0, "title"),
     valueIs("made", 0, 1, "title"),
   ),
