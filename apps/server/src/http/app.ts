@@ -18,7 +18,6 @@ import {
   originCheck,
   refuseAnotherPerson,
   refuseUnknownCredentials,
-  renewSession,
   resolveCaller,
   resolveClient,
 } from "./caller.ts";
@@ -79,6 +78,9 @@ export function createApp(dependencies: AppDependencies) {
   const { pool, db, publicUrl, trustedProxies, now } = dependencies;
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
   app.onError((error, c) => {
+    if (error instanceof HTTPException && error.status === 403) {
+      return problem(c, "forbidden");
+    }
     if (error instanceof HTTPException && error.status < 500) {
       return problem(c, "validation", {
         errors: [{ in: "body", pointer: "", detail: error.message }],
@@ -126,7 +128,6 @@ export function createApp(dependencies: AppDependencies) {
     originCheck(publicUrl),
     refuseUnknownCredentials,
     refuseAnotherPerson,
-    renewSession(db, publicUrl),
   );
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));

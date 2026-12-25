@@ -1,7 +1,10 @@
 import { User } from "@resolay/schema";
 import { describe, expect, test, vi } from "vitest";
 import { passwordHashOptions, verifyPassword } from "../src/auth/secrets.ts";
-import { failureLimits } from "../src/auth/throttle.ts";
+import {
+  signInFailureLimit as failureLimit,
+  signInFailureWindowMinutes as windowMinutes,
+} from "../src/auth/throttle.ts";
 import {
   appFor,
   type Credentials,
@@ -28,8 +31,6 @@ vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
     await importOriginal<typeof import("../src/auth/secrets.ts")>();
   return { ...secrets, verifyPassword: vi.fn(secrets.verifyPassword) };
 });
-
-const failureLimit = failureLimits["account-ip"];
 
 const login = (email: string, password: string) => ({
   body: { email, password },
@@ -93,7 +94,7 @@ describe("password sign-in", () => {
     expect(rows[0].n).toBe(failureLimit);
   });
 
-  test(`after ${failureLimit} failures in 15 minutes even the right password is refused with Retry-After`, async () => {
+  test(`after ${failureLimit} failures in ${windowMinutes} minutes even the right password is refused with Retry-After`, async () => {
     const { app } = await setUpWorkspace();
     for (let attempt = 0; attempt < failureLimit; attempt++) {
       const sent = await send(
@@ -112,11 +113,11 @@ describe("password sign-in", () => {
     );
     expect(blocked.status).toBe(429);
     const retryAfter = Number(blocked.headers.get("retry-after"));
-    expect(retryAfter).toBeGreaterThan(14 * 60);
-    expect(retryAfter).toBeLessThanOrEqual(15 * 60);
+    expect(retryAfter).toBeGreaterThan((windowMinutes - 1) * 60);
+    expect(retryAfter).toBeLessThanOrEqual(windowMinutes * 60);
   });
 
-  test("failures older than 15 minutes no longer block", async () => {
+  test(`failures older than ${windowMinutes} minutes no longer block`, async () => {
     const { app, pool } = await setUpWorkspace();
     for (let attempt = 0; attempt < failureLimit; attempt++) {
       await send(
@@ -126,7 +127,10 @@ describe("password sign-in", () => {
         login("root@example.com", "wrong password"),
       );
     }
-    await pool.query("UPDATE auth_audit SET at = at - interval '16 minutes'");
+    await pool.query(
+      "UPDATE auth_audit SET at = at - make_interval(mins => $1)",
+      [windowMinutes + 1],
+    );
     const sent = await send(
       app,
       "POST",
@@ -151,16 +155,68 @@ describe("password sign-in", () => {
     expect(me.status).toBe(401);
   });
 
-  test("using a session slides its expiry to 30 days from now", async () => {
+  test("a new session stores one end in both columns, 30 days after it was opened, and GET /me answers it for the session and null for a token", async () => {
+    const workspace = await setUpWorkspace();
+    const { rows } = await workspace.pool.query<{ ends_at: Date }>(
+      "SELECT ends_at FROM web_session WHERE ends_at = expires_at AND ends_at = created_at + interval '30 days'",
+    );
+    expect(rows).toHaveLength(1);
+    const me = await send(workspace.app, "GET", "/api/v1/me", {
+      as: workspace.admin,
+    });
+    expect(me.body).toMatchObject({
+      session: { endsAt: rows[0]?.ends_at.toISOString() },
+    });
+    const withToken = await send(workspace.app, "GET", "/api/v1/me", {
+      as: await personalToken(workspace, workspace.admin, ["read"]),
+    });
+    expect(withToken.body).toMatchObject({ session: null });
+  });
+
+  test("using a session neither moves its expiry nor sets its cookie again", async () => {
     const { app, admin, pool } = await setUpWorkspace();
+    const expiry = async () =>
+      (await pool.query("SELECT expires_at FROM web_session")).rows;
     await pool.query(
       "UPDATE web_session SET expires_at = now() + interval '2 days'",
     );
-    await send(app, "GET", "/api/v1/me", { as: admin });
-    const { rows } = await pool.query(
-      "SELECT expires_at > now() + interval '29 days' AS renewed FROM web_session",
+    const dueForTheFormerRenewal = await expiry();
+    const me = await send(app, "GET", "/api/v1/me", { as: admin });
+    expect(me.status).toBe(200);
+    expect(me.headers.get("set-cookie")).toBeNull();
+    expect(await expiry()).toEqual(dueForTheFormerRenewal);
+  });
+
+  test("GET /me answers the expiry of a session when it comes before the fixed end", async () => {
+    const { app, admin, pool } = await setUpWorkspace();
+    const { rows } = await pool.query<{ expires_at: Date }>(
+      "UPDATE web_session SET expires_at = now() + interval '2 days' RETURNING expires_at",
     );
-    expect(rows[0].renewed).toBe(true);
+    const me = await send(app, "GET", "/api/v1/me", { as: admin });
+    expect(me.body).toMatchObject({
+      session: { endsAt: rows[0]?.expires_at.toISOString() },
+    });
+  });
+
+  test("a renewal by a server of the previous version leaves the fixed end, GET /me still answers it, and the session is refused once it has passed", async () => {
+    const { app, admin, pool } = await setUpWorkspace();
+    const renewLikeThePreviousVersion = () =>
+      pool.query<{ ends_at: Date }>(
+        "UPDATE web_session SET expires_at = now() + interval '30 days' RETURNING ends_at",
+      );
+    await pool.query(
+      "UPDATE web_session SET ends_at = now() + interval '1 day'",
+    );
+    const { rows } = await renewLikeThePreviousVersion();
+    const me = await send(app, "GET", "/api/v1/me", { as: admin });
+    expect(me.body).toMatchObject({
+      session: { endsAt: rows[0]?.ends_at.toISOString() },
+    });
+
+    await pool.query("UPDATE web_session SET ends_at = now()");
+    await renewLikeThePreviousVersion();
+    const afterTheEnd = await send(app, "GET", "/api/v1/me", { as: admin });
+    expect(afterTheEnd.status).toBe(401);
   });
 });
 
@@ -576,17 +632,6 @@ describe("cookie requests and the Origin header", () => {
       },
     );
     expect(sent.status).toBe(200);
-  });
-
-  test("using a session that is due for renewal re-issues its cookie", async () => {
-    const { app, admin, pool } = await setUpWorkspace();
-    const fresh = await send(app, "GET", "/api/v1/me", { as: admin });
-    expect(fresh.headers.get("set-cookie")).toBeNull();
-    await pool.query(
-      "UPDATE web_session SET expires_at = now() + interval '2 days'",
-    );
-    const renewed = await send(app, "GET", "/api/v1/me", { as: admin });
-    expect(renewed.headers.get("set-cookie")).toMatch(/Max-Age=2592000/);
   });
 
   test("malformed JSON is a validation problem, not a server error", async () => {

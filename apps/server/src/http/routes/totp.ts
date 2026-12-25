@@ -50,6 +50,7 @@ import {
   authorizeHuman,
   authorizeSession,
   clientInfo,
+  holdScope,
 } from "../caller.ts";
 import { problem } from "../problem.ts";
 
@@ -383,11 +384,13 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
-      const [target] = await usersQuery(tx)
-        .where(eq(actor.id, id))
-        .for("no key update", { of: appUser });
+      const targetFirst = id.toLowerCase() <= auth.user.id;
+      if (targetFirst) await lockUserAccount(tx, id, "change");
+      const caller = await holdScope(tx, auth.caller);
+      if (!targetFirst) await lockUserAccount(tx, id, "change");
+      const [target] = await usersQuery(tx).where(eq(actor.id, id));
       if (!target) return "not-found" as const;
-      if (target.owner && !auth.caller.owner) {
+      if (target.owner && !caller.owner) {
         return "workspace-owner-required" as const;
       }
       if (target.breakGlass) return "break-glass-protected" as const;

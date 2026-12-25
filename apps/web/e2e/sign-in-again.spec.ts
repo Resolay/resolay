@@ -3,16 +3,24 @@ import {
   createTaskRoute,
   instanceRoute,
   listTasksRoute,
+  meRoute,
 } from "@resolay/schema";
 import {
   type FakeOidcProvider,
   startFakeOidcProvider,
 } from "../../server/test/fake-oidc-provider.ts";
 import { answered } from "./api.ts";
+import { turnOnTwoFactor } from "./authenticator.ts";
 import { withEnabledProvider } from "./enabled-provider.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn, signInElsewhere } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import {
+  failTenSignInsElsewhere,
+  refuseTheCodeStep,
+  signIn,
+  signInElsewhere,
+  waitAfterFailedSignIns,
+} from "./sign-in.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -109,6 +117,130 @@ test("a page whose session ended asks the same person to sign in with a password
   await expect(comment(page)).toHaveText(typed);
   await expect(page).toHaveURL(path);
   expect(loads).toEqual([]);
+});
+
+test("after ten failed sign-ins from elsewhere for the person's email, the question says how many minutes to wait", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  await openAndType(page, path);
+  await failTenSignInsElsewhere(reader.credentials.email);
+
+  await page.context().clearCookies();
+  await readAgain(page);
+  await enterPassword(page, reader);
+  await expect(question(page).getByRole("alert")).toHaveText(
+    waitAfterFailedSignIns,
+  );
+});
+
+test("a code that is refused in the question after ten failed sign-ins from elsewhere shows the link of the identity provider with the minutes to wait", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await withEnabledProvider(async ({ displayName }) => {
+    await signIn(page, reader.credentials);
+    await openAndType(page, path);
+    await turnOnTwoFactor(reader);
+
+    await page.context().clearCookies();
+    await readAgain(page);
+    await enterPassword(page, reader);
+    await refuseTheCodeStep(
+      question(page),
+      reader.credentials.email,
+      displayName,
+    );
+  });
+});
+
+const line = (tab: Page) =>
+  tab.getByRole("status").filter({ hasText: /^You will be signed out on / });
+
+const signInNow = (tab: Page) =>
+  tab.getByRole("button", { name: "Sign in again now" });
+
+async function endSessionsInTwoDays(page: Page, applies = () => true) {
+  const inTwoDays = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+  await page.context().route(`**${meRoute.path}`, async (route) => {
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const me = await response.json();
+    await route.fulfill({
+      response,
+      json: applies()
+        ? { ...me, session: { endsAt: inTwoDays.toISOString() } }
+        : me,
+    });
+  });
+  return inTwoDays;
+}
+
+test("from three days before the end of a session a line names the day and time, its question can be closed and closes after a sign-in while the line stays, and a sign-in that moves the end keeps the typed comment, takes the line from this tab and the person's other tab, and puts the focus on the page's heading", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  const otherTab = await page.context().newPage();
+  await openAndType(page, path);
+  await otherTab.goto(path);
+  const loads = [page, otherTab].map(loadsOf);
+
+  let endsSoon = true;
+  const inTwoDays = await endSessionsInTwoDays(page, () => endsSoon);
+  for (const tab of [page, otherTab]) {
+    await readAgain(tab);
+    await expect(line(tab)).toContainText(
+      new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(
+        inTwoDays,
+      ),
+    );
+    await expect(line(tab)).toContainText(/\d{1,2}:\d{2}/);
+  }
+
+  await signInNow(page).click();
+  await expect(question(page)).toHaveAccessibleDescription(
+    "This page keeps what you typed and goes on when you sign in as the same person.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  await expect(line(page)).toBeVisible();
+
+  await signInNow(page).click();
+  await enterPassword(page, reader);
+  await expect(question(page)).toHaveCount(0);
+  await expect(line(page)).toBeVisible();
+  await expect(signInNow(page)).toBeFocused();
+
+  endsSoon = false;
+  await signInNow(page).click();
+  await enterPassword(page, reader);
+  for (const tab of [page, otherTab]) {
+    await expect(line(tab)).toHaveCount(0);
+    await expect(question(tab)).toHaveCount(0);
+  }
+  await expect(page.locator("main h1")).toBeFocused();
+  await expect(comment(page)).toHaveText(typed);
+  expect(loads).toEqual([[], []]);
+});
+
+test("the line offers no sign-in while there is no way to sign in", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  const json = await reader.api.request(instanceRoute);
+  await page.context().route(`**${instanceRoute.path}`, (route) =>
+    route.fulfill({
+      json: { ...json, passwordSignIn: false, ssoProviders: [] },
+    }),
+  );
+  await endSessionsInTwoDays(page);
+
+  await page.goto(path);
+
+  await expect(line(page)).toBeVisible();
+  await expect(signInNow(page)).toHaveCount(0);
 });
 
 test("a new task that is refused because the session ended is not sent again by itself, and its draft can be created after the new sign-in", async ({

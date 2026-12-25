@@ -760,6 +760,23 @@
                     },
                     "description": "The projects the caller has joined."
                   },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
+                  },
                   "hasPassword": {
                     "type": "boolean",
                     "description": "Whether the person has a password. It signs them in only while the workspace allows password sign-in."
@@ -801,6 +818,23 @@
                       "$ref": "#/components/schemas/JoinedProject"
                     },
                     "description": "The projects the caller has joined."
+                  },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
                   },
                   "teams": {
                     "type": "array",
@@ -2869,6 +2903,29 @@
         },
         "required": [
           "role"
+        ]
+      },
+      "JoinableTeam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ProjectKey"
+          },
+          "name": {
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/TeamVisibility"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
+          "visibility"
         ]
       },
       "Status": {
@@ -13877,7 +13934,7 @@
             }
           },
           "429": {
-            "description": "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "description": "Too many failed sign-ins for this email, from this address, or with this known browser cookie. Retry after the `Retry-After` header. `detail` says how many minutes that is. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds to wait before retrying.",
@@ -18234,7 +18291,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. When the request restores a suspended agent: `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18319,7 +18376,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18778,7 +18835,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18874,7 +18931,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18963,7 +19020,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19877,6 +19934,177 @@
           },
           "404": {
             "description": "No such project is visible to the caller, or the actor is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{key}/join": {
+      "post": {
+        "operationId": "joinProject",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller is a member of the project. A caller who joins gets the role `member`, and one who had joined keeps their role."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project exists, or the caller has not joined it and may not join it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/joinable-teams": {
+      "get": {
+        "operationId": "listJoinableTeams",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The teams the caller has not joined and may join: a public team for everyone, a private team for a workspace admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/JoinableTeam"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25657,7 +25885,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out.",
+            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. A workspace admin who is not an owner gets only the events about tasks they can read.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29084,6 +29312,82 @@
           },
           "404": {
             "description": "No such project is visible to the caller, or the actor is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/join": {
+      "post": {
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "joinTeam",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller is a member of the project. A caller who joins gets the role `member`, and one who had joined keeps their role."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project exists, or the caller has not joined it and may not join it.",
             "content": {
               "application/problem+json": {
                 "schema": {

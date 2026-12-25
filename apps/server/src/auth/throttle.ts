@@ -16,7 +16,11 @@ export const failureLimits = {
   ip: 100,
 } as const;
 
-type FailureLimit = keyof typeof failureLimits;
+type FailureLimit = keyof typeof failureLimits | "browser";
+
+export const signInFailureLimit = 10;
+
+export const signInFailureWindowMinutes = 60;
 
 export const accountFailureLimit = 10;
 
@@ -29,7 +33,7 @@ export const accountFailureTime = sql`statement_timestamp()`;
 const blockReason = "too-many-attempts";
 
 export type Attempt =
-  | { action: "login"; detail: { email: string } }
+  | { action: "login"; detail: { email: string; browser?: string } }
   | { action: "clientAuth"; detail: { clientId: string } }
   | { action: "setup"; detail: Record<string, never> };
 
@@ -75,6 +79,7 @@ async function recordBlock(
   limit: FailureLimit | `account-${AccountFailureReason}`,
   sameKey: SQL | undefined,
   counted: SQL | undefined,
+  minutes: number,
   asOf?: SQL,
 ): Promise<void> {
   const block = { reason: blockReason, limit };
@@ -88,7 +93,7 @@ async function recordBlock(
           counted,
           sql`${authAudit.detail} @> ${JSON.stringify(block)}::jsonb`,
         ),
-        withinWindow(authAudit.at, failureWindowMinutes, asOf),
+        withinWindow(authAudit.at, minutes, asOf),
       ),
     )
     .orderBy(desc(authAudit.at), desc(authAudit.id))
@@ -112,45 +117,73 @@ export async function enforceFailureLimits(
 ): Promise<number | null> {
   const { ip } = client;
   const account = accountOf(attempt);
-  if (account) {
-    await lockWindowKey(tx, `${attempt.action}:account:${account.value}`);
-  }
+  const browser =
+    attempt.action === "login" ? (attempt.detail.browser ?? null) : undefined;
   const clientKey = failureLimitAddress(sql`${ip}::inet`);
-  await lockWindowKey(
-    tx,
-    sql`${`${attempt.action}:ip:`} || coalesce(${clientKey}::text, '')`,
-  );
+  if (!browser) {
+    if (account) {
+      await lockWindowKey(tx, `${attempt.action}:account:${account.value}`);
+    }
+    await lockWindowKey(
+      tx,
+      sql`${`${attempt.action}:ip:`} || coalesce(${clientKey}::text, '')`,
+    );
+  }
   const sameAction = and(
     eq(authAudit.action, attempt.action),
-    attempt.action === "login"
-      ? sql`${authAudit.detail} ->> 'via' IS DISTINCT FROM 'sign-in-link'`
-      : undefined,
+    browser === undefined
+      ? undefined
+      : sql`${authAudit.detail} ->> 'via' IS DISTINCT FROM 'sign-in-link' AND ${authAudit.detail} ->> 'browser' IS NOT DISTINCT FROM ${browser}`,
   );
   const rowKey = failureLimitAddress(authAudit.ip);
   const sameIp =
     ip === null ? sql`${rowKey} IS NULL` : sql`${rowKey} = ${clientKey}`;
-  const keys: [FailureLimit, SQL | undefined][] = [];
+  const keys: [FailureLimit, SQL | undefined, number, number][] = [];
   if (account) {
     const { field, value } = account;
-    const sameAccount = sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`;
-    keys.push(
-      ["account-ip", and(sameAction, sameAccount, sameIp)],
-      ["account", and(sameAction, sameAccount)],
+    const sameAccount = and(
+      sameAction,
+      sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`,
     );
+    if (browser === undefined) {
+      keys.push(
+        [
+          "account-ip",
+          and(sameAccount, sameIp),
+          failureLimits["account-ip"],
+          failureWindowMinutes,
+        ],
+        ["account", sameAccount, failureLimits.account, failureWindowMinutes],
+      );
+    } else {
+      keys.push([
+        browser ? "browser" : "account",
+        sameAccount,
+        signInFailureLimit,
+        signInFailureWindowMinutes,
+      ]);
+    }
   }
-  keys.push(["ip", and(sameAction, sameIp)]);
+  if (!browser) {
+    keys.push([
+      "ip",
+      and(sameAction, sameIp),
+      failureLimits.ip,
+      failureWindowMinutes,
+    ]);
+  }
   const countedAttempt =
     attempt.action === "setup"
       ? eq(authAudit.outcome, "failure")
       : refusedAttempt;
   let retryAfter: number | null = null;
-  for (const [limit, sameKey] of keys) {
+  for (const [limit, sameKey, failures, minutes] of keys) {
     const blockedFor = await windowFullForSeconds(tx, {
       table: authAudit,
       at: authAudit.at,
       counted: and(sameKey, countedAttempt),
-      limit: failureLimits[limit],
-      minutes: failureWindowMinutes,
+      limit: failures,
+      minutes,
       ...(asOf === undefined ? {} : { asOf }),
     });
     if (blockedFor === null) continue;
@@ -161,6 +194,7 @@ export async function enforceFailureLimits(
       limit,
       sameKey,
       countedAttempt,
+      minutes,
       asOf,
     );
     retryAfter = Math.max(retryAfter ?? 0, blockedFor);
@@ -182,7 +216,10 @@ export async function enforceAccountFailureLimit(
   client: ClientInfo,
 ): Promise<number | null> {
   await lockAccountFailureLimit(tx, attempt.userId);
-  const sameAccount = eq(authAudit.userId, attempt.userId);
+  const sameAccount = and(
+    eq(authAudit.userId, attempt.userId),
+    ne(authAudit.action, "login"),
+  );
   const failedForReason = and(
     eq(authAudit.outcome, "failure"),
     sql`${authAudit.detail} ->> 'reason' = ${reason}`,
@@ -203,6 +240,7 @@ export async function enforceAccountFailureLimit(
     `account-${reason}`,
     sameAccount,
     failedForReason,
+    failureWindowMinutes,
     accountFailureTime,
   );
   return blockedFor;

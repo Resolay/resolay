@@ -56,7 +56,7 @@ export async function loadWorkspaceSecurity(
   await Promise.all([
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
-    queryClient.ensureQueryData(authPolicyQuery),
+    queryClient.fetchQuery({ ...authPolicyQuery, staleTime: 0 }),
     queryClient.ensureQueryData(linkedIdentitiesQuery),
   ]);
 }
@@ -244,6 +244,7 @@ function TurnOffPasswordSignIn({
 const shownProviders = [
   identityProvidersQuery.queryKey,
   instanceQuery.queryKey,
+  authPolicyQuery.queryKey,
 ];
 
 const shownNewProvider = [

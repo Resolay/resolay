@@ -281,6 +281,27 @@ test("while a provider is enabled but no workspace owner has an identity at it, 
   );
 });
 
+test("disabling and enabling the provider of the only linked owner makes the switch unusable and usable again without a reload", async ({
+  browser,
+}) => {
+  await holdingSignInPolicy(() =>
+    withLinkedOwner(browser, async ({ owner: page, displayName }) => {
+      const { passwordSignIn } = await openSecurity(page);
+      await expect(passwordSignIn).toBeEnabled();
+      const provider = page.getByRole("region", { name: displayName });
+      const edit = provider.getByRole("form", { name: "Edit configuration" });
+      for (const enabled of [false, true]) {
+        await provider
+          .getByRole("button", { name: "Edit configuration" })
+          .click();
+        await edit.getByLabel("Enabled", { exact: true }).setChecked(enabled);
+        await edit.getByRole("button", { name: "Save" }).click();
+        await expect(passwordSignIn).toBeEnabled({ enabled });
+      }
+    }),
+  );
+});
+
 test("while password sign-in is off, disabling or deleting the last enabled identity provider is refused and the screen shows why", async ({
   browser,
 }) => {

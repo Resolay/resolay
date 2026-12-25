@@ -73,20 +73,6 @@ describe("a request that names the person its page shows", () => {
     refusedWith(sent, 409, "session-user-changed");
   });
 
-  test("a refused request does not renew the session", async () => {
-    const { workspace, ada, grace } = await twoPeople();
-    await workspace.pool.query(
-      "UPDATE web_session SET expires_at = now() + interval '2 days'",
-    );
-    const sent = await readMe(workspace, grace.credentials, pageOf(ada));
-    refusedWith(sent, 409, "session-user-changed");
-    expect(sent.headers.get("set-cookie")).toBeNull();
-    const { rows } = await workspace.pool.query(
-      "SELECT count(*)::int AS renewed FROM web_session WHERE expires_at > now() + interval '3 days'",
-    );
-    expect(rows).toEqual([{ renewed: 0 }]);
-  });
-
   test("a request sent with that person's own session is processed as that person while another person has a session too", async () => {
     const { workspace, ada, grace } = await twoPeople();
     const me = await readMe(workspace, grace.credentials, {});

@@ -6,6 +6,7 @@ import {
   getAgentRoute,
   getAgentWebhookRoute,
   getAuthPolicyRoute,
+  getGitHubConnectionRoute,
   getNotificationSettingsRoute,
   getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
@@ -32,6 +33,7 @@ import {
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   listInvitesRoute,
+  listJoinableTeamsRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
   listMyChatIntegrationsRoute,
@@ -291,6 +293,12 @@ export const projectsQuery = queryOptions({
   },
 });
 
+export const joinableTeamsQuery = queryOptions({
+  queryKey: ["joinable-teams"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listJoinableTeamsRoute, { query: { limit: 200 }, signal }),
+});
+
 export function statusesQuery(key: ProjectKey) {
   return queryOptions({
     queryKey: ["projects", key, "statuses"],
@@ -543,6 +551,12 @@ export const hasPasswordQuery = queryOptions({
   },
 });
 
+export const sessionEndQuery = queryOptions({
+  queryKey: ["me", "session-end"],
+  queryFn: async ({ signal }) => (await readMe(signal)).session?.endsAt ?? null,
+  refetchInterval: 60 * 60 * 1000,
+});
+
 export const totpQuery = queryOptions({
   queryKey: ["me", "totp"],
   queryFn: ({ signal }): Promise<ShownTotpStatus> =>
@@ -606,6 +620,18 @@ export const identityProviderPresetsQuery = queryOptions({
   queryKey: ["admin", "identity-provider-presets"],
   queryFn: async ({ signal }) =>
     (await api.request(listIdentityProviderPresetsRoute, { signal })).data,
+});
+
+export const githubConnectionQuery = queryOptions({
+  queryKey: ["admin", "github-connection"],
+  queryFn: ({ signal }) =>
+    api
+      .request(getGitHubConnectionRoute, { signal })
+      .catch((error: unknown) => {
+        if (isProblem(error, "not-found")) return null;
+        throw error;
+      }),
+  staleTime: 0,
 });
 
 export const webhooksQuery = queryOptions({

@@ -30,6 +30,7 @@ const administrationPages = [
   ["Security", "/settings/admin/security"],
   ["Agents", "/settings/admin/agents"],
   ["Webhooks", "/settings/admin/webhooks"],
+  ["GitHub", "/settings/admin/github"],
   ["OAuth clients", "/settings/admin/oauth-clients"],
   ["Audit log", "/settings/admin/audit-log"],
 ] as const;
@@ -219,7 +220,7 @@ test("a member sees only account pages and administered projects, hides Administ
   await expect(
     commands.filter({
       hasText:
-        /Workspace|Members|Security|Agents|Webhooks|OAuth clients|Audit log|Administration/,
+        /Workspace|Members|Security|Agents|Webhooks|GitHub|OAuth clients|Audit log|Administration/,
     }),
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();

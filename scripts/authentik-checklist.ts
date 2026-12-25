@@ -1139,22 +1139,17 @@ async function providerChecks(
   return checks;
 }
 
-async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
-  try {
-    return await writePasswordSignInBack(ledger);
-  } finally {
-    const totp = { codes: ledger.totpCodes, signal: interruption.signal };
-    await Promise.allSettled(
-      ledger.sessions.map(({ api, account }) =>
-        api
-          .request(meRoute)
-          .catch(() => signInWithResolayApi(api, account, totp)),
-      ),
-    );
-  }
+async function signedInAgain(
+  { api, account }: SignedIn,
+  codes: TotpCodes,
+  signal: AbortSignal,
+): Promise<void> {
+  await api
+    .request(meRoute)
+    .catch(() => signInWithResolayApi(api, account, { codes, signal }));
 }
 
-async function writePasswordSignInBack(ledger: Ledger): Promise<string> {
+async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
   const wanted = ledger.passwordSignInBefore;
   if (wanted === null) return "not read, so not changed";
   const onOrOff = wanted ? "on" : "off";
@@ -1291,8 +1286,14 @@ async function runSteps(checklist: Checklist): Promise<StepResult[]> {
     await eight.check(
       "Password sign-in is as it was before the run",
       async () => {
-        await restorePasswordSignIn(checklist.ledger);
-        return checklist.ledger.passwordSignInBefore ? "On" : "Off";
+        const { ledger } = checklist;
+        await restorePasswordSignIn(ledger);
+        await Promise.all(
+          ledger.sessions.map((session) =>
+            signedInAgain(session, ledger.totpCodes, interruption.signal),
+          ),
+        );
+        return ledger.passwordSignInBefore ? "On" : "Off";
       },
     );
     const people = [checklist.prepared.member, checklist.prepared.secondAdmin];
@@ -1368,6 +1369,19 @@ async function restore(
       restorePasswordSignIn(ledger),
     );
   }
+  const deadline = AbortSignal.timeout(60_000);
+  await Promise.all(
+    ledger.sessions.map((session) =>
+      signedInAgain(session, ledger.totpCodes, deadline).catch(
+        (error: unknown) =>
+          restored.push({
+            what: `The checklist's API session of ${session.user.email}`,
+            outcome: `not signed in again: ${redactedBrief(error, redact)}`,
+            ok: false,
+          }),
+      ),
+    ),
+  );
   if (ledger.stepsStarted) {
     for (const session of ledger.sessions) {
       if (session.user.breakGlass) continue;

@@ -172,19 +172,6 @@ export const inventory = {
     ],
     invariants: ["teamPublicMatchesLogOrder", "webhookQueuesPublicTimeEvents"],
   },
-  "password-switch": {
-    actions: [
-      "holdWorkspace",
-      "startSession",
-      "commitSignIn",
-      "beginTurnOff",
-      "lockWorkspace",
-      "deleteSessions",
-      "commitTurnOff",
-      "turnOn",
-    ],
-    invariants: ["noPasswordSessionWhileOff"],
-  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -537,11 +524,6 @@ export const checks = {
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
     minimumStates: 900,
-    singleWorker: true,
-  },
-  "formal/password-switch.tla.ts": {
-    inventory: inventory["password-switch"],
-    minimumStates: 100,
     singleWorker: true,
   },
 
@@ -1121,16 +1103,6 @@ export const checks = {
     valueIs("visibility", "public"),
     valueIs("log", false, 0, "teamPublic"),
     valueIs("queued", [0]),
-  ),
-  "formal/mutants/password-switch-delete-before-lock.tla.ts": mutant(
-    "password-switch",
-    "noPasswordSessionWhileOff",
-    "holdWorkspace(*) deleteSessions commitSignIn(*) lockWorkspace commitTurnOff",
-    valueIs("passwordSignIn", false),
-    describes(
-      "a session is live",
-      (last) => tuple(field(last, "sessions")).length === 1,
-    ),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(

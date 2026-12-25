@@ -10,7 +10,14 @@ import {
   personalToken,
   setMember,
   setUpWorkspace,
+  type Workspace,
 } from "./fixtures.ts";
+import {
+  heldTransaction,
+  runInLockOrder,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { newTask, person, readTask } from "./task-fixtures.ts";
 import {
   auditRows,
@@ -21,6 +28,38 @@ import {
 
 function printedPassword(output: string): string {
   return /Password: (\S+)/.exec(output)?.[1] ?? "";
+}
+
+function lastOwner(email: string): UsageError {
+  return new UsageError(
+    `${email} is the last active owner. Make another person an admin first: on Members, or with \`admin transfer-break-glass\` or \`admin create\`.`,
+  );
+}
+
+async function activeOwners({ pool }: Workspace): Promise<string[]> {
+  const { rows } = await pool.query<{ email: string }>(
+    "SELECT email FROM app_user JOIN actor ON actor.id = actor_id WHERE owner AND deactivated_at IS NULL ORDER BY email",
+  );
+  return rows.map(({ email }) => email);
+}
+
+async function holdOwnerRows(workspace: Workspace) {
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT actor_id FROM app_user WHERE owner FOR UPDATE");
+  return gate;
+}
+
+const forbidden = [
+  403,
+  expect.objectContaining({ type: "urn:resolay:problem:forbidden" }),
+];
+
+function deactivation(workspace: Workspace, email: string) {
+  return () =>
+    run(workspace.url, ["deactivate", "--email", email]).then(
+      () => "deactivated",
+      (refusal: unknown) => refusal,
+    );
 }
 
 describe("resolay-server admin", () => {
@@ -199,8 +238,134 @@ describe("resolay-server admin", () => {
     expect(demote.status).toBe(403);
   });
 
+  test("create makes an owner in a workspace whose owners are all deactivated", async () => {
+    const workspace = await setUpWorkspace();
+    await workspace.pool.query(
+      "UPDATE actor SET deactivated_at = now() WHERE kind = 'human'",
+    );
+    expect(await activeOwners(workspace)).toEqual([]);
+    await run(workspace.url, [
+      "create",
+      "--email",
+      "ops@example.com",
+      "--handle",
+      "ops",
+    ]);
+    expect(await activeOwners(workspace)).toEqual(["ops@example.com"]);
+  });
+
+  test("deactivate refuses the last active owner and changes nothing, and works after transfer-break-glass made another owner", async () => {
+    const workspace = await setUpWorkspace();
+    await addUser(workspace, "mia");
+    const deactivate = () =>
+      run(workspace.url, ["deactivate", "--email", "root@example.com"]);
+    await expect(deactivate()).rejects.toThrow(lastOwner("root@example.com"));
+    const me = await send(workspace.app, "GET", "/api/v1/me", {
+      as: workspace.admin,
+    });
+    expect(me.status).toBe(200);
+    expect(await auditRows(workspace, "deactivate")).toEqual([]);
+
+    await run(workspace.url, [
+      "transfer-break-glass",
+      "--to",
+      "mia@example.com",
+    ]);
+    await deactivate();
+    expect(await activeOwners(workspace)).toEqual(["mia@example.com"]);
+  });
+
+  test.each([
+    ["root@example.com", "ada@example.com"],
+    ["ada@example.com", "root@example.com"],
+  ])(
+    "of two deactivations at once, the one of %s is stored and the one of %s is refused as the last active owner",
+    async (first, second) => {
+      const workspace = await setUpWorkspace();
+      await addUser(workspace, "ada", "admin");
+      const outcomes = await runInLockOrder(
+        workspace,
+        await holdOwnerRows(workspace),
+        deactivation(workspace, first),
+        deactivation(workspace, second),
+      );
+      expect(outcomes).toEqual(["deactivated", lastOwner(second)]);
+      expect(await activeOwners(workspace)).toEqual([second]);
+    },
+    30_000,
+  );
+
+  test("deactivate refuses the only owner it holds when another person became an owner while it waited, and works when run again", async () => {
+    const workspace = await setUpWorkspace();
+    await addUser(workspace, "mia");
+    const deactivate = deactivation(workspace, "root@example.com");
+    const gate = await holdOwnerRows(workspace);
+    const waiting = deactivate();
+    settledBeforeTeardown(waiting);
+    await untilWaitingOnALock(workspace, {
+      waiters: [waiting],
+      blockedBy: gate.pid,
+    });
+    await gate.query(
+      "UPDATE app_user SET role = 'admin' WHERE email = 'mia@example.com'",
+    );
+    await gate.end("COMMIT");
+    expect(await waiting).toEqual(lastOwner("root@example.com"));
+    expect(await deactivate()).toBe("deactivated");
+    expect(await activeOwners(workspace)).toEqual(["mia@example.com"]);
+  }, 30_000);
+
+  test.each(["the deactivation", "the demotion"] as const)(
+    "a deactivation of an owner and that owner's demotion of the other owner at once leave an active owner, with %s first",
+    async (first) => {
+      const workspace = await setUpWorkspace();
+      const ada = await addUser(workspace, "ada", "admin");
+      const deactivate = deactivation(workspace, "root@example.com");
+      const demote = () =>
+        send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
+          as: workspace.admin,
+          body: { role: "member" },
+        }).then(({ status, body }) => [status, body]);
+      const shellFirst = first === "the deactivation";
+      const outcomes = await runInLockOrder<unknown>(
+        workspace,
+        await holdOwnerRows(workspace),
+        shellFirst ? deactivate : demote,
+        shellFirst ? demote : deactivate,
+      );
+      expect(outcomes).toEqual(
+        shellFirst
+          ? ["deactivated", forbidden]
+          : [
+              [200, expect.objectContaining({ role: "member" })],
+              lastOwner("root@example.com"),
+            ],
+      );
+      expect(await activeOwners(workspace)).toEqual([
+        shellFirst ? "ada@example.com" : "root@example.com",
+      ]);
+    },
+    30_000,
+  );
+
+  test("a two-factor reset by an owner whose deactivation was stored while the reset waited gets 403", async () => {
+    const workspace = await setUpWorkspace();
+    const ada = await addUser(workspace, "ada", "admin");
+    const outcomes = await runInLockOrder<unknown>(
+      workspace,
+      await holdOwnerRows(workspace),
+      deactivation(workspace, "root@example.com"),
+      () =>
+        send(workspace.app, "DELETE", `/api/v1/users/${ada.id}/totp`, {
+          as: workspace.admin,
+        }).then(({ status, body }) => [status, body]),
+    );
+    expect(outcomes).toEqual(["deactivated", forbidden]);
+  }, 30_000);
+
   test("deactivate works on the break-glass admin and ends its access", async () => {
     const workspace = await setUpWorkspace();
+    await addUser(workspace, "ada", "admin");
     await run(workspace.url, ["deactivate", "--email", "root@example.com"]);
     const me = await send(workspace.app, "GET", "/api/v1/me", {
       as: workspace.admin,

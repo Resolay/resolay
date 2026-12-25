@@ -17,13 +17,16 @@ import { asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 import { audit } from "../../auth/audit.ts";
-import { knownBrowserCookieName } from "../../auth/known-browsers.ts";
+import {
+  countKnownBrowserFailure,
+  knownBrowserCookieName,
+  lockKnownBrowser,
+} from "../../auth/known-browsers.ts";
 import {
   passwordHashForUnknownUser,
   verifyPassword,
 } from "../../auth/secrets.ts";
 import {
-  type ClientInfo,
   endSession,
   type StartedSession,
   startSession,
@@ -38,12 +41,7 @@ import {
   holdPasswordSignIn,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
-import {
-  type Attempt,
-  accountFailureTime,
-  enforceAccountFailureLimit,
-  enforceFailureLimits,
-} from "../../auth/throttle.ts";
+import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import {
   anySecondFactor,
   lockEnrolledTotp,
@@ -64,6 +62,7 @@ import {
   authorize,
   clearSessionCookie,
   clientInfo,
+  sessionHashOfCaller,
   setSignInCookies,
 } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -84,8 +83,7 @@ type LoginVerdict =
     }
   | { outcome: "failure"; reason: "totp" | null }
   | { outcome: "denied"; reason: "deactivated" | "local-login-disabled" }
-  | { outcome: "totp-required" }
-  | { outcome: "blocked"; blockedFor: number };
+  | { outcome: "totp-required" };
 
 function loginAccounts(tx: Transaction) {
   return tx
@@ -115,14 +113,12 @@ type SecondFactorCheck = {
   secretKey: SecretKey;
   code: string | undefined;
   now: () => Date;
-  attempt: Attempt;
-  client: ClientInfo;
 };
 
 async function withSecondFactor(
   tx: Transaction,
   initialVerdict: LoginVerdict,
-  { secretKey, code, now, attempt, client }: SecondFactorCheck,
+  { secretKey, code, now }: SecondFactorCheck,
 ): Promise<LoginVerdict> {
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
@@ -138,13 +134,6 @@ async function withSecondFactor(
   if (verdict.outcome !== "success") return verdict;
   if (!enrolled) return verdict;
   if (code === undefined) return { outcome: "totp-required" };
-  const blockedFor = await enforceAccountFailureLimit(
-    tx,
-    { ...attempt, userId },
-    "totp",
-    client,
-  );
-  if (blockedFor !== null) return { outcome: "blocked", blockedFor };
   const secondFactor = await spendSecondFactor(
     tx,
     secretKey,
@@ -173,7 +162,6 @@ function loginAuditOf(verdict: LoginVerdict) {
         detail: verdict.reason && { reason: verdict.reason },
       } as const;
     case "totp-required":
-    case "blocked":
       return null;
   }
 }
@@ -243,8 +231,14 @@ export function registerAuthRoutes(
   app.openapi(loginRoute, async (c) => {
     const { email, password, code } = c.req.valid("json");
     const client = clientInfo(c);
-    const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
+      const browser = await lockKnownBrowser(tx, email, (userId) =>
+        getCookie(c, knownBrowserCookieName(userId)),
+      );
+      const throttled: Attempt = {
+        action: "login",
+        detail: browser === undefined ? { email } : { email, browser },
+      };
       const blockedFor = await enforceFailureLimits(tx, throttled, client);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
       const [account] = await loginAccounts(tx).where(eq(appUser.email, email));
@@ -258,21 +252,20 @@ export function registerAuthRoutes(
       const verdict = await withSecondFactor(
         tx,
         loginVerdict(account, hashMatches, passwordSignIn),
-        { secretKey, code, now, attempt: throttled, client },
+        { secretKey, code, now },
       );
       const audited = loginAuditOf(verdict);
       if (audited) {
         await audit(tx, {
           action: "login",
           ...audited,
-          at:
-            verdict.outcome === "failure" && verdict.reason === "totp"
-              ? accountFailureTime
-              : undefined,
           userId: account?.id ?? null,
           client,
           detail: { ...throttled.detail, ...audited.detail },
         });
+        if (browser !== undefined && audited.outcome !== "success") {
+          await countKnownBrowserFailure(tx, browser);
+        }
       }
       switch (verdict.outcome) {
         case "success": {
@@ -281,6 +274,7 @@ export function registerAuthRoutes(
             verdict.account.id,
             client,
             "password",
+            sessionHashOfCaller(c),
             {
               sentCookie: getCookie(
                 c,
@@ -294,7 +288,6 @@ export function registerAuthRoutes(
             session,
           };
         }
-        case "blocked":
         case "totp-required":
           return verdict;
         case "failure":
@@ -303,9 +296,13 @@ export function registerAuthRoutes(
       }
     });
     switch (attempt.outcome) {
-      case "blocked":
+      case "blocked": {
         c.header("retry-after", String(attempt.blockedFor));
-        return problem(c, "too-many-attempts");
+        const minutes = Math.ceil(attempt.blockedFor / 60);
+        return problem(c, "too-many-attempts", {
+          detail: `Too many failed sign-ins. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}. If you have signed in to this account in another browser, you can still sign in there.`,
+        });
+      }
       case "invalid":
         return problem(c, "invalid-credentials");
       case "totp-required":
@@ -335,7 +332,13 @@ export function registerAuthRoutes(
         const used = await useSignInLink(tx, token);
         await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
-        const session = await startSession(tx, used.account.id, client, "link");
+        const session = await startSession(
+          tx,
+          used.account.id,
+          client,
+          "link",
+          sessionHashOfCaller(c),
+        );
         return {
           outcome: "signed-in",
           user: toUser(used.account),
@@ -377,7 +380,7 @@ export function registerAuthRoutes(
   app.openapi(meRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { actor: me, scopes } = auth.caller;
+    const { actor: me, scopes, credential } = auth.caller;
     const [projects, [account]] = await Promise.all([
       joinedProjects(db, me.id),
       me.kind === "human"
@@ -391,6 +394,10 @@ export function registerAuthRoutes(
       scopes: Scope.options.filter((scope) => scopes.has(scope)),
       projects,
       teams: projects,
+      session:
+        credential.kind === "session"
+          ? { endsAt: credential.endsAt.toISOString() }
+          : null,
     };
     if (me.kind === "agent") return c.json({ ...me, ...callerFields }, 200);
     return c.json(

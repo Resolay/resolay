@@ -10,6 +10,7 @@ import {
 } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
 import {
   knownBrowserCookieName,
   knownBrowserLifetimeDays,
@@ -17,8 +18,8 @@ import {
 import { holderOf, type WorkspaceAuthority } from "../auth/scopes.ts";
 import {
   type ClientInfo,
-  renewSessionOnceADay,
   type StartedSession,
+  sessionHashOf,
   sessionLifetimeDays,
   userOfSession,
 } from "../auth/sessions.ts";
@@ -29,7 +30,8 @@ import {
   type TokenBearer,
 } from "../auth/tokens.ts";
 import { findAgent } from "../db/agents.ts";
-import type { Database, Queryable } from "../db/client.ts";
+import type { Database, Queryable, Transaction } from "../db/client.ts";
+import { lockUserAccount } from "../db/locks.ts";
 import type { EventConnection } from "../db/schema.ts";
 import { findUserRow, toUser } from "../db/users.ts";
 import { requestConnection } from "../events/log.ts";
@@ -49,7 +51,7 @@ export type Caller = {
   authority: WorkspaceAuthority;
   scopes: ReadonlySet<Scope>;
   credential:
-    | { kind: "session"; sessionId: string }
+    | { kind: "session"; sessionId: string; endsAt: Date }
     | { kind: "token" }
     | { kind: "oauth"; connection: EventConnection; endpoint: McpEndpoint };
 };
@@ -195,22 +197,6 @@ export const refuseAnotherPerson: MiddlewareHandler<AppEnv> = async (
     : next();
 };
 
-export function renewSession(
-  db: Database,
-  publicUrl: URL,
-): MiddlewareHandler<AppEnv> {
-  return async (c, next) => {
-    const credential = c.get("caller")?.credential;
-    if (
-      credential?.kind === "session" &&
-      (await renewSessionOnceADay(db, credential.sessionId))
-    ) {
-      setSessionCookie(c, credential.sessionId, publicUrl);
-    }
-    return next();
-  };
-}
-
 async function identityOf(
   db: Queryable,
   kind: TokenBearer["actorKind"],
@@ -274,7 +260,7 @@ async function callerOfSession(
       scopesHeldBy(holderOf(identity.actor)),
       authority,
     ),
-    credential: { kind: "session", sessionId },
+    credential: { kind: "session", sessionId, endsAt: session.endsAt },
   };
 }
 
@@ -304,6 +290,18 @@ export function authorizeOwner(c: Context<AppEnv>) {
   return auth;
 }
 
+export async function holdScope(
+  tx: Transaction,
+  caller: Caller,
+): Promise<Caller> {
+  await lockUserAccount(tx, caller.actor.id, "share");
+  const row = await findUserRow(tx, caller.actor.id);
+  if (row?.role !== "admin" || row.deactivatedAt !== null) {
+    throw new HTTPException(403);
+  }
+  return { ...caller, actor: toUser(row), owner: row.owner };
+}
+
 export function clientInfo(c: Context<AppEnv>): ClientInfo {
   return c.get("client");
 }
@@ -319,9 +317,16 @@ export function authorizeSession(c: Context<AppEnv>, scope: Scope) {
   return { ...auth, sessionId: caller.credential.sessionId } as const;
 }
 
-export function setSessionCookie(
+export function sessionHashOfCaller(c: Context<AppEnv>): string | null {
+  const credential = c.get("caller")?.credential;
+  return credential?.kind === "session"
+    ? sessionHashOf(credential.sessionId)
+    : null;
+}
+
+export function setSignInCookies(
   c: Context<AppEnv>,
-  sessionId: string,
+  { sessionId, userId, browserToken }: StartedSession,
   publicUrl: URL,
 ): void {
   setCookie(c, sessionCookieName, sessionId, {
@@ -331,14 +336,6 @@ export function setSessionCookie(
     path: "/",
     maxAge: sessionLifetimeDays * 24 * 60 * 60,
   });
-}
-
-export function setSignInCookies(
-  c: Context<AppEnv>,
-  { sessionId, userId, browserToken }: StartedSession,
-  publicUrl: URL,
-): void {
-  setSessionCookie(c, sessionId, publicUrl);
   if (browserToken === null) return;
   setCookie(c, knownBrowserCookieName(userId), browserToken, {
     httpOnly: true,

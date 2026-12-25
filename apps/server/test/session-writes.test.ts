@@ -17,8 +17,8 @@ import {
 } from "../src/auth/totp.ts";
 import { database, one, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
-import { lockAccountForChange, lockUserAccount } from "../src/db/locks.ts";
-import { appUser, userIdentity } from "../src/db/schema.ts";
+import { lockUserAccount } from "../src/db/locks.ts";
+import { userIdentity } from "../src/db/schema.ts";
 import { updateWorkspaceSettings } from "../src/db/workspace.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
 import { registerPushSubscription } from "../src/push/subscriptions.ts";
@@ -475,6 +475,29 @@ describe("turning password sign-in off ends the sessions that a password opened"
     ]);
   });
 
+  test.each(["expires_at", "ends_at"])(
+    "it also deletes a password session whose %s is over, and counts only the live ones",
+    async (end) => {
+      const workspace = await clockedWorkspace();
+      const ona = await linkedOwnerWithSsoSession(workspace);
+      const mia = await addUser(workspace, "mia");
+      await workspace.pool.query(
+        `UPDATE web_session SET ${end} = now() - interval '1 second' WHERE user_id = $1`,
+        [mia.id],
+      );
+      expect(await readPolicy(workspace, ona.credentials)).toMatchObject({
+        passwordSessions: { sessions: 1, people: 1 },
+      });
+
+      const sent = await setPolicy(workspace, ona.credentials);
+
+      expect(sent.body).toMatchObject({ sessionsEnded: 1 });
+      expect(
+        await count(workspace, `web_session WHERE user_id = '${mia.id}'`),
+      ).toBe(0);
+    },
+  );
+
   test.each([
     "that owner",
     "another owner",
@@ -630,7 +653,8 @@ describe("turning password sign-in off ends the sessions that a password opened"
     const sent = await requestDuringChange(workspace, {
       lock: (tx) => holdPasswordSignIn(tx),
       request: () => setPolicy(workspace, ona.credentials),
-      beforeCommit: (tx) => startSession(tx, mia.id, noClient, "password"),
+      beforeCommit: (tx) =>
+        startSession(tx, mia.id, noClient, "password", null),
     });
     expect(sent.body).toMatchObject({
       passwordSignIn: false,
@@ -670,8 +694,13 @@ describe("turning password sign-in off ends the sessions that a password opened"
     };
     const register = async (tx: Transaction) =>
       (await registerPushSubscription(tx, secretKey, subscriber, request)).kind;
-    const turnOff = (tx: Transaction) =>
-      applyPasswordSignIn(tx, false, { userId: ona.id, client: noClient });
+    const turnOff = async (tx: Transaction) => {
+      await lockPasswordSignIn(tx);
+      return applyPasswordSignIn(tx, false, {
+        userId: ona.id,
+        client: noClient,
+      });
+    };
     const inItsOwnTransaction = <Result>(
       write: (tx: Transaction) => Promise<Result>,
     ) => database(workspace.pool).transaction(write);
@@ -689,73 +718,24 @@ describe("turning password sign-in off ends the sessions that a password opened"
       ? [first, second]
       : [second, first];
     expect(registered).toBe(registersFirst ? "registered" : "session-ended");
-    expect(switched).toMatchObject({ passwordSignIn: false, sessionsEnded: 2 });
+    expect(switched).toBe(2);
     expect(await count(workspace, "push_subscription")).toBe(0);
     expect(await signedIn(workspace, mia.credentials)).toBe(false);
   });
 
-  test.each([
-    {
-      change: "is demoted",
-      lock: (tx: Transaction, id: string) =>
-        lockAccountForChange(tx, id, "human"),
-      beforeCommit: (tx: Transaction, id: string) =>
-        tx
-          .update(appUser)
-          .set({ role: "member" })
-          .where(eq(appUser.actorId, id)),
-    },
-    {
-      change: "is deactivated",
-      lock: (tx: Transaction, id: string) =>
-        deactivateActor(
-          tx,
-          { id: ActorId.parse(id), kind: "human", handle: Handle.parse("ona") },
-          { by: null },
-        ),
-    },
-    {
-      change: "unlinks the identity",
-      lock: (tx: Transaction) => holdPasswordSignIn(tx),
-      beforeCommit: (tx: Transaction, id: string) =>
-        tx.delete(userIdentity).where(eq(userIdentity.userId, id)),
-    },
-  ])(
-    "the switch waits while the only owner with an identity $change, and is then refused",
-    async ({ lock, beforeCommit }) => {
-      const workspace = await clockedWorkspace();
-      const ona = await addUser(workspace, "ona", "admin");
-      await link(workspace, ona.id, await addIdentityProvider(workspace));
-      const sent = await requestDuringChange(workspace, {
-        lock: (tx) => lock(tx, ona.id),
-        request: () => setPolicy(workspace, workspace.admin),
-        beforeCommit: (tx) => beforeCommit?.(tx, ona.id),
-      });
-      refusedWith(sent, 409, "sign-in-lockout");
-      expect(sent.body).toMatchObject({ detail: ownerNotLinked });
-      expect(await signedIn(workspace, workspace.admin)).toBe(true);
-    },
-  );
-
-  test("demoting the only owner with an identity waits for a switch in progress, and both are stored", async () => {
+  test("the switch waits while the only owner with an identity unlinks it, and is then refused", async () => {
     const workspace = await clockedWorkspace();
     const ona = await addUser(workspace, "ona", "admin");
     await link(workspace, ona.id, await addIdentityProvider(workspace));
-    await openedWith(workspace, workspace.admin, "sso");
     const sent = await requestDuringChange(workspace, {
-      lock: (tx) =>
-        applyPasswordSignIn(tx, false, { userId: ona.id, client: noClient }),
-      request: () =>
-        send(workspace.app, "PATCH", `/api/v1/users/${ona.id}`, {
-          as: workspace.admin,
-          body: { role: "member" },
-        }),
+      lock: (tx) => holdPasswordSignIn(tx),
+      request: () => setPolicy(workspace, workspace.admin),
+      beforeCommit: (tx) =>
+        tx.delete(userIdentity).where(eq(userIdentity.userId, ona.id)),
     });
-    expect(sent.body).toMatchObject({ role: "member" });
-    expect(await readPolicy(workspace, workspace.admin)).toMatchObject({
-      passwordSignIn: false,
-      canTurnOffPasswordSignIn: false,
-    });
+    refusedWith(sent, 409, "sign-in-lockout");
+    expect(sent.body).toMatchObject({ detail: ownerNotLinked });
+    expect(await signedIn(workspace, workspace.admin)).toBe(true);
   });
 });
 

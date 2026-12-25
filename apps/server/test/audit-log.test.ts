@@ -10,7 +10,7 @@ import {
 } from "@resolay/schema";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { failureLimits } from "../src/auth/throttle.ts";
+import { signInFailureLimit } from "../src/auth/throttle.ts";
 import { database } from "../src/db/client.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
 import { actorsOf } from "../src/http/routes/audit.ts";
@@ -1374,7 +1374,7 @@ test("listing and pruning keep entries for 2160 elapsed hours across a daylight 
 });
 
 test(
-  `after pruneExpired deleted entries older than an audit log retention of 1 day, ${failureLimits["account-ip"]} recent failed sign-ins for one email from one address still block the next attempt`,
+  `after pruneExpired deleted entries older than an audit log retention of 1 day, ${signInFailureLimit} recent failed sign-ins for one email still block the next attempt`,
   slow,
   async () => {
     const workspace = await setUpWorkspace();
@@ -1385,7 +1385,7 @@ test(
       "INSERT INTO auth_audit (at, action, outcome, ip, detail) VALUES (now() - interval '25 hours', 'login', 'failure', $1, $2)",
       [peer, { email }],
     );
-    for (let n = 0; n < failureLimits["account-ip"]; n++) {
+    for (let n = 0; n < signInFailureLimit; n++) {
       const refused = await signIn(workspace.app, email, "wrong password", {
         peer,
       });
@@ -1395,7 +1395,7 @@ test(
     const { rows } = await workspace.pool.query<{ failures: number }>(
       "SELECT count(*)::int AS failures FROM auth_audit WHERE action = 'login' AND outcome = 'failure'",
     );
-    expect(rows).toEqual([{ failures: failureLimits["account-ip"] }]);
+    expect(rows).toEqual([{ failures: signInFailureLimit }]);
     const blocked = await signIn(workspace.app, email, "wrong password", {
       peer,
     });

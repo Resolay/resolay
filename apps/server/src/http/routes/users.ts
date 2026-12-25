@@ -25,16 +25,23 @@ import {
   applyPasswordSignIn,
   authPolicyOf,
   holdPasswordSignIn,
+  lockPasswordSignIn,
   noProviderEnabled,
   ownerNotLinked,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
-import { one, type Queryable } from "../../db/client.ts";
+import {
+  one,
+  type Queryable,
+  readSnapshot,
+  type Transaction,
+} from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
 import {
-  lockAccountForChange,
+  lockActor,
   lockNotificationFanOut,
+  lockUserAccount,
 } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import {
@@ -60,6 +67,8 @@ import {
   authorizeHuman,
   authorizeOwner,
   clientInfo,
+  holdScope,
+  sessionHashOfCaller,
   setSignInCookies,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -135,18 +144,21 @@ export function registerUserRoutes(
       .where(eq(appUser.email, email));
     if (existing) return problem(c, "email-taken");
     const token = randomUrlToken();
-    const row = one(
-      await db
-        .insert(invite)
-        .values({
-          email,
-          role,
-          tokenHash: sha256(token),
-          createdBy: auth.user.id,
-          expiresAt: inviteLifetime,
-        })
-        .returning(),
-    );
+    const row = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return one(
+        await tx
+          .insert(invite)
+          .values({
+            email,
+            role,
+            tokenHash: sha256(token),
+            createdBy: auth.user.id,
+            expiresAt: inviteLifetime,
+          })
+          .returning(),
+      );
+    });
     const url = new URL(`/invite#token=${token}`, publicUrl).toString();
     return c.json({ ...toInvite(row), url }, 201);
   });
@@ -155,10 +167,13 @@ export function registerUserRoutes(
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    const deleted = await db
-      .delete(invite)
-      .where(and(eq(invite.id, id), isNull(invite.acceptedAt)))
-      .returning({ id: invite.id });
+    const deleted = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return tx
+        .delete(invite)
+        .where(and(eq(invite.id, id), isNull(invite.acceptedAt)))
+        .returning({ id: invite.id });
+    });
     if (deleted.length === 0) return problem(c, "not-found");
     return c.body(null, 204);
   });
@@ -240,6 +255,7 @@ export function registerUserRoutes(
           created.user.id,
           client,
           "password",
+          sessionHashOfCaller(c),
         );
         return {
           result: { outcome: "accepted", user: created.user, session },
@@ -301,10 +317,14 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      await lockAccountForChange(tx, id, "human");
+      const targetFirst = id.toLowerCase() <= auth.user.id;
+      if (targetFirst) await lockUserAccount(tx, id, "change");
+      const caller = await holdScope(tx, auth.caller);
+      if (!targetFirst) await lockUserAccount(tx, id, "change");
+      await lockActor(tx, id, "change");
       const row = await findUserRow(tx, id);
       if (!row) return { result: { outcome: "not-found" }, events: [] };
-      if (row.owner && !auth.caller.owner) {
+      if (row.owner && !caller.owner) {
         return { result: { outcome: "workspace-owner-required" }, events: [] };
       }
       const target = toUser(row);
@@ -365,10 +385,10 @@ export function registerUserRoutes(
     return c.json(result.user, 200);
   });
 
-  const authPolicy = (c: Context<AppEnv>) => {
+  const authPolicy = (tx: Transaction, c: Context<AppEnv>) => {
     const credential = c.get("caller")?.credential;
     return authPolicyOf(
-      db,
+      tx,
       credential?.kind === "session" ? credential.sessionId : null,
     );
   };
@@ -376,26 +396,33 @@ export function registerUserRoutes(
   app.openapi(getAuthPolicyRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
-    return c.json(await authPolicy(c), 200);
+    return c.json(
+      await db.transaction((tx) => authPolicy(tx, c), readSnapshot),
+      200,
+    );
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { passwordSignIn } = c.req.valid("json");
-    const settings = await db.transaction((tx) =>
-      applyPasswordSignIn(tx, passwordSignIn, {
+    const settings = await db.transaction(async (tx) => {
+      await lockPasswordSignIn(tx);
+      await holdScope(tx, auth.caller);
+      const sessionsEnded = await applyPasswordSignIn(tx, passwordSignIn, {
         userId: auth.user.id,
         client: clientInfo(c),
-      }),
-    );
+      });
+      return typeof sessionsEnded === "string"
+        ? sessionsEnded
+        : { ...(await authPolicy(tx, c)), sessionsEnded };
+    });
     if (settings === "sign-in-lockout") {
       return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
     }
     if (settings === "owner-not-linked") {
       return problem(c, "sign-in-lockout", { detail: ownerNotLinked });
     }
-    const { sessionsEnded } = settings;
-    return c.json({ ...(await authPolicy(c)), sessionsEnded }, 200);
+    return c.json(settings, 200);
   });
 }

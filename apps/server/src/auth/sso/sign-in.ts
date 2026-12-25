@@ -45,7 +45,7 @@ export type FlowIntent =
   | { kind: "link"; userId: ActorId };
 
 export type CompletionIntent =
-  | { kind: "sign-in" }
+  | { kind: "sign-in"; replaced: string | null }
   | { kind: "link"; userId: ActorId; sessionHash: string };
 
 export type SsoRequest = {
@@ -254,7 +254,7 @@ async function apply(
   decision: Resolution,
   request: SsoRequest,
 ): Promise<WriteWithEvents<SsoOutcome>> {
-  const { provider, claims, client } = request;
+  const { provider, claims, client, intent } = request;
   const record = (
     result: { outcome: "success"; actorId: ActorId },
     userId: ActorId,
@@ -281,7 +281,13 @@ async function apply(
     return owner ? "identity-in-use" : "provider-already-linked";
   };
   const signIn = async (userId: ActorId): Promise<SsoOutcome> => {
-    const session = await startSession(tx, userId, client, "sso");
+    const session = await startSession(
+      tx,
+      userId,
+      client,
+      "sso",
+      intent.kind === "sign-in" ? intent.replaced : null,
+    );
     await record({ outcome: "success", actorId: userId }, userId, {
       decision: decision.kind,
     });

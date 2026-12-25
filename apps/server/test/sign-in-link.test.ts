@@ -4,7 +4,7 @@ import { sha256 } from "../src/auth/secrets.ts";
 import { signInLinkLifetimeMinutes } from "../src/auth/sign-in-link.ts";
 import { UsageError } from "../src/cli/admin.ts";
 import { runAdminCommand } from "./admin-run.ts";
-import { publicUrl, send, session } from "./client.ts";
+import { type Credentials, publicUrl, send, session } from "./client.ts";
 import {
   addUser,
   adminId,
@@ -29,8 +29,12 @@ function preview(workspace: Workspace, token: string) {
   return send(workspace.app, "GET", `/api/v1/sign-in-links/${token}`);
 }
 
-function use(workspace: Workspace, token: string) {
-  return send(workspace.app, "POST", `/api/v1/sign-in-links/${token}`);
+function use(
+  workspace: Workspace,
+  token: string,
+  as: Credentials = { kind: "anonymous" },
+) {
+  return send(workspace.app, "POST", `/api/v1/sign-in-links/${token}`, { as });
 }
 
 async function storedLinks(workspace: Workspace) {
@@ -94,6 +98,18 @@ describe("a break-glass sign-in link", () => {
         detail: { via: "sign-in-link" },
       },
     ]);
+  });
+
+  test("ends the session that the browser had", async () => {
+    const workspace = await setUpWorkspace();
+    await addUser(workspace, "ada", "admin", "ada@example.test");
+    const { token } = await issue(workspace, "ada@example.test");
+    const used = await use(workspace, token, workspace.admin);
+    expect(used.status).toBe(200);
+    const before = await send(workspace.app, "GET", "/api/v1/me", {
+      as: workspace.admin,
+    });
+    expect(before.status).toBe(401);
   });
 
   test("is refused for a member, a deactivated admin, and an unknown email, and nothing is stored", async () => {
