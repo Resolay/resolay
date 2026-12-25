@@ -25,7 +25,7 @@ import { Webhook } from "standardwebhooks";
 import { auditCutoff } from "../auth/audit.ts";
 import { forgetKnownBrowsers } from "../auth/known-browsers.ts";
 import { pruneOAuthSignIn } from "../auth/oauth/grants.ts";
-import { liveSession } from "../auth/sessions.ts";
+import { endSessions, liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
 import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
@@ -111,6 +111,7 @@ import {
   visibleColumns,
   visibleTo,
 } from "./matching.ts";
+import { messageEventsOf } from "./message-events.ts";
 import { matchableOf, viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
@@ -370,14 +371,17 @@ const chatQueue: EventFedQueue = {
   prunable: finishedWithPrunedEvent(chatDelivery),
   fanOutOne: fanOutChatIntegration,
   readBatch: async (deps, claimed) => {
-    const events = await eventsOf(deps.db, claimed);
+    const events = await messageEventsOf(
+      deps.db,
+      claimed.map((delivery) => Number(delivery.key)),
+    );
     const senders = await chatSendersOf(deps.db, claimed);
     const notices = new Map<number, Promise<ChatNotice | null>>();
     const noticeOf = (seq: number): Promise<ChatNotice | null> | undefined => {
-      const row = events.get(seq)?.row;
-      if (!row) return undefined;
+      const queued = events.get(seq);
+      if (!queued) return undefined;
       const notice =
-        notices.get(seq) ?? chatNoticeOf(deps.db, deps.publicUrl, row);
+        notices.get(seq) ?? chatNoticeOf(deps.db, deps.publicUrl, queued);
       notices.set(seq, notice);
       return notice;
     };
@@ -1394,7 +1398,7 @@ export async function pruneExpired(db: Database): Promise<void> {
     .where(
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
     );
-  await db.delete(webSession).where(not(liveSession));
+  await endSessions(db, not(liveSession));
   await forgetKnownBrowsers(db, lte(knownBrowser.expiresAt, sql`now()`));
   await db.delete(samlRequest).where(lte(samlRequest.expiresAt, sql`now()`));
   await db.delete(ssoFlow).where(lte(ssoFlow.expiresAt, sql`now()`));
@@ -1443,19 +1447,19 @@ export async function startDispatcher(
     notified = true;
   };
   let listener: pg.PoolClient | null = null;
+  const loseListener = (error: unknown) => {
+    process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+    listener?.off("error", loseListener).release(true);
+    listener = null;
+  };
   const listen = async () => {
     try {
-      const client = await pool.connect();
-      client.on("notification", () => wake());
-      client.on("error", (error) => {
-        process.stderr.write(`dispatcher listener: ${String(error)}\n`);
-        if (listener === client) listener = null;
-        client.release(error);
-      });
-      await client.query(`LISTEN ${eventsChannel}`);
-      listener = client;
+      listener = await pool.connect();
+      listener.on("notification", () => wake());
+      listener.on("error", loseListener);
+      await listener.query(`LISTEN ${eventsChannel}`);
     } catch (error) {
-      process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+      loseListener(error);
     }
   };
   await listen();
@@ -1499,7 +1503,7 @@ export async function startDispatcher(
     running = false;
     wake();
     await loop;
-    listener?.release();
+    listener?.off("error", loseListener).release();
     await Promise.allSettled(inFlight.keys());
   };
 }

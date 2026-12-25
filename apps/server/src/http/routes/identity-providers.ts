@@ -25,6 +25,7 @@ import {
   lockSignInPaths,
   membersCanSignIn,
   noProviderEnabled,
+  ownerNotLinked,
 } from "../../auth/sign-in-paths.ts";
 import {
   type OidcPreset,
@@ -443,7 +444,12 @@ export function registerIdentityProviderRoutes(
             userId: auth.user.id,
             client: clientInfo(c),
           });
-          if (applied === "sign-in-lockout") throw new SignInLockout();
+          if (applied === "sign-in-lockout") {
+            throw new SignInLockout(noProviderEnabled);
+          }
+          if (applied === "owner-not-linked") {
+            throw new SignInLockout(ownerNotLinked);
+          }
         }
         return parseProviderRow(row);
       });
@@ -453,7 +459,7 @@ export function registerIdentityProviderRoutes(
         return problem(c, "slug-taken");
       }
       if (error instanceof SignInLockout) {
-        return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
+        return problem(c, "sign-in-lockout", { detail: error.message });
       }
       throw error;
     }

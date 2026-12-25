@@ -475,7 +475,10 @@ describe("the password sign-in switch", () => {
     const workspace = await workspaceWithPasswordUsers();
     await turnPasswordSignInOff(workspace);
     const on = await setPasswordSignIn(workspace, true);
-    expect([on.status, on.body]).toEqual([200, { passwordSignIn: true }]);
+    expect([on.status, on.body]).toMatchObject([
+      200,
+      { passwordSignIn: true, sessionsEnded: 0 },
+    ]);
     for (const [who, email, password] of passwordUsers) {
       const sent = await send(
         workspace.app,
@@ -489,8 +492,14 @@ describe("the password sign-in switch", () => {
       "SELECT user_id, detail FROM auth_audit WHERE action = 'setPolicy' ORDER BY id",
     );
     expect(rows).toEqual([
-      { user_id: await adminId(workspace), detail: { passwordSignIn: false } },
-      { user_id: await adminId(workspace), detail: { passwordSignIn: true } },
+      {
+        user_id: await adminId(workspace),
+        detail: { passwordSignIn: false, sessionsEnded: 0 },
+      },
+      {
+        user_id: await adminId(workspace),
+        detail: { passwordSignIn: true, sessionsEnded: 0 },
+      },
     ]);
   });
 
@@ -533,17 +542,32 @@ describe("the password sign-in switch", () => {
     });
   });
 
-  test("an admin reads the switch", async () => {
+  test("an owner reads the switch, the sessions that turning it off ends, and whether it can be turned off", async () => {
     const workspace = await setUpWorkspace();
+    await addUser(workspace, "mia", "member", "mia@example.test");
     const read = () =>
       send(workspace.app, "GET", "/api/v1/admin/auth-policy", {
         as: workspace.admin,
       });
     const on = await read();
-    expect([on.status, on.body]).toEqual([200, { passwordSignIn: true }]);
+    expect([on.status, on.body]).toEqual([
+      200,
+      {
+        passwordSignIn: true,
+        passwordSessions: { sessions: 2, people: 2, includesYours: true },
+        canTurnOffPasswordSignIn: false,
+      },
+    ]);
     await turnPasswordSignInOff(workspace);
     const off = await read();
-    expect([off.status, off.body]).toEqual([200, { passwordSignIn: false }]);
+    expect([off.status, off.body]).toEqual([
+      200,
+      {
+        passwordSignIn: false,
+        passwordSessions: { sessions: 0, people: 0, includesYours: false },
+        canTurnOffPasswordSignIn: true,
+      },
+    ]);
   });
 
   test("a signed-in caller reads the switch from the workspace", async () => {

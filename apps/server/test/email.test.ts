@@ -75,6 +75,8 @@ import {
   projectWithStatuses,
   refused,
   type TestProject,
+  textChanges,
+  writeText,
   written,
 } from "./task-fixtures.ts";
 
@@ -977,6 +979,44 @@ describe("a send re-reads the notifications", () => {
     expect(mail.text).not.toContain("swordfish");
     expect(mail.html).not.toContain("swordfish");
   });
+
+  test.each(textChanges)(
+    "a digest that failed before %s goes out with the text of now",
+    async (_, on, changed) => {
+      const { workspace, project, ada, bob, receiver, dispatcher } =
+        await emailTeam();
+      const alpha = await newTask(workspace, bob.credentials, {
+        projectId: project.id,
+        title: "Alpha",
+      });
+      const changeText = await writeText(
+        workspace,
+        ada.credentials,
+        alpha,
+        bob.id,
+        on,
+        "At first this",
+      );
+      receiver.refuseNext(451, "Try again later");
+      await dispatchOnce(dispatcher());
+      expect(receiver.dataAttempts()).toBe(1);
+      await changeText(changed);
+      await makeDigestsDue(workspace);
+      await sendDue(dispatcher());
+      const mail = onlyMail(receiver);
+      expect(notificationLines(mail)).toEqual([
+        {
+          assigneeId: "ada assigned ENG-1 Alpha to you",
+          delegateId: "ada delegated ENG-1 Alpha to you",
+          comment: "ada commented on ENG-1 Alpha",
+        }[on],
+      ]);
+      expect(mail.text.match(/^> .*$/gm)).toEqual(
+        changed === null ? null : [`> ${changed}`],
+      );
+      expect(mail.html).not.toContain("At first this");
+    },
+  );
 });
 
 async function digestRows(workspace: Workspace) {

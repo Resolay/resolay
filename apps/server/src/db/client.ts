@@ -12,7 +12,21 @@ export const readSnapshot = {
 } as const;
 
 export function database(pool: pg.Pool): Database {
-  return drizzle({ client: pool, schema, casing: "snake_case" });
+  const db = drizzle({ client: pool, schema, casing: "snake_case" });
+  const connections = new WeakMap<pg.PoolClient, Connection>();
+  db.transaction = async (work, config) => {
+    const client = await pool.connect();
+    try {
+      const connection =
+        connections.get(client) ??
+        drizzle({ client, schema, casing: "snake_case" });
+      connections.set(client, connection);
+      return await connection.transaction(work, config);
+    } finally {
+      client.release();
+    }
+  };
+  return db;
 }
 
 export async function transactOnWatchedConnection<Result>(

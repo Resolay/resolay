@@ -14,6 +14,7 @@ import {
   setMember,
   setUpWorkspace,
   type Workspace,
+  withSessionsThatStay,
 } from "./fixtures.ts";
 import { storeGitHubApp } from "./github-fixtures.ts";
 import {
@@ -1237,10 +1238,9 @@ test("deleting an identity provider and a change of its caller by a linked perso
 
 test("deleting an identity provider does not count a caller who is not linked to it", async () => {
   const context = await administrator();
-  await made(context, "POST", providers, {
-    ...provider,
-    passwordSignIn: false,
-  });
+  await made(context, "POST", providers, provider);
+  await withSessionsThatStay(context.workspace);
+  await made(context, "PATCH", "admin/auth-policy", { passwordSignIn: false });
   const unused = await made(context, "POST", providers, {
     ...provider,
     slug: "unused",

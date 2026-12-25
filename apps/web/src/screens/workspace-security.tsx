@@ -54,7 +54,7 @@ export async function loadWorkspaceSecurity(
   await Promise.all([
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
-    queryClient.ensureQueryData(authPolicyQuery),
+    queryClient.fetchQuery({ ...authPolicyQuery, staleTime: 0 }),
   ]);
 }
 
@@ -111,6 +111,9 @@ const passwordSignInHint =
 const passwordSignInNeedsProvider =
   "Enable an identity provider before turning password sign-in off.";
 
+const passwordSignInNeedsLinkedOwner =
+  "Link a workspace owner's account to an enabled identity provider before turning password sign-in off.";
+
 const shownPasswordSignIn = [
   authPolicyQuery.queryKey,
   workspaceQuery.queryKey,
@@ -127,7 +130,7 @@ function LoginMethods() {
   );
   const [chosen, choose] = useState<boolean | null>(null);
   const shownOn = chosen ?? policy.passwordSignIn;
-  const keptOn = policy.passwordSignIn && instance.ssoProviders.length === 0;
+  const keptOn = policy.passwordSignIn && !policy.canTurnOffPasswordSignIn;
   const hintId = useId();
   return (
     <Section title="Login methods">
@@ -149,7 +152,11 @@ function LoginMethods() {
           Password sign-in
         </label>
         <p id={hintId} className="text-xs text-ink-muted">
-          {keptOn ? passwordSignInNeedsProvider : passwordSignInHint}
+          {!keptOn
+            ? passwordSignInHint
+            : instance.ssoProviders.length === 0
+              ? passwordSignInNeedsProvider
+              : passwordSignInNeedsLinkedOwner}
         </p>
       </div>
       <ErrorAlert error={update.error} />
@@ -160,6 +167,7 @@ function LoginMethods() {
 const shownProviders = [
   identityProvidersQuery.queryKey,
   instanceQuery.queryKey,
+  authPolicyQuery.queryKey,
 ];
 
 const shownNewProvider = [
@@ -301,7 +309,7 @@ function NewProviderForm({
         label="Password sign-in"
         name="passwordSignIn"
         defaultChecked={passwordSignInWhenOpened}
-        hint={`${passwordSignInHint} Turning it off needs this provider or another to be enabled.`}
+        hint={`${passwordSignInHint} Turning it off needs a workspace owner with an identity at another enabled provider.`}
       />
       {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
       <div className="flex gap-2">

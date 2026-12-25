@@ -228,7 +228,7 @@ export const createIdentityProviderRoute = createRoute({
     401: unauthenticatedResponse,
     403: ownerOnlyResponse,
     409: problemResponse(
-      "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
+      "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included, or password sign-in is on and no active workspace owner has an identity at another enabled provider.",
     ),
     422: providerUrlRefusedResponse,
   },
