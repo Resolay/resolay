@@ -1,8 +1,14 @@
 import { type JoinableTeam, joinTeamRoute } from "@resolay/schema";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { api, joinableTeamsQuery, projectsQuery } from "../api.ts";
+import { useRef, useState } from "react";
+import {
+  api,
+  joinableTeamsQuery,
+  membersQuery,
+  projectsQuery,
+} from "../api.ts";
+import { focusPageHeading } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -14,8 +20,13 @@ type ListedTeam = Pick<JoinableTeam, "key" | "name" | "visibility">;
 
 export function JoinTeam({ team }: { team: ListedTeam }) {
   const [confirming, setConfirming] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const join = useInvalidatingWrite(
-    [projectsQuery.queryKey, joinableTeamsQuery.queryKey],
+    [
+      projectsQuery.queryKey,
+      joinableTeamsQuery.queryKey,
+      membersQuery(team.key).queryKey,
+    ],
     () => api.request(joinTeamRoute, { params: { key: team.key } }),
   );
   const asksFirst = team.visibility === "private";
@@ -24,11 +35,13 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
     <Dialog
       open={open}
       onOpenChange={(opened) => {
+        if (join.isPending) return;
         setConfirming(opened);
         if (!opened) join.reset();
       }}
     >
       <Button
+        ref={trigger}
         aria-label={`Join ${team.name}`}
         disabled={join.isPending}
         onClick={() => (asksFirst ? setConfirming(true) : join.mutate())}
@@ -41,16 +54,26 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
           {...(asksFirst
             ? { description: "Members will see that you joined." }
             : {})}
+          onCloseAutoFocus={() => {
+            if (trigger.current) trigger.current.focus();
+            else focusPageHeading();
+          }}
         >
           <ErrorAlert error={join.error} />
           <div className="flex justify-end gap-2">
             <DialogClose asChild>
-              <Button variant="ghost">Cancel</Button>
+              <Button variant="ghost" disabled={join.isPending}>
+                Cancel
+              </Button>
             </DialogClose>
             <Button
               variant="primary"
               disabled={join.isPending}
-              onClick={() => join.mutate()}
+              onClick={() =>
+                join.mutate(undefined, {
+                  onSuccess: () => setConfirming(false),
+                })
+              }
             >
               Join
             </Button>

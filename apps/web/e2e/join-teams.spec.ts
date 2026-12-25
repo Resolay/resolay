@@ -17,7 +17,7 @@ function newTeam() {
   return { key: `J${suffix}`, name: `Garden ${suffix}` };
 }
 
-test("a workspace admin finds a private team under Teams, opens it under Exploring, and joins it after the notice", async ({
+test("a workspace admin finds a private team under Teams, joins it after the notice, and can join it again after leaving it in Settings", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -57,15 +57,41 @@ test("a workspace admin finds a private team under Teams, opens it under Explori
   ).toHaveAccessibleDescription("Private team");
   const main = page.getByRole("main");
   await expect(main.getByRole("link", { name: "Settings" })).toBeVisible();
-  await main.getByRole("button", { name: `Join ${team.name}` }).click();
+  const opens = main.getByRole("button", { name: `Join ${team.name}` });
   const dialog = page.getByRole("dialog", { name: `Join ${team.name}?` });
+  await opens.click();
   await expect(
     dialog.getByText("Members will see that you joined."),
   ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opens).toBeFocused();
+  await opens.click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(opens).toBeFocused();
+
+  const reached = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === `/api/v1/teams/${team.key}/join`,
+    async (route) => {
+      reached.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  await opens.click();
   const join = answered(page, "POST", /\/teams\/[^/]+\/join$/);
   await dialog.getByRole("button", { name: "Join" }).click();
+  await reached.promise;
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  release.resolve();
   expect((await join).status()).toBe(204);
   await expect(dialog).toHaveCount(0);
+  await expect(main.getByRole("heading", { name: team.name })).toBeFocused();
   await expect(main.getByRole("button", { name: /^Join / })).toHaveCount(0);
   await expect(sidebar.getByRole("heading", { name: "Exploring" })).toHaveCount(
     0,
@@ -78,6 +104,27 @@ test("a workspace admin finds a private team under Teams, opens it under Explori
     admin.user.id,
     "member",
   ]);
+
+  await sidebar.getByRole("link", { name: "Browse teams" }).click();
+  await expect(row).toHaveCount(0);
+  await joined.getByRole("link", { name: team.name }).click();
+  await main.getByRole("link", { name: "Settings" }).click();
+  const role = main.getByRole("combobox", {
+    name: `Role of ${admin.user.displayName}`,
+  });
+  await expect(role).toHaveValue("member");
+  await main
+    .getByRole("button", { name: `Remove ${admin.user.displayName}` })
+    .click();
+  await expect(role).toHaveCount(0);
+  await main.getByRole("link", { name: `${team.key} · ${team.name}` }).click();
+  await expect(
+    sidebar.getByRole("heading", { name: "Exploring" }),
+  ).toBeVisible();
+  await sidebar.getByRole("link", { name: "Browse teams" }).click();
+  await expect(
+    row.getByRole("button", { name: `Join ${team.name}` }),
+  ).toBeVisible();
 });
 
 test("a person who has not joined a public team sees Join and no Settings, and the team under Exploring until they leave its page", async ({
@@ -154,9 +201,17 @@ test("a person who has not joined a public team sees Join and no Settings, and t
   const hiddenRow = rows.filter({ hasText: hidden.name });
   await expect(hiddenRow.getByRole("img", { name: "Private" })).toBeVisible();
   await expect(hiddenRow.getByRole("link")).toHaveCount(0);
-  await expect(
-    hiddenRow.getByRole("button", { name: `Join ${hidden.name}` }),
-  ).toBeVisible();
+  await page.route(
+    (url) => url.pathname === `/api/v1/teams/${hidden.key}/join`,
+    (route) => route.fulfill({ status: 204 }),
+  );
+  const joinHidden = hiddenRow.getByRole("button", {
+    name: `Join ${hidden.name}`,
+  });
+  await joinHidden.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Join" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(joinHidden).toBeFocused();
 
   await openRow.getByRole("link", { name: team.name }).click();
   await page.unroute(listsTeams);

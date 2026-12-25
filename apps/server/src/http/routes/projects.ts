@@ -460,6 +460,7 @@ export function registerProjectRoutes(
         if (!team || !(team.joined || team.mayJoin)) {
           return { result: { problem: "not-found" }, events: [] };
         }
+        if (team.joined) return { result: null, events: [] };
         const [added] = await tx
           .insert(projectMember)
           .values({ projectId: team.id, actorId: user.id, role: "member" })

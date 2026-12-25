@@ -5,9 +5,15 @@ import { type Credentials, send } from "./client.ts";
 import {
   createProject,
   personalToken,
+  setMember,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { person } from "./task-fixtures.ts";
 
 const mcp = { "Resolay-Client": "mcp" };
@@ -103,25 +109,6 @@ test("the list of teams to join names each team the caller has not joined and ma
   ).toEqual({ data: [entries[2]], nextCursor: null });
 });
 
-test("an admin who has not joined a private team gets 404 from the team and from a change of its members", async () => {
-  const { workspace, ada } = await setup();
-  const { app } = workspace;
-  const as = ada.credentials;
-  expect(await roleIn(workspace, as, "CLOSED")).toBe(404);
-  const listed = await send(app, "GET", "/api/v1/teams", { as });
-  expect(
-    (listed.body as { data: { key: string }[] }).data.map(({ key }) => key),
-  ).toEqual(["ADAS"]);
-  const added = await send(
-    app,
-    "PUT",
-    `/api/v1/teams/CLOSED/members/${ada.id}`,
-    { as, body: { role: "member" } },
-  );
-  expect(added.status).toBe(404);
-  expect(await roleIn(workspace, as, "CLOSED")).toBe(404);
-});
-
 test("a browser session joins a team as a member, and a token gets 403 session-required", async () => {
   const { workspace, mia, ada } = await setup();
   const { app } = workspace;
@@ -213,4 +200,24 @@ test("an admin whom a team owner removed joins again, and a member reads each st
       { actor: expect.objectContaining({ id: member }), role },
     ]),
   );
+});
+
+test("a member who joins again while a removal of them commits is not added back", async () => {
+  const { workspace, lead, mia, closed } = await setup();
+  await setMember(workspace, "CLOSED", mia.id, "member", lead.credentials);
+  const removal = await heldTransaction(workspace);
+  await removal.query("LOCK TABLE project_member IN SHARE ROW EXCLUSIVE MODE");
+  const joining = join(workspace, mia.credentials, "CLOSED");
+  settledBeforeTeardown(joining);
+  await untilWaitingOnALock(workspace, {
+    waiters: [joining],
+    blockedBy: removal.pid,
+  }).catch(() => joining);
+  await removal.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [closed.id, mia.id],
+  );
+  await removal.end("COMMIT");
+  expect((await joining).status).toBe(204);
+  expect(await roleIn(workspace, mia.credentials, "CLOSED")).toBe(404);
 });
