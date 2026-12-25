@@ -111,6 +111,15 @@ test("a volatile field leaves the seeded body of every list item", () => {
   ).toEqual({ data: [{ id: "k1" }, { id: "k2" }], nextCursor: null });
 });
 
+test("a nested volatile field drops only that field and ignores bodies without its parent", () => {
+  const field = ["passwordSessions", "sessions"];
+  expect(
+    withoutField({ passwordSessions: { sessions: 4, people: 2 } }, field),
+  ).toEqual({ passwordSessions: { people: 2 } });
+  const before = { passwordSignIn: true };
+  expect(withoutField(before, field)).toStrictEqual(before);
+});
+
 test("every secret a response can carry is redacted by its key", () => {
   const answer = {
     secret: "whsec_webhook",
