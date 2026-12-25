@@ -88,7 +88,10 @@ function descriptionSync({
     latest = snapshot;
     if (saving) return;
     const outcome = receiveSnapshot(draft, snapshot, text, normalize);
-    if (outcome.kind === "replace-editor") replaceEditor(outcome.markdown);
+    if (outcome.kind === "replace-editor") {
+      if (screen?.editor.current?.hasFocus()) return;
+      replaceEditor(outcome.markdown);
+    }
     settle(outcome.draft);
   };
   const send = async (save: Save): Promise<DescriptionDraft> => {
@@ -152,6 +155,10 @@ function descriptionSync({
       settle(draft);
       void flush();
     },
+    blurred: () => {
+      receive(latest);
+      void flush();
+    },
     edited: (markdown: string) => {
       text = markdown;
       clearTimeout(timer);
@@ -211,7 +218,7 @@ export function TaskDescription({
         placeholder="Add description…"
         mentions={mentions}
         onChange={sync.edited}
-        onBlur={() => void sync.flush()}
+        onBlur={sync.blurred}
       />
       {shown.conflict === null ? null : (
         <div

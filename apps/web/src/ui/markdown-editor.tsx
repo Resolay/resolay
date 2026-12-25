@@ -212,6 +212,8 @@ export function MarkdownEditor({
   });
 
   useImperativeHandle(ref, () => ({
+    hasFocus: () =>
+      editorScope.current?.contains(document.activeElement) ?? false,
     setMarkdown: (markdown) => {
       const current = view.current;
       if (current === null) return;
@@ -231,16 +233,19 @@ export function MarkdownEditor({
     const positioned = frame.current;
     const scope = editorScope.current;
     if (element === null || positioned === null || scope === null) return;
-    const dismissPopupsOnFocusOut = (event: FocusEvent) => {
+    const leave = (event: FocusEvent) => {
       if (
-        !sessionEnded() &&
-        !scope.contains(event.relatedTarget as globalThis.Node | null)
-      ) {
+        sessionEnded() ||
+        scope.contains(event.relatedTarget as globalThis.Node | null)
+      )
+        return;
+      if (!scope.contains(document.activeElement)) {
         setBar(null);
         setLink(null);
       }
+      latest.current.onBlur?.();
     };
-    scope.addEventListener("focusout", dismissPopupsOnFocusOut);
+    scope.addEventListener("blur", leave, true);
     const setMenu = (next: Menu | null) => {
       menuRef.current = next;
       setMenuState(next);
@@ -495,7 +500,6 @@ export function MarkdownEditor({
             if (!scope.contains(event.relatedTarget as globalThis.Node | null))
               setBar(null);
             setMenu(null);
-            latest.current.onBlur?.();
             return false;
           },
         },
@@ -528,7 +532,7 @@ export function MarkdownEditor({
       window.removeEventListener("resize", followCaret);
       window.visualViewport?.removeEventListener("resize", followCaret);
       window.visualViewport?.removeEventListener("scroll", followCaret);
-      scope.removeEventListener("focusout", dismissPopupsOnFocusOut);
+      scope.removeEventListener("blur", leave, true);
       editor.destroy();
     };
   }, []);

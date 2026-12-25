@@ -47,7 +47,7 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 
 A visible page shows what other people and agents change within 10 seconds, without a reload. This covers task pages, team lists and boards, My tasks, the list of teams, the Inbox and its unread count.
 
-- What you type, the focus, and the scroll position stay as they are. If someone moves the task that has the focus to another group, the focus follows it. If the description that you are editing changes, the page shows the newer version below your text and lets you choose.
+- What you type, the focus, and the scroll position stay as they are. If someone moves the task that has the focus to another group, the focus follows it. If someone changes the description while you are in its editor, the text, the caret, and the link field stay as they are, and the newer version appears when you leave the editor. If you changed the text too, the page shows the newer version below yours and lets you choose.
 - While a menu, a dialog, or the link field of the text editor is open, the page waits. It shows the changes within 5 seconds after you close it.
 - A hidden or offline tab asks for nothing, and catches up when you return to it. If the server does not answer, the page asks again after a minute.
 - **Activity**, **Projects**, all settings pages, and the list of changes through an app connection on a task page do not follow changes. They load again when you open them, or when you return to the window after more than 30 seconds.

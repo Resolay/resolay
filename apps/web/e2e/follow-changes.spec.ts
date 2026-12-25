@@ -4,6 +4,7 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  getTaskRoute,
   listStatusesRoute,
   setProjectMemberRoute,
   type UpdateTask,
@@ -12,7 +13,7 @@ import {
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 
 const nextQuestion = (page: Page) => page.clock.fastForward(5_000);
 
@@ -229,8 +230,119 @@ test("the link field of the editor keeps its address while another person change
   expect(asked).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(address).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Comment", exact: true }).click();
   await nextQuestion(page);
   await expect(description).toHaveText("See the new shop");
+});
+
+async function openDescription(page: Page, description: string) {
+  const { api, create, change } = await setUp(page);
+  const { identifier } = await create("Lay the path", { description });
+  await page.goto(`/tasks/${identifier}`);
+  const editor = page.getByRole("textbox", { name: "Description" });
+  await editor.click();
+  return {
+    editor,
+    comment: page.getByRole("textbox", { name: "Comment", exact: true }),
+    saved: async () =>
+      (await api.request(getTaskRoute, { params: { ref: identifier } }))
+        .description,
+    changeElsewhere: (text: string) =>
+      change(identifier, { title: "Lay the new path", description: text }),
+    arrived: () =>
+      expect(
+        page.getByRole("heading", { name: "Lay the new path", level: 1 }),
+      ).toHaveCount(1),
+  };
+}
+
+const switchWindow = (field: Locator) =>
+  field.evaluate((element) => element.dispatchEvent(new FocusEvent("blur")));
+
+test("the caret in the description stays when another person changes the text, and typing on leads to a choice", async ({
+  page,
+}) => {
+  const { editor, saved, changeElsewhere, arrived } = await openDescription(
+    page,
+    "Sand gravel",
+  );
+  await expect(async () => {
+    await page.keyboard.press("Home");
+    for (const _ of "Sand ") await page.keyboard.press("ArrowRight");
+    expect(await page.evaluate(() => getSelection()?.anchorOffset)).toBe(
+      "Sand ".length,
+    );
+  }).toPass();
+  await changeElsewhere("Bark");
+  await nextQuestion(page);
+  await arrived();
+  await switchWindow(editor);
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("and ");
+  await expect(editor).toHaveText("Sand and gravel");
+  await page.clock.fastForward(1_000);
+  const choice = page
+    .getByRole("region", { name: "Description" })
+    .getByRole("alert");
+  await expect(choice).toContainText("Bark");
+  await expect(editor).toHaveText("Sand and gravel");
+  expect(await saved()).toBe("Bark");
+  await choice.getByRole("button", { name: "Keep my version" }).click();
+  await expect.poll(saved).toBe("Sand and gravel");
+});
+
+test("the description shows another person's text once the focus leaves the editor and its toolbar", async ({
+  page,
+}) => {
+  const { editor, comment, changeElsewhere, arrived } = await openDescription(
+    page,
+    "Sand gravel",
+  );
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Alt+F10");
+  const bold = page.getByRole("button", { name: "Bold" });
+  await expect(bold).toBeFocused();
+  await changeElsewhere("Bark");
+  await nextQuestion(page);
+  await arrived();
+  await switchWindow(bold);
+  await expect(bold).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveText("Sand gravel");
+  expect(await page.evaluate(() => `${getSelection()}`.trim())).toBe(
+    "Sand gravel",
+  );
+  await comment.click();
+  await expect(editor).toHaveText("Bark");
+  await expect(comment).toBeFocused();
+});
+
+test("a half-typed link in the description stays when the page reads again on return to its window", async ({
+  page,
+}) => {
+  const { editor, comment, changeElsewhere, arrived } = await openDescription(
+    page,
+    "Sand gravel",
+  );
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+k");
+  const address = page.getByLabel("Link", { exact: true });
+  await address.fill("https://example.com/sa");
+  await changeElsewhere("Bark");
+  await switchWindow(address);
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await arrived();
+  await expect(address).toBeFocused();
+  await page.keyboard.type("nd");
+  await expect(address).toHaveValue("https://example.com/sand");
+  await expect(editor).toHaveText("Sand gravel");
+  await comment.click();
+  await expect(address).toHaveCount(0);
+  await expect(editor).toHaveText("Bark");
 });
 
 test("the team settings keep a name being typed while another person changes the team's key", async ({
