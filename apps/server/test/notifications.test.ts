@@ -1136,6 +1136,59 @@ describe("the inbox", () => {
     ]);
   });
 
+  test("restoring an archived notification brings back what was archived with it, as read as it was, and leaves an earlier archive and newer activity alone", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const move = async (id: string | undefined, to: "archive" | "restore") =>
+      (
+        await act(
+          workspace,
+          ada.credentials,
+          "POST",
+          `/api/v1/notifications/${id}/${to}`,
+        )
+      ).status;
+    const archivedRows = async () =>
+      (await rowsOf(workspace, ada.id)).map((row) => row.archived_at !== null);
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [first] = await inbox(workspace, ada.credentials);
+    expect(await move(first?.id, "archive")).toBe(204);
+    await comment(workspace, bob.credentials, task.id, "two");
+    const [second] = await inbox(workspace, ada.credentials);
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${second?.id}`,
+      { read: true },
+    );
+    await comment(workspace, bob.credentials, task.id, "three");
+    const [third] = await inbox(workspace, ada.credentials);
+    expect(await move(third?.id, "archive")).toBe(204);
+    await comment(workspace, bob.credentials, task.id, "four");
+    expect(await archivedRows()).toEqual([true, true, true, false]);
+
+    expect(await move(third?.id, "restore")).toBe(204);
+    expect(await archivedRows()).toEqual([true, false, false, false]);
+    expect(
+      (await rowsOf(workspace, ada.id)).map((row) => row.read_at !== null),
+    ).toEqual([false, true, false, false]);
+    expect(await move(third?.id, "restore")).toBe(204);
+    expect(await archivedRows()).toEqual([true, false, false, false]);
+    refused(
+      await act(
+        workspace,
+        bob.credentials,
+        "POST",
+        `/api/v1/notifications/${first?.id}/restore`,
+      ),
+      "not-found",
+    );
+  });
+
   test("a notification of a task the reader can no longer read is hidden and cannot be changed", async () => {
     const { workspace, ada, bob } = await team();
     const task = await newTask(workspace, ada.credentials, {
@@ -1588,6 +1641,7 @@ describe("who may use the notification routes", () => {
       ["GET", "/api/v1/notifications"],
       ["PATCH", `/api/v1/notifications/${id}`, { read: true }],
       ["POST", `/api/v1/notifications/${id}/archive`],
+      ["POST", `/api/v1/notifications/${id}/restore`],
       ["POST", "/api/v1/notifications/read-all", { upToId: id }],
       ["POST", "/api/v1/notifications/archive-read", { upToId: id }],
       ["GET", "/api/v1/me/notification-settings"],
@@ -1627,6 +1681,7 @@ describe("who may use the notification routes", () => {
     const writes: [string, string, unknown?][] = [
       ["PATCH", `/api/v1/notifications/${shown?.id}`, { read: true }],
       ["POST", `/api/v1/notifications/${shown?.id}/archive`],
+      ["POST", `/api/v1/notifications/${shown?.id}/restore`],
       ["POST", "/api/v1/notifications/read-all", { upToId: shown?.id }],
       ["POST", "/api/v1/notifications/archive-read", { upToId: shown?.id }],
       ["PATCH", "/api/v1/me/notification-settings", {}],

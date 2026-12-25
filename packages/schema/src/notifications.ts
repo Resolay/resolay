@@ -332,6 +332,21 @@ export const archiveNotificationRoute = createRoute({
   },
 });
 
+export const restoreNotificationRoute = createRoute({
+  method: "post",
+  path: "/api/v1/notifications/{id}/restore",
+  operationId: "restoreNotification",
+  security: authenticated,
+  request: { params: notificationParams },
+  responses: {
+    ...archiveNotificationRoute.responses,
+    204: {
+      description:
+        "The notifications that were archived together with this one are back in the inbox, not snoozed. Nothing changes if this one is not archived.",
+    },
+  },
+});
+
 export const readAllNotificationsRoute = createRoute({
   method: "post",
   path: "/api/v1/notifications/read-all",

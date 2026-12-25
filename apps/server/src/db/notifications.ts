@@ -342,6 +342,21 @@ export async function archiveGroup(
   await updateInIdOrder(db, groupUpTo(reader, named), archivedNow);
 }
 
+export async function restoreGroup(
+  db: Queryable,
+  reader: Actor,
+  id: NotificationId,
+): Promise<void> {
+  await updateInIdOrder(
+    db,
+    and(
+      eq(notification.userId, reader.id as ActorId),
+      sql`(${notification.taskId}, ${notification.archivedAt}) = (SELECT named.task_id, named.archived_at FROM ${notification} named WHERE named.id = ${id})`,
+    ),
+    { archivedAt: null },
+  );
+}
+
 function inTab(tab: InboxTab, eventSeq: number): SQL {
   const bound =
     tab === "priority" ? sql`AND held.event_seq <= ${eventSeq}` : sql``;

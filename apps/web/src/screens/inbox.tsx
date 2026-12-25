@@ -6,6 +6,7 @@ import {
   type NotificationId,
   type NotificationsUpTo,
   readAllNotificationsRoute,
+  restoreNotificationRoute,
   type UpdateNotification,
   updateNotificationRoute,
 } from "@resolay/schema";
@@ -42,42 +43,71 @@ import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { NotificationIcon } from "../ui/icons.tsx";
-import { Menu, MenuContent } from "../ui/menu.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 import { When } from "../ui/when.tsx";
 
-function useInboxChanges() {
+type Undo = {
+  done: string;
+  task: Notification["task"];
+  revert: () => void;
+  held?: boolean;
+  reverting?: boolean;
+};
+
+const undoShownMs = 8000;
+
+type Change = { send: () => Promise<unknown>; undo?: Undo };
+
+function useInboxChanges(offerUndo: (undo: Undo) => void) {
   const queryClient = useQueryClient();
   const change = useMutation({
-    mutationFn: (send: () => Promise<unknown>) => send(),
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    mutationFn: ({ send }: Change) => send(),
+    onSettled: async (_answer, error, { undo }) => {
+      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      if (error === null && undo !== undefined) offerUndo(undo);
+    },
     scope: { id: "notifications" },
   });
+  const send = (request: Change["send"], undo?: Undo) =>
+    change.mutate({ send: request, ...(undo && { undo }) });
+  const update = (id: NotificationId, body: UpdateNotification) =>
+    api.request(updateNotificationRoute, { params: { id }, body });
   return {
     error: change.error,
-    update: (id: NotificationId, body: UpdateNotification) => {
-      if (body.read !== undefined) {
-        const readAt = body.read ? new Date().toISOString() : null;
-        queryClient.setQueryData(inboxQuery.queryKey, (items) =>
-          items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
-        );
-      }
-      change.mutate(() =>
-        api.request(updateNotificationRoute, { params: { id }, body }),
+    markRead: (id: NotificationId, read: boolean) => {
+      const readAt = read ? new Date().toISOString() : null;
+      queryClient.setQueryData(inboxQuery.queryKey, (items) =>
+        items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
       );
+      send(() => update(id, { read }));
     },
-    archive: (id: NotificationId) =>
-      change.mutate(() =>
-        api.request(archiveNotificationRoute, { params: { id } }),
-      ),
+    snooze: (
+      { id, task, snoozedUntilAt }: Notification,
+      until: string | null,
+    ) =>
+      send(() => update(id, { snoozedUntilAt: until }), {
+        done: until === null ? "Unsnoozed" : "Snoozed",
+        task,
+        revert: () => send(() => update(id, { snoozedUntilAt })),
+      }),
+    archive: ({ id, task, snoozedUntilAt }: Notification) =>
+      send(() => api.request(archiveNotificationRoute, { params: { id } }), {
+        done: "Archived",
+        task,
+        revert: () =>
+          send(async () => {
+            await api.request(restoreNotificationRoute, { params: { id } });
+            await update(id, { snoozedUntilAt });
+          }),
+      }),
     readAll: (body: NotificationsUpTo) =>
-      change.mutate(() => api.request(readAllNotificationsRoute, { body })),
+      send(() => api.request(readAllNotificationsRoute, { body })),
     archiveRead: (body: NotificationsUpTo) =>
-      change.mutate(() => api.request(archiveReadNotificationsRoute, { body })),
+      send(() => api.request(archiveReadNotificationsRoute, { body })),
   };
 }
 
@@ -135,20 +165,39 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
   const inboxTab = everyItemHasATab(everyGroup) ? tab : undefined;
-  const items = everyGroup.filter(
-    (item) =>
-      (showSnoozed || item.snoozedUntilAt === null) &&
-      (inboxTab === undefined || item.inboxTab === inboxTab),
+  const listed = everyGroup.filter(
+    (item) => showSnoozed || item.snoozedUntilAt === null,
+  );
+  const items = listed.filter(
+    (item) => inboxTab === undefined || item.inboxTab === inboxTab,
   );
   const unreadInOther = unreadCountOf("other", everyGroup);
   const otherTab = useRef<HTMLAnchorElement>(null);
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
   const rememberOpened = useReturnFocus(listRef);
-  const inbox = useInboxChanges();
+  const [undo, setUndo] = useState<Undo | null>(null);
+  const inbox = useInboxChanges(setUndo);
   useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
   const [snoozing, setSnoozing] = useState<Focused | null>(null);
   const focusAfterSnooze = useRef<HTMLElement | null>(null);
+
+  const changeUndo = (change: Partial<Undo>) =>
+    setUndo((shown) => shown && { ...shown, ...change });
+  useEffect(() => {
+    if (undo === null || undo.held) return;
+    const timer = setTimeout(() => setUndo(null), undoShownMs);
+    return () => clearTimeout(timer);
+  }, [undo]);
+  useEffect(() => {
+    if (!undo?.reverting) return;
+    const { id, identifier } = undo.task;
+    if (!listed.some(({ task }) => task.id === id)) return;
+    focusAfterLeaving(
+      listRef.current?.querySelector(`a[href="/tasks/${identifier}"]`) ?? null,
+    );
+    setUndo(null);
+  });
 
   function focusedRow(): Focused | null {
     const shown = Array.from(
@@ -174,7 +223,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
     toggleRead: (focused) => {
       if (focused === null) return;
-      inbox.update(focused.item.id, { read: focused.item.readAt === null });
+      inbox.markRead(focused.item.id, focused.item.readAt === null);
     },
     readAll: () => upToNewestShown(inbox.readAll),
     snooze: (focused) => {
@@ -185,7 +234,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
     archive: (focused) => {
       if (focused === null) return;
       focusAfterLeaving(focused.neighbor);
-      inbox.archive(focused.item.id);
+      inbox.archive(focused.item);
     },
     archiveRead: () => upToNewestShown(inbox.archiveRead),
   };
@@ -203,7 +252,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
 
   function snooze({ item, neighbor }: Focused, until: string | null) {
     if (until !== null && !showSnoozed) focusAfterSnooze.current = neighbor;
-    inbox.update(item.id, { snoozedUntilAt: until });
+    inbox.snooze(item, until);
     setSnoozing(null);
   }
 
@@ -254,6 +303,28 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       <div className="mt-2 empty:hidden">
         <ErrorAlert error={inbox.error} />
       </div>
+      <div
+        role="status"
+        className="fixed bottom-4 left-1/2 z-30 -translate-x-1/2"
+      >
+        {undo && (
+          <div className="flex items-center gap-3 rounded-lg border border-line bg-surface py-1 pr-1 pl-3 text-[13px] shadow-lg">
+            {undo.done}
+            <Button
+              variant="ghost"
+              className="any-pointer-coarse:h-11"
+              onFocus={() => changeUndo({ held: true })}
+              onBlur={() => changeUndo({ held: false })}
+              onClick={() => {
+                changeUndo({ reverting: true });
+                undo.revert();
+              }}
+            >
+              Undo
+            </Button>
+          </div>
+        )}
+      </div>
       {items.length === 0 ? (
         <EmptyState
           title={view.empty}
@@ -280,8 +351,9 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
               item={item}
               onOpen={(click) => {
                 rememberOpened(item.task.identifier, click);
-                if (item.readAt === null) inbox.update(item.id, { read: true });
+                if (item.readAt === null) inbox.markRead(item.id, true);
               }}
+              onCommand={(command) => commands[command](focusedRow())}
             />
           ))}
         </ul>
@@ -310,20 +382,37 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
 function InboxRow({
   item,
   onOpen,
+  onCommand,
 }: {
   item: Notification;
   onOpen: (click: MouseEvent) => void;
+  onCommand: (command: InboxCommand) => void;
 }) {
+  const link = useRef<HTMLAnchorElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const chosen = useRef<InboxCommand | null>(null);
   const unread = item.readAt === null;
   const commentText = item.comment?.text ?? item.comment?.excerpt;
+  const actions = [
+    ["toggleRead", unread ? "Mark as read" : "Mark as unread", "U"],
+    ["snooze", "Snooze…", "H"],
+    ["archive", "Archive", "Backspace"],
+  ] as const;
   return (
-    <li className="border-line border-b last:border-b-0">
+    <li
+      className="group flex border-line border-b last:border-b-0 hover:bg-hover has-focus-visible:bg-hover"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+    >
       <Link
+        ref={link}
         to="/tasks/$identifier"
         params={{ identifier: item.task.identifier }}
         data-row
         onClick={onOpen}
-        className="flex items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover"
+        className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
       >
         <span className="mt-1.5 size-2 shrink-0">
           {unread ? (
@@ -362,6 +451,39 @@ function InboxRow({
           </span>
         </span>
       </Link>
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+        <MenuTrigger
+          aria-label={`Actions for ${item.task.title}`}
+          className="grid w-8 shrink-0 place-items-center text-base text-ink-muted opacity-0 outline-offset-[-2px] hover:text-ink group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 any-pointer-coarse:min-h-11 any-pointer-coarse:w-11 any-pointer-coarse:opacity-100"
+        >
+          <span aria-hidden>⋯</span>
+        </MenuTrigger>
+        <MenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            link.current?.focus();
+            if (chosen.current !== null) onCommand(chosen.current);
+            chosen.current = null;
+          }}
+        >
+          {actions.map(([command, label, key]) => (
+            <MenuItem
+              key={command}
+              aria-keyshortcuts={key}
+              className="any-pointer-coarse:h-11"
+              onSelect={() => {
+                chosen.current = command;
+              }}
+            >
+              {label}
+              <kbd aria-hidden className="ml-auto text-xs text-ink-muted">
+                {key}
+              </kbd>
+            </MenuItem>
+          ))}
+        </MenuContent>
+      </Menu>
     </li>
   );
 }
