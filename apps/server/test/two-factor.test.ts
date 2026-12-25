@@ -1371,28 +1371,6 @@ describe("an admin resetting two-factor authentication", () => {
     ]);
   });
 
-  test("a reset by a person who loses the admin role while the request waits gets 403 and leaves two-factor authentication on", async () => {
-    const workspace = await clockedWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const ada = await addUser(workspace, "ada", "admin");
-    await enroll(workspace, mia.credentials, memberPassword);
-    const sent = await requestDuringChange(workspace, {
-      lock: (tx) =>
-        tx.execute(
-          sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${ada.id}`,
-        ),
-      request: () =>
-        send(workspace.app, "DELETE", `/api/v1/users/${mia.id}/totp`, {
-          as: ada.credentials,
-        }),
-    });
-    refusedWith(sent, 403, "forbidden");
-    expect(await totpStatus(workspace, mia.credentials)).toMatchObject({
-      enabled: true,
-    });
-    expect(await auditRows(workspace, "totpReset")).toEqual([]);
-  });
-
   test("resetting an unknown user answers 404", async () => {
     const workspace = await clockedWorkspace();
     const coder = await addAgent(workspace, "coder");

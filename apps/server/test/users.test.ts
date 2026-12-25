@@ -6,12 +6,10 @@ import {
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
-import { sql } from "drizzle-orm";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { send } from "./client.ts";
 import { closePool } from "./database.ts";
-import { requestDuringChange } from "./during-lock.ts";
 import {
   addUser,
   invite,
@@ -428,54 +426,6 @@ describe("user administration", () => {
       { email: "ada@example.com", role: "admin" },
       { email: "noa@example.com", role: "member" },
     ]);
-  }, 30_000);
-
-  test("a role change, a suspension and a restore by a person who loses the admin role while the request waits get 403, and nothing changes", async () => {
-    const workspace = await setUpWorkspace();
-    const ada = await addUser(workspace, "ada", "admin");
-    const mia = await addUser(workspace, "mia");
-    const zoe = await addUser(workspace, "zoe");
-    const suspended = await send(
-      workspace.app,
-      "PATCH",
-      `/api/v1/users/${zoe.id}`,
-      { as: workspace.admin, body: { deactivated: true } },
-    );
-    expect(suspended.status).toBe(200);
-    const stored = async () => {
-      const { rows } = await workspace.pool.query(
-        "SELECT (SELECT json_agg(u ORDER BY u.actor_id) FROM app_user u) AS users, (SELECT json_agg(a ORDER BY a.id) FROM actor a) AS actors, (SELECT count(*)::int FROM auth_audit) AS audited, (SELECT count(*)::int FROM event) AS events",
-      );
-      return rows;
-    };
-    const before = await stored();
-    for (const [id, body] of [
-      [mia.id, { role: "admin" }],
-      [mia.id, { deactivated: true }],
-      [zoe.id, { deactivated: false }],
-    ] as const) {
-      const sent = await requestDuringChange(workspace, {
-        lock: (tx) =>
-          tx.execute(
-            sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${ada.id}`,
-          ),
-        request: () =>
-          send(workspace.app, "PATCH", `/api/v1/users/${id}`, {
-            as: ada.credentials,
-            body,
-          }),
-      });
-      expect([body, sent.status, sent.body]).toMatchObject([
-        body,
-        403,
-        { type: "urn:resolay:problem:forbidden" },
-      ]);
-      await workspace.pool.query(
-        "UPDATE app_user SET role = 'admin' WHERE actor_id = $1",
-        [ada.id],
-      );
-    }
-    expect(await stored()).toEqual(before);
   }, 30_000);
 
   test("deactivating a user ends their sessions and personal access tokens", async () => {

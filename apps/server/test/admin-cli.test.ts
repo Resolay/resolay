@@ -315,6 +315,21 @@ describe("resolay-server admin", () => {
     30_000,
   );
 
+  test("a two-factor reset by an owner whose deactivation was stored while the reset waited gets 403", async () => {
+    const workspace = await setUpWorkspace();
+    const ada = await addUser(workspace, "ada", "admin");
+    const outcomes = await runInLockOrder<unknown>(
+      workspace,
+      await holdOwnerRows(workspace),
+      deactivation(workspace, "root@example.com"),
+      () =>
+        send(workspace.app, "DELETE", `/api/v1/users/${ada.id}/totp`, {
+          as: workspace.admin,
+        }).then(({ status }) => status),
+    );
+    expect(outcomes).toEqual(["deactivated", 403]);
+  }, 30_000);
+
   test("deactivate works on the break-glass admin and ends its access", async () => {
     const workspace = await setUpWorkspace();
     await addUser(workspace, "ada", "admin");
