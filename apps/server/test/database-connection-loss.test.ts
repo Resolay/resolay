@@ -176,11 +176,38 @@ test("transactions that cannot begin leave the pool its connections", async () =
   expect(rows).toEqual([{ x: 1 }]);
 });
 
+function answerListen(
+  pool: pg.Pool,
+  answer: (
+    client: pg.PoolClient,
+    listen: () => Promise<unknown>,
+  ) => Promise<unknown>,
+) {
+  pool.on("connect", (client) => {
+    client.on("error", () => {});
+    const query = client.query.bind(client);
+    client.query = ((...args: Parameters<typeof query>) => {
+      if (!String(args[0]).startsWith("LISTEN ")) return query(...args);
+      client.query = query;
+      return answer(client, async () => query(...args));
+    }) as typeof client.query;
+  });
+}
+
+const refuse = (client: pg.PoolClient) =>
+  client.query("DO $$ BEGIN RAISE 'LISTEN refused'; END $$");
+
+function hurryPolls() {
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  onTestFinished(() => stderr.mockRestore());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+}
+
 test.each([
   {
     failure: "is refused",
-    fail: (client: pg.PoolClient) =>
-      client.query("DO $$ BEGIN RAISE 'LISTEN refused'; END $$"),
+    fail: refuse,
   },
   {
     failure: "is answered with the end of its connection",
@@ -205,20 +232,11 @@ test.each([
       connectionTimeoutMillis: 2_000,
     });
     let failures = 0;
-    pool.on("connect", (client) => {
-      client.on("error", () => {});
-      const query = client.query.bind(client);
-      client.query = ((...args: Parameters<typeof query>) => {
-        if (!String(args[0]).startsWith("LISTEN ")) return query(...args);
-        failures += 1;
-        client.query = query;
-        return fail(client);
-      }) as typeof client.query;
+    answerListen(pool, (client) => {
+      failures += 1;
+      return fail(client);
     });
-    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-    onTestFinished(() => stderr.mockRestore());
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    onTestFinished(() => void vi.useRealTimers());
+    hurryPolls();
     const stop = await startDispatcher(pool, dispatcherFor(workspace));
     onTestFinished(stop);
 
@@ -237,3 +255,46 @@ test.each([
   },
   20_000,
 );
+
+test("a late error of a listener that was given back leaves the next one in place", async () => {
+  const workspace = await setUpWorkspace();
+  const pool = createTestPool(workspace.url);
+  const listeners: pg.PoolClient[] = [];
+  answerListen(pool, (client, listen) => {
+    listeners.push(client);
+    return listeners.length === 1 ? refuse(client) : listen();
+  });
+  hurryPolls();
+  onTestFinished(await startDispatcher(pool, dispatcherFor(workspace)));
+  await expect
+    .poll(() => {
+      vi.advanceTimersByTime(pollIntervalMs);
+      return listeners.length;
+    })
+    .toBe(2);
+
+  const givenBack = vi.fn();
+  pool.on("release", (_, client) => givenBack(client === listeners[1]));
+  pool.on("error", () => {});
+  listeners[0]?.emit("error", new Error("late"));
+  expect(givenBack).not.toHaveBeenCalledWith(true);
+});
+
+test("a connection that ends after the dispatcher stopped is an idle connection of the pool", async () => {
+  const workspace = await setUpWorkspace();
+  const pool = createTestPool(workspace.url);
+  const lost = Promise.withResolvers<Error>();
+  pool.on("error", lost.resolve);
+  let listener: pg.PoolClient | undefined;
+  answerListen(pool, (client, listen) => {
+    listener = client;
+    return listen();
+  });
+  const stop = await startDispatcher(pool, dispatcherFor(workspace));
+  await stop();
+
+  await terminate(workspace, [
+    (listener as unknown as { processID: number }).processID,
+  ]);
+  expect(await lost.promise).toMatchObject({ code: "57P01" });
+});

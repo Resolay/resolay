@@ -1443,7 +1443,7 @@ export async function startDispatcher(
   let listener: pg.PoolClient | null = null;
   const loseListener = (error: unknown) => {
     process.stderr.write(`dispatcher listener: ${String(error)}\n`);
-    listener?.release(true);
+    listener?.off("error", loseListener).release(true);
     listener = null;
   };
   const listen = async () => {
@@ -1497,7 +1497,7 @@ export async function startDispatcher(
     running = false;
     wake();
     await loop;
-    listener?.release();
+    listener?.off("error", loseListener).release();
     await Promise.allSettled(inFlight.keys());
   };
 }
