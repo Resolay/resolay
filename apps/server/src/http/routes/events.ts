@@ -14,17 +14,21 @@ import {
   isNotNull,
   lt,
   min,
+  or,
   sql,
 } from "drizzle-orm";
 import { auditCutoff } from "../../auth/audit.ts";
 import { liveGrant } from "../../auth/oauth/grant-access.ts";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
+import { reachesEveryTeam } from "../../db/projects.ts";
 import {
   connectionEvent,
   event,
   eventLogHead,
   oauthGrant,
+  task,
 } from "../../db/schema.ts";
+import { readableBy } from "../../db/tasks.ts";
 import { toEvent } from "../../events/log.ts";
 import {
   shownTo,
@@ -110,6 +114,10 @@ export function registerEventRoutes(
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const { after } = start;
+    const visible = or(
+      reachesEveryTeam(auth.caller),
+      sql`exists (select 1 from ${task} where ${task.id} = ${connectionEvent.taskId} and ${readableBy(auth.caller)})`,
+    );
     const [last] =
       after === null
         ? []
@@ -120,6 +128,7 @@ export function registerEventRoutes(
               and(
                 eq(connectionEvent.eventId, after),
                 gte(connectionEvent.occurredAt, auditCutoff),
+                visible,
               ),
             );
     if (after !== null && !last) {
@@ -150,6 +159,7 @@ export function registerEventRoutes(
       .where(
         and(
           gte(connectionEvent.occurredAt, auditCutoff),
+          visible,
           taskId === undefined ? undefined : eq(connectionEvent.taskId, taskId),
           last && lt(connectionEvent.seq, last.seq),
         ),

@@ -14,6 +14,7 @@ import {
   transactWithEvents,
 } from "../src/events/log.ts";
 import { unknownCursor } from "../src/http/pagination.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
@@ -561,6 +562,53 @@ describe("GET /connection-events", () => {
         unknownCursor,
       ]);
     }
+  });
+
+  test("an admin who is not an owner lists only the events of tasks they can read, and an owner lists every event", async () => {
+    const { workspace, project, mia, grant } = await connectedTeam();
+    const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+    await setMember(workspace, "ENG", ada.id);
+    const ops = await createProject(workspace, mia.credentials, "OPS");
+    const save = async (projectId: string, title: string) =>
+      taskOf(
+        await callTool(workspace, grant, "save_task", { projectId, title }),
+      );
+    const readable = await save(project.id, "Parse");
+    const hidden = await save(ops.id, "Rotate the keys");
+    const labelled = await send(workspace.app, "POST", "/api/v1/labels", {
+      as: grant,
+      mcpEndpoint: "/mcp",
+      body: { name: "urgent", color: "#2f80ed", projectId: ops.id },
+    });
+    expect(labelled.status, labelled.text).toBe(201);
+    const read = (as: Credentials, query = "") =>
+      send(workspace.app, "GET", `/api/v1/connection-events?${query}`, { as });
+    const list = async (as: Credentials, query = "") => {
+      const sent = await read(as, query);
+      expect(sent.status, sent.text).toBe(200);
+      return page(ConnectionEvent).parse(sent.body);
+    };
+    const tasksOf = ({ data }: Awaited<ReturnType<typeof list>>) =>
+      data.map(({ type, taskId }) => [type, taskId]);
+    expect(tasksOf(await list(workspace.admin))).toEqual([
+      ["label.created", null],
+      ["task.created", hidden.id],
+      ["task.created", readable.id],
+    ]);
+    expect(tasksOf(await list(ada.credentials))).toEqual([
+      ["task.created", readable.id],
+    ]);
+    expect(tasksOf(await list(ada.credentials, `taskId=${hidden.id}`))).toEqual(
+      [],
+    );
+    const { nextCursor } = await list(workspace.admin, "limit=2");
+    expect(
+      tasksOf(await list(workspace.admin, `cursor=${nextCursor}`)),
+    ).toEqual([["task.created", readable.id]]);
+    expect(
+      refused(await read(ada.credentials, `cursor=${nextCursor}`), "validation")
+        .errors,
+    ).toEqual([unknownCursor]);
   });
 
   test.each([

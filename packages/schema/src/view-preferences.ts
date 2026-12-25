@@ -21,9 +21,12 @@ export const ViewPreferencesType = z
   });
 export type ViewPreferencesType = z.infer<typeof ViewPreferencesType>;
 
+export const TeamViewType = z.enum(["allTasks", "activeTasks", "backlog"]);
+export type TeamViewType = z.infer<typeof TeamViewType>;
+
 export const ViewType = z
   .enum([
-    "allTasks",
+    ...TeamViewType.options,
     "myTasks",
     "myTasksCreatedByMe",
     "myTasksSubscribedTo",
@@ -31,7 +34,7 @@ export const ViewType = z
   ])
   .openapi("ViewType", {
     description:
-      "`allTasks` is a project's task view. The others are the tabs of My tasks.",
+      "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks.",
   });
 export type ViewType = z.infer<typeof ViewType>;
 
@@ -87,19 +90,23 @@ const myTasksPreferences = {
 
 const myTasksTab = z.strictObject(myTasksPreferences).partial();
 
+const teamView = z
+  .strictObject({
+    layout,
+    taskGrouping: taskGrouping.extract(["status", "priority", "none"]),
+    viewOrdering: taskViewOrdering,
+    viewOrderingDirection,
+    fieldPriority,
+    fieldAssignee,
+    showEmptyGroupsList,
+    showEmptyGroupsBoard,
+  })
+  .partial();
+
 export const viewPreferencesOf = {
-  allTasks: z
-    .strictObject({
-      layout,
-      taskGrouping: taskGrouping.extract(["status", "priority", "none"]),
-      viewOrdering: taskViewOrdering,
-      viewOrderingDirection,
-      fieldPriority,
-      fieldAssignee,
-      showEmptyGroupsList,
-      showEmptyGroupsBoard,
-    })
-    .partial(),
+  allTasks: teamView,
+  activeTasks: teamView,
+  backlog: teamView,
   myTasks: myTasksTab,
   myTasksCreatedByMe: myTasksTab,
   myTasksSubscribedTo: myTasksTab,
@@ -133,7 +140,7 @@ export const ViewPreferences = z
     viewType: ViewType,
     projectId: z.nullable(ProjectId).openapi({
       description:
-        "The project of an `allTasks` view. Null for the other view types.",
+        "The project of an `allTasks`, `activeTasks` or `backlog` view. Null for the other view types.",
     }),
     preferences: ViewPreferencesValues,
     createdAt: z.iso.datetime(),
@@ -153,11 +160,15 @@ function creating<View extends ViewType>(viewType: View) {
   });
 }
 
+const ofProject = {
+  project: ProjectKey.openapi({ description: projectKeyDescription }),
+};
+
 export const CreateViewPreferences = z
   .discriminatedUnion("viewType", [
-    creating("allTasks").extend({
-      project: ProjectKey.openapi({ description: projectKeyDescription }),
-    }),
+    creating("allTasks").extend(ofProject),
+    creating("activeTasks").extend(ofProject),
+    creating("backlog").extend(ofProject),
     creating("myTasks"),
     creating("myTasksCreatedByMe"),
     creating("myTasksSubscribedTo"),
@@ -165,7 +176,7 @@ export const CreateViewPreferences = z
   ])
   .openapi("CreateViewPreferences", {
     description:
-      "Each view type takes only its own keys and values. `allTasks` needs `project`, and the other view types take none.",
+      "Each view type takes only its own keys and values. `allTasks`, `activeTasks` and `backlog` need `project`, and the other view types take none.",
   });
 export type CreateViewPreferences = z.infer<typeof CreateViewPreferences>;
 
@@ -183,12 +194,12 @@ export const ViewPreferencesQuery = z
   .object({
     viewType: ViewType,
     project: ProjectKey.optional().openapi({
-      description: `${projectKeyDescription} Required for \`allTasks\`, and refused for the other view types.`,
+      description: `${projectKeyDescription} Required for \`allTasks\`, \`activeTasks\` and \`backlog\`, and refused for the other view types.`,
     }),
   })
   .refine(
     ({ viewType, project }) =>
-      (viewType === "allTasks") === (project !== undefined),
+      TeamViewType.safeParse(viewType).success === (project !== undefined),
     {
       error:
         "A project's task view needs a project, and only a project's task view takes one.",
