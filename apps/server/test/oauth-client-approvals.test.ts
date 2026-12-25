@@ -681,11 +681,15 @@ test("approving ends grants outside the list and retains loopback grants on a di
   doc.serve([loopback, cb2]);
   const kept = await connect(app, admin, doc.clientId);
   const dropped = await connect(app, admin, doc.clientId, cb2);
+  await connect(app, admin, doc.clientId);
+  await workspace.pool.query(
+    "UPDATE oauth_grant SET scopes = '{read}' WHERE id = (SELECT id FROM oauth_grant ORDER BY id DESC LIMIT 1)",
+  );
   doc.serve([loopback]);
   const first = await fetched(workspace, doc.clientId);
   expect(first.grantsEnding).toEqual({ grants: 1, people: 1 });
   expect(first.connections).toEqual({
-    grants: 1,
+    grants: 2,
     people: 1,
     writable: { grants: 1, people: 1 },
   });
@@ -1301,7 +1305,11 @@ test.each(["while disabled", "on re-approval"])(
         ? [
             {
               action: "oauthClientDocumentApprove",
-              detail: { wasDisabled: true, grantsNarrowed: 1 },
+              detail: {
+                wasDisabled: true,
+                grantsNarrowed: 1,
+                peopleNarrowed: 1,
+              },
             },
             { action: "oauthClientAccessChange" },
           ]
@@ -1403,6 +1411,7 @@ test("lowering an approval narrows its writable grants, including connections ma
     approvalId: id,
     wasDisabled: true,
     grantsNarrowed: 1,
+    peopleNarrowed: 1,
   });
   doc.serve([cb1]);
   await approve(workspace, doc.clientId, 200);

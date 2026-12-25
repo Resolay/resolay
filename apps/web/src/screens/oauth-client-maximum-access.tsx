@@ -112,7 +112,7 @@ export function MaximumAccessRow({
         : current.grants === 0
           ? "No connection of this app can write now."
           : `${grantCount(current)} that can write ${current.grants === 1 ? "is" : "are"} narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.`
-    : "Existing read-only connections stay read-only. Each person approves the app again to allow writing.";
+    : "Read-only connections stay read-only. Each person who needs write access approves the app again.";
   return (
     <>
       <dt>Maximum access</dt>

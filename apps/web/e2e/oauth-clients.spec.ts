@@ -550,7 +550,7 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
       name: `Allow Read & Write for ${name}?`,
     });
     await expect(disabledRaise).toContainText(
-      "Existing read-only connections stay read-only.",
+      "Read-only connections stay read-only. Each person who needs write access approves the app again.",
     );
     await expect(disabledRaise).not.toContainText(
       "The limit applies when the approval is enabled again.",
@@ -687,7 +687,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
     const refused = await write(read.access_token);
     expect(refused.status).toBe(403);
     expect(refused.headers.get("www-authenticate")).toContain(
-      'error="insufficient_scope", scope="read"',
+      'error="insufficient_scope", scope="read write"',
     );
 
     await change.press("Enter");
@@ -695,7 +695,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
       name: `Allow Read & Write for ${name}?`,
     });
     await expect(raise).toContainText(
-      "Existing read-only connections stay read-only. Each person approves the app again to allow writing.",
+      "Read-only connections stay read-only. Each person who needs write access approves the app again.",
     );
     await expect(raise.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");

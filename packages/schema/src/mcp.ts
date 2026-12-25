@@ -70,7 +70,7 @@ export const mcpRoute = mcpEndpointRoute("/mcp", {
   tools: "every Resolay MCP tool",
   scope: "read write",
   forbidden:
-    ' Or a `tools/call` of a tool that writes by a bearer without the scope that tool\'s API call checks, `tasks:write` for `save_task`, `save_task_label`, `save_outcome`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"`. The scope is `read` when the OAuth client\'s maximum access is read.',
+    ' Or a `tools/call` of a tool that writes by a bearer without the scope that tool\'s API call checks, `tasks:write` for `save_task`, `save_task_label`, `save_outcome`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"`. When the OAuth client\'s maximum access is read, the header adds `error_description="The maximum access of this OAuth client is read only."`.',
 });
 
 export const mcpReadOnlyRoute = mcpEndpointRoute("/mcp/readonly", {

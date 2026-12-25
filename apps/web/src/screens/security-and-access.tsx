@@ -208,6 +208,16 @@ function AuthorizedApplications() {
   );
 }
 
+export function dropHeldGrant(client: QueryClient, id: string) {
+  client.setQueriesData<Listed[]>(
+    { predicate: ({ queryKey }) => queryKey.at(-1) === "oauth-grants" },
+    (listed) =>
+      listed?.some((grant) => grant.id === id)
+        ? listed.filter((grant) => grant.id !== id)
+        : undefined,
+  );
+}
+
 export function useRevokeGrant(
   { id }: Listed,
   listKey: QueryKey,
@@ -222,10 +232,7 @@ export function useRevokeGrant(
       }),
     onSuccess: () => {
       onRevoked();
-      queryClient.setQueriesData<Listed[]>(
-        { predicate: ({ queryKey }) => queryKey.at(-1) === "oauth-grants" },
-        (listed) => listed?.filter((grant) => grant.id !== id),
-      );
+      dropHeldGrant(queryClient, id);
       return queryClient.invalidateQueries({ queryKey: listKey, exact: true });
     },
   });
