@@ -160,7 +160,6 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `labels-share-group`         | 422    | A task carries at most one label from each group                             |
 | `dependency-on-itself`       | 422    | A task cannot block itself                                                   |
 | `too-many-pull-requests`     | 422    | A task links at most 20 pull requests                                        |
-| `too-many-chat-channels`     | 422    | A person has at most 20 chat channels of their own                           |
 | `handoff-needs-change`       | 422    | A handoff note is written with its hand-off, as handoffNote                  |
 | `comment-parent-not-on-task` | 422    | A reply answers a comment of the same task                                   |
 | `idempotency-key-reused`     | 422    | This Idempotency-Key came with a different request                           |

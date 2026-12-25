@@ -2,7 +2,6 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   ChatIntegration,
   ChatIntegrationId,
-  chatChannelsPerPerson,
   createMyChatIntegrationRoute,
   createProjectChatIntegrationRoute,
   createTeamChatIntegrationRoute,
@@ -14,10 +13,9 @@ import {
   updateChatIntegrationRoute,
   withTeamId,
 } from "@resolay/schema";
-import { and, asc, count, eq, gt, type SQL, sql } from "drizzle-orm";
-import { rateLimited } from "../../chat/targets.ts";
+import { and, asc, eq, gt, isNotNull, or, type SQL, sql } from "drizzle-orm";
 import { one, type Queryable } from "../../db/client.ts";
-import { holdCallerRole, lockUserAccount } from "../../db/locks.ts";
+import { holdCallerRole } from "../../db/locks.ts";
 import { projectFor, projectKeyIs } from "../../db/projects.ts";
 import {
   chatDelivery,
@@ -228,25 +226,13 @@ export function registerChatIntegrationRoutes(
     if (!(await urlAllowed(egressAllow, request.url))) {
       return problem(c, "egress-blocked");
     }
-    const userId = auth.user.id;
-    const created = await db.transaction(async (tx) => {
-      await lockUserAccount(tx, userId, "change");
-      const { channels } = one(
-        await tx
-          .select({ channels: count() })
-          .from(chatIntegration)
-          .where(eq(chatIntegration.userId, userId)),
-      );
-      if (channels >= chatChannelsPerPerson) return null;
-      return insert(tx, {
-        target: request.target,
-        url: request.url,
-        mentions: request.mentions,
-        userId,
-        createdById: userId,
-      });
+    const created = await insert(db, {
+      target: request.target,
+      url: request.url,
+      mentions: request.mentions,
+      userId: auth.user.id,
+      createdById: auth.user.id,
     });
-    if (!created) return problem(c, "too-many-chat-channels");
     return c.json(created, 201);
   });
 
@@ -310,12 +296,15 @@ export function registerChatIntegrationRoutes(
         for (const messages of [chatDelivery, chatPing]) {
           await tx
             .update(messages)
-            .set({ nextAttemptAt: sql`now()`, lastStatus: null })
+            .set({ nextAttemptAt: sql`now()` })
             .where(
               and(
                 eq(messages.integrationId, id),
                 eq(messages.state, "pending"),
-                eq(messages.lastStatus, rateLimited),
+                or(
+                  isNotNull(messages.lastStatus),
+                  isNotNull(messages.lastError),
+                ),
               ),
             );
         }

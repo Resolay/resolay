@@ -21,7 +21,7 @@ function deletedOnTheChatSide(status: number): boolean {
   return status === 404 || status === 410;
 }
 
-export const rateLimited = 429;
+const rateLimited = 429;
 
 function discordBodyRetryAfterSeconds(body: string): number | null {
   try {

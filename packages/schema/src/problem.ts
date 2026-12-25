@@ -207,10 +207,6 @@ export const problemCatalog = {
     status: 422,
     title: "A task links at most 20 pull requests",
   },
-  "too-many-chat-channels": {
-    status: 422,
-    title: "A person has at most 20 chat channels of their own",
-  },
   "handoff-needs-change": {
     status: 422,
     title: "A handoff note is written with its hand-off, as handoffNote",

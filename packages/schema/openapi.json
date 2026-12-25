@@ -19040,7 +19040,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding.",
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26208,7 +26208,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding.",
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26394,7 +26394,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding.",
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27087,7 +27087,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding.",
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27271,7 +27271,7 @@
             }
           },
           "422": {
-            "description": "`egress-blocked`: The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding. `too-many-chat-channels`: the caller has 20 personal chat integrations or more.",
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27379,7 +27379,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding.",
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29925,7 +29925,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding.",
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
             "content": {
               "application/problem+json": {
                 "schema": {

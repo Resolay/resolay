@@ -1012,7 +1012,7 @@ describe("chat delivery", () => {
       state: "pending",
       attempt: 0,
       lastStatus: 429,
-      lastError: expect.stringMatching(/^rate-limited since /),
+      lastError: null,
     });
     expect(recorded?.waitsSeconds).toBeGreaterThan(800);
   });

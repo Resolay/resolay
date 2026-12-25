@@ -2,9 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
-  chatChannelsPerPerson,
   createAgentRoute,
-  createMyChatIntegrationRoute,
   createTaskRoute,
   listProjectsRoute,
   meRoute,
@@ -13,7 +11,6 @@ import {
 } from "@resolay/schema";
 import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
-import { newReader } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -134,31 +131,6 @@ test("a webhook URL on a private address that the egress allow list does not nam
 
   await page.reload();
   await expect(channels.getByText("No channels.")).toBeVisible();
-});
-
-test("the form says that a person has at most 20 personal channels when they add one more", async ({
-  page,
-}) => {
-  const { api, project } = await firstProject();
-  const reader = await newReader(api, project);
-  const url = "http://127.0.0.1:9/hook";
-  for (let index = 0; index < chatChannelsPerPerson; index += 1) {
-    await reader.api.request(createMyChatIntegrationRoute, {
-      body: { target: "slack", url, mentions: false },
-    });
-  }
-
-  await signIn(page, reader.credentials);
-  await page.goto("/settings/account/notifications");
-  const channels = page.getByRole("region", { name: "Chat channels" });
-  await channels.getByLabel("Webhook URL").fill(url);
-  await channels.getByRole("button", { name: "Add channel" }).click();
-  await expect(channels.getByRole("alert")).toHaveText(
-    "A person has at most 20 chat channels of their own",
-  );
-  await expect(channels.getByRole("listitem")).toHaveCount(
-    chatChannelsPerPerson,
-  );
 });
 
 test("a personal Discord channel whose URL is gone stops posting and tells its creator, and Resume posts again", async ({

@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { urlToHttpOptions } from "node:url";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   createWebhookRoute,
@@ -134,11 +133,6 @@ export async function urlAllowed(
   url: string,
 ): Promise<boolean> {
   const parsed = new URL(url);
-  try {
-    urlToHttpOptions(parsed);
-  } catch {
-    return false;
-  }
   return schemeAllowed(allow, parsed) && resolveAllowed(allow, hostOf(parsed));
 }
 
