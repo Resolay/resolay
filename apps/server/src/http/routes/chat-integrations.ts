@@ -2,6 +2,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   ChatIntegration,
   ChatIntegrationId,
+  chatChannelsPerPerson,
   createMyChatIntegrationRoute,
   createProjectChatIntegrationRoute,
   createTeamChatIntegrationRoute,
@@ -13,9 +14,10 @@ import {
   updateChatIntegrationRoute,
   withTeamId,
 } from "@resolay/schema";
-import { and, asc, eq, gt, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, gt, type SQL, sql } from "drizzle-orm";
+import { rateLimited } from "../../chat/targets.ts";
 import { one, type Queryable } from "../../db/client.ts";
-import { holdCallerRole } from "../../db/locks.ts";
+import { holdCallerRole, lockUserAccount } from "../../db/locks.ts";
 import { projectFor, projectKeyIs } from "../../db/projects.ts";
 import {
   chatDelivery,
@@ -226,13 +228,25 @@ export function registerChatIntegrationRoutes(
     if (!(await urlAllowed(egressAllow, request.url))) {
       return problem(c, "egress-blocked");
     }
-    const created = await insert(db, {
-      target: request.target,
-      url: request.url,
-      mentions: request.mentions,
-      userId: auth.user.id,
-      createdById: auth.user.id,
+    const userId = auth.user.id;
+    const created = await db.transaction(async (tx) => {
+      await lockUserAccount(tx, userId, "change");
+      const { channels } = one(
+        await tx
+          .select({ channels: count() })
+          .from(chatIntegration)
+          .where(eq(chatIntegration.userId, userId)),
+      );
+      if (channels >= chatChannelsPerPerson) return null;
+      return insert(tx, {
+        target: request.target,
+        url: request.url,
+        mentions: request.mentions,
+        userId,
+        createdById: userId,
+      });
     });
+    if (!created) return problem(c, "too-many-chat-channels");
     return c.json(created, 201);
   });
 
@@ -291,6 +305,20 @@ export function registerChatIntegrationRoutes(
           .where(
             and(eq(chatPing.integrationId, id), eq(chatPing.state, "pending")),
           );
+      }
+      if (url !== undefined) {
+        for (const messages of [chatDelivery, chatPing]) {
+          await tx
+            .update(messages)
+            .set({ nextAttemptAt: sql`now()`, lastStatus: null })
+            .where(
+              and(
+                eq(messages.integrationId, id),
+                eq(messages.state, "pending"),
+                eq(messages.lastStatus, rateLimited),
+              ),
+            );
+        }
       }
       const [row] = await tx
         .update(chatIntegration)

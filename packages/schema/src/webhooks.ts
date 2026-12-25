@@ -243,7 +243,7 @@ const forbidden = problemResponse(
   "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
 );
 export const egressBlockedResponse = problemResponse(
-  "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+  "The URL is not https, it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list, or its user name or password is not valid percent-encoding.",
 );
 
 const teamOwnerKeys =

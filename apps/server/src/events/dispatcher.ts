@@ -28,7 +28,11 @@ import { pruneOAuthSignIn } from "../auth/oauth/grants.ts";
 import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
-import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
+import {
+  type ChatTargetRules,
+  chatTargets,
+  rateLimited,
+} from "../chat/targets.ts";
 import {
   type Database,
   type Queryable,
@@ -120,7 +124,9 @@ export const maxAttempts = retryDelaysSeconds.length + 1;
 export const chatRetryDelaysSeconds = retryDelaysSeconds.slice(0, 3);
 export const chatMaxAttempts = chatRetryDelaysSeconds.length + 1;
 export const retryJitter = 0.2;
-const retryAfterStatuses = new Set([429, 502, 504]);
+const retryAfterStatuses = new Set([rateLimited, 502, 504]);
+const rateLimitedSince = "rate-limited since ";
+const rateLimitedMaxMs = 24 * 60 * 60 * 1000;
 export const maxInFlightPerReceiver = 4;
 export const deliveryTimeoutMs = 15_000;
 const claimLeaseSeconds = 60;
@@ -167,6 +173,8 @@ type ClaimedDelivery = {
   key: string;
   prev_seq: string | null;
   attempt: number;
+  last_status: number | null;
+  last_error: string | null;
   claimed_until: string;
   destination?: Record<string, unknown>;
 };
@@ -177,7 +185,7 @@ export type Outcome =
   | { kind: "dropped"; error: string }
   | { kind: "rejected"; status: number; error: string }
   | {
-      kind: "failed";
+      kind: "failed" | "held";
       status: number | null;
       error: string | null;
       retryAfterSeconds: number | null;
@@ -233,6 +241,7 @@ type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   prevSeqColumn: SQL;
   sendable: SQL;
   limitKey?: SQL;
+  waitingOwners?: SQL;
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
@@ -339,7 +348,14 @@ function ownerOfChannel(integrationId: PgColumn): SQL {
   return sql`(SELECT coalesce(i.user_id, i.project_id) FROM ${chatIntegration} i WHERE i.id = ${integrationId})`;
 }
 
+function waitingChannels(messages: typeof chatDelivery | typeof chatPing): SQL {
+  return sql`SELECT ${messages.integrationId} FROM ${messages}
+    WHERE ${messages.state} = 'pending' AND ${messages.nextAttemptAt} > statement_timestamp()
+      AND (${messages.attempt} = 0 OR ${messages.lastStatus} = ${rateLimited})`;
+}
+
 const chatRules = {
+  waitingOwners: sql`${waitingChannels(chatDelivery)} UNION ALL ${waitingChannels(chatPing)}`,
   prevSeqColumn: sql.raw("NULL"),
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
@@ -982,15 +998,22 @@ async function claimDue(
   const key = queue.keyColumn;
   const state = queue.deliveries.state;
   const limitKey = queue.limitKey ?? sql`${owner}`;
+  const maxPerOwner = queue.waitingOwners ? 1 : maxInFlightPerReceiver;
   const claim = sql`
-    WITH ranked AS (
+    WITH due AS (
       SELECT ${owner} AS owner_id, ${key} AS key, next_attempt_at,
         ${limitKey}::text AS limit_key,
-        row_number() OVER (PARTITION BY ${limitKey} ORDER BY ${key}) AS rank
+        row_number() OVER (PARTITION BY ${owner} ORDER BY ${key}) AS turn
       FROM ${queue.deliveries}
       WHERE ${queue.sendable}
         AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
         AND ${limitKey}::text <> ALL(${sql.param(busy)}::text[])
+        ${queue.waitingOwners ? sql`AND ${owner} NOT IN (${queue.waitingOwners})` : sql``}
+    ), ranked AS (
+      SELECT owner_id, key, next_attempt_at, limit_key,
+        row_number() OVER (PARTITION BY limit_key ORDER BY key) AS rank
+      FROM due
+      WHERE turn <= ${maxPerOwner}
     ), chosen AS (
       SELECT ${owner} AS owner_id, ${key} AS key, r.limit_key
       FROM ${queue.deliveries}
@@ -1006,7 +1029,7 @@ async function claimDue(
     WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
       AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
     RETURNING ${owner} AS owner_id, ${key} AS key, chosen.limit_key,
-      ${queue.prevSeqColumn} AS prev_seq, attempt,
+      ${queue.prevSeqColumn} AS prev_seq, attempt, last_status, last_error,
       next_attempt_at::text AS claimed_until`;
   const result =
     queue === emailQueue
@@ -1264,6 +1287,16 @@ async function postToChat(
   sender: ChatSender,
   messageFor: (target: ChatTargetRules) => object,
 ): Promise<void> {
+  const now = (deps.wallNow ?? Date.now)();
+  const since =
+    delivery.last_status === rateLimited ? delivery.last_error : null;
+  if (
+    since !== null &&
+    now - Date.parse(since.slice(rateLimitedSince.length)) >= rateLimitedMaxMs
+  ) {
+    const ended = { kind: "dropped", error: since } as const;
+    return record(deps, queue, delivery, delivery.attempt, ended);
+  }
   delivery.destination = { url: sender.sealedUrl };
   const canWrite = await renewClaimForSend(deps, queue, delivery);
   if (!canWrite) return;
@@ -1276,11 +1309,7 @@ async function postToChat(
     deliveryTimeoutMs,
     { readBody: true, canWrite },
   );
-  await record(
-    deps,
-    queue,
-    delivery,
-    delivery.attempt + 1,
+  const outcome: Outcome =
     result.kind === "failed"
       ? {
           kind: "failed",
@@ -1288,8 +1317,13 @@ async function postToChat(
           error: result.error,
           retryAfterSeconds: null,
         }
-      : target.outcomeOf(result),
-  );
+      : target.outcomeOf(result);
+  if (outcome.kind === "failed" && outcome.status === rateLimited) {
+    const error = since ?? `${rateLimitedSince}${new Date(now).toISOString()}`;
+    const held = { ...outcome, kind: "held" as const, error };
+    return record(deps, queue, delivery, delivery.attempt, held);
+  }
+  await record(deps, queue, delivery, delivery.attempt + 1, outcome);
 }
 
 async function destinationReplaced(
@@ -1325,9 +1359,11 @@ async function record(
   }
   const { receiver } = queue;
   const delay =
-    outcome.kind === "failed"
-      ? nextAttemptDelaySeconds(attempt, deps.random, queue.retryDelays)
-      : null;
+    outcome.kind === "held"
+      ? 1
+      : outcome.kind === "failed"
+        ? nextAttemptDelaySeconds(attempt, deps.random, queue.retryDelays)
+        : null;
   const retryAfter =
     "retryAfterSeconds" in outcome ? (outcome.retryAfterSeconds ?? 0) : 0;
   const reasonByOutcome: Record<typeof outcome.kind, DisabledReason | null> = {
@@ -1335,6 +1371,7 @@ async function record(
     failed: delay === null && receiver?.disabledColumn ? "failing" : null,
     dropped: null,
     rejected: null,
+    held: null,
   };
   const reason = reasonByOutcome[outcome.kind];
   const last = {

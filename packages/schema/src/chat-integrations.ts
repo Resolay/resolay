@@ -149,6 +149,8 @@ const json = <Schema extends z.ZodType>(schema: Schema) => ({
   content: { "application/json": { schema } },
 });
 
+export const chatChannelsPerPerson = 20;
+
 const chatIntegrationParams = z.object({ id: ChatIntegrationId });
 
 const notFound = problemResponse(
@@ -229,7 +231,9 @@ export const createMyChatIntegrationRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: humansOnlyResponse,
-    422: egressBlockedResponse,
+    422: problemResponse(
+      `\`egress-blocked\`: ${egressBlockedResponse.description} \`too-many-chat-channels\`: the caller has ${chatChannelsPerPerson} personal chat integrations or more.`,
+    ),
   },
 });
 
