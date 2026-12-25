@@ -8,9 +8,10 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   actorsQuery,
+  labelsQuery,
   managesProject,
   membersQuery,
   meQuery,
@@ -25,14 +26,22 @@ import {
   boardGrouping,
   type Display,
   emptyGroupsKey,
-  type Layout,
   resolveDisplay,
   sortOf,
   storedDisplay,
   untouched,
 } from "../display-options.ts";
+import { calendarDay } from "../due.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
+import {
+  filtersFromSearch,
+  filterTasks,
+  hasFilters,
+  searchWithFilters,
+  type TaskFilters,
+  type TeamSearch,
+} from "../task-filters.ts";
 import {
   groupRows,
   inTeamView,
@@ -41,10 +50,12 @@ import {
   teamViews,
   withoutEmptyGroups,
 } from "../task-list.ts";
+import { Button } from "../ui/button.tsx";
 import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import {
   type DisplayOptions,
@@ -78,6 +89,7 @@ export async function loadProject(
     queryClient.ensureQueryData(statusesQuery(project.key)),
     queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(membersQuery(project.key)),
+    queryClient.ensureQueryData(labelsQuery(project.key)),
   ]);
 }
 
@@ -87,7 +99,7 @@ export function ProjectScreen({
 }: {
   projectId: ProjectId | null;
   viewType: TeamViewType;
-  layout: Layout | undefined;
+  search: TeamSearch;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project =
@@ -96,22 +108,32 @@ export function ProjectScreen({
   return <ProjectTasks key={project.id} project={project} {...view} />;
 }
 
-function ProjectTasks({
-  layout,
-  ...view
-}: TeamView & { layout: Layout | undefined }) {
+function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const { project, viewType } = view;
   const navigate = useNavigate();
   useComposeProject(project.id);
+  const layout = search.view;
+  const filters = filtersFromSearch(search);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
     layout === undefined ? {} : { layout },
   );
+  const setFilters = (next: TaskFilters) =>
+    void navigate({
+      to: ".",
+      search: searchWithFilters(next, layout),
+      resetScroll: false,
+    });
+  const clearFilters = () => setFilters(filtersFromSearch({}));
   const options: DisplayOptions = {
     ...saved,
     change: (key, value) => {
       if (key === "layout" && layout !== undefined) {
-        void navigate({ to: ".", search: {}, replace: true });
+        void navigate({
+          to: ".",
+          search: searchWithFilters(filters),
+          replace: true,
+        });
       }
       saved.change(key, value);
     },
@@ -128,21 +150,42 @@ function ProjectTasks({
     ...(status && { statusId: status.id }),
   };
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);
+  const filtered = filterTasks(
+    shown.tasks,
+    filters,
+    statuses,
+    calendarDay(new Date()),
+  );
   return (
     <div className="px-4 py-6">
       <ProjectTaskHeader
         project={project}
-        count={tasks.data && shown.tasks.length}
+        count={tasks.data && filtered.length}
         options={options}
         newTask={newTask}
+        filterControl={
+          <TaskFilterMenu
+            projectKey={project.key}
+            filters={filters}
+            statuses={shown.statuses}
+            onChange={setFilters}
+          />
+        }
+      />
+      <TaskFilterChips
+        projectKey={project.key}
+        filters={filters}
+        statuses={statuses}
+        onChange={setFilters}
       />
       {tasks.data !== undefined ? (
         <ProjectTaskResults
           {...view}
-          tasks={shown.tasks}
+          tasks={filtered}
           groupStatuses={shown.statuses}
           display={options.display}
           newTask={newTask}
+          onClearFilters={hasFilters(filters) ? clearFilters : undefined}
         />
       ) : tasks.isError ? (
         <LoadError error={tasks.error} onRetry={() => void tasks.refetch()} />
@@ -194,11 +237,13 @@ function ProjectTaskHeader({
   count,
   options,
   newTask,
+  filterControl,
 }: {
   project: Project;
   count: number | undefined;
   options: DisplayOptions;
   newTask: ComposeContext;
+  filterControl: ReactNode;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   return (
@@ -212,6 +257,7 @@ function ProjectTaskHeader({
           <>
             {project.myRole === null ? <JoinTeam team={project} /> : null}
             <LayoutSwitch options={options} />
+            {filterControl}
             <DisplayMenu options={options} />
           </>
         }
@@ -250,11 +296,13 @@ function ProjectTaskResults({
   groupStatuses,
   display,
   newTask,
+  onClearFilters,
 }: TeamView & {
   tasks: readonly ListedTask[];
   groupStatuses: readonly Status[];
   display: Display;
   newTask: ComposeContext;
+  onClearFilters: (() => void) | undefined;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
@@ -262,6 +310,17 @@ function ProjectTaskResults({
   const onBoard = display.layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[display.layout]];
   const { label, types } = teamViews[viewType];
+  if (onClearFilters && tasks.length === 0)
+    return (
+      <div className="mx-auto max-w-248">
+        <EmptyState
+          title="No tasks match these filters"
+          action={<Button onClick={onClearFilters}>Clear filters</Button>}
+        >
+          Change or clear the filters to see tasks in {project.name}.
+        </EmptyState>
+      </div>
+    );
   const empty = (
     <EmptyState
       title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}
