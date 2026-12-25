@@ -34,6 +34,7 @@ import {
   shiftChildCounts,
   unblockedByResolving,
 } from "./graph.ts";
+import { limitLazyLines } from "./markdown.ts";
 import {
   editLinks,
   type LinkEdits,
@@ -712,6 +713,7 @@ const markdown = new MarkdownIt("commonmark", { html: false, linkify: true });
 markdown.block.ruler.enable("table");
 markdown.inline.ruler.enable("linkify");
 applyLinkRules(markdown);
+limitLazyLines(markdown);
 type Token = ReturnType<typeof markdown.parse>[number];
 const codeTokens = new Set(["code_inline", "code_block", "fence"]);
 

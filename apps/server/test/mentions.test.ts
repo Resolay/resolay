@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { mentionedHandles } from "../src/domain/tasks.ts";
+import { expectProportionalWork } from "./growth.ts";
 
 test.each([
   ["inline code", "Run `@ada` with @bob", ["bob"]],
@@ -43,4 +44,12 @@ test.each([
   ["in HTML", "<div>\n@Ada\n</div>", ["ada"]],
 ])("a handle %s is a mention", (_name, body, handles) => {
   expect(mentionedHandles(body)).toEqual(handles);
+});
+
+test("the work to find mentions grows in proportion to the text", () => {
+  expectProportionalWork(
+    mentionedHandles,
+    (size) => `@ada\n${"> # a\nb\n".repeat(size)}`,
+    250,
+  );
 });

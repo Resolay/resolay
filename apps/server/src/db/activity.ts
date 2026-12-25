@@ -20,6 +20,7 @@ import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import MarkdownIt from "markdown-it";
 import { z } from "zod";
 import type { Reader } from "../auth/scopes.ts";
+import { limitLazyLines } from "../domain/markdown.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, unknownCursor } from "../http/pagination.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
@@ -63,6 +64,16 @@ const storedInstant = z.iso
       !at.startsWith("0000-") && /T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(at),
   );
 const markdown = new MarkdownIt({ html: true });
+limitLazyLines(markdown);
+const tokensOfFullExcerpt = 10_000;
+markdown.block.ruler.push(
+  "end_table",
+  ({ parentType, tokens }, _line, _end, silent) =>
+    silent && parentType === "table" && tokens.length > tokensOfFullExcerpt,
+  { alt: ["blockquote"] },
+);
+const unquotedValue = /=[^"'=<>`]*/g;
+const wideSpace = /[^\S\t-\r ]/g;
 type Token = ReturnType<typeof markdown.parse>[number];
 const statusChanged = sql`${taskChange.changes} ? 'statusId'`;
 const assignmentChanged = sql`${taskChange.changes} ?| array['assigneeId', 'delegateId']`;
@@ -95,16 +106,26 @@ function blockText(token: Token): string {
     case "fence":
     case "code_block":
       return token.content;
-    case "html_block":
-      return token.content.replace(/<!--[\s\S]*?-->|<[^>]*>/g, " ");
+    case "html_block": {
+      const commented = /^[\s\S]*-->/.exec(token.content)?.[0] ?? "";
+      return (
+        commented.replace(/<!--[\s\S]*?-->|<[^>]*>/g, " ") +
+        token.content
+          .slice(commented.length)
+          .replace(/<[^>]*>?/g, (tag) => (tag.endsWith(">") ? " " : tag))
+      );
+    }
     default:
       return "";
   }
 }
 
-function excerpt(body: string): string {
+export function excerpt(body: string): string {
+  const parsed = body.replace(unquotedValue, (value) =>
+    value.replace(wideSpace, "\f"),
+  );
   const text = markdown
-    .parse(body, {})
+    .parse(parsed, {})
     .map(blockText)
     .join(" ")
     .replace(/\s+/gu, " ")
