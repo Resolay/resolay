@@ -22,7 +22,9 @@ Stop every replica older than 0.7.0 before an owner changes one of these setting
 - [Who can create teams](../guide/teams.md#create-a-team): it lets everyone create teams, and drops the setting when it saves another workspace setting. No audit entry records that. A page of audit entries that holds a change of the setting fails with `500` there.
 - [Password sign-in](../sign-in/password.md#turning-it-off): it turns it off without ending a session and without asking for a linked owner. The sessions that it opens do not record how they were opened, so turning the switch off ends them too.
 
-Stop them as well before a workspace owner connects the server to GitHub. A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on an older replica. So do `GET /api/v1/events` and a webhook delivery that meet a [`pull_request.updated`](../webhooks.md#pull-request-updates) event.
+Stop them as well before a workspace owner connects the server to GitHub. A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on an older replica.
+
+Stop every replica older than 0.8.0 before a workspace owner connects the server to GitHub, or before 0.8.0 starts if the server is connected already. `GET /api/v1/events` and a webhook delivery that meet a [`pull_request.updated`](../webhooks.md#pull-request-updates) event fail on an older replica.
 
 From 0.7.0 a browser session ends 30 days after its sign-in. Using a session no longer extends it and no longer sets the cookie again, so a script that keeps a session cookie signs in again within 30 days. A sign-in that sends the cookie of a session ends that session. A session from before the upgrade also ends 30 days after its sign-in, but not in the first 7 days after the upgrade unless it would have expired by then. A replica older than 0.7.0 goes on extending the sessions that it serves, so stop it. A session that is past its end is refused as soon as 0.7.0 serves it.
 
@@ -101,7 +103,7 @@ The backup goes back together with the image. Version 0.5.0 starts on a database
 - **Audit log.** A page of audit entries that holds a change of the audit log retention fails with `500`.
 - **Who can create teams.** Version 0.6.0 or earlier lets everyone create teams, whatever is set, and drops the setting without an audit entry when it saves another workspace setting. A page of audit entries that holds a change of the setting fails with `500`.
 - **Audit log retention.** It deletes audit entries, and the records of changes made through an app connection, after 90 days, whatever is set.
-- **GitHub connection.** A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on version 0.6.0 or earlier. So do `GET /api/v1/events` and a webhook delivery that meet a `pull_request.updated` event.
+- **GitHub connection.** A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on version 0.6.0 or earlier. On version 0.7.0 or earlier, `GET /api/v1/events` and a webhook delivery that meet a `pull_request.updated` event fail.
 - **Webhooks and notifications.** Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
 
 If only the image went back, stop the server and restore the backup. If you must start it before that, delete the connections that act as an agent first. Their clients have to sign in again. This does not help with the audit log:
