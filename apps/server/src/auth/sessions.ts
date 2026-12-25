@@ -7,7 +7,6 @@ import {
   gt,
   inArray,
   isNull,
-  lt,
   or,
   type SQL,
   sql,
@@ -24,6 +23,7 @@ import {
   appUser,
   knownBrowser,
   oauthGrant,
+  pushSubscription,
   type sessionOrigins,
   webSession,
 } from "../db/schema.ts";
@@ -32,10 +32,13 @@ import { endAgentGrants, type GrantEnding } from "./oauth/grant-access.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
 export const sessionLifetimeDays = 30;
-const sessionLifetime = sql`make_interval(days => ${sessionLifetimeDays})`;
-const renewOncePerDayBelow = sql`make_interval(days => ${sessionLifetimeDays - 1})`;
+const afterSessionLifetime = sql`now() + make_interval(days => ${sessionLifetimeDays})`;
+const sessionEnd =
+  sql`least(${webSession.expiresAt}, ${webSession.endsAt})`.mapWith(
+    webSession.endsAt,
+  );
 
-export const liveSession = gt(webSession.expiresAt, sql`now()`);
+export const liveSession = gt(sessionEnd, sql`now()`);
 
 export const endedWithPasswordSignIn = or(
   isNull(webSession.openedWith),
@@ -55,6 +58,7 @@ export async function startSession(
   userId: string,
   client: ClientInfo,
   openedWith: (typeof sessionOrigins)[number],
+  replaced: string | null,
   passwordSignIn?: { sentCookie: string | undefined },
 ): Promise<StartedSession> {
   await lockUserAccount(tx, userId, "share");
@@ -68,14 +72,31 @@ export async function startSession(
     ? await issueKnownBrowser(tx, userId, active.passwordHash, passwordSignIn)
     : null;
   const sessionId = randomUrlToken();
+  const idHash = sha256(sessionId);
   await tx.insert(webSession).values({
-    idHash: sha256(sessionId),
+    idHash,
     userId,
-    expiresAt: sql`now() + ${sessionLifetime}`,
+    expiresAt: afterSessionLifetime,
+    endsAt: afterSessionLifetime,
     ip: client.ip,
     userAgent: client.userAgent,
     openedWith,
   });
+  if (replaced !== null) {
+    const replacedHash = Buffer.from(replaced, "base64url");
+    const [held] = await tx
+      .select({ userId: webSession.userId })
+      .from(webSession)
+      .where(eq(webSession.idHash, replacedHash))
+      .for("update");
+    if (held?.userId === userId) {
+      await tx
+        .update(pushSubscription)
+        .set({ sessionIdHash: idHash })
+        .where(eq(pushSubscription.sessionIdHash, replacedHash));
+    }
+    await tx.delete(webSession).where(eq(webSession.idHash, replacedHash));
+  }
   return { sessionId, userId, browserToken };
 }
 
@@ -159,14 +180,14 @@ export function sessionHashOf(sessionId: string): string {
 
 function sessionHeldBy(db: Queryable, sessionHash: string, userId: string) {
   return db
-    .select({ expiresAt: webSession.expiresAt })
+    .select({ endsAt: sessionEnd })
     .from(webSession)
     .innerJoin(actor, eq(actor.id, webSession.userId))
     .where(
       and(
         eq(webSession.idHash, Buffer.from(sessionHash, "base64url")),
         eq(webSession.userId, userId),
-        gt(webSession.expiresAt, sql`clock_timestamp()`),
+        gt(sessionEnd, sql`clock_timestamp()`),
         isNull(actor.deactivatedAt),
       ),
     );
@@ -189,7 +210,7 @@ export async function holdSessionOf(
   const [row] = await sessionHeldBy(tx, sessionHash, userId).for("share", {
     of: webSession,
   });
-  return row?.expiresAt ?? null;
+  return row?.endsAt ?? null;
 }
 
 export async function holdSessionAndAccount(
@@ -205,9 +226,12 @@ export async function holdSessionAndAccount(
 export async function userOfSession(
   db: Queryable,
   sessionId: string,
-): Promise<{ userId: string } | null> {
+): Promise<{ userId: string; endsAt: Date } | null> {
   const [row] = await db
-    .select({ userId: webSession.userId })
+    .select({
+      userId: webSession.userId,
+      endsAt: sessionEnd,
+    })
     .from(webSession)
     .innerJoin(appUser, eq(appUser.actorId, webSession.userId))
     .innerJoin(actor, eq(actor.id, appUser.actorId))
@@ -219,22 +243,4 @@ export async function userOfSession(
       ),
     );
   return row ?? null;
-}
-
-export async function renewSessionOnceADay(
-  db: Queryable,
-  sessionId: string,
-): Promise<boolean> {
-  const renewed = await db
-    .update(webSession)
-    .set({ expiresAt: sql`now() + ${sessionLifetime}` })
-    .where(
-      and(
-        eq(webSession.idHash, sha256(sessionId)),
-        liveSession,
-        lt(webSession.expiresAt, sql`now() + ${renewOncePerDayBelow}`),
-      ),
-    )
-    .returning({ idHash: webSession.idHash });
-  return renewed.length > 0;
 }

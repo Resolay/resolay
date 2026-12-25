@@ -475,25 +475,28 @@ describe("turning password sign-in off ends the sessions that a password opened"
     ]);
   });
 
-  test("it also deletes a password session whose time is over, and counts only the live ones", async () => {
-    const workspace = await clockedWorkspace();
-    const ona = await linkedOwnerWithSsoSession(workspace);
-    const mia = await addUser(workspace, "mia");
-    await workspace.pool.query(
-      "UPDATE web_session SET expires_at = now() - interval '1 second' WHERE user_id = $1",
-      [mia.id],
-    );
-    expect(await readPolicy(workspace, ona.credentials)).toMatchObject({
-      passwordSessions: { sessions: 1, people: 1 },
-    });
+  test.each(["expires_at", "ends_at"])(
+    "it also deletes a password session whose %s is over, and counts only the live ones",
+    async (end) => {
+      const workspace = await clockedWorkspace();
+      const ona = await linkedOwnerWithSsoSession(workspace);
+      const mia = await addUser(workspace, "mia");
+      await workspace.pool.query(
+        `UPDATE web_session SET ${end} = now() - interval '1 second' WHERE user_id = $1`,
+        [mia.id],
+      );
+      expect(await readPolicy(workspace, ona.credentials)).toMatchObject({
+        passwordSessions: { sessions: 1, people: 1 },
+      });
 
-    const sent = await setPolicy(workspace, ona.credentials);
+      const sent = await setPolicy(workspace, ona.credentials);
 
-    expect(sent.body).toMatchObject({ sessionsEnded: 1 });
-    expect(
-      await count(workspace, `web_session WHERE user_id = '${mia.id}'`),
-    ).toBe(0);
-  });
+      expect(sent.body).toMatchObject({ sessionsEnded: 1 });
+      expect(
+        await count(workspace, `web_session WHERE user_id = '${mia.id}'`),
+      ).toBe(0);
+    },
+  );
 
   test.each([
     "that owner",

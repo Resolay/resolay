@@ -11,6 +11,7 @@ import {
   agentToken,
   createProject,
   personalToken,
+  setMember,
   setUpWorkspace,
   type Workspace,
   withSessionsThatStay,
@@ -546,6 +547,15 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
+    "restoring a suspended agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return { method: "PATCH", path, body: { deactivated: false } };
+    },
+  ],
+  [
     "rotating the secret of an agent",
     async (administrator) => {
       const agent = await made(administrator, "POST", "agents", bot);
@@ -953,6 +963,22 @@ const heldFirst: [
         sent: { method: "POST", path: `webhooks/${added.id}/rotate-secret` },
         gate: "SELECT 1 FROM webhook_subscription WHERE id = $1 FOR UPDATE",
         row: added.id,
+      };
+    },
+  ],
+  [
+    "restoring a suspended agent in a Team",
+    async (administrator) => {
+      const { workspace } = administrator;
+      const agent = await made(administrator, "POST", "agents", bot);
+      const team = await createProject(workspace, workspace.admin, "ENG");
+      await setMember(workspace, "ENG", agent.id);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return {
+        sent: { method: "PATCH", path, body: { deactivated: false } },
+        gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
+        row: team.id,
       };
     },
   ],

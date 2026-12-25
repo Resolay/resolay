@@ -68,6 +68,7 @@ import {
   authorizeOwner,
   clientInfo,
   holdScope,
+  sessionHashOfCaller,
   setSignInCookies,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -254,6 +255,7 @@ export function registerUserRoutes(
           created.user.id,
           client,
           "password",
+          sessionHashOfCaller(c),
         );
         return {
           result: { outcome: "accepted", user: created.user, session },

@@ -985,7 +985,7 @@ async function singleSignOnRequest(
         username: null,
         groups: [],
       },
-      intent: { kind: "sign-in" },
+      intent: { kind: "sign-in", replaced: null },
       client: { ip: null, userAgent: null },
     });
   return { providerId, subject, request };

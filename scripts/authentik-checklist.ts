@@ -918,9 +918,9 @@ async function passwordSignInOff(
     "The checklist's API session of the break-glass admin is opened with a sign-in link, so it stays",
     async () => {
       const { token } = await printedSignInLink(checklist);
-      const { api } = prepared.breakGlass;
-      await api.request(logoutRoute);
-      await api.request(signInWithLinkTokenRoute, { body: { token } });
+      await prepared.breakGlass.api.request(signInWithLinkTokenRoute, {
+        body: { token },
+      });
       return "Signed in through the link";
     },
   );
