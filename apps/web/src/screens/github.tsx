@@ -5,6 +5,7 @@ import {
   type GitHubConnection,
   type ProblemSlug,
   replaceGitHubPrivateKeyRoute,
+  replaceGitHubWebhookSecretRoute,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -278,8 +279,63 @@ function Connected({
         )}
       </Section>
       <ReplaceKey />
+      <Webhook lastDeliveryAt={connection.lastDeliveryAt} />
       <Disconnect remove={() => onRemoved(connection)} />
     </>
+  );
+}
+
+function SecretReplaced() {
+  const notice = useFocusOnMount<HTMLParagraphElement>();
+  return (
+    <p ref={notice} tabIndex={-1} role="status" className="text-[13px]">
+      GitHub has the new secret. The old one stays valid for one more hour.
+    </p>
+  );
+}
+
+function Webhook({ lastDeliveryAt }: Pick<GitHubConnection, "lastDeliveryAt">) {
+  const replace = useInvalidatingWrite(shown, () =>
+    api.request(replaceGitHubWebhookSecretRoute, {}),
+  );
+  return (
+    <Section title="Webhook">
+      <p className={prose}>
+        Resolay reads open pull requests every 5 minutes. With the webhook, a
+        change arrives within seconds. Let GitHub reach{" "}
+        <code className="wrap-anywhere">
+          {location.origin}/integrations/github/webhook
+        </code>
+        , choose <strong>New secret</strong>, and then set the webhook to active
+        in the app's settings on GitHub.
+      </p>
+      <p className={prose}>
+        {lastDeliveryAt === null
+          ? "No signed delivery has arrived yet."
+          : `Last signed delivery: ${shownTime(lastDeliveryAt)}.`}
+      </p>
+      {isProblem(replace.error, "github-refused") &&
+      replace.error.problem.detail === undefined ? (
+        <FormAlert>
+          GitHub did not accept the app's key, or this server cannot open it, so
+          the secret was not replaced. Replace the key above, then try again.
+        </FormAlert>
+      ) : (
+        <ErrorAlert error={replace.error} />
+      )}
+      {replace.isSuccess ? <SecretReplaced /> : null}
+      <div>
+        <Button
+          aria-disabled={replace.isPending}
+          className="aria-disabled:opacity-50"
+          onClick={() => {
+            if (!replace.isPending) replace.mutate(undefined);
+          }}
+        >
+          New secret
+        </Button>
+      </div>
+    </Section>
   );
 }
 

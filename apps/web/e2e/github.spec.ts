@@ -156,6 +156,7 @@ function parts(page: Page) {
       .getByRole("listitem"),
     key: page.getByRole("textbox", { name: "New private key" }),
     replaceKey: page.getByRole("button", { name: "Replace key" }),
+    newSecret: page.getByRole("button", { name: "New secret" }),
     disconnect: page.getByRole("button", { name: "Disconnect GitHub" }),
     alert: page.getByRole("main").getByRole("alert"),
     status: page.getByRole("main").getByRole("status"),
@@ -259,6 +260,23 @@ for (const look of looks) {
       ]);
       await expect(page.getByText("2 repositories, as of")).toBeVisible();
       await expect(shown.change).toBeVisible();
+      await expectNoHorizontalScroll(page);
+
+      const address = new URL("/integrations/github/webhook", serverUrl).href;
+      await expect(page.getByText(address)).toBeVisible();
+      await expect(
+        page.getByText("No signed delivery has arrived yet."),
+      ).toBeVisible();
+      await press(page, shown.newSecret);
+      await expect(
+        page.getByText(
+          "GitHub has the new secret. The old one stays valid for one more hour.",
+        ),
+      ).toBeFocused();
+      expect(github.hosted.webhooks).toMatchObject([{ url: address }]);
+      expect(await github.deliver()).toBe(202);
+      await press(page, shown.readAgain, "Shift+Tab");
+      await expect(page.getByText("Last signed delivery: ")).toBeVisible();
       await expectNoHorizontalScroll(page);
 
       await moveFocusTo(page, "Tab", shown.key);
@@ -481,6 +499,58 @@ test("the page says that it is loading, that a read failed and that GitHub did n
   expect((key?.y ?? Infinity) - (list?.y ?? 0)).toBeLessThan(600);
   await shown.repositories.last().scrollIntoViewIfNeeded();
   await expect(shown.repositories.last()).toBeInViewport();
+});
+
+test("a new secret that GitHub does not take says why, and can be tried again", async ({
+  page,
+  github,
+}) => {
+  const shown = parts(page);
+  await openAsOwner(page);
+  await createTheApp(page);
+  await expect(shown.install).toBeVisible();
+  github.down = true;
+  await press(page, shown.newSecret);
+  await expect(shown.alert).toHaveText("GitHub could not be reached");
+  await expect(shown.newSecret).toBeFocused();
+  github.down = false;
+
+  github.newKey();
+  await page.keyboard.press("Enter");
+  await expect(shown.alert).toHaveText(
+    "GitHub did not accept the app's key, or this server cannot open it, so the secret was not replaced. Replace the key above, then try again.",
+  );
+  await expect(shown.newSecret).toBeFocused();
+  expect(github.hosted.webhooks).toEqual([]);
+});
+
+test("while GitHub answers New secret does nothing more, and a refusal that is not about the key does not ask for another key", async ({
+  page,
+  github,
+}) => {
+  const shown = parts(page);
+  await openAsOwner(page);
+  await createTheApp(page);
+  await expect(shown.install).toBeVisible();
+  const answered = Promise.withResolvers<void>();
+  const { answer } = github.hosted.github;
+  github.hosted.github.answer = async (request) => {
+    if (request.path !== "/app/hook/config") return answer(request);
+    await answered.promise;
+    return { status: 422, body: {} };
+  };
+  await press(page, shown.newSecret);
+  await expect(shown.newSecret).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  await expect(shown.newSecret).toBeFocused();
+  answered.resolve();
+
+  await expect(shown.alert).toHaveText(
+    "GitHub refused to change the webhook for a reason other than the app's key",
+  );
+  await expect(shown.newSecret).toHaveAttribute("aria-disabled", "false");
+  await expect(shown.newSecret).toBeFocused();
+  expect(github.hosted.requestsTo("/app/hook/config").length).toBe(1);
 });
 
 test("nothing holds a refused key after the owner leaves the page", async ({

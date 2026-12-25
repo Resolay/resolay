@@ -8,7 +8,7 @@ The connection lists the repositories that the app is installed on. [Linking a p
 
 - You are a workspace owner and signed in to Resolay in a browser. An API key with the `admin` scope can read the connection. Only a browser session can change it.
 - On GitHub, you can create a GitHub App for the account that will own it. For an organization, be one of its owners.
-- The server can open `https://api.github.com`. GitHub does not need to reach the server.
+- The server can open `https://api.github.com`. GitHub needs to reach the server only for the [webhook](#turn-on-the-webhook), which is optional.
 - You open Resolay at `RESOLAY_PUBLIC_URL`, because GitHub sends the browser back to that address.
 
 ## Connect
@@ -28,7 +28,7 @@ Everyone who can read a task sees the title and state of its pull requests from 
 
 ## What the app may do
 
-The app has read access to four repository permissions: Metadata, Pull requests, Checks, and Commit statuses. It asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, and Repository. Its webhook is inactive, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
+The app has read access to four repository permissions: Metadata, Pull requests, Checks, and Commit statuses. It asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, Status, and Repository. Its webhook is inactive until you turn it on, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
 
 ## When you come back and nothing is connected
 
@@ -42,6 +42,34 @@ The app has read access to four repository permissions: Metadata, Pull requests,
 
 In the first two cases, start again from step 1. If GitHub already created an app that the server did not store, delete it first: open the app's settings on GitHub, choose **Advanced**, and delete the app. Resolay removes the code from the address as soon as it has read it.
 
+## Turn on the webhook
+
+The server reads open pull requests every 5 minutes. With the webhook, GitHub tells the server about a change, and the server reads that pull request within seconds.
+
+1. Let `POST /integrations/github/webhook` through your firewall or access proxy without a sign-in, and no other path.
+2. In Resolay, open **Settings > Administration > GitHub** and choose **New secret**. The server gives GitHub a new secret and the address of the webhook.
+3. In the [app's settings on GitHub](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration), under **Webhook**, select **Active**. Keep the SSL verification on, and save. If version 0.7.0 created the app, also open **Permissions & events**, select **Status** under **Subscribe to events**, and save.
+4. Push to a linked pull request, or close and reopen it. In Resolay, choose **Read again**. The page then says when the last signed delivery came. It can be up to a minute behind.
+
+A delivery only says what to read again. The server reads the pull request or the list of repositories from GitHub and stores nothing else from the delivery. GitHub does not repeat a delivery that failed, and the regular reads bring that change.
+
+GitHub shows the answer to each delivery under **Advanced** in the app's settings:
+
+| Answer | Why                                                                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `202`  | The signature is right.                                                                                                                                                        |
+| `400`  | The delivery is not JSON, or lacks a field that the server needs. Choose **New secret**, which also sets the format.                                                           |
+| `401`  | The signature does not match. Choose **New secret**.                                                                                                                           |
+| `404`  | The server is not connected to GitHub.                                                                                                                                         |
+| `408`  | The delivery did not arrive completely within 10 seconds.                                                                                                                      |
+| `413`  | The delivery is larger than 2 MiB.                                                                                                                                             |
+| `429`  | The address sent 60 deliveries with a wrong signature, a `408`, a `413` or a broken connection. One more fits each minute. If the signatures are wrong, choose **New secret**. |
+| `503`  | The server is busy with other deliveries, and no place became free within 5 seconds.                                                                                           |
+
+## Replace the webhook secret
+
+Replace the secret when it may have leaked, or when `RESOLAY_SECRET_KEY` changed. Choose **New secret**. The old secret stays valid for one more hour, so no delivery on its way is lost. When GitHub does not confirm the new secret, the old one stays valid and you can choose **New secret** again. After `RESOLAY_SECRET_KEY` changed, replace the private key first.
+
 ## Replace the private key
 
 Replace the key when it may have leaked, or when `RESOLAY_SECRET_KEY` changed and the server can no longer open the stored key. In that case the list stays as old as it is, and the page says that GitHub did not answer the last read or that the server cannot open the stored key.
@@ -52,6 +80,6 @@ Replace the key when it may have leaked, or when `RESOLAY_SECRET_KEY` changed an
 
 ## Disconnect
 
-**Disconnect** deletes the app's key, the list of repositories, and everything the server read about pull requests from GitHub. Links between tasks and pull requests stay, with the titles typed for them. The app stays on GitHub until you delete it there, under **Advanced** in its settings.
+**Disconnect** deletes the app's key, the webhook secrets, the list of repositories, and everything the server read about pull requests from GitHub. Links between tasks and pull requests stay, with the titles typed for them. The app stays on GitHub until you delete it there, under **Advanced** in its settings.
 
-Connecting, replacing the key, and disconnecting each write an entry to the [audit log](../operating/audit-log.md#github-connection).
+Connecting, replacing the key or the webhook secret, and disconnecting each write an entry to the [audit log](../operating/audit-log.md#github-connection).

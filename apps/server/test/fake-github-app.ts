@@ -1,4 +1,4 @@
-import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { createHmac, generateKeyPairSync, type KeyObject } from "node:crypto";
 import pg from "pg";
 import { offersOAuthSignIn } from "../src/config.ts";
 import { database } from "../src/db/client.ts";
@@ -8,6 +8,7 @@ import { githubLink } from "../src/github/client.ts";
 import { createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { repositoryLister } from "../src/http/routes/github.ts";
+import { githubWebhookPath } from "../src/http/routes/github-webhook.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { type FakeGitHubRequest, startFakeGitHub } from "./fake-github.ts";
 
@@ -45,6 +46,7 @@ export async function startGitHubWithApp(
     clientSecret: "hosted-client-secret-6f1d",
     webhookSecret: "hosted-webhook-secret-93ab",
     codes: new Set(["first-code"]),
+    webhooks: [] as Record<string, string>[],
     installations: [
       {
         id: 7,
@@ -59,7 +61,7 @@ export async function startGitHubWithApp(
     requestsTo: (path: string) =>
       github.requests.filter((request) => request.path.startsWith(path)),
   };
-  github.answer = ({ method, path }: FakeGitHubRequest) => {
+  github.answer = ({ method, path, body }: FakeGitHubRequest) => {
     const url = new URL(path, github.url);
     const [, converting, code = "", conversions] = url.pathname.split("/");
     if (converting === "app-manifests" && conversions === "conversions") {
@@ -79,6 +81,10 @@ export async function startGitHubWithApp(
     }
     if (url.pathname === "/app") {
       return { status: 200, body: { id: hosted.appId, slug: hosted.slug } };
+    }
+    if (url.pathname === "/app/hook/config" && method === "PATCH") {
+      hosted.webhooks.push(body as Record<string, string>);
+      return { status: 200, body: {} };
     }
     if (url.pathname === "/app/installations") {
       return { status: 200, body: hosted.installations };
@@ -142,6 +148,20 @@ export async function startServerWithGitHub({
     app,
     hosted,
     install: () => hosted.installations.push(...installations),
+    deliver: async () => {
+      const body = "{}";
+      const { secret = "" } = hosted.webhooks.at(-1) ?? {};
+      const signature = createHmac("sha256", secret).update(body).digest("hex");
+      const answer = await app.request(githubWebhookPath, {
+        method: "POST",
+        headers: {
+          "x-github-event": "ping",
+          "x-hub-signature-256": `sha256=${signature}`,
+        },
+        body,
+      });
+      return answer.status;
+    },
     ageList: () =>
       pool.query(
         "UPDATE github_app SET listed_at = listed_at - interval '1 minute'",

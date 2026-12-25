@@ -1,0 +1,1 @@
+ALTER TABLE "github_app" ADD COLUMN "webhook_seen_at" timestamp with time zone;

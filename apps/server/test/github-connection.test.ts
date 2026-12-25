@@ -141,7 +141,7 @@ test("the manifest asks for four read permissions and four events, keeps the web
     url: "https://resolay.test",
     redirect_url: "https://resolay.test/settings/admin/github",
     hook_attributes: {
-      url: "https://resolay.test/api/v1/integrations/github/webhook",
+      url: "https://resolay.test/integrations/github/webhook",
       active: false,
     },
     public: false,
@@ -155,6 +155,7 @@ test("the manifest asks for four read permissions and four events, keeps the web
       "pull_request",
       "pull_request_review",
       "check_suite",
+      "status",
       "repository",
     ],
   });
@@ -184,6 +185,7 @@ test("an owner connects with the code that GitHub hands back, and the connection
       account: "Acme",
       installed: false,
       listedAt: null,
+      lastDeliveryAt: null,
       repositories: [],
     },
   ]);
@@ -591,6 +593,7 @@ test("a list and a key that were under way for a disconnected app are not stored
     account: "Acme",
     installed: false,
     listedAt: null,
+    lastDeliveryAt: null,
     repositories: [],
   });
   expectProblem(await replacing, 404, "not-found");
@@ -672,6 +675,7 @@ test("no key in either form, secret or token is in an answer, an error, an audit
     "privateKey",
     "slug",
     "webhookSecrets",
+    "webhookSeenAt",
   ]);
 });
 
@@ -775,6 +779,7 @@ test("a member, an admin who is not an owner, an agent and every token are refus
     ["POST", connectionPath, { code: "first-code", state }],
     ["GET", connectionPath, undefined],
     ["PUT", keyPath, { privateKey: hosted.pem }],
+    ["POST", `${connectionPath}/webhook-secret`, undefined],
     ["DELETE", connectionPath, undefined],
   ] as const;
   const ownerKey = await personalToken(workspace, owner, ["read", "admin"]);

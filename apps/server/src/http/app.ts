@@ -34,6 +34,7 @@ import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
 import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerGitHubRoutes } from "./routes/github.ts";
+import { registerGitHubWebhook } from "./routes/github-webhook.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
 import { registerMcpRoutes } from "./routes/mcp.ts";
@@ -117,6 +118,7 @@ export function createApp(dependencies: AppDependencies) {
     c.header("Content-Security-Policy", "frame-ancestors 'none'");
   });
   app.use(resolveClient(trustedProxies), resolveCaller(db, now));
+  registerGitHubWebhook(app, dependencies);
   app.use(requestBodyLimit);
 
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
