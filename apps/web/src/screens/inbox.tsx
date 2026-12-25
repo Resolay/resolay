@@ -106,7 +106,7 @@ const inboxTabs = [
     label: "Priority",
     search: {},
     empty: "Nothing needs you",
-    lists: "Assignments, hand-offs and mentions show up here.",
+    lists: "Assignments, hand-offs, mentions and failed checks show up here.",
   },
   {
     tab: "other",

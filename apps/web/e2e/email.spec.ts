@@ -13,6 +13,7 @@ const categories = [
   "Mentions",
   "Comments and replies",
   "Status changes",
+  "Pull requests",
 ];
 
 async function serveInstanceWithEmail(page: Page, emailConfigured: boolean) {
@@ -59,7 +60,7 @@ test("Settings > Notifications shows no email column while the server has no ema
   });
   await expect(grid.getByRole("switch")).toHaveText(["Desktop", "Mobile"]);
   await expect(grid.getByText(/email/i)).toHaveCount(0);
-  await expect(grid.getByRole("checkbox")).toHaveCount(8);
+  await expect(grid.getByRole("checkbox")).toHaveCount(10);
 });
 
 test("Settings > Notifications shows the Email switch and a cell per category when email is configured", async ({

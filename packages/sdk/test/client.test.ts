@@ -871,6 +871,7 @@ describe("notifications", () => {
       mentions: channels,
       commentsAndReplies: channels,
       statusChanges: channels,
+      pullRequests: channels,
     },
     notificationChannelPreferences: channels,
   };

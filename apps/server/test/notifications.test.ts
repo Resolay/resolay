@@ -917,6 +917,11 @@ describe("the inbox", () => {
       taskStatusChanged: "other",
       taskPriorityUrgent: "other",
       taskUnblocked: "other",
+      pullRequestChecksFailed: "priority",
+      pullRequestMerged: "other",
+      pullRequestClosed: "other",
+      pullRequestChangesRequested: "other",
+      pullRequestApproved: "other",
     });
   });
 

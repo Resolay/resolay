@@ -6,7 +6,7 @@ import type {
 } from "@resolay/schema";
 import { insideKeyOwner } from "./shell-keys.ts";
 
-const inboxPhrases: Record<NotificationType, string> = {
+const inboxPhrases: Partial<Record<NotificationType, string>> = {
   taskAssignedToYou: "assigned you",
   taskDelegatedToYou: "delegated it to you",
   taskReturnedToYou: "handed it back to you",
@@ -19,11 +19,26 @@ const inboxPhrases: Record<NotificationType, string> = {
   taskUnblocked: "unblocked it",
 };
 
+const prPhrases: Partial<Record<NotificationType, (pr: string) => string>> = {
+  pullRequestMerged: (pr) => `${pr} was merged`,
+  pullRequestClosed: (pr) => `${pr} was closed`,
+  pullRequestChecksFailed: (pr) => `Checks failed on ${pr}`,
+  pullRequestChangesRequested: (pr) => `Changes were requested on ${pr}`,
+  pullRequestApproved: (pr) => `${pr} was approved`,
+};
+
 export function inboxSentence({
   actor,
   type,
-}: Pick<Notification, "actor" | "type">): string {
-  return `${actor?.displayName ?? "Resolay"} ${inboxPhrases[type]}`;
+  pullRequest,
+}: Pick<Notification, "actor" | "type" | "pullRequest">): string {
+  const pr = pullRequest
+    ? `${pullRequest.repository}#${pullRequest.number}`
+    : "A pull request";
+  return (
+    prPhrases[type]?.(pr) ??
+    `${actor?.displayName ?? "Resolay"} ${inboxPhrases[type] ?? ""}`
+  );
 }
 
 export type InboxCommand =

@@ -41,6 +41,7 @@ const involvement: { [Type in EventType]?: InvolvedIn<Type> } = {
   "comment.updated": ({ data }) => data.mentions,
   "comment.deleted": ({ data }) => data.mentions,
   "agent.project_access_changed": ({ subject }) => [subject.id],
+  "pull_request.updated": (_, taskHolderId) => [taskHolderId],
 };
 
 function actorIds(listed: readonly (string | null | undefined)[]): string[] {
@@ -119,6 +120,7 @@ type Drafted = { userId: string | null | undefined; type: NotificationType };
 type InboxRule<Type extends EventType> = (
   event: EventOf<Type>,
   subscribers: readonly ActorId[],
+  taskHolderId: ActorId | null,
 ) => readonly Drafted[];
 
 const each =
@@ -152,6 +154,29 @@ const inboxRules: { [Type in EventType]?: InboxRule<Type> } = {
       : []),
   ],
   "task.unblocked": (_, subscribers) => each("taskUnblocked")(subscribers),
+  "pull_request.updated": (
+    { data: { object, previous } },
+    subscribers,
+    holder,
+  ) => [
+    ...("state" in previous && object.state === "merged"
+      ? each("pullRequestMerged")(subscribers)
+      : []),
+    ...("state" in previous && object.state === "closed"
+      ? each("pullRequestClosed")(subscribers)
+      : []),
+    ...("checks" in previous &&
+    object.checks === "failing" &&
+    object.state === "open"
+      ? [{ userId: holder, type: "pullRequestChecksFailed" as const }]
+      : []),
+    ...("review" in previous && object.review === "changesRequested"
+      ? each("pullRequestChangesRequested")(subscribers)
+      : []),
+    ...("review" in previous && object.review === "approved"
+      ? each("pullRequestApproved")(subscribers)
+      : []),
+  ],
 };
 
 const precedence = (type: NotificationType) =>
@@ -160,13 +185,15 @@ const precedence = (type: NotificationType) =>
 export function notificationsPerEvent(
   events: readonly NewEvent[],
   subscribersOf: ReadonlyMap<string, readonly ActorId[]>,
+  holdersOf: ReadonlyMap<TaskId | null, ActorId | null> = new Map(),
 ): NotificationRecipient[][] {
   const chosen = new Map<string, NotificationRecipient & { index: number }>();
   events.forEach((event, index) => {
     const rule = inboxRules[event.type] as InboxRule<EventType> | undefined;
     if (!rule || event.taskId === null) return;
     const subscribers = subscribersOf.get(event.taskId) ?? [];
-    for (const { userId, type } of rule(event as never, subscribers)) {
+    const holder = holdersOf.get(event.taskId) ?? null;
+    for (const { userId, type } of rule(event as never, subscribers, holder)) {
       const recipient = unlessWriter(event, userId ?? null);
       if (recipient === null) continue;
       const key = `${event.taskId} ${recipient}`;
