@@ -1,0 +1,62 @@
+# GitHub
+
+A Resolay server connects to GitHub through a GitHub App of its own. A workspace owner creates the app from the web app, and Resolay fills in its settings. The app can only read, so Resolay changes nothing in a repository.
+
+The connection lists the repositories that the app is installed on. [Linking a pull request to a task](../guide/tasks.md) by its address works without a connection.
+
+## Before you start
+
+- You are a workspace owner and signed in to Resolay in a browser. An API key can read the connection, and cannot change it.
+- On GitHub, you can create a GitHub App for the account that will own it. For an organization, be one of its owners.
+- The server can open `https://api.github.com`. GitHub does not need to reach the server.
+- You open Resolay at `RESOLAY_PUBLIC_URL`, because GitHub sends the browser back to that address.
+
+## Connect
+
+1. In Resolay, open **Settings > Administration > GitHub**. Enter the GitHub organization that will own the app, or leave the field empty for your own GitHub account. Choose **Create GitHub App**.
+2. GitHub shows the name of the app, which must be unique on GitHub. Change it if GitHub asks, and confirm.
+3. GitHub sends you back to Resolay, which stores the app's private key encrypted under `RESOLAY_SECRET_KEY`. Do this within one hour and in the browser session that you started in.
+4. Choose **Install on GitHub**, then **Only select repositories**, pick the repositories, and choose **Install**.
+5. Back in Resolay, choose **Read again**. The page lists the repositories and says when the list is from. The server asks GitHub at most every 30 seconds, so a younger list stays as it is.
+
+## Who sees what
+
+Everyone who can read a task sees the title and state of its pull requests from the repositories you choose, private ones too, and anyone who can edit a task can link any of them. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see.
+
+To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
+
+## What the app may do
+
+| Repository permission | Access |
+| --------------------- | ------ |
+| Metadata              | read   |
+| Pull requests         | read   |
+| Checks                | read   |
+| Commit statuses       | read   |
+
+The app asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, and Repository. Its webhook is inactive, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
+
+## When you come back and nothing is connected
+
+| The page says                                                              | Why                                                                                        |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| This setup was started in another browser session or more than an hour ago | You signed in again, used another browser, or took longer than an hour.                    |
+| GitHub did not accept the code                                             | The address held a code that was used before, or that GitHub issued more than an hour ago. |
+| GitHub could not be reached                                                | The server got no answer from `https://api.github.com`. **Try again** sends the same code. |
+| GitHub is already connected                                                | The server has a connection, for example because another owner connected at the same time. |
+
+In the first two cases, start again from step 1. If GitHub already created an app that the server did not store, delete it first: open the app's settings on GitHub, choose **Advanced**, and delete the app. Resolay removes the code from the address as soon as it has read it.
+
+## Replace the private key
+
+Replace the key when it may have leaked, or when `RESOLAY_SECRET_KEY` changed and the server can no longer open the stored key.
+
+1. In the app's settings on GitHub, generate a private key. GitHub downloads a `.pem` file.
+2. In Resolay, paste the contents of the file into **New private key** and choose **Replace key**. Resolay stores the key only if GitHub confirms that it belongs to this app.
+3. On GitHub, delete the old key.
+
+## Disconnect
+
+**Disconnect** deletes the app's key and the list of repositories from the server. Links between tasks and pull requests stay. The app stays on GitHub until you delete it there, under **Advanced** in its settings.
+
+Connecting, replacing the key, and disconnecting each write an entry to the [audit log](../operating/audit-log.md#github-connection).
