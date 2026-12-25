@@ -1,3 +1,4 @@
+import { sessionCookieName } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 
 export function required(name: string): string {
@@ -15,7 +16,9 @@ export function sessionClient(baseUrl: string): Client {
       headers.set("origin", new URL(baseUrl).origin);
       if (cookie) headers.set("cookie", cookie);
       const response = await fetch(input, { ...init, headers });
-      const set = response.headers.get("set-cookie");
+      const set = response.headers
+        .getSetCookie()
+        .find((issued) => issued.startsWith(`${sessionCookieName}=`));
       if (set) cookie = set.split(";")[0];
       return response;
     },

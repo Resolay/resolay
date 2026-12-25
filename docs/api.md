@@ -8,6 +8,8 @@
 | Scripts | `Authorization: Bearer rsp_…`, a personal access token. From a signed-in session, create a token with `POST /api/v1/me/tokens` and revoke one with `DELETE /api/v1/me/tokens/{id}`. A token expires after 90 days unless set otherwise.                 |
 | Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md). A token from [OAuth sign-in](mcp.md#oauth-sign-in) that acts as an agent works only on its MCP endpoint. |
 
+A sign-in can set a second cookie, the [known browser cookie](sign-in/password.md#the-known-browser-cookie) `resolay_browser_<account ID>`. A script that signs in with a password keeps `resolay_session` by its name.
+
 Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password. Client authentications at `/oauth/token` and `/oauth/revoke` have the same three limits for a client ID, counted apart from sign-ins. The limits count and refuse failed client authentication. A client that authenticates successfully skips them. A deactivated agent, or an MCP client that uses another method than its registered one, fails even with the right secret.
 
 ### The person a page shows
