@@ -497,6 +497,19 @@ async function previewOf(administrator: Administrator): Promise<string> {
   return shown.preview;
 }
 
+async function teamWebhook(administrator: Administrator) {
+  const team = await made(administrator, "POST", "teams", {
+    key: "ENG",
+    name: "Engineering",
+  });
+  const added = await made(administrator, "POST", "webhooks", {
+    ...hook,
+    resource: "team",
+    teamId: team.id,
+  });
+  return { team, added };
+}
+
 const administrativeWrites: AdministrativeWrite[] = [
   [
     "changing the workspace",
@@ -743,9 +756,56 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
+    "adding a team webhook",
+    async (administrator) => {
+      const team = await made(administrator, "POST", "teams", {
+        key: "OPS",
+        name: "Operations",
+      });
+      return {
+        method: "POST",
+        path: "webhooks",
+        body: { ...hook, resource: "team", teamId: team.id },
+      };
+    },
+  ],
+  [
+    "adding a workspace webhook",
+    () => ({
+      method: "POST",
+      path: "webhooks",
+      body: { ...hook, resource: "workspace" },
+    }),
+  ],
+  [
     "changing a webhook",
     async (administrator) => {
       const added = await made(administrator, "POST", "webhooks", hook);
+      return {
+        method: "PATCH",
+        path: `webhooks/${added.id}`,
+        body: { description: "Build" },
+      };
+    },
+  ],
+  [
+    "changing a team webhook and repeating its team",
+    async (administrator) => {
+      const { team, added } = await teamWebhook(administrator);
+      return {
+        method: "PATCH",
+        path: `webhooks/${added.id}`,
+        body: { description: "Build", filter: { teamIds: [team.id] } },
+      };
+    },
+  ],
+  [
+    "changing a workspace webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", {
+        ...hook,
+        resource: "workspace",
+      });
       return {
         method: "PATCH",
         path: `webhooks/${added.id}`,
@@ -967,6 +1027,24 @@ const heldFirst: [
     },
   ],
   [
+    "adding a team webhook",
+    async (administrator) => {
+      const team = await made(administrator, "POST", "teams", {
+        key: "OPS",
+        name: "Operations",
+      });
+      return {
+        sent: {
+          method: "POST",
+          path: "webhooks",
+          body: { ...hook, resource: "team", teamId: team.id },
+        },
+        gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
+        row: team.id,
+      };
+    },
+  ],
+  [
     "restoring a suspended agent in a Team",
     async (administrator) => {
       const { workspace } = administrator;
@@ -979,6 +1057,21 @@ const heldFirst: [
         sent: { method: "PATCH", path, body: { deactivated: false } },
         gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
         row: team.id,
+      };
+    },
+  ],
+  [
+    "changing a team webhook and repeating its team",
+    async (administrator) => {
+      const { team, added } = await teamWebhook(administrator);
+      return {
+        sent: {
+          method: "PATCH",
+          path: `webhooks/${added.id}`,
+          body: { description: "Build", filter: { teamIds: [team.id] } },
+        },
+        gate: "SELECT 1 FROM webhook_subscription WHERE id = $1 FOR UPDATE",
+        row: added.id,
       };
     },
   ],
