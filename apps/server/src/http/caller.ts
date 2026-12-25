@@ -132,13 +132,19 @@ export function resolveClient(
   };
 }
 
+function comesThroughMcp(c: Context<AppEnv>): boolean {
+  return (
+    (c.env?.mcpEndpoint ?? null) !== null ||
+    c.req.header("Resolay-Client") === "mcp"
+  );
+}
+
 async function presentedCaller(
   c: Context<AppEnv>,
   db: Database,
 ): Promise<Caller | "refused" | null> {
   const via = c.env?.mcpEndpoint ?? null;
-  const authority =
-    via !== null || c.req.header("Resolay-Client") === "mcp" ? "mcp" : "full";
+  const authority = comesThroughMcp(c) ? "mcp" : "full";
   const authorization = c.req.header("authorization");
   if (authorization !== undefined) {
     return (
@@ -303,6 +309,12 @@ export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
     return { denied: problem(c, "humans-only") } as const;
   }
   return { caller: auth.caller, user: actor } as const;
+}
+
+export function authorizeVisibilityChange(c: Context<AppEnv>) {
+  const auth = authorizeHuman(c, "tasks:write");
+  if (!auth.caller || !comesThroughMcp(c)) return auth;
+  return { denied: problem(c, "forbidden") } as const;
 }
 
 export async function authorizeHumanVisit(

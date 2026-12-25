@@ -116,6 +116,7 @@ export async function bootstrapWorkspace(
           key: defaultProjectKey(request.workspaceName),
           name: request.workspaceName,
           agentGuidance: null,
+          visibility: "private",
         },
         created.user.id,
       );

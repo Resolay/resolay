@@ -1,10 +1,15 @@
-import type { ActorId, ProjectId, TaskRef } from "@resolay/schema";
+import type {
+  ActorId,
+  ProjectId,
+  TaskRef,
+  TeamVisibility,
+} from "@resolay/schema";
 import { and, asc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
 import type { Transaction } from "./client.ts";
-import { holdCallerRole } from "./locks.ts";
+import { holdCallerRole, lockTaskGraph } from "./locks.ts";
 import { actor, project, projectMember } from "./schema.ts";
-import { locateTask, lockTaskRows } from "./tasks.ts";
+import { delegatesNotJoined, locateTask, lockTaskRows } from "./tasks.ts";
 
 export async function lockTeams(tx: Transaction, ...where: SQL[]) {
   const rows = await tx
@@ -14,6 +19,57 @@ export async function lockTeams(tx: Transaction, ...where: SQL[]) {
     .orderBy(asc(project.id))
     .for("key share");
   return new Set(rows.map(({ id }) => id));
+}
+
+async function lockTeamForVisibility(
+  tx: Transaction,
+  caller: Reader,
+  team: SQL,
+) {
+  await lockTaskGraph(tx);
+  const rows = await tx
+    .select({ id: project.id })
+    .from(project)
+    .where(team)
+    .for("update");
+  const ids = rows.map(({ id }) => id);
+  await tx
+    .select({ role: projectMember.role })
+    .from(projectMember)
+    .where(
+      and(
+        inArray(projectMember.projectId, ids),
+        eq(projectMember.actorId, caller.actor.id),
+      ),
+    )
+    .for("share");
+}
+
+class DelegateAdded extends Error {}
+
+export async function holdTeamForVisibility(
+  tx: Transaction,
+  caller: Reader,
+  team: SQL,
+  visibility: TeamVisibility,
+) {
+  const outsiders = async (on: Transaction) =>
+    visibility === "private" ? delegatesNotJoined(on, team) : [];
+  for (;;) {
+    const people = (await outsiders(tx)).map(({ id }) => id);
+    try {
+      return await tx.transaction(async (attempt) => {
+        await holdCallerRole(attempt, caller, people);
+        await lockTeamForVisibility(attempt, caller, team);
+        const delegates = await outsiders(attempt);
+        if (delegates.some(({ id }) => !people.includes(id)))
+          throw new DelegateAdded();
+        return delegates;
+      });
+    } catch (error) {
+      if (!(error instanceof DelegateAdded)) throw error;
+    }
+  }
 }
 
 const nobody = { actorIds: [] };

@@ -2940,7 +2940,7 @@
           "public",
           "private"
         ],
-        "description": "Whether the team is public or private. Every team is `private`, and no request changes that."
+        "description": "Everyone in the workspace can open a `public` team and work in it. Only its members and workspace owners can open a `private` team."
       },
       "CreateProject": {
         "type": "object",
@@ -2961,6 +2961,16 @@
             "maxLength": 20000,
             "default": null,
             "description": "Markdown that agents read before working in this project."
+          },
+          "visibility": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamVisibility"
+              },
+              {
+                "description": "The project is private when this is absent."
+              }
+            ]
           }
         },
         "required": [
@@ -2993,6 +3003,16 @@
             ],
             "maxLength": 20000,
             "description": "Markdown that agents read before working in this project."
+          },
+          "visibility": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamVisibility"
+              },
+              {
+                "description": "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined, except workspace owners, and returns the tasks delegated to people who have not joined to their assignees."
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -19781,7 +19801,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20085,7 +20105,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match. An agent and an MCP client cannot change the visibility.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29252,7 +29272,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29556,7 +29576,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match. An agent and an MCP client cannot change the visibility.",
             "content": {
               "application/problem+json": {
                 "schema": {

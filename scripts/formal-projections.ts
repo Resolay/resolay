@@ -31,6 +31,7 @@ import {
   expectedAssignment,
   expectedPayload,
   human,
+  isDeparture,
   type Operation,
   payloadKey,
   people,
@@ -108,6 +109,7 @@ export async function domainCases() {
       },
       left: departurePatch("left", "bob"),
       deactivated: departurePatch("deactivated", "bob"),
+      closed: departurePatch("closed", "bob"),
     };
     const payloads: unknown[] = [];
     const payloadIds = new Map<string, number>();
@@ -125,8 +127,8 @@ export async function domainCases() {
       Operation,
       TaskPatch,
     ][]) {
-      const departure = name === "left" || name === "deactivated";
-      const target = departure ? 0 : targets[name as keyof typeof targets];
+      const departure = isDeparture(name);
+      const target = departure ? 0 : targets[name];
       const memberOptions = target >= 2 ? [target, target - 2] : [target];
       for (const assigneeId of actorIds) {
         for (const delegateId of actorIds) {

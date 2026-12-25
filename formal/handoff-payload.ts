@@ -20,7 +20,8 @@ export type PatchName =
   | "delegate-with-note"
   | "assign-and-delegate";
 export type Actor = 0 | 1 | 2;
-export type Operation = PatchName | "left" | "deactivated";
+export type Departure = "left" | "deactivated" | "closed";
+export type Operation = PatchName | Departure;
 export type Assignment = { assignee: Actor; delegate: Actor; holder: Actor };
 export const actorIds = [
   null,
@@ -94,6 +95,10 @@ export const targets: Record<PatchName, number> = {
   "assign-and-delegate": 3,
 };
 
+export function isDeparture(name: Operation): name is Departure {
+  return name === "left" || name === "deactivated" || name === "closed";
+}
+
 export function desiredNote(name: Operation): string | null {
   if (name === "hand-back") return "Back to you.";
   if (name === "delegate-with-note") return "Please take this, @bob.";
@@ -102,6 +107,8 @@ export function desiredNote(name: Operation): string | null {
     return "@bob left the team, so the task returns to its assignee.";
   if (name === "deactivated")
     return "@bob was deactivated, so the task returns to its assignee.";
+  if (name === "closed")
+    return "@bob has not joined the team, which is now private, so the task returns to its assignee.";
   return null;
 }
 
@@ -124,10 +131,7 @@ export function expectedAssignment(
           name === "delegate-with-note" ||
           name === "assign-and-delegate"
         ? 2
-        : name === "hand-back" ||
-            name === "clear-delegate" ||
-            name === "left" ||
-            name === "deactivated"
+        : name === "hand-back" || name === "clear-delegate" || isDeparture(name)
           ? 0
           : before.delegate;
   const delegate = nominated === assignee ? 0 : nominated;
@@ -161,7 +165,7 @@ export function expectedPayload(
       handoff: null,
       events: [],
     };
-  const by = name === "left" || name === "deactivated" ? system : human;
+  const by = isDeparture(name) ? system : human;
   const task = {
     ...taskFixture,
     assigneeId: actorIds[after.assignee],
@@ -263,9 +267,7 @@ export function expectedPayload(
             data: {
               object: handoff,
               mentions:
-                name === "left" ||
-                name === "deactivated" ||
-                name === "delegate-with-note"
+                isDeparture(name) || name === "delegate-with-note"
                   ? [actorIds[2]]
                   : [],
             },
