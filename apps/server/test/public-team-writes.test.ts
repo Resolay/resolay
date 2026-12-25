@@ -306,6 +306,36 @@ test("a change to private returns a delegation to a person who has not joined th
   }
 }, 30_000);
 
+test("a change of the visibility holds the caller's role in the team until it commits", async () => {
+  const { workspace, lead, vera, ops, shared } = await openTeam();
+  written(
+    await patchTask(workspace, lead.credentials, shared.id, {
+      delegateId: vera.id,
+    }),
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM task WHERE id = $1 FOR UPDATE", [shared.id]);
+  const change = changeVisibility(
+    workspace,
+    lead.credentials,
+    "OPS",
+    "private",
+  );
+  settledBeforeTeardown(change);
+  await untilWaitingOnALock(workspace, {
+    waiters: [change],
+    blockedBy: gate.pid,
+  });
+  await expect(
+    workspace.pool.query(
+      "SELECT FROM project_member WHERE project_id = $1 AND actor_id = $2 FOR NO KEY UPDATE NOWAIT",
+      [ops.id, lead.id],
+    ),
+  ).rejects.toMatchObject({ code: "55P03" });
+  await gate.end("COMMIT");
+  expect((await change).status).toBe(200);
+}, 30_000);
+
 test("a change to private that returns a task of an owner who unsubscribed and a break-glass transfer to that owner both finish, whichever comes first", async () => {
   for (const closeFirst of [true, false]) {
     const { workspace, lead, shared } = await openTeam();
