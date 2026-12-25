@@ -349,7 +349,7 @@ export function TaskComposeDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
-        const ownKeys = '[data-field="description"], [role="menu"]';
+        const ownKeys = '[data-link-popover], [role="menu"]';
         if (event.key !== "Enter" || composing(event.nativeEvent)) return;
         if (!event.ctrlKey && !event.metaKey) return;
         if ((event.target as Element).closest(ownKeys)) return;

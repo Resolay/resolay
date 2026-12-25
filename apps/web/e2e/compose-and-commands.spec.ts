@@ -348,8 +348,18 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
       await expect(field).toHaveValue("2027-03-01");
     }
     await field.focus();
-    const typesText = ["Title", "Description", "Due date"].includes(name);
-    for (const init of typesText
+    if (name === "Description") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.imeSetComposition", {
+        text: "かだい",
+        selectionStart: 3,
+        selectionEnd: 3,
+      });
+      await page.keyboard.press("Control+Enter");
+      await cdp.send("Input.insertText", { text: "課題" });
+      await expect(field).toHaveText("課題");
+    }
+    for (const init of ["Title", "Due date"].includes(name)
       ? [{ isComposing: true }, { keyCode: 229 }]
       : [])
       await field.dispatchEvent("keydown", {
