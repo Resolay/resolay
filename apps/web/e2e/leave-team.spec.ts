@@ -194,7 +194,7 @@ test("removing a member and deleting a label ask first and keep the focus on the
       region: "Members",
       button: `Remove ${member.user.displayName}`,
       confirm: "Remove",
-      says: "They can no longer see this team.",
+      says: "They can no longer see its tasks.",
     },
     {
       region: "Labels",
@@ -244,4 +244,27 @@ test("at 390 pixels the New label and New status fields use the width of the for
       .poll(async () => (await field.boundingBox())?.width)
       .toBe(reference?.width);
   }
+});
+
+test("a long team name without spaces wraps inside the dialog title", async ({
+  page,
+}) => {
+  const { owner, team } = await joinedTeam("private");
+  const name = "W".repeat(100);
+  await owner.api.request(updateTeamRoute, {
+    params: { key: team.key },
+    body: { name },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}`);
+  const { dialog } = await openLeave(page, name);
+  const title = dialog.getByRole("heading", { name: `Leave ${name}?` });
+  const rightEdge = async (of: typeof title) => {
+    const box = await of.boundingBox();
+    return box === null ? Number.NaN : box.x + box.width;
+  };
+  await expect
+    .poll(async () => (await rightEdge(title)) <= (await rightEdge(dialog)))
+    .toBe(true);
 });
