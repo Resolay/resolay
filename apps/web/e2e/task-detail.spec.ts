@@ -163,7 +163,10 @@ test("Task actions offers no move to a member with no other project to move the 
   await page.goto(`/tasks/${task.identifier}`);
   await expect(header(page)).toContainText(task.identifier);
   await page.getByRole("button", { name: "Task actions" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Copy git branch name"]);
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Copy git branch name",
+    "Archive task",
+  ]);
 });
 
 test("at 390 pixels a long team name ends in an ellipsis and Task actions stays on screen", async ({
