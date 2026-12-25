@@ -6,7 +6,7 @@ import {
   noteDelivery,
   type StoredGitHubApp,
 } from "../../db/github.ts";
-import { type ReadHint, wantReads } from "../../db/pull-requests.ts";
+import { type ReadHint, wantPulls, wantReads } from "../../db/pull-requests.ts";
 import { jsonOf } from "../../github/client.ts";
 import { isSigned } from "../../github/webhook-secrets.ts";
 import type { AppDependencies } from "../app.ts";
@@ -28,11 +28,20 @@ const signaturePattern = /^sha256=([0-9a-f]{64})$/;
 const changesList = /^(repository|installation|installation_repositories)$/;
 
 const repository = z.object({ id: z.number().int() });
+const side = z.object({ repo: repository.nullable() });
 const PullRequestDelivery = z
-  .object({ repository, pull_request: z.object({ number: z.number().int() }) })
-  .transform((sent) => ({
-    repositoryId: sent.repository.id,
-    number: sent.pull_request.number,
+  .object({
+    repository,
+    pull_request: z.object({
+      number: z.number().int(),
+      head: side,
+      base: side,
+    }),
+  })
+  .transform(({ repository, pull_request: { number, head, base } }) => ({
+    repositoryId: repository.id,
+    number,
+    fromFork: head.repo?.id !== base.repo?.id,
   }));
 const CheckSuiteDelivery = z
   .object({ repository, check_suite: z.object({ head_sha: z.string() }) })
@@ -46,7 +55,10 @@ const StatusDelivery = z
     repositoryId: sent.repository.id,
     headSha: sent.sha,
   }));
-const changesPullRequests = new Map<string, z.ZodType<ReadHint>>([
+const changesPullRequests = new Map<
+  string,
+  z.ZodType<ReadHint & { fromFork?: boolean }>
+>([
   ["pull_request", PullRequestDelivery],
   ["pull_request_review", PullRequestDelivery],
   ["check_suite", CheckSuiteDelivery],
@@ -138,6 +150,9 @@ export function registerGitHubWebhook(
       const hint = Delivery.safeParse(jsonOf(body)).data;
       if (!hint) return c.body(null, 400);
       await wantReads(db, hint);
+      if (event === "pull_request" && !hint.fromFork) {
+        await wantPulls(db, hint.repositoryId);
+      }
     }
     return c.body(null, 202);
   }

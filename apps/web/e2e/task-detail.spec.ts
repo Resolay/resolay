@@ -149,7 +149,7 @@ test("a direct link and a previous identifier open the task under its project, i
   await expect(page.getByRole("link", { name: identifier })).toBeFocused();
 });
 
-test("Task actions is absent for a member with no other project to move the task to", async ({
+test("Task actions offers no move to a member with no other project to move the task to", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -160,9 +160,8 @@ test("Task actions is absent for a member with no other project to move the task
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(header(page)).toContainText(task.identifier);
-  await expect(page.getByRole("button", { name: "Task actions" })).toHaveCount(
-    0,
-  );
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Copy git branch name"]);
 });
 
 test("at 390 pixels a long team name ends in an ellipsis and Task actions stays on screen", async ({

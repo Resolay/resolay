@@ -1,20 +1,8 @@
-import type {
-  ActorId,
-  PushPayload,
-  PushSubscriptionId,
-  TaskId,
-  User,
-} from "@resolay/schema";
+import type { ActorId, PushPayload, PushSubscriptionId } from "@resolay/schema";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { type Content, renderWithin } from "../chat/content.ts";
 import type { Queryable } from "../db/client.ts";
-import {
-  notification,
-  pushDelivery,
-  pushSubscription,
-  task,
-} from "../db/schema.ts";
-import { visibleTo } from "../db/tasks.ts";
+import { notification, pushDelivery, pushSubscription } from "../db/schema.ts";
 import { findUser } from "../db/users.ts";
 import { plain } from "../email/digest-message.ts";
 import type { Outcome } from "../events/dispatcher.ts";
@@ -105,19 +93,6 @@ function bodyOf({ line, excerpt }: Content): string {
   return excerpt ? `${plain(line)}\n${plain(excerpt)}` : plain(line);
 }
 
-async function visibleTasksOf(
-  db: Queryable,
-  reader: User,
-  taskIds: readonly TaskId[],
-): Promise<Set<TaskId>> {
-  const visible = visibleTo({ account: reader.id, visits: true });
-  const rows = await db
-    .select({ id: task.id })
-    .from(task)
-    .where(and(inArray(task.id, [...taskIds]), visible));
-  return new Set(rows.map(({ id }) => id));
-}
-
 export async function notificationPushesOf(
   { db, publicUrl }: { db: Queryable; publicUrl: URL },
   deliveries: readonly PushDeliveryKey[],
@@ -150,29 +125,29 @@ export async function notificationPushesOf(
       ),
     );
   if (rows.length === 0) return new Map();
-  const visibleToActiveReader = new Map<ActorId, Set<TaskId>>();
+  const renderers = new Map<
+    ActorId,
+    Awaited<ReturnType<typeof notificationRenderer>>
+  >();
   for (const [userId, own] of Map.groupBy(rows, ({ userId }) => userId)) {
     const reader = await findUser(db, userId);
     if (reader && reader.deactivatedAt === null) {
-      visibleToActiveReader.set(
+      renderers.set(
         userId,
-        await visibleTasksOf(
-          db,
-          reader,
-          own.map(({ taskId }) => taskId),
-        ),
+        await notificationRenderer(db, publicUrl, own, {
+          account: userId,
+          visits: true,
+        }),
       );
     }
   }
-  const render = await notificationRenderer(db, publicUrl, rows);
   const pushOf = (row: (typeof rows)[number]): NotificationPush => {
     const drop = (reason: PushDropReason) =>
       ({ kind: "drop", reason }) as const;
     if (row.read) return drop("notification-read");
     if (row.archived) return drop("notification-archived");
-    const visible = visibleToActiveReader.get(row.userId);
-    if (!visible) return drop("user-deactivated");
-    if (!visible.has(row.taskId)) return drop("task-not-visible");
+    const render = renderers.get(row.userId);
+    if (!render) return drop("user-deactivated");
     const rendered = render(row);
     if (rendered.kind === "unrendered") return drop(rendered.reason);
     return {

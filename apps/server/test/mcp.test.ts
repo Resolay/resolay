@@ -534,6 +534,8 @@ describe("the MCP server", () => {
         addedById: coder.id,
         addedAt: created.task.updatedAt,
         details: null,
+        automatic: false,
+        kind: "closes",
       },
     ]);
     const refusedAddress = await call(mcp, "save_task", {

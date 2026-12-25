@@ -13,30 +13,48 @@ import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
 import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
-import { comment, taskChange } from "./schema.ts";
+import { comment, task, taskChange } from "./schema.ts";
+import { visibleTo } from "./tasks.ts";
 
 export async function changeItemsOf(
   db: Queryable,
   taskId: TaskId,
   relayOnly: boolean,
+): Promise<ChangeTimelineItem[]>;
+export async function changeItemsOf(
+  db: Queryable,
+  taskId: TaskId,
+  relayOnly: boolean,
+  reader: TeamReader,
+): Promise<ChangeTimelineItem[] | null>;
+export async function changeItemsOf(
+  db: Queryable,
+  taskId: TaskId,
+  relayOnly: boolean,
   reader?: TeamReader,
-): Promise<ChangeTimelineItem[]> {
+): Promise<ChangeTimelineItem[] | null> {
   const rows = await db
     .select({ change: taskChange, handoff: comment })
-    .from(taskChange)
-    .leftJoin(comment, eq(comment.changeId, taskChange.id))
-    .where(
+    .from(task)
+    .leftJoin(
+      taskChange,
       and(
-        eq(taskChange.taskId, taskId),
+        eq(taskChange.taskId, task.id),
         relayOnly ? eq(taskChange.relay, true) : undefined,
       ),
     )
+    .leftJoin(comment, eq(comment.changeId, taskChange.id))
+    .where(and(eq(task.id, taskId), reader && visibleTo(reader)))
     .orderBy(asc(taskChange.createdAt), asc(taskChange.id));
+  if (reader && rows.length === 0) return null;
+  const changes = rows.flatMap(({ change, handoff }) =>
+    change ? [{ change, handoff }] : [],
+  );
   const visible =
-    reader && rows.some(({ change }) => change.changes.outcomeId)
+    reader && changes.some(({ change }) => change.changes.outcomeId)
       ? await outcomeVisibility(db, reader)
       : undefined;
-  return rows.map(({ change, handoff }) => {
+  return changes.map(({ change, handoff }) => {
     const stored = TaskChange.parse({
       ...change,
       createdAt: change.createdAt.toISOString(),
@@ -49,21 +67,39 @@ export async function changeItemsOf(
   });
 }
 
-function discussionRows(db: Queryable, taskId: TaskId) {
+function discussionRows(db: Queryable, taskId: TaskId, reader?: TeamReader) {
   return db
-    .select()
-    .from(comment)
-    .where(and(eq(comment.taskId, taskId), ne(comment.type, "handoff")));
+    .select({ comment })
+    .from(task)
+    .leftJoin(
+      comment,
+      and(eq(comment.taskId, task.id), ne(comment.type, "handoff")),
+    )
+    .where(and(eq(task.id, taskId), reader && visibleTo(reader)));
 }
 
 export async function latestDiscussion(
   db: Queryable,
   taskId: TaskId,
-): Promise<DiscussionComment[]> {
-  const rows = await discussionRows(db, taskId)
+): Promise<DiscussionComment[]>;
+export async function latestDiscussion(
+  db: Queryable,
+  taskId: TaskId,
+  reader: TeamReader,
+): Promise<DiscussionComment[] | null>;
+export async function latestDiscussion(
+  db: Queryable,
+  taskId: TaskId,
+  reader?: TeamReader,
+): Promise<DiscussionComment[] | null> {
+  const rows = await discussionRows(db, taskId, reader)
     .orderBy(desc(comment.createdAt), desc(comment.id))
     .limit(latestCommentsShown);
-  return rows.reverse().map((row) => DiscussionComment.parse(shownRow(row)));
+  if (reader && rows.length === 0) return null;
+  return rows
+    .flatMap(({ comment: row }) => (row ? [row] : []))
+    .reverse()
+    .map((row) => DiscussionComment.parse(shownRow(row)));
 }
 
 function timeOf(item: TimelineItem): string {
@@ -75,14 +111,17 @@ export async function timelineOf(
   db: Queryable,
   taskId: TaskId,
   reader: TeamReader,
-): Promise<TimelineItem[]> {
+): Promise<TimelineItem[] | null> {
   const changes = await changeItemsOf(db, taskId, false, reader);
-  const comments: CommentTimelineItem[] = (
-    await discussionRows(db, taskId)
-  ).map((row) => ({
-    kind: "comment",
-    comment: DiscussionComment.parse(shownRow(row)),
-  }));
+  if (!changes) return null;
+  const commentRows = await discussionRows(db, taskId, reader);
+  if (commentRows.length === 0) return null;
+  const comments: CommentTimelineItem[] = commentRows.flatMap(
+    ({ comment: row }) =>
+      row
+        ? [{ kind: "comment", comment: DiscussionComment.parse(shownRow(row)) }]
+        : [],
+  );
   return [...changes, ...comments].sort((a, b) =>
     timeOf(a) < timeOf(b) ? -1 : 1,
   );
