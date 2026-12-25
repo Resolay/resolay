@@ -201,7 +201,7 @@ export async function applyOAuthClientPolicy(
   config: RegistrationConfig,
   by: OAuthAdmin,
 ): Promise<OAuthClientPolicy | "oauth-registration-changed"> {
-  const current = await readOAuthClientPolicy(tx, { lock: "update" });
+  const current = await readOAuthClientPolicy(tx);
   const dynamicRegistrationResumes = registrationOpen(config, "any");
   if (
     !change.registeredClientsOnly &&

@@ -10,9 +10,16 @@ import {
   startFakeOidcProvider,
 } from "../../server/test/fake-oidc-provider.ts";
 import { answered } from "./api.ts";
+import { turnOnTwoFactor } from "./authenticator.ts";
 import { withEnabledProvider } from "./enabled-provider.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn, signInElsewhere } from "./sign-in.ts";
+import {
+  failTenSignInsElsewhere,
+  refuseTheCodeStep,
+  signIn,
+  signInElsewhere,
+  waitAfterFailedSignIns,
+} from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -110,6 +117,42 @@ test("a page whose session ended asks the same person to sign in with a password
   await expect(comment(page)).toHaveText(typed);
   await expect(page).toHaveURL(path);
   expect(loads).toEqual([]);
+});
+
+test("after ten failed sign-ins from elsewhere for the person's email, the question says how many minutes to wait", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  await openAndType(page, path);
+  await failTenSignInsElsewhere(reader.credentials.email);
+
+  await page.context().clearCookies();
+  await readAgain(page);
+  await enterPassword(page, reader);
+  await expect(question(page).getByRole("alert")).toHaveText(
+    waitAfterFailedSignIns,
+  );
+});
+
+test("a code that is refused in the question after ten failed sign-ins from elsewhere shows the link of the identity provider with the minutes to wait", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await withEnabledProvider(async ({ displayName }) => {
+    await signIn(page, reader.credentials);
+    await openAndType(page, path);
+    await turnOnTwoFactor(reader);
+
+    await page.context().clearCookies();
+    await readAgain(page);
+    await enterPassword(page, reader);
+    await refuseTheCodeStep(
+      question(page),
+      reader.credentials.email,
+      displayName,
+    );
+  });
 });
 
 const line = (tab: Page) =>
