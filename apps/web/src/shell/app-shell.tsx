@@ -374,16 +374,18 @@ function ProjectNav() {
           Teams
           <Chevron className={expanded ? "" : "-rotate-90"} />
         </button>
-        <button
-          type="button"
-          aria-label="Create team"
-          title="Create team"
-          data-close-navigation
-          onClick={host.openTeamCreate}
-          className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
-        >
-          +
-        </button>
+        {host.canCreateTeam ? (
+          <button
+            type="button"
+            aria-label="Create team"
+            title="Create team"
+            data-close-navigation
+            onClick={host.openTeamCreate}
+            className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+          >
+            +
+          </button>
+        ) : null}
       </div>
       <div id={groupId} hidden={!expanded}>
         {projects.length === 0 ? (

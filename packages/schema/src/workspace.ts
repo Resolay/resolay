@@ -29,6 +29,13 @@ export const AuditRetentionDays = EventRetentionDays.openapi({
     "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them.",
 });
 
+export const TeamCreation = z.enum(["everyone", "admins"]).openapi({
+  description:
+    "Who creates teams. `everyone`: any person with the `tasks:write` scope. `admins`: only workspace admins, whose token also needs the `admin` scope.",
+});
+
+export type TeamCreation = z.infer<typeof TeamCreation>;
+
 export const Workspace = z
   .object({
     name: z.string(),
@@ -39,6 +46,7 @@ export const Workspace = z
     eventRetentionDays: EventRetentionDays,
     auditRetentionDays: AuditRetentionDays,
     passwordSignIn: PasswordSignIn,
+    teamCreation: TeamCreation,
   })
   .openapi("Workspace");
 export type Workspace = z.infer<typeof Workspace>;
@@ -51,6 +59,7 @@ export const UpdateWorkspace = z
     }),
     eventRetentionDays: EventRetentionDays,
     auditRetentionDays: AuditRetentionDays,
+    teamCreation: TeamCreation,
   })
   .partial()
   .openapi("UpdateWorkspace");
