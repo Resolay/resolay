@@ -1538,6 +1538,8 @@ export const notification = pgTable(
     actorId: uuid()
       .references(() => actor.id)
       .$type<ActorId>(),
+    pullRequestUrl: text(),
+    pullRequestHeadSha: text(),
     createdAt: instant().notNull(),
     readAt: instant(),
     snoozedUntilAt: instant(),
@@ -1559,6 +1561,9 @@ export const notification = pgTable(
       .where(
         sql`${table.readAt} IS NULL AND ${table.emailedAt} IS NULL AND ${table.emailSkippedAt} IS NULL AND ${table.archivedAt} IS NULL`,
       ),
+    index("notification_pr_checks_failed")
+      .on(table.userId, table.taskId, table.pullRequestUrl)
+      .where(sql`${table.type} = 'pullRequestChecksFailed'`),
   ],
 );
 

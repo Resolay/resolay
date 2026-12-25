@@ -5,6 +5,7 @@ import {
   ListedTask,
   Notification,
   type ProblemSlug,
+  ProjectId,
   page,
   problemStatus,
   problemType,
@@ -15,6 +16,12 @@ import {
   TaskWriteResult,
 } from "@resolay/schema";
 import { expect } from "vitest";
+import { database } from "../src/db/client.ts";
+import {
+  newEvent,
+  systemActor,
+  transactWithEvents,
+} from "../src/events/log.ts";
 import { type Credentials, type Sent, send } from "./client.ts";
 import { addUser, createProject, type Workspace } from "./fixtures.ts";
 
@@ -349,12 +356,40 @@ export async function oneNotificationPerCategory({
     projectId: project.id,
     title: "Delta",
   });
+  const epsilon = await newTask(workspace, bob.credentials, {
+    projectId: project.id,
+    title: "Epsilon",
+  });
   await commentOn(workspace, ada.credentials, gamma.id, "Noted");
   written(
     await patchTask(workspace, ada.credentials, delta.id, {
       statusId: project.statuses.done,
     }),
   );
+  const db = database(workspace.pool);
+  const by = await systemActor(db);
+  await transactWithEvents(db, async () => ({
+    result: undefined,
+    events: [
+      newEvent(
+        "pull_request.updated",
+        by,
+        { type: "task", id: epsilon.id },
+        {
+          object: {
+            url: "https://github.com/acme/web/pull/7",
+            state: "merged",
+            draft: false,
+            review: "approved",
+            checks: "passing",
+          },
+          previous: { state: "open" },
+        },
+        ProjectId.parse(project.id),
+        epsilon.id,
+      ),
+    ],
+  }));
 }
 
 export async function eventsOf(

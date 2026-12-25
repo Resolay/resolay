@@ -130,7 +130,7 @@ test.each(orders)(
   30000,
 );
 
-test("a project write reads the caller's current role after waiting for the actor", async () => {
+test("a project write reads the caller's current role after waiting for a change of it", async () => {
   const workspace = await setUpWorkspace();
   const team = await createProject(workspace, workspace.admin, "TEAM");
   const user = await addUser(
@@ -142,7 +142,9 @@ test("a project write reads the caller's current role after waiting for the acto
   const api = outcomes(workspace, user.credentials);
   const write = await requestDuringChange(workspace, {
     lock: (tx) =>
-      tx.execute(sql`SELECT id FROM actor WHERE id = ${user.id} FOR UPDATE`),
+      tx.execute(
+        sql`SELECT 1 FROM app_user WHERE actor_id = ${user.id} FOR UPDATE`,
+      ),
     request: () => api.create({ name: "Private", leadTeamId: team.id }),
     beforeCommit: (tx) =>
       tx.execute(
@@ -225,9 +227,8 @@ test("linked task creation, member deactivation, and a project lead edit all fin
   });
   expect(deactivated.status).toBe(200);
   expect(deactivated.body).toMatchObject({ deactivatedAt: expect.any(String) });
-  refused(edited, "actor-not-member");
-  expect(result(await api.get(item.id))).toMatchObject({
-    description: item.description,
-    leadId: null,
+  expect(result(edited)).toMatchObject({
+    description: "New work",
+    leadId: member.id,
   });
 }, 30000);

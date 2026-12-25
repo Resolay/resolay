@@ -27,6 +27,7 @@ import {
 import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
+import { lockTeams } from "../../db/held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
@@ -184,7 +185,7 @@ export function registerProjectRoutes(
         auth.caller,
         projectKeyIs(key),
         "manage",
-        { lock: true },
+        { lock: change.key === undefined ? "no key update" : "update" },
       );
       if ("problem" in lookup) return { result: lookup, events: [] };
       const { row: before, myRole } = lookup.found;
@@ -358,7 +359,7 @@ export function registerProjectRoutes(
       const { result } = await transactWithEvents<ProjectRefusal | null>(
         db,
         async (tx) => {
-          await holdCallerRole(tx, auth.caller);
+          await holdCallerRole(tx, auth.caller, [actorId]);
           const lookup = await projectFor(
             tx,
             auth.caller,
@@ -449,6 +450,7 @@ export function registerProjectRoutes(
       db,
       async (tx) => {
         await holdCallerRole(tx, auth.caller);
+        await lockTeams(tx, projectKeyIs(key));
         const [team] = await tx
           .select({
             id: project.id,

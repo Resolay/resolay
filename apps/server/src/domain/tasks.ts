@@ -91,6 +91,7 @@ export type TaskContext = {
   outcome: { id: OutcomeId; archived: boolean } | null;
   handoffMentions: readonly ActorId[];
   newDescriptionMentions: readonly ActorId[];
+  visitors?: ReadonlySet<ActorId>;
   graph: TaskGraphContext;
   links?: LinkEdits | undefined;
   at: string;
@@ -375,7 +376,9 @@ export function applyTaskPatch(
     const id = applied[field];
     return id !== null && id !== carried[field] ? [id] : [];
   });
-  const outsiders = [...new Set(arrivals)].filter((id) => !members.has(id));
+  const outsiders = [...new Set(arrivals)].filter(
+    (id) => !members.has(id) && !context.visitors?.has(id),
+  );
   if (outsiders.length > 0) {
     return { problem: "actor-not-member", actorIds: outsiders };
   }

@@ -19,10 +19,10 @@ import {
   shownComment,
 } from "../domain/comments.ts";
 import type { Refusable } from "../events/log.ts";
-import type { Queryable, Transaction } from "./client.ts";
-import { holdCallerRole } from "./locks.ts";
-import { comment, task } from "./schema.ts";
-import { locateTask, resolveMentions, visibleTo } from "./tasks.ts";
+import { one, type Queryable, type Transaction } from "./client.ts";
+import { holdTask } from "./held-teams.ts";
+import { comment } from "./schema.ts";
+import { locateTask, resolveMentions } from "./tasks.ts";
 
 type NotFound = { problem: "not-found" };
 
@@ -85,9 +85,9 @@ export async function addComment(
   request: CreateComment,
 ): Promise<Refusable<CommentWrite, CommentRefusal | NotFound>> {
   const by = caller.actor;
-  await holdCallerRole(tx, caller);
-  const located = await locateTask(tx, caller, ref, "share");
-  if (!located) return { refusal: { problem: "not-found" } };
+  const mentions = [...(await resolveMentions(tx, request.body)).values()];
+  const held = await holdTask(tx, caller, ref, mentions);
+  if (!held) return { refusal: { problem: "not-found" } };
   const [parent] =
     request.parentId === null
       ? []
@@ -96,10 +96,10 @@ export async function addComment(
           .from(comment)
           .where(eq(comment.id, request.parentId));
   const { id, at } = await draftComment(tx);
-  const written = postComment(request, located, parent ?? null, by, {
+  const written = postComment(request, held, parent ?? null, by, {
     id,
     at,
-    mentions: await resolveMentions(tx, request.body),
+    mentions,
   });
   if ("problem" in written) return { refusal: written };
   const { comment: created } = written;
@@ -121,16 +121,16 @@ async function lockVisibleComment(
   reader: Reader,
   id: CommentId,
 ): Promise<{ stored: Comment; projectId: ProjectId } | null> {
-  await holdCallerRole(tx, reader);
-  const [row] = await tx
-    .select({ comment, projectId: task.projectId })
+  const [found] = await tx
+    .select({ taskId: comment.taskId })
     .from(comment)
-    .innerJoin(task, eq(task.id, comment.taskId))
-    .where(and(eq(comment.id, id), visibleTo(reader)))
-    .for("update", { of: comment });
-  return row
-    ? { stored: toComment(row.comment), projectId: row.projectId }
-    : null;
+    .where(eq(comment.id, id));
+  const held = found && (await holdTask(tx, reader, found.taskId));
+  if (!held) return null;
+  const stored = one(
+    await tx.select().from(comment).where(eq(comment.id, id)).for("update"),
+  );
+  return { stored: toComment(stored), projectId: held.projectId };
 }
 
 export async function reviseComment(
@@ -145,7 +145,7 @@ export async function reviseComment(
   const { at } = await draftComment(tx);
   const written = editComment(found.stored, found.projectId, by, body, {
     at,
-    mentions: await resolveMentions(tx, body),
+    mentions: [...(await resolveMentions(tx, body)).values()],
   });
   if ("problem" in written) return { refusal: written };
   if (written.events.length > 0) {
@@ -168,7 +168,7 @@ export async function retractComment(
   const { at } = await draftComment(tx);
   const written = deleteComment(found.stored, found.projectId, by, {
     at,
-    mentions: await resolveMentions(tx, found.stored.body),
+    mentions: [...(await resolveMentions(tx, found.stored.body)).values()],
   });
   if ("problem" in written) return { refusal: written };
   if (written.events.length > 0) {

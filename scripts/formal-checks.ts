@@ -176,6 +176,20 @@ export const inventory = {
     ],
     invariants: ["teamPublicMatchesLogOrder", "webhookQueuesPublicTimeEvents"],
   },
+  "team-writes": {
+    actions: [
+      "beginWrite",
+      "lockTeam",
+      "lockMembership",
+      "commitDelegation",
+      "lockTeamForChange",
+      "commitChange",
+      "join",
+      "lockMembershipForRemoval",
+      "commitRemoval",
+    ],
+    invariants: ["delegateCanReadTeam"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -533,6 +547,11 @@ export const checks = {
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
     minimumStates: 900,
+    singleWorker: true,
+  },
+  "formal/team-writes.tla.ts": {
+    inventory: inventory["team-writes"],
+    minimumStates: 150,
     singleWorker: true,
   },
 
@@ -1133,6 +1152,14 @@ export const checks = {
     valueIs("visibility", "public"),
     valueIs("log", false, 0, "teamPublic"),
     valueIs("queued", [0]),
+  ),
+  "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(
+    "team-writes",
+    "delegateCanReadTeam",
+    "beginWrite lockTeamForChange commitChange lockTeam lockMembership commitDelegation",
+    valueIs("visibility", "private"),
+    valueIs("joined", false),
+    valueIs("delegated", true),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(

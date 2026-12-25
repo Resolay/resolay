@@ -17,7 +17,7 @@ import {
   updateOutcome,
 } from "../../db/outcomes.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeVisit } from "../caller.ts";
+import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
 import {
   idempotencyRequest,
   replayHeaders,
@@ -28,7 +28,7 @@ import { problem } from "../problem.ts";
 
 const invalidLead = {
   title:
-    "The lead must be an active member of a participating team you can see",
+    "The lead must be an active member of a participating team you can see, or an active person when such a team is public",
 };
 
 const etag = (item: Outcome) => ({ ETag: `"${item.version}"` });
@@ -57,7 +57,7 @@ export function registerOutcomeRoutes(
   });
 
   app.openapi(createOutcomeRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
     const run = await transactIdempotently(
@@ -88,7 +88,7 @@ export function registerOutcomeRoutes(
   });
 
   app.openapi(updateOutcomeRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const patch = c.req.valid("json");
@@ -120,7 +120,7 @@ export function registerOutcomeRoutes(
     [restoreOutcomeRoute, false],
   ] as const) {
     app.openapi(route, async (c) => {
-      const auth = authorize(c, "tasks:write");
+      const auth = authorizeWrite(c, "tasks:write");
       if ("denied" in auth) return auth.denied;
       const { id } = c.req.valid("param");
       const run = await transactRefusable(db, (tx) =>

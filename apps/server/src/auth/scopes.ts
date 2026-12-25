@@ -15,6 +15,7 @@ export type Reader = {
   owner: boolean;
   authority: WorkspaceAuthority;
   visits?: boolean;
+  credential?: { kind: string };
 };
 
 export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {
@@ -23,6 +24,17 @@ export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {
 
 export function actsAsWorkspaceOwner({ owner, authority }: Reader): boolean {
   return authority === "full" && owner;
+}
+
+export function narrowed<Caller extends Reader>(
+  caller: Caller,
+  account: { role: string; owner: boolean } | null | undefined,
+): Caller {
+  const owner = caller.owner && account?.owner === true;
+  if (!actsAsWorkspaceAdmin(caller) || account?.role === "admin")
+    return { ...caller, owner };
+  const visits = caller.visits && caller.credential?.kind === "session";
+  return { ...caller, owner, authority: "member", visits };
 }
 
 export type ScopeGrant =
