@@ -421,11 +421,13 @@ export function showSavedTask(
   queryClient: QueryClient,
   saved: Task,
   session: Session,
+  before = saved,
 ) {
   if (!session?.isCurrent()) return;
-  invalidateOutcomeProgress(queryClient, session, saved.outcomeId);
+  for (const id of new Set([saved.outcomeId, before.outcomeId]))
+    invalidateOutcomeProgress(queryClient, session, id);
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
-    shown === undefined ? shown : { ...shown, ...saved },
+    !shown || shown.version >= saved.version ? shown : { ...shown, ...saved },
   );
   const cache = queryClient.getQueryCache();
   for (const query of cache.findAll({ queryKey: ["tasks"] })) {
@@ -450,7 +452,7 @@ function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
     return field && task[field];
   });
   if (values.includes(undefined)) return null;
-  return JSON.stringify([task.projectId, values]);
+  return JSON.stringify([task.projectId, task.archivedAt, values]);
 }
 
 export async function saveChange(seen: TaskDetail, body: UpdateTask) {

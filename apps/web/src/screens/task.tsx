@@ -238,10 +238,8 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
           const written = await saveChange(seen, body);
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
-          const { outcomeId } = written.task;
-          if (written.repeated)
-            invalidateOutcomeProgress(queryClient, session, outcomeId);
-          else showSavedTask(queryClient, written.task, session);
+          if (written.repeated) return written;
+          showSavedTask(queryClient, written.task, session);
           return written;
         } catch (caught) {
           await discardRefusedOutcome(
@@ -259,10 +257,11 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
       setError(null);
       return captureSession(queryClient);
     },
-    onSuccess: async (_, __, session) => {
+    onSuccess: async ({ task: saved, repeated }, _, session) => {
       if (!session?.isCurrent()) return;
       const lists = queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (wait) await lists;
+      if (repeated) showSavedTask(queryClient, saved, session);
     },
     onError: (caught, _, session) => {
       if (!session?.isCurrent()) return;

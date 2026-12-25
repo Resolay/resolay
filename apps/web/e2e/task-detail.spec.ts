@@ -593,6 +593,41 @@ test("a property change waits for the server: two quick changes both save, a cha
   expect((await serverTask(api, task)).priority).toBe(1);
 });
 
+test.describe("without the service worker", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a change that is kept next to another person's change shows on the page also when the task cannot be read after it", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Kiln");
+    const reader = await newReader(api, project);
+    const task = await newTask(api, project, `Fire the bowls ${suffix()}`);
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    const status = properties(page).getByRole("button", { name: /^Status:/ });
+    await expect(status).toHaveAccessibleName("Status: Backlog");
+    await stopFollowingChanges(page);
+    await api.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body: { priority: 1 },
+    });
+    let refusedReads = 0;
+    await page.route(`**/api/v1/tasks/${task.identifier}?*relay*`, (route) => {
+      refusedReads += 1;
+      return route.fulfill({ status: 400, json: {} });
+    });
+    await status.click();
+    await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
+    await expect(status).toHaveAccessibleName("Status: Todo");
+    await expect(
+      properties(page).getByRole("button", { name: "Priority: Urgent" }),
+    ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(refusedReads).toBeGreaterThan(0);
+  });
+});
+
 test("of two quick changes, the first is kept and the second is refused when someone else changed the field of the second", async ({
   page,
 }) => {

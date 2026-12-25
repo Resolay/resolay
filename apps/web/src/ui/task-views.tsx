@@ -119,9 +119,9 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
       saveChange(task, body),
-    onSuccess: ({ task }, _, session) => {
+    onSuccess: ({ task: saved }, { task }, session) => {
       if (!session?.isCurrent()) return;
-      showSavedTask(queryClient, task, session);
+      showSavedTask(queryClient, saved, session, task);
       followFocus(task);
       setProblem(null);
     },

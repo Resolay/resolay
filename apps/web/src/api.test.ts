@@ -1,4 +1,5 @@
 import {
+  OutcomeId,
   problemCatalog,
   problemMediaType,
   problemType,
@@ -12,8 +13,11 @@ import {
   apiFetch,
   inboxQuery,
   offlineMessage,
+  outcomeQuery,
   saveChange,
   shouldRetry,
+  showSavedTask,
+  taskQuery,
   unreadInboxBadgeQuery,
 } from "./api.ts";
 import { connectivity } from "./connectivity.ts";
@@ -549,6 +553,11 @@ describe("saveChange", () => {
     ["blocked task", { blocks: ["ENG-9"] }, edge],
     ["removed blocked task", { removeBlocks: ["ENG-9"] }, edge],
     ["status and priority", { statusId: id(9), priority: 2 }, { priority: 1 }],
+    [
+      "status of an archived task",
+      { statusId: id(9) },
+      { archivedAt: "2026-12-25T11:00:00.000Z" },
+    ],
     ["status in a new team", { statusId: id(9) }, { projectId: id(8) }],
   ])(
     "a change of the %s is refused and not sent again when that changed meanwhile",
@@ -577,6 +586,37 @@ describe("saveChange", () => {
       saveChange({ ...seen, graph }, UpdateTask.parse({ blocks: ["ENG-9"] })),
     ).rejects.toMatchObject(refused);
     expect(requests).toEqual(['PATCH "7"']);
+  });
+
+  test("a change of a task that was archived before is sent once more", async () => {
+    const archived = { ...seen, archivedAt: "2026-12-25T09:00:00.000Z" };
+    const requests = serverWith({ ...archived, priority: 1 });
+    await expect(
+      saveChange(archived, UpdateTask.parse({ statusId: id(9) })),
+    ).resolves.toMatchObject({ repeated: true });
+    expect(requests).toEqual(repeated);
+  });
+
+  test("a saved task does not replace a newer shown one, and the projects before and after it are read again", () => {
+    const client = new QueryClient();
+    const session = { userId: seen.creatorId, isCurrent: () => true };
+    const { queryKey } = taskQuery(seen.identifier);
+    const [from, to] = [OutcomeId.parse(id(8)), OutcomeId.parse(id(9))];
+    const progress = [from, to].map(
+      (outcome) => outcomeQuery(session.userId, outcome).queryKey,
+    );
+    for (const key of progress) client.setQueryData(key, {} as never);
+    client.setQueryData(queryKey, { ...seen, version: 9 });
+    showSavedTask(client, { ...seen, version: 8, outcomeId: to }, session, {
+      ...seen,
+      outcomeId: from,
+    });
+    expect(client.getQueryData(queryKey)?.version).toBe(9);
+    expect(
+      progress.map((key) => client.getQueryState(key)?.isInvalidated),
+    ).toEqual([true, true]);
+    showSavedTask(client, { ...seen, version: 10 }, session);
+    expect(client.getQueryData(queryKey)?.version).toBe(10);
   });
 
   test("a second refusal is final", async () => {
