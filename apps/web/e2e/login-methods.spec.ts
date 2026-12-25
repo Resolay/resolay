@@ -23,6 +23,7 @@ import {
   type Browser,
   expect,
   fromItsOwnAddress,
+  type Locator,
   type Page,
   test,
 } from "./test.ts";
@@ -134,7 +135,7 @@ async function turnOffIn(page: Page) {
   return { passwordSignIn, response };
 }
 
-test("an owner turns password sign-in off, keeps a single sign-on session while a password session ends, and invites and the sign-in page then ask for single sign-on", async ({
+test("an owner turns password sign-in off, keeps a single sign-on session while a password session ends, and the page that asks for a new sign-in, the sign-in page and invites then ask for single sign-on", async ({
   page,
   browser,
 }) => {
@@ -155,14 +156,24 @@ test("an owner turns password sign-in off, keeps a single sign-on session while 
       await owner.reload();
       await expect(passwordSignIn).not.toBeChecked();
 
-      await page.reload();
-      await expect(
-        page.getByRole("link", { name: `Continue with ${displayName}` }),
-      ).toBeVisible();
-      await expect(page.getByLabel("Password")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(
-        0,
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("link", { name: "Webhooks", exact: true })
+        .click();
+      const asksOnlyForSingleSignOn = async (asked: Locator) => {
+        await expect(
+          asked.getByRole("link", { name: `Continue with ${displayName}` }),
+        ).toBeVisible();
+        await expect(asked.getByLabel("Password")).toHaveCount(0);
+        await expect(
+          asked.getByRole("button", { name: "Sign in" }),
+        ).toHaveCount(0);
+      };
+      await asksOnlyForSingleSignOn(
+        page.getByRole("dialog", { name: "Sign in again" }),
       );
+      await page.reload();
+      await asksOnlyForSingleSignOn(page.getByRole("main"));
 
       const suffix = randomBytes(4).toString("hex");
       const visitor = await browser.newPage();
