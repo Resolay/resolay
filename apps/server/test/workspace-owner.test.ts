@@ -1,5 +1,7 @@
 import { User, type WorkspaceRoleWithOwner } from "@resolay/schema";
 import { expect, test } from "vitest";
+import { database } from "../src/db/client.ts";
+import { holdCallerRole } from "../src/db/locks.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { runAdminCommand as run } from "./admin-run.ts";
 import { type Credentials, send } from "./client.ts";
@@ -257,4 +259,20 @@ test("the member list of a Team answers the workspace role of each person, and n
       data.map(({ actor, workspaceRole }) => [actor.handle, workspaceRole]),
     ),
   ).toEqual({ root: "owner", noa: "admin", mia: "member", bot: null });
+});
+
+test("a caller whose role is held keeps the owner flag only while it is stored", async () => {
+  const workspace = await setUpWorkspace();
+  const db = database(workspace.pool);
+  const ada = await addUser(workspace, "ada", "admin");
+  const actor = await me(workspace, ada.credentials);
+  const held = () =>
+    db.transaction((tx) =>
+      holdCallerRole(tx, { actor, owner: true, authority: "full" }),
+    );
+  expect(await held()).toMatchObject({ owner: true, authority: "full" });
+  await change(workspace, workspace.admin, ada.id, { workspaceRole: "admin" });
+  expect(await held()).toMatchObject({ owner: false, authority: "full" });
+  await change(workspace, workspace.admin, ada.id, { role: "member" });
+  expect(await held()).toMatchObject({ owner: false, authority: "member" });
 });

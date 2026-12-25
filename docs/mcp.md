@@ -123,9 +123,9 @@ Every answer under `/oauth/`, the consent page included, carries `Content-Securi
 
 A workspace admin connects a client as an agent by choosing the agent under **Connect as**. The client then works as that agent: `whoami` names the agent, its changes carry the agent's name, and it reads the Teams the agent belongs to, not those of the admin. Adding the agent to a Team or removing it takes effect on the next request, without a new approval.
 
-The server checks the choice again when the admin presses **Approve**. When the person is no longer a workspace admin, or the agent was deactivated or does not exist, the browser shows an error page and nothing is connected, not even as the person.
+The server checks the choice again when the admin presses **Approve**. When the person is no longer a workspace admin, the agent was deactivated or does not exist, or the agent is in a private Team that a workspace admin who is not an owner has not joined, the browser shows an error page and nothing is connected, not even as the person.
 
-The connection belongs to the admin who approved it. It ends when that admin is deactivated or stops being a workspace admin, when `resolay-server admin reset-password` resets their password, or when the agent is deactivated. None of these comes back when the change is undone. Work that must go on without that person uses the agent's [client credentials](agents.md) instead.
+The connection belongs to the admin who approved it. It ends when that admin is deactivated, stops being a workspace admin, or goes from workspace owner to admin, when `resolay-server admin reset-password` resets their password, or when the agent is deactivated. None of these comes back when the change is undone. Work that must go on without that person uses the agent's [client credentials](agents.md) instead.
 
 The client sends nothing that tells two connections on one machine apart, so each approval is a connection of its own. To use two agents on one machine, add the same `/mcp` URL to the client twice under different names, and choose a different agent in each sign-in. This works only in a client that stores its sign-ins per server name. Check with `whoami` in both, also after a restart of the client.
 
@@ -194,7 +194,7 @@ An empty allow list blocks every MCP client from signing in with OAuth. Turning 
 
 #### Maximum access
 
-In **Settings > Administration > OAuth clients**, a workspace admin can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. No maximum applies to a client that registered itself or to a metadata document without an enabled approval, so anyone who approves it can choose **Full access**. To hold every client to a maximum, turn on [**Only OAuth clients allowed by an admin**](#only-clients-allowed-by-an-admin). Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
+In **Settings > Administration > OAuth clients**, a workspace owner can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. No maximum applies to a client that registered itself or to a metadata document without an enabled approval, so anyone who approves it can choose **Full access**. To hold every client to a maximum, turn on [**Only OAuth clients allowed by an admin**](#only-clients-allowed-by-an-admin). Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
 
 To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
 
@@ -248,7 +248,7 @@ The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `ma
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
 ```
 
-An OAuth client can then ask the person again for **Full access** unless a workspace admin has set its [maximum access](#maximum-access) to **Read only**. In that case, signing in again still grants only read access. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
+An OAuth client can then ask the person again for **Full access** unless a workspace owner has set its [maximum access](#maximum-access) to **Read only**. In that case, signing in again still grants only read access. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
 
 No answer carries a CORS header, so a web page on another site cannot call `/mcp`.
 
