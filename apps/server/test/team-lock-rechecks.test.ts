@@ -800,3 +800,187 @@ test("a change of visibility decides by the Team that it locked and leaves a Tea
     delegateId: bob.id,
   });
 }, 30_000);
+
+type RejoinCase = [
+  name: string,
+  method: string,
+  path: (ids: Record<"hook" | "channel" | "cara" | "dan", string>) => string,
+  body?: (teamId: string) => object,
+];
+
+const rejoinCases: RejoinCase[] = [
+  [
+    "creating a Team webhook",
+    "POST",
+    () => "webhooks",
+    (teamId) => ({ ...hookBody, resource: "team", teamId }),
+  ],
+  [
+    "changing a Team webhook",
+    "PATCH",
+    ({ hook }) => `webhooks/${hook}`,
+    () => ({ description: "Updated" }),
+  ],
+  [
+    "rotating a Team webhook secret",
+    "POST",
+    ({ hook }) => `webhooks/${hook}/rotate-secret`,
+  ],
+  [
+    "replaying a Team webhook",
+    "POST",
+    ({ hook }) => `webhooks/${hook}/replay`,
+    () => ({ fromSeq: 1 }),
+  ],
+  ["pinging a Team webhook", "POST", ({ hook }) => `webhooks/${hook}/ping`],
+  ["deleting a Team webhook", "DELETE", ({ hook }) => `webhooks/${hook}`],
+  [
+    "creating a Team chat channel",
+    "POST",
+    () => "teams/ENG/chat-integrations",
+    () => channelBody,
+  ],
+  [
+    "changing a Team chat channel",
+    "PATCH",
+    ({ channel }) => `chat-integrations/${channel}`,
+    () => ({ url: "http://127.0.0.1/moved" }),
+  ],
+  [
+    "pinging a Team chat channel",
+    "POST",
+    ({ channel }) => `chat-integrations/${channel}/ping`,
+  ],
+  [
+    "deleting a Team chat channel",
+    "DELETE",
+    ({ channel }) => `chat-integrations/${channel}`,
+  ],
+  [
+    "adding a Team member",
+    "PUT",
+    ({ dan }) => `teams/ENG/members/${dan}`,
+    () => ({ role: "member" }),
+  ],
+  [
+    "changing the role of a Team member",
+    "PUT",
+    ({ cara }) => `teams/ENG/members/${cara}`,
+    () => ({ role: "admin" }),
+  ],
+  [
+    "removing a Team member",
+    "DELETE",
+    ({ cara }) => `teams/ENG/members/${cara}`,
+  ],
+];
+
+async function storedIntegrations({ pool }: Workspace) {
+  const { rows } = await pool.query(
+    `SELECT (SELECT jsonb_agg(jsonb_build_array(id, description, signing_secret) ORDER BY id) FROM webhook_subscription) AS hooks,
+            (SELECT count(*)::int FROM webhook_delivery) AS deliveries,
+            (SELECT count(*)::int FROM event WHERE type = 'webhook.ping') AS hook_pings,
+            (SELECT jsonb_agg(jsonb_build_array(id, url_hint) ORDER BY id) FROM chat_integration) AS channels,
+            (SELECT count(*)::int FROM chat_ping) AS channel_pings,
+            (SELECT jsonb_agg(jsonb_build_array(actor_id, role) ORDER BY project_id, actor_id) FROM project_member) AS members`,
+  );
+  return rows;
+}
+
+async function sendWhileRejoining(
+  workspace: Workspace,
+  member: [teamId: string, actorId: string],
+  request: () => Promise<Sent>,
+): Promise<Sent> {
+  const locking = holdQuery(
+    workspace,
+    (text) =>
+      text.includes('from "project_member"') && text.endsWith("for share"),
+    pg.Client.prototype,
+  );
+  const pending = request();
+  settledBeforeTeardown(pending);
+  await locking.queried;
+  await workspace.pool.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    member,
+  );
+  const deciding = holdQuery(
+    workspace,
+    (text) => text.includes('"project_member"'),
+    pg.Client.prototype,
+  );
+  locking.resume();
+  await deciding.queried;
+  await workspace.pool.query(
+    "INSERT INTO project_member (project_id, actor_id, role) VALUES ($1, $2, 'admin')",
+    member,
+  );
+  deciding.resume();
+  return pending;
+}
+
+test.each(rejoinCases)(
+  "%s answers not-found when the caller joins as Team owner after the request looked for the rows to hold",
+  async (_name, method, pathOf, bodyOf) => {
+    const workspace = await setUpWorkspace();
+    const alice = await person(workspace, "alice");
+    const bob = await person(workspace, "bob");
+    const cara = await person(workspace, "cara");
+    const dan = await person(workspace, "dan");
+    const eng = await createProject(workspace, alice.credentials, "ENG");
+    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+    await setMember(workspace, "ENG", cara.id, "member", alice.credentials);
+    const hook = await send(workspace.app, "POST", "/api/v1/webhooks", {
+      as: bob.credentials,
+      body: { ...hookBody, resource: "team", teamId: eng.id },
+    });
+    expect(hook.status, hook.text).toBe(201);
+    const channel = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/teams/ENG/chat-integrations",
+      { as: bob.credentials, body: channelBody },
+    );
+    expect(channel.status, channel.text).toBe(201);
+    const path = pathOf({
+      hook: (hook.body as { id: string }).id,
+      channel: ChatIntegration.parse(channel.body).id,
+      cara: cara.id,
+      dan: dan.id,
+    });
+    const request = () =>
+      send(workspace.app, method, `/api/v1/${path}`, {
+        as: bob.credentials,
+        ...(bodyOf && { body: bodyOf(eng.id) }),
+      });
+    const before = await storedIntegrations(workspace);
+    refused(
+      await sendWhileRejoining(workspace, [eng.id, bob.id], request),
+      "not-found",
+    );
+    expect(await storedIntegrations(workspace)).toEqual(before);
+    const sent = await request();
+    expect(sent.status, sent.text).toBeLessThan(300);
+    expect(await storedIntegrations(workspace)).not.toEqual(before);
+  },
+  30_000,
+);
+
+test("creating a webhook of a public Team answers forbidden when the caller joins as Team owner after the request looked for the rows to hold", async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const bob = await person(workspace, "bob");
+  const eng = await createProject(workspace, alice.credentials, "ENG");
+  await changeVisibility(workspace, alice.credentials, "ENG", "public");
+  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+  const before = await storedIntegrations(workspace);
+  const sent = await sendWhileRejoining(workspace, [eng.id, bob.id], () =>
+    send(workspace.app, "POST", "/api/v1/webhooks", {
+      as: bob.credentials,
+      body: { ...hookBody, resource: "team", teamId: eng.id },
+    }),
+  );
+  refused(sent, "forbidden");
+  expect(await storedIntegrations(workspace)).toEqual(before);
+}, 30_000);
