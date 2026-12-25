@@ -44,3 +44,18 @@ test.each([
 ])("a handle %s is a mention", (_name, body, handles) => {
   expect(mentionedHandles(body)).toEqual(handles);
 });
+
+test("the work to find mentions grows in proportion to the text", () => {
+  const fastest = (size: number) => {
+    const text = `@ada\n${"> # a\nb\n".repeat(size)}`;
+    return Math.min(
+      ...Array.from({ length: 5 }, () => {
+        const start = performance.now();
+        mentionedHandles(text);
+        return performance.now() - start;
+      }),
+    );
+  };
+  const short = fastest(250);
+  expect(fastest(4000) / short).toBeLessThan(64);
+});
