@@ -629,6 +629,7 @@ describe("agents in projects", () => {
       ...Agent.parse(coder),
       scopes: ["read", "comments:write"],
       projects: teams,
+      session: null,
     });
     const owner = Me.parse((await me(workspace, mia.credentials)).body);
     expect([owner.kind, owner.scopes, owner.projects.length]).toEqual([

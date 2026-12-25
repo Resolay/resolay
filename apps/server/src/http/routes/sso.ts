@@ -47,6 +47,7 @@ import {
   authorizeHuman,
   authorizeSession,
   clientInfo,
+  sessionHashOfCaller,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
@@ -267,10 +268,7 @@ export function registerSsoRoutes(
     const flow = readFlow(c, slug);
     if (!flow) return problem(c, "sso-flow-missing");
     const caller = c.get("caller");
-    const presented =
-      caller?.credential.kind === "session"
-        ? sessionHashOf(caller.credential.sessionId)
-        : null;
+    const presented = sessionHashOfCaller(c);
     const attempt: SsoAttempt = flow.link
       ? {
           kind: "link",
@@ -283,7 +281,7 @@ export function registerSsoRoutes(
               : "changed",
           sessionHash: flow.link.sessionHash,
         }
-      : { kind: "sign-in", slug, returnTo: flow.returnTo };
+      : { kind: "sign-in", slug, returnTo: flow.returnTo, replaced: presented };
     const found = await findProvider(db, slug);
     const provider = enabledWith(found, "oidc");
     const refuseAttempt = (reason: SsoDenyReason) =>

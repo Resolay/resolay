@@ -760,6 +760,23 @@
                     },
                     "description": "The projects the caller has joined."
                   },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
+                  },
                   "hasPassword": {
                     "type": "boolean",
                     "description": "Whether the person has a password. It signs them in only while the workspace allows password sign-in."
@@ -801,6 +818,23 @@
                       "$ref": "#/components/schemas/JoinedProject"
                     },
                     "description": "The projects the caller has joined."
+                  },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
                   },
                   "teams": {
                     "type": "array",
@@ -18194,7 +18228,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. When the request restores a suspended agent: `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18279,7 +18313,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18738,7 +18772,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18834,7 +18868,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18923,7 +18957,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25788,7 +25822,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out.",
+            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. A workspace admin who is not an owner gets only the events about tasks they can read.",
             "content": {
               "application/json": {
                 "schema": {

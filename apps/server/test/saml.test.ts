@@ -52,6 +52,12 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  deviceOf,
+  subscribe,
+  subscriptionsOf,
+  withPush,
+} from "./push-fixtures.ts";
 import { identitiesOf } from "./sso-round-trip.ts";
 
 const slug = "corp";
@@ -112,9 +118,15 @@ function cookieOf(setCookie: string, name: string): string | null {
   return value ? `${name}=${value}` : null;
 }
 
-async function startSignIn(app: TestApp, query = "", providerSlug = slug) {
+async function startSignIn(
+  app: TestApp,
+  query = "",
+  providerSlug = slug,
+  as?: Credentials & { kind: "session" },
+) {
   const response = await app.request(
     `/api/v1/auth/saml/${providerSlug}/start${query}`,
+    as && { headers: { cookie: `${sessionCookieName}=${as.sessionId}` } },
   );
   expect(response.status).toBe(302);
   const setCookie = response.headers.get("set-cookie") ?? "";
@@ -156,7 +168,7 @@ async function postResponse(
   };
 }
 
-function expectSignedIn(posted: Posted): Credentials {
+function expectSignedIn(posted: Posted): Credentials & { kind: "session" } {
   expect(posted.status).toBe(302);
   expect(posted.location).toBe(`${publicUrl.origin}/`);
   expect(posted.sessionId).not.toBeNull();
@@ -652,6 +664,47 @@ describe("a SAML response belongs to the browser that started it", () => {
       await postResponse(workspace.app, response, [tampered]),
       "state-mismatch",
     );
+  });
+});
+
+describe("a SAML sign-in in a browser that has a session", () => {
+  async function noraWithPush() {
+    const workspace = await withPush(await workspaceWithSaml());
+    const had = expectSignedIn((await signInThroughStart(workspace)).posted);
+    const subscription = await subscribe(
+      workspace,
+      had,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    return { workspace, had, subscription };
+  }
+
+  test("started from Resolay, it ends the session that the flow cookie names and moves its push subscription to the new session", async () => {
+    const { workspace, had, subscription } = await noraWithPush();
+    const flow = await startSignIn(workspace.app, "", slug, had);
+    const posted = await postResponse(
+      workspace.app,
+      workspace.idp.response({ ...nora, inResponseTo: flow.requestId }),
+      [flow.flowCookie],
+    );
+    const again = expectSignedIn(posted);
+    const before = await send(workspace.app, "GET", "/api/v1/me", { as: had });
+    expect(before.status).toBe(401);
+    expect(await subscriptionsOf(workspace, again)).toEqual([subscription]);
+  });
+
+  test("started at the identity provider, it starts a new session, and the session that the browser sent stays with its push subscription", async () => {
+    const { workspace, had, subscription } = await noraWithPush();
+    const posted = await postResponse(
+      workspace.app,
+      workspace.idp.response({ ...nora, inResponseTo: null }),
+      [`${sessionCookieName}=${had.sessionId}`],
+    );
+    const again = expectSignedIn(posted);
+    expect(await subscriptionsOf(workspace, had)).toEqual([subscription]);
+    expect(await subscriptionsOf(workspace, again)).toEqual([
+      { ...subscription, current: false },
+    ]);
   });
 });
 

@@ -8,6 +8,7 @@ import { registerPushSubscription } from "../src/push/subscriptions.ts";
 import { rotateVapidKeys } from "../src/push/vapid.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { type Credentials, secretKey, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import { addAgent, agentToken, personalToken } from "./fixtures.ts";
 import {
   deviceOf,
@@ -568,5 +569,68 @@ describe("PushSubscription.tla: no subscription outlives its session", () => {
       },
     ]);
     expect(await rowCount(workspace, "push_subscription")).toBe(0);
+  });
+});
+
+describe("signing in again in a browser that has a session", () => {
+  const signedOut = async (workspace: PushWorkspace, had: Credentials) =>
+    refused(
+      await send(workspace.app, "GET", "/api/v1/me", { as: had }),
+      "unauthenticated",
+    );
+
+  test("a password sign-in by the same person ends the session that the browser had and moves its push subscription to the new session", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const subscription = await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    const again = await signIn(workspace, ada, ada.credentials);
+    await signedOut(workspace, ada.credentials);
+    expect(await subscriptionsOf(workspace, again)).toEqual([subscription]);
+  });
+
+  test("a password sign-in by another person ends the session that the browser had and deletes its push subscription", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const bob = await pushPerson(workspace, "bob");
+    await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    const asBob = await signIn(workspace, bob, ada.credentials);
+    await signedOut(workspace, ada.credentials);
+    expect(await subscriptionsOf(workspace, asBob)).toEqual([]);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
+  });
+
+  test("a push registration that holds the session that the browser had finishes before a sign-in moves its subscription to the new session", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const sessionIdHash = sessionIdHashOf(ada.credentials);
+    const request = registration(
+      deviceOf(workspace.pushService, "laptop"),
+      await instanceKey(workspace),
+    );
+    const again = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`SELECT FROM web_session WHERE id_hash = ${sessionIdHash} FOR NO KEY UPDATE`,
+        ),
+      request: () => signIn(workspace, ada, ada.credentials),
+      beforeCommit: (tx) =>
+        registerPushSubscription(
+          tx,
+          secretKey,
+          { userId: ada.id, sessionIdHash },
+          request,
+        ),
+    });
+    expect(await subscriptionsOf(workspace, again)).toMatchObject([
+      { current: true },
+    ]);
   });
 });
