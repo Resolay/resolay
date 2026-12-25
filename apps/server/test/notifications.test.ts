@@ -112,7 +112,7 @@ async function comment(
   ref: string,
   body: string,
   type: "comment" | "agent_progress" = "comment",
-): Promise<void> {
+): Promise<{ id: string }> {
   const sent = await send(
     workspace.app,
     "POST",
@@ -120,6 +120,7 @@ async function comment(
     { as, body: { body, type } },
   );
   expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+  return sent.body as { id: string };
 }
 
 async function update(
@@ -238,6 +239,39 @@ describe("notification types", () => {
     expect(await typesOf(workspace, cal.id)).toEqual(["taskCommentMention"]);
     const [shown] = await inbox(workspace, cal.credentials);
     expect(shown?.comment?.excerpt).toBe(body.slice(0, 500));
+  });
+
+  test("a notification carries the comment as Markdown and as text on one line, and neither once the comment is deleted", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const shownFor = async (body: string) => {
+      const posted = await comment(workspace, bob.credentials, task.id, body);
+      const [shown] = await inbox(workspace, ada.credentials);
+      return { id: posted.id, comment: shown?.comment };
+    };
+    const body = "**Done**, see [notes](https://a.example)\n\n- `one`\n- two";
+    const marked = await shownFor(body);
+    expect(marked.comment).toMatchObject({
+      excerpt: body,
+      text: "Done, see notes one two",
+    });
+    const long = await shownFor("😀".repeat(201));
+    expect(long.comment?.text).toBe(`${"😀".repeat(199)}…`);
+    const hidden = await shownFor("<!-- hidden -->");
+    expect(hidden.comment?.text).toBe("");
+    const last = await shownFor(body);
+    const deleted = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/comments/${last.id}`,
+      { as: bob.credentials },
+    );
+    expect(deleted.status).toBeLessThan(300);
+    const [shown] = await inbox(workspace, ada.credentials);
+    expect(shown?.comment).toMatchObject({ excerpt: "", text: "" });
   });
 
   test("taskNewComment reaches subscribers for an ordinary comment, not for agent progress", async () => {

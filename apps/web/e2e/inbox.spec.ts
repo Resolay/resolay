@@ -487,6 +487,38 @@ test.describe("while the server's answer names no tab", () => {
   });
 });
 
+test("the Inbox shows a comment as text without Markdown marks, and an answer saved without that text shows the Markdown", async ({
+  page,
+}) => {
+  const { api, reader, assign } = await setUp();
+  const task = await assign("Order the desks");
+  const markdown = "**Ready**, see [the list](https://a.example) and `desks`";
+  await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: markdown },
+  });
+  await untilInbox(reader, [
+    { title: "Order the desks", type: "taskNewComment" },
+  ]);
+
+  const row = await openInbox(page, reader);
+  await expect(
+    row("Order the desks").getByText("Ready, see the list and desks", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(row("Order the desks")).not.toContainText(/[*`[\]]/);
+
+  await page.route("**/api/v1/notifications?*", async (route) => {
+    const response = await route.fetch();
+    const body = NotificationPage.parse(await response.json());
+    for (const { comment } of body.data) delete comment?.text;
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(row("Order the desks")).toContainText(markdown);
+});
+
 test("opening a notification opens its task and marks it read", async ({
   page,
 }) => {

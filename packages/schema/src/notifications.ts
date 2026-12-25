@@ -1,4 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { Excerpt } from "./activity.ts";
 import { ActorSummary } from "./actors.ts";
 import {
   authenticated,
@@ -137,6 +138,10 @@ export const Notification = z
         id: CommentId,
         excerpt: z.string().openapi({
           description: `The comment's Markdown, cut to ${commentExcerptLength} characters. Empty once the comment is deleted.`,
+        }),
+        text: Excerpt.optional().openapi({
+          description:
+            "The comment's text on one line, without Markdown marks and with an ellipsis if shortened. Empty once the comment is deleted.",
         }),
       })
       .nullable(),

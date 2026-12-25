@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { excerpt } from "../src/db/activity.ts";
+import { phrasedContent } from "../src/chat/content.ts";
+import {
+  excerpt as cutExcerpt,
+  lineExcerpt as excerpt,
+} from "../src/domain/excerpt.ts";
+import { digestMessage } from "../src/email/digest-message.ts";
 
 test.each([
   ["<div>one <b>two</b></div>", "one two"],
@@ -76,6 +81,97 @@ test.each([
   const small = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(78)}`);
   expect(fastest(body) / small).toBeLessThan(16);
 });
+
+const taskUrl = "https://resolay.example.test/tasks/ENG-42";
+const links = {
+  settings: new URL("https://resolay.example.test/settings"),
+  unsubscribePage: new URL("https://resolay.example.test/unsubscribe"),
+  oneClickUnsubscribe: new URL("https://resolay.example.test/one-click"),
+};
+
+function emailed(body: string) {
+  const content = phrasedContent(
+    { around: ["Alice commented on", ""], body },
+    { task: { identifier: "ENG-42", title: "Export" }, taskUrl },
+  );
+  const { text, html } = digestMessage([{ taskUrl, lines: [content] }], links);
+  return {
+    quoted: text.split("\n").filter((line) => line.startsWith(">")),
+    html: /<blockquote>(.*)<\/blockquote>/s.exec(html)?.[1] ?? null,
+  };
+}
+
+test.each([
+  ["bold", "a **b** c", ["a b c"]],
+  ["a link", "see [the notes](https://a.example/x)", ["see the notes"]],
+  ["inline code", "run `pnpm test`", ["run pnpm test"]],
+  [
+    "a code block",
+    "```ts\none = 1\ntwo = 2\n```\nend",
+    ["one = 1", "two = 2", "end"],
+  ],
+  ["a list", "- one\n- two\n  1. three", ["one", "two", "three"]],
+  ["a table", "| a | b |\n| - | - |\n| c | d |", ["a b", "c d"]],
+  ["a quote", "> one\n> two\n\nthree", ["one two", "three"]],
+  ["mentions", "**@bob** see ENG-7", ["@bob see ENG-7"]],
+  ["an HTML comment", "one <!-- hidden --> two", ["one two"]],
+  ["an image", "![Chart of May](https://a.example/x.png)", ["Chart of May"]],
+])("an email shows %s as text", (_name, body, lines) => {
+  expect(emailed(body)).toEqual({
+    quoted: lines.map((line) => `> ${line}`),
+    html: lines.join("<br>"),
+  });
+});
+
+test.each(["", " \n\n ", "<!-- hidden -->", "---", "> \n>", "- \n- ", "[](x)"])(
+  "an email leaves out the quote of the body %j, which has no text",
+  (body) => {
+    expect(emailed(body)).toEqual({ quoted: [], html: null });
+  },
+);
+
+test("an email quote cut inside a link has at most 500 characters and no part of the link's address", () => {
+  const body = `One\n\n${"a".repeat(480)}\n\n[Notes](https://a.example/${"b".repeat(3000)})`;
+  const { quoted, html } = emailed(body);
+  expect(quoted).toEqual(["> One", `> ${"a".repeat(480)}`, "> Notes…"]);
+  expect(html).toBe(
+    `One<br>${"a".repeat(480)}<br>Notes<a href="${taskUrl}">…</a>`,
+  );
+  const [long = ""] = emailed("😀".repeat(501)).quoted;
+  expect(long).toBe(`> ${"😀".repeat(499)}…`);
+});
+
+test("a mark that opens and closes in different lines of a cut body stays, whatever the separator is", () => {
+  const body = `*one\n\ntwo\\*\n\n${"a".repeat(4000)}`;
+  const inLines = cutExcerpt(body, { length: 500, separator: "\n" });
+  const inOneLine = cutExcerpt(body, { length: 500, separator: " " });
+  expect(inLines.text.startsWith("*one\ntwo*\n")).toBe(true);
+  expect(inLines.text.replaceAll("\n", " ")).toBe(inOneLine.text);
+});
+
+test.each([
+  ["open brackets", "["],
+  ["empty links", "[]("],
+  ["star markers", "*a "],
+  ["table cells", "|a"],
+  ["quoted lines", "> a\n"],
+  ["HTML comment openings", "<!--"],
+])(
+  "the work for an email quote does not grow with a long body of %s",
+  (_name, part) => {
+    const fastest = (length: number) => {
+      const body = part.repeat(length / part.length);
+      return Math.min(
+        ...Array.from({ length: 10 }, () => {
+          const start = performance.now();
+          emailed(body);
+          return performance.now() - start;
+        }),
+      );
+    };
+    expect(fastest(200_000) / fastest(4_000)).toBeLessThan(8);
+  },
+);
 
 test.each([
   [

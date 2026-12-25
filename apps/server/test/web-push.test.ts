@@ -591,6 +591,29 @@ describe("the push payload", () => {
     ]);
   });
 
+  test("shows the text of a comment on one line, without Markdown marks", async () => {
+    const team = await pushTeam();
+    const { workspace, ada, bob, project, laptop, deps } = team;
+    const exported = await newTask(workspace, bob.credentials, {
+      projectId: project.id,
+      title: "Export",
+    });
+    for (const body of [
+      "**Done**, see [the\nnotes](https://a.example)\n\n- `one`\n- two",
+      "<!-- hidden -->",
+      `One\n\n[Notes](https://a.example/${"b".repeat(3000)})`,
+    ]) {
+      await commentOn(workspace, ada.credentials, exported.id, body);
+      await dispatchOnce(deps);
+    }
+    const line = "ada commented on ENG-1 Export";
+    expect(payloadsTo(workspace, laptop).map(({ body }) => body)).toEqual([
+      `${line}\nDone, see the notes one two`,
+      line,
+      `${line}\nOne Notes…`,
+    ]);
+  });
+
   test("a long comment cuts the body by code points, ending with …, so the payload stays within 3,000 bytes", async () => {
     const team = await pushTeam();
     const { workspace, ada, bob, project, laptop, deps } = team;
@@ -611,7 +634,7 @@ describe("the push payload", () => {
     expect(body.endsWith("…")).toBe(true);
     expect(body.isWellFormed()).toBe(true);
     expect(
-      `ada commented on ENG-1 ${title}\n${"😀".repeat(500)}`.startsWith(
+      `ada commented on ENG-1 ${title}\n${"😀".repeat(499)}`.startsWith(
         body.slice(0, -1),
       ),
     ).toBe(true);

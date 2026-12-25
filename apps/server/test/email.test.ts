@@ -2885,7 +2885,7 @@ describe("the digest's HTML part", () => {
       workspace,
       ada.credentials,
       task.id,
-      "Use <b>bold</b> & 'quotes'",
+      "Use `<b>bold</b>` & 'quotes'",
     );
     await dispatchOnce(dispatcher());
     const mail = onlyMail(receiver);

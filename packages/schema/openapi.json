@@ -5960,6 +5960,11 @@
               "excerpt": {
                 "type": "string",
                 "description": "The comment's Markdown, cut to 500 characters. Empty once the comment is deleted."
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "The comment's text on one line, without Markdown marks and with an ellipsis if shortened. Empty once the comment is deleted."
               }
             },
             "required": [

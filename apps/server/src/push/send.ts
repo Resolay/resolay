@@ -90,7 +90,9 @@ export async function pushTargetsOf(
 }
 
 function bodyOf({ line, excerpt }: Content): string {
-  return excerpt ? `${plain(line)}\n${plain(excerpt)}` : plain(line);
+  return excerpt
+    ? `${plain(line)}\n${plain(excerpt).replaceAll("\n", " ")}`
+    : plain(line);
 }
 
 export async function notificationPushesOf(
