@@ -33,6 +33,12 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import {
+  deviceOf,
+  subscribe,
+  subscriptionsOf,
+  withPush,
+} from "./push-fixtures.ts";
+import {
   authorizedAtProvider,
   expectDenied,
   expectLinkResult,
@@ -281,6 +287,26 @@ describe("the known browser cookie of a single sign-on", () => {
     await signedInUser(workspace.app, attempt);
     expect(browserCookies(attempt)).toEqual([]);
     expect(await browsers(workspace)).toBe(before);
+  });
+});
+
+describe("an OIDC sign-in in a browser that has a session", () => {
+  test("ends that session and moves its push subscription to the new session of the same person", async () => {
+    const workspace = await withPush(await workspaceWithOidc());
+    await addUser(workspace, "mia", "member", nora.email);
+    const had = await passwordSession(workspace, nora.email, memberPassword);
+    const subscription = await subscribe(
+      workspace,
+      had,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    const attempt = await ssoRoundTrip(workspace.app, { as: had });
+    await signedInUser(workspace.app, attempt);
+    const before = await send(workspace.app, "GET", "/api/v1/me", { as: had });
+    expect(before.status).toBe(401);
+    expect(
+      await subscriptionsOf(workspace, attempt.credentials as Credentials),
+    ).toEqual([subscription]);
   });
 });
 
