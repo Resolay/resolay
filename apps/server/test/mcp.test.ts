@@ -187,6 +187,21 @@ describe("the MCP server", () => {
     );
   });
 
+  test("save_outcome says which fields creating and editing need", async () => {
+    const { mcp } = await team();
+    const { tools } = await mcp.listTools();
+    const fields = tools.find(({ name }) => name === "save_outcome")
+      ?.inputSchema.properties;
+    expect(fields).toMatchObject({
+      id: { description: "Required to edit. Omit to create." },
+      version: {
+        description: "Required to edit: the version last read. Omit to create.",
+      },
+      name: { description: "Required to create." },
+      leadTeamId: { description: "Required to create." },
+    });
+  });
+
   test("outcome tools return the caller's REST view and reject stale versions", {
     timeout: 20_000,
   }, async () => {
