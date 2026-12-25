@@ -66,7 +66,7 @@ export function useRelations(task: TaskDetail, focusOpener: () => void) {
     pick("Add blocker", (ref) => ({ blockedBy: [ref] })),
     pick("Add blocked task", (ref) => ({ blocks: [ref] })),
   ].filter(() => editable);
-  usePageCommands(`${task.identifier} relations`, () => commands);
+  usePageCommands("Relations", () => commands);
   return {
     commands,
     dialog: (

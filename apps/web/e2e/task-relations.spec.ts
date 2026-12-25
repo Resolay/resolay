@@ -467,9 +467,7 @@ test("by keyboard alone a parent, a blocker, a blocked task and a sub-task are a
   await page.keyboard.press("Control+k");
   const groups = page.getByRole("dialog").getByRole("group");
   await expect(groups.nth(0)).toHaveAccessibleName(task.identifier);
-  await expect(groups.nth(1)).toHaveAccessibleName(
-    `${task.identifier} relations`,
-  );
+  await expect(groups.nth(1)).toHaveAccessibleName("Relations");
   await expect(groups.nth(1).getByRole("option")).toHaveText([
     "Set parent…",
     "Add blocker…",
