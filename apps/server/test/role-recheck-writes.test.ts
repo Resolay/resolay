@@ -346,7 +346,7 @@ test.each(writes)(
     const sent = await requestDuringChange(workspace, {
       lock: (tx) =>
         tx.execute(
-          sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
+          sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${eve.id}`,
         ),
       request: requestOf(context, write),
     });
@@ -356,34 +356,61 @@ test.each(writes)(
   30000,
 );
 
-test("a write that holds the role of its caller commits before a role change that began later", async () => {
-  const { workspace, eve, fixtures } = await setup();
-  const gate = await heldTransaction(workspace);
-  await gate.query("SELECT 1 FROM project WHERE id = $1 FOR UPDATE", [
-    fixtures.team,
-  ]);
-  const [renamed, demoted] = await runInLockOrder(
-    workspace,
-    gate,
-    () =>
-      send(workspace.app, "PATCH", "/api/v1/teams/LEAD", {
-        as: eve.credentials,
-        body: { name: "Led" },
-      }),
-    () =>
-      send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
-        as: workspace.admin,
-        body: { role: "member" },
-      }),
-  );
-  expect(renamed.status, renamed.text).toBe(200);
-  expect(User.parse(demoted.body).role).toBe("member");
-  const { rows } = await workspace.pool.query(
-    "SELECT name FROM project WHERE id = $1",
-    [fixtures.team],
-  );
-  expect(rows).toEqual([{ name: "Led" }]);
-}, 30000);
+test.each(
+  writes.filter(
+    ([name, refusal]) => refusal === 404 && name !== "joining a Team",
+  ),
+)(
+  "%s waits until its caller, an owner outside the Team, is made an admin, and then answers %i and stores nothing",
+  async (...write) => {
+    const context = await setup();
+    const { workspace, eve, stored } = context;
+    const before = await stored();
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = false WHERE actor_id = ${eve.id}`,
+        ),
+      request: requestOf(context, write),
+    });
+    expect(sent.status, sent.text).toBe(404);
+    expect(await stored()).toEqual(before);
+  },
+  30000,
+);
+
+test.each(["member", "admin"] as const)(
+  "a write that holds the role of its caller, an owner outside the Team, commits before a change to %s that began later",
+  async (workspaceRole) => {
+    const { workspace, eve, fixtures } = await setup();
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT 1 FROM project WHERE id = $1 FOR UPDATE", [
+      fixtures.team,
+    ]);
+    const [renamed, demoted] = await runInLockOrder(
+      workspace,
+      gate,
+      () =>
+        send(workspace.app, "PATCH", "/api/v1/teams/LEAD", {
+          as: eve.credentials,
+          body: { name: "Led" },
+        }),
+      () =>
+        send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
+          as: workspace.admin,
+          body: { workspaceRole },
+        }),
+    );
+    expect(renamed.status, renamed.text).toBe(200);
+    expect(User.parse(demoted.body).workspaceRole).toBe(workspaceRole);
+    const { rows } = await workspace.pool.query(
+      "SELECT name FROM project WHERE id = $1",
+      [fixtures.team],
+    );
+    expect(rows).toEqual([{ name: "Led" }]);
+  },
+  30000,
+);
 
 const administrativeTables = [
   "workspace",
@@ -959,7 +986,7 @@ test.each(administrativeWrites)(
     const sent = await requestDuringChange(workspace, {
       lock: (tx) =>
         tx.execute(
-          sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
+          sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${eve.id}`,
         ),
       request: () => sending(context, prepared),
     });
@@ -1261,7 +1288,7 @@ test("a replay checks the role of its caller again for each batch", async () => 
   );
   const change = await heldTransaction(workspace);
   const demoted = change.query(
-    "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
+    "UPDATE app_user SET role = 'member', owner = false WHERE actor_id = $1",
     [eve.id],
   );
   settledBeforeTeardown(demoted);

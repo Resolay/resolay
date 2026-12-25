@@ -225,6 +225,7 @@ export function registerUserRoutes(
           email: row.email,
           emailTrusted: true,
           role: row.role,
+          owner: false,
           passwordHash,
           breakGlass: false,
         });
@@ -317,29 +318,34 @@ export function registerUserRoutes(
       await lockActor(tx, id, "change");
       const row = await findUserRow(tx, id);
       if (!row) return { result: { outcome: "not-found" }, events: [] };
-      if (row.owner && !caller.owner) {
+      const role =
+        change.workspaceRole ??
+        (change.role === "admin" && row.owner ? "owner" : change.role);
+      if ((row.owner || role === "owner") && !caller.owner) {
         return { result: { outcome: "workspace-owner-required" }, events: [] };
       }
       const target = toUser(row);
       const changesOwnRoleOrSuspension =
         target.id === auth.user.id &&
-        (change.role !== undefined || change.deactivated !== undefined);
+        (role !== undefined || change.deactivated !== undefined);
       if (changesOwnRoleOrSuspension) {
         return { result: { outcome: "forbidden" }, events: [] };
       }
       if (target.breakGlass) {
         return { result: { outcome: "break-glass-protected" }, events: [] };
       }
-      if (change.role !== undefined) {
+      if (role !== undefined) {
         await tx
           .update(appUser)
-          .set({ role: change.role })
+          .set({
+            role: role === "member" ? "member" : "admin",
+            owner: role === "owner",
+          })
           .where(eq(appUser.actorId, id));
       }
       const ending = { by: auth.user.id, from: clientInfo(c) };
       if (
-        change.role !== undefined &&
-        change.role !== "admin" &&
+        (role === "member" || (role === "admin" && row.owner)) &&
         change.deactivated !== true
       ) {
         await endAgentGrants(tx, eq(oauthGrant.userId, id), {

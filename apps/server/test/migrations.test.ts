@@ -3,18 +3,21 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Agent } from "@resolay/schema";
+import { Agent, EventsPage } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { one } from "../src/db/client.ts";
-import { appFor, send } from "./client.ts";
+import { runAdminCommand } from "./admin-run.ts";
+import { appFor, type Credentials, send, session } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
 import {
+  addUser,
   adminPassword,
   createProject,
+  memberPassword,
   oauthRefused,
   requestToken,
   setMember,
@@ -26,6 +29,7 @@ import {
   newTask,
   patchTask,
   person,
+  refused,
   statusIdOf,
   written,
 } from "./task-fixtures.ts";
@@ -69,7 +73,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(pullRequestTables);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
-    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
+    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean NOT NULL DEFAULT false",
   );
   await previous.pool.query(
     "ALTER TABLE web_session ADD COLUMN opened_with text, ADD COLUMN ends_at timestamptz NOT NULL DEFAULT now() + interval '30 days'",
@@ -1683,7 +1687,9 @@ async function databaseWithAccountsBeforeTheOwnerColumn() {
 test("the workspace owner migration makes every existing admin an owner, suspended ones included, and no member, and then refuses a write of the column", async () => {
   const { pool, db, owners } = await databaseWithAccountsBeforeTheOwnerColumn();
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0042_workspace_owner"),
+  });
 
   expect(await owners()).toEqual([
     { handle: "ada", role: "admin", owner: true },
@@ -1705,7 +1711,9 @@ test("the workspace owner migration makes every existing admin an owner, suspend
 test("after the workspace owner migration, the statements with which the previous release creates an account, changes a role and transfers break-glass succeed, and the owners are again the admins", async () => {
   const { pool, db, addAccount, owners } =
     await databaseWithAccountsBeforeTheOwnerColumn();
-  await migrate(db, { migrationsFolder });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0042_workspace_owner"),
+  });
 
   await addAccount("fay", "admin");
   await addAccount("gus", "member");
@@ -1728,6 +1736,88 @@ test("after the workspace owner migration, the statements with which the previou
     { handle: "fay", role: "admin", owner: true },
     { handle: "gus", role: "admin", owner: true },
   ]);
+});
+
+test("the workspace roles migration keeps the owner flag of every account, and then an admin from before it is an owner, an admin invited after it is none, an account event stored before it is answered without workspaceRole, and nobody takes the flag from the only active owner", async () => {
+  const previous =
+    await databaseOfThePreviousReleaseServedByThisOne("0015_web_push");
+  await acceptAuditRowsOfThisRelease(previous);
+  const workspace = await setUpWorkspace(previous);
+  const { app, pool } = workspace;
+  const ada = await addUser(workspace, "ada", "admin");
+  const cy = await addUser(workspace, "cy", "admin");
+  await addUser(workspace, "dee");
+  await pool.query("UPDATE actor SET deactivated_at = now() WHERE id = $1", [
+    cy.id,
+  ]);
+  await pool.query(
+    "UPDATE event SET data = data #- '{object,workspaceRole}' WHERE type = 'actor.created'",
+  );
+  await restorePreviousAuditColumns(previous);
+  await dropTheColumnsOfLaterReleases(previous);
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0051_web_session_ends_at"),
+  });
+  const flags = async () =>
+    (
+      await pool.query(
+        "SELECT a.handle, u.role, u.owner FROM app_user u JOIN actor a ON a.id = u.actor_id ORDER BY a.handle",
+      )
+    ).rows;
+  const before = await flags();
+  expect(before).toEqual([
+    { handle: "ada", role: "admin", owner: true },
+    { handle: "cy", role: "admin", owner: true },
+    { handle: "dee", role: "member", owner: false },
+    { handle: "root", role: "admin", owner: true },
+  ]);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await flags()).toEqual(before);
+  const signedIn = await send(app, "POST", "/api/v1/auth/login", {
+    body: { email: "ada@example.com", password: memberPassword },
+  });
+  const asAda = session(signedIn);
+  expect(signedIn.body).toMatchObject({ workspaceRole: "owner" });
+  const auditLog = (as: Credentials) =>
+    send(app, "GET", "/api/v1/audit-entries", { as });
+  expect((await auditLog(asAda)).status).toBe(200);
+  const fay = await addUser(workspace, "fay", "admin", undefined, false);
+  refused(await auditLog(fay.credentials), "workspace-owner-required");
+  const created = await send(app, "GET", "/api/v1/events?types=actor.created", {
+    as: asAda,
+  });
+  expect(
+    EventsPage.parse(created.body).data.map(({ data }) =>
+      "object" in data && "email" in data.object
+        ? [data.object.handle, data.object.workspaceRole]
+        : [],
+    ),
+  ).toEqual([
+    ["root", undefined],
+    ["ada", undefined],
+    ["cy", undefined],
+    ["dee", undefined],
+    ["fay", "admin"],
+  ]);
+  await pool.query(
+    "UPDATE actor SET deactivated_at = now() WHERE handle = 'root'",
+  );
+  const demotion = (as: Credentials) =>
+    send(app, "PATCH", `/api/v1/users/${ada.id}`, {
+      as,
+      body: { workspaceRole: "admin" },
+    });
+  refused(await demotion(asAda), "forbidden");
+  refused(await demotion(fay.credentials), "workspace-owner-required");
+  await expect(
+    runAdminCommand(previous.url, ["deactivate", "--email", "ada@example.com"]),
+  ).rejects.toThrow(/last active owner/);
+  expect(await flags()).toEqual(
+    before.toSpliced(3, 0, { handle: "fay", role: "admin", owner: false }),
+  );
 });
 
 test("the session origin migration keeps every existing session with no stored origin, stores a session written without the column the same way, and refuses an origin it does not know", async () => {

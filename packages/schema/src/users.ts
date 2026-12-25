@@ -1,5 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, Email, User, WorkspaceRole } from "./actors.ts";
+import {
+  ActorId,
+  Email,
+  User,
+  WorkspaceRole,
+  WorkspaceRoleWithOwner,
+} from "./actors.ts";
 import {
   authenticated,
   LinkToken,
@@ -65,8 +71,19 @@ export const ListedUser = User.extend({
 export type ListedUser = z.infer<typeof ListedUser>;
 
 export const UpdateUser = z
-  .object({ role: WorkspaceRole, deactivated: z.boolean() })
+  .object({
+    role: WorkspaceRole.openapi({
+      description:
+        "`admin` leaves an owner an owner and makes a member an admin who is not an owner.",
+    }),
+    workspaceRole: WorkspaceRoleWithOwner,
+    deactivated: z.boolean(),
+  })
   .partial()
+  .refine((change) => !("role" in change && "workspaceRole" in change), {
+    error: "Send role or workspaceRole, not both.",
+    path: ["workspaceRole"],
+  })
   .openapi("UpdateUser");
 export type UpdateUser = z.infer<typeof UpdateUser>;
 

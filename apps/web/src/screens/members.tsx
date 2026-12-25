@@ -6,11 +6,14 @@ import {
   type User,
   updateUserRoute,
   type WorkspaceRole,
+  type WorkspaceRoleWithOwner,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   type QueryKey,
+  queryOptions,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -25,8 +28,12 @@ import {
   actorsQuery,
   api,
   invitesQuery,
+  membersQuery,
   meQuery,
+  projectChatIntegrationsQuery,
+  projectsQuery,
   usersQuery,
+  webhooksQuery,
   workspaceQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
@@ -82,6 +89,7 @@ type Choice<Value extends string> = { value: Value; label: string };
 
 const roleChoices: readonly Choice<MemberFilter["role"]>[] = [
   { value: "any", label: "All roles" },
+  { value: "owner", label: roleLabels.owner },
   { value: "admin", label: roleLabels.admin },
   { value: "member", label: roleLabels.member },
 ];
@@ -372,7 +380,7 @@ function dialogOf(
     case "change-role":
       return {
         title: "Change role",
-        description: `Choose the workspace role of ${action.user.displayName}. Admins manage the workspace settings and every team. When an admin becomes a member, the app connections they approved for agents end.`,
+        description: `Choose the workspace role of ${action.user.displayName}. Owners manage sign-in, OAuth clients and the audit log, and open every team. Admins manage members, agents and the teams they have joined. When an owner becomes an admin, or an admin a member, the app connections they approved for agents end.`,
         body: <ChangeRole user={action.user} onDone={onDone} />,
       };
     case "suspend":
@@ -445,12 +453,75 @@ function dialogOf(
   }
 }
 
+function leftRunningQuery(user: User) {
+  return queryOptions({
+    queryKey: ["admin", "users", user.id, "left-running"],
+    queryFn: async ({ client }) => {
+      const [teams, webhooks] = await Promise.all([
+        client.fetchQuery(projectsQuery),
+        client.fetchQuery(webhooksQuery),
+      ]);
+      const perTeam = await Promise.all(
+        teams.map(async ({ id, key, name, visibility }) => {
+          if (visibility !== "private") return [];
+          const members = await client.fetchQuery(membersQuery(key));
+          if (members.some(({ actor }) => actor.id === user.id)) return [];
+          const channels = await client.fetchQuery(
+            projectChatIntegrationsQuery(key),
+          );
+          const kept = {
+            webhooks: webhooks.filter(
+              ({ teamId, ownerId }) => teamId === id && ownerId === user.id,
+            ).length,
+            channels: channels.filter(
+              ({ createdById }) => createdById === user.id,
+            ).length,
+          };
+          return kept.webhooks + kept.channels > 0
+            ? [{ id, name, ...kept }]
+            : [];
+        }),
+      );
+      return perTeam.flat();
+    },
+  });
+}
+
+function LeftRunning({ user }: { user: User }) {
+  const { data: teams = [], error } = useQuery(leftRunningQuery(user));
+  if (error) return <ErrorAlert error={error} />;
+  if (teams.length === 0) return null;
+  return (
+    <div className="grid gap-1 text-[13px]">
+      <p>
+        {user.displayName} set these up in private teams they have not joined.
+        They keep sending, and another owner can delete them or change their
+        URL.
+      </p>
+      <ul className="list-disc pl-5">
+        {teams.map(({ id, name, webhooks, channels }) => (
+          <li key={id}>
+            {name}: webhooks {webhooks}, chat channels {channels}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
-  const [role, setRole] = useState(user.role);
-  const update = useInvalidatingWrite(shownPeople, (role: WorkspaceRole) =>
-    updateUser(user, { role }),
+  const { data: me } = useSuspenseQuery(meQuery);
+  const [role, setRole] = useState(user.workspaceRole);
+  const update = useInvalidatingWrite(
+    shownPeople,
+    (workspaceRole: WorkspaceRoleWithOwner) =>
+      updateUser(user, { workspaceRole }),
   );
   const errors = fieldErrors(update.error);
+  const choices =
+    me.workspaceRole === "owner"
+      ? [...roleOptions, { value: "owner" as const, label: roleLabels.owner }]
+      : roleOptions;
   return (
     <form
       className="grid gap-4"
@@ -461,11 +532,14 @@ function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
     >
       <ChoiceField
         label="Role"
-        choices={roleOptions}
+        choices={choices}
         value={role}
         onChange={setRole}
-        error={errors.get("/role")}
+        error={errors.get("/workspaceRole")}
       />
+      {user.workspaceRole === "owner" && role !== "owner" ? (
+        <LeftRunning user={user} />
+      ) : null}
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex justify-end gap-2">
         <DialogClose asChild>

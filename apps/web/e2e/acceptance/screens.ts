@@ -664,7 +664,7 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-workspace",
-    title: "Administration > Workspace as a workspace admin",
+    title: "Administration > Workspace as a workspace owner",
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
@@ -721,7 +721,7 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-drawer-admin",
-    title: "Settings navigation drawer as a workspace admin",
+    title: "Settings navigation drawer as a workspace owner",
     areas: ["settings"],
     viewer: "viewer",
     onlyBelowWidth: 768,

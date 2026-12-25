@@ -116,6 +116,7 @@ export async function addUser(
   handle: string,
   role: WorkspaceRole = "member",
   email = `${handle}@example.com`,
+  owner = role === "admin",
 ): Promise<{ credentials: Credentials; id: string }> {
   const token = await invite(workspace, email, role);
   const sent = await send(
@@ -127,10 +128,14 @@ export async function addUser(
     },
   );
   expect(sent.status).toBe(201);
-  return {
-    credentials: session(sent),
-    id: (sent.body as { id: string }).id,
-  };
+  const { id } = sent.body as { id: string };
+  if (owner) {
+    await workspace.pool.query(
+      "UPDATE app_user SET owner = true WHERE actor_id = $1",
+      [id],
+    );
+  }
+  return { credentials: session(sent), id };
 }
 
 export async function addIdentityProvider(

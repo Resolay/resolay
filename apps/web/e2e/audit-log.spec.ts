@@ -18,7 +18,7 @@ async function newAdmin(api: Client, project: Project): Promise<Reader> {
   const person = await newReader(api, project);
   await api.request(updateUserRoute, {
     params: { id: person.user.id },
-    body: { role: "admin" },
+    body: { workspaceRole: "owner" },
   });
   return person;
 }

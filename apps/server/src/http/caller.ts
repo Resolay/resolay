@@ -1,12 +1,13 @@
 import type { HttpBindings } from "@hono/node-server";
 import {
-  type Actor,
+  type Agent,
   type McpEndpoint,
   type OAuthError,
   type Scope,
   samlAcsRoute,
   scopesHeldBy,
   sessionCookieName,
+  type User,
 } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -46,7 +47,7 @@ import {
 } from "./rate-limit.ts";
 
 export type Caller = {
-  actor: Actor;
+  actor: User | Agent;
   owner: boolean;
   authority: WorkspaceAuthority;
   scopes: ReadonlySet<Scope>;

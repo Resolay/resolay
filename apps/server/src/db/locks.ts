@@ -118,11 +118,14 @@ export async function holdCallerRole<Caller extends Reader>(
 ): Promise<Caller> {
   if (!actsAsWorkspaceAdmin(caller)) return caller;
   const [held] = await tx
-    .select({ role: appUser.role })
+    .select({ role: appUser.role, owner: appUser.owner })
     .from(appUser)
     .where(eq(appUser.actorId, caller.actor.id))
     .for("share");
-  return held?.role === "admin" ? caller : { ...caller, authority: "member" };
+  const narrowed = { ...caller, owner: caller.owner && held?.owner === true };
+  return held?.role === "admin"
+    ? narrowed
+    : { ...narrowed, authority: "member" };
 }
 
 export async function lockAccountForChange(

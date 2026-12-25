@@ -871,7 +871,11 @@ export async function findProject(
 }
 
 export function managesProject(project: Project, me: User): boolean {
-  return project.myRole === "admin" || me.role === "admin";
+  return (
+    project.myRole === "admin" ||
+    me.workspaceRole === "owner" ||
+    (project.myRole !== null && me.role === "admin")
+  );
 }
 
 export function signInLinkQuery(token: string) {

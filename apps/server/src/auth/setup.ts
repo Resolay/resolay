@@ -100,6 +100,7 @@ export async function bootstrapWorkspace(
         handle: request.admin.handle,
         displayName: request.admin.displayName,
         role: "admin",
+        owner: true,
         passwordHash,
         breakGlass: true,
       });

@@ -50,7 +50,7 @@ export async function loadWorkspaceSecurity(
   queryClient: QueryClient,
 ): Promise<void> {
   const me = await queryClient.ensureQueryData(meQuery);
-  if (me.role !== "admin") return;
+  if (me.workspaceRole !== "owner") return;
   await Promise.all([
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
@@ -60,7 +60,7 @@ export async function loadWorkspaceSecurity(
 
 export function WorkspaceSecurityScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
-  return me.role === "admin" ? <IdentityProviders /> : <NotFound />;
+  return me.workspaceRole === "owner" ? <IdentityProviders /> : <NotFound />;
 }
 
 function IdentityProviders() {

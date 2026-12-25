@@ -455,7 +455,7 @@
           "saml"
         ]
       },
-      "User": {
+      "UserWithWorkspaceRole": {
         "type": "object",
         "properties": {
           "id": {
@@ -492,6 +492,9 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "workspaceRole": {
+            "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
           }
         },
         "required": [
@@ -503,7 +506,8 @@
           "role",
           "breakGlass",
           "createdAt",
-          "deactivatedAt"
+          "deactivatedAt",
+          "workspaceRole"
         ]
       },
       "Email": {
@@ -516,6 +520,15 @@
           "admin",
           "member"
         ]
+      },
+      "WorkspaceRoleWithOwner": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "admin",
+          "member"
+        ],
+        "description": "The person's role in the workspace. An owner has `role` `admin`."
       },
       "ValidationProblem": {
         "type": "object",
@@ -746,6 +759,9 @@
               {
                 "type": "object",
                 "properties": {
+                  "workspaceRole": {
+                    "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+                  },
                   "scopes": {
                     "type": "array",
                     "items": {
@@ -790,6 +806,7 @@
                   }
                 },
                 "required": [
+                  "workspaceRole",
                   "scopes",
                   "projects",
                   "hasPassword"
@@ -896,6 +913,67 @@
         "enum": [
           "admin",
           "member"
+        ]
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human"
+            ]
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          },
+          "role": {
+            "$ref": "#/components/schemas/WorkspaceRole"
+          },
+          "breakGlass": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deactivatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "workspaceRole": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+              },
+              {
+                "description": "Absent only from an event that was stored before owners and admins had different roles."
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "handle",
+          "displayName",
+          "email",
+          "role",
+          "breakGlass",
+          "createdAt",
+          "deactivatedAt"
         ]
       },
       "Agent": {
@@ -1651,7 +1729,7 @@
       "ListedUser": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/User"
+            "$ref": "#/components/schemas/UserWithWorkspaceRole"
           },
           {
             "type": "object",
@@ -1671,7 +1749,17 @@
         "type": "object",
         "properties": {
           "role": {
-            "$ref": "#/components/schemas/WorkspaceRole"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRole"
+              },
+              {
+                "description": "`admin` leaves an owner an owner and makes a member an admin who is not an owner."
+              }
+            ]
+          },
+          "workspaceRole": {
+            "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
           },
           "deactivated": {
             "type": "boolean"
@@ -2838,6 +2926,35 @@
           }
         },
         "additionalProperties": false
+      },
+      "ListedProjectMember": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProjectMember"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "workspaceRole": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Null for an agent."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "workspaceRole"
+            ]
+          }
+        ]
       },
       "ProjectMember": {
         "type": "object",
@@ -7050,6 +7167,9 @@
                       "null"
                     ],
                     "format": "date-time"
+                  },
+                  "workspaceRole": {
+                    "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
                   },
                   "description": {
                     "type": "string"
@@ -13818,7 +13938,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -13904,7 +14024,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -14057,7 +14177,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -14177,7 +14297,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -16121,7 +16241,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -16271,7 +16391,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -16467,7 +16587,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -19681,7 +19801,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/ProjectMember"
+                        "$ref": "#/components/schemas/ListedProjectMember"
                       }
                     },
                     "nextCursor": {
@@ -29069,7 +29189,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/ProjectMember"
+                        "$ref": "#/components/schemas/ListedProjectMember"
                       }
                     },
                     "nextCursor": {
