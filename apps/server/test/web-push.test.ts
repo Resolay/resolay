@@ -683,6 +683,7 @@ const titleOfCategory: Record<NotificationCategory, string> = {
   mentions: "ENG-2 Beta",
   commentsAndReplies: "ENG-3 Gamma",
   statusChanges: "ENG-4 Delta",
+  pullRequests: "ENG-5 Epsilon",
 };
 const categories = Object.keys(titleOfCategory) as NotificationCategory[];
 

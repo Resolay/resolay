@@ -20,6 +20,7 @@ export const defaultNotificationSettings: NotificationSettings = {
     mentions: everyChannelOn(),
     commentsAndReplies: everyChannelOn(),
     statusChanges: everyChannelOn(),
+    pullRequests: everyChannelOn(),
   },
   notificationChannelPreferences: everyChannelOn(),
 };

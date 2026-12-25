@@ -13,7 +13,7 @@ import {
   withTeamId,
   withVisibleTeamId,
 } from "@resolay/schema";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import {
   type Database,
@@ -152,7 +152,11 @@ async function taskHolders(
   const taskIds = [
     ...new Set(
       events.flatMap((each) =>
-        each.type === "comment.created" && each.taskId ? [each.taskId] : [],
+        (each.type === "comment.created" ||
+          each.type === "pull_request.updated") &&
+        each.taskId
+          ? [each.taskId]
+          : [],
       ),
     ),
   ];
@@ -169,20 +173,40 @@ async function taskHolders(
 async function inboxRecipientsPerEvent(
   tx: Transaction,
   events: readonly NewEvent[],
+  holders: ReadonlyMap<TaskId | null, ActorId | null>,
 ): Promise<NotificationRecipient[][]> {
   await subscribeReaders(tx, subscriptionsOf(events));
   const taskIds = events.flatMap((each) => (each.taskId ? [each.taskId] : []));
   const drafted = notificationsPerEvent(
     events,
     await subscribersOf(tx, taskIds),
+    holders,
   );
   const people = await peopleAmong(
     tx,
     drafted.flat().map((recipient) => recipient.userId),
   );
-  return drafted.map((recipients) =>
-    recipients.filter((recipient) => people.has(recipient.userId)),
+  const prIds = events.flatMap((each) =>
+    each.type === "pull_request.updated" && each.taskId ? [each.taskId] : [],
   );
+  const archived = new Set(
+    prIds.length === 0
+      ? []
+      : (
+          await tx
+            .select({ id: task.id })
+            .from(task)
+            .where(and(inArray(task.id, prIds), isNotNull(task.archivedAt)))
+        ).map((row) => row.id),
+  );
+  return drafted.map((recipients, index) => {
+    const each = events[index];
+    return each?.type === "pull_request.updated" &&
+      each.taskId &&
+      archived.has(each.taskId)
+      ? []
+      : recipients.filter((recipient) => people.has(recipient.userId));
+  });
 }
 
 async function appendEvents(
@@ -205,7 +229,7 @@ async function appendEvents(
   const firstSeq = head.lastSeq - events.length + 1;
   const seqs = events.map((_, index) => firstSeq + index);
   const notified = notifiedActorIdsPerEvent(events);
-  const notifications = await inboxRecipientsPerEvent(tx, events);
+  const notifications = await inboxRecipientsPerEvent(tx, events, holders);
   const inserted = await tx
     .insert(event)
     .values(

@@ -5833,6 +5833,31 @@
               "id",
               "excerpt"
             ]
+          },
+          "pullRequest": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "repository": {
+                "type": "string",
+                "example": "acme/web"
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "url",
+              "repository",
+              "number"
+            ],
+            "description": "The linked pull request for a pull request notification, or `null`."
           }
         },
         "required": [
@@ -5866,7 +5891,12 @@
           "taskNewComment",
           "taskStatusChanged",
           "taskPriorityUrgent",
-          "taskUnblocked"
+          "taskUnblocked",
+          "pullRequestMerged",
+          "pullRequestClosed",
+          "pullRequestChecksFailed",
+          "pullRequestChangesRequested",
+          "pullRequestApproved"
         ]
       },
       "NotificationCategory": {
@@ -5875,7 +5905,8 @@
           "assignments",
           "mentions",
           "commentsAndReplies",
-          "statusChanges"
+          "statusChanges",
+          "pullRequests"
         ]
       },
       "InboxTab": {
@@ -5884,7 +5915,7 @@
           "priority",
           "other"
         ],
-        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, or a mention, read or not. Every other group is `other`."
+        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, a mention, or failed pull request checks, read or not. Every other group is `other`."
       },
       "UpdateNotification": {
         "type": "object",
@@ -5947,13 +5978,17 @@
               },
               "statusChanges": {
                 "$ref": "#/components/schemas/NotificationChannelPreferences"
+              },
+              "pullRequests": {
+                "$ref": "#/components/schemas/NotificationChannelPreferences"
               }
             },
             "required": [
               "assignments",
               "mentions",
               "commentsAndReplies",
-              "statusChanges"
+              "statusChanges",
+              "pullRequests"
             ],
             "description": "Per category, the channels it uses. A notification goes to a channel only when its category and the channel are both on. The Inbox gets every notification."
           },
@@ -6041,6 +6076,20 @@
                 }
               },
               "statusChanges": {
+                "type": "object",
+                "properties": {
+                  "desktop": {
+                    "type": "boolean"
+                  },
+                  "mobile": {
+                    "type": "boolean"
+                  },
+                  "email": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "pullRequests": {
                 "type": "object",
                 "properties": {
                   "desktop": {
