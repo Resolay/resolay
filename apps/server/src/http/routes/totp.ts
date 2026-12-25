@@ -384,13 +384,11 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
-      if (id.toLowerCase() <= auth.user.id) {
-        await lockUserAccount(tx, id, "change");
-      }
+      const targetFirst = id.toLowerCase() <= auth.user.id;
+      if (targetFirst) await lockUserAccount(tx, id, "change");
       await holdScope(tx, auth.caller);
-      const [target] = await usersQuery(tx)
-        .where(eq(actor.id, id))
-        .for("no key update", { of: appUser });
+      if (!targetFirst) await lockUserAccount(tx, id, "change");
+      const [target] = await usersQuery(tx).where(eq(actor.id, id));
       if (!target) return "not-found" as const;
       if (target.owner && !auth.caller.owner) {
         return "workspace-owner-required" as const;

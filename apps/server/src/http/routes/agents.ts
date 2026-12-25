@@ -212,10 +212,13 @@ export function registerAgentRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id, grantId } = c.req.valid("param");
-    const revoked = await revokeGrant(db, grantId, eq(oauthGrant.agentId, id), {
-      by: auth.user.id,
-      from: clientInfo(c),
-    });
+    const revoked = await revokeGrant(
+      db,
+      grantId,
+      eq(oauthGrant.agentId, id),
+      { by: auth.user.id, from: clientInfo(c) },
+      (tx) => holdScope(tx, auth.caller),
+    );
     if (!revoked) return problem(c, "not-found");
     return c.body(null, 204);
   });

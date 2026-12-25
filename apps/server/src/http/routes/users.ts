@@ -32,7 +32,7 @@ import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
 import {
-  lockAccountForChange,
+  lockActor,
   lockNotificationFanOut,
   lockUserAccount,
 } from "../../db/locks.ts";
@@ -308,11 +308,11 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      if (id.toLowerCase() <= auth.user.id) {
-        await lockUserAccount(tx, id, "change");
-      }
+      const targetFirst = id.toLowerCase() <= auth.user.id;
+      if (targetFirst) await lockUserAccount(tx, id, "change");
       await holdScope(tx, auth.caller);
-      await lockAccountForChange(tx, id, "human");
+      if (!targetFirst) await lockUserAccount(tx, id, "change");
+      await lockActor(tx, id, "change");
       const row = await findUserRow(tx, id);
       if (!row) return { result: { outcome: "not-found" }, events: [] };
       if (row.owner && !auth.caller.owner) {

@@ -621,7 +621,6 @@ export function registerIdentityProviderRoutes(
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
-      await holdScope(tx, auth.caller);
       const [row] = await tx
         .select({
           id: identityProvider.id,
@@ -631,10 +630,6 @@ export function registerIdentityProviderRoutes(
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
-      if (!row) return { kind: "not-found" } as const;
-      if (row.enabled && !(await membersCanSignIn(tx, passwordSignIn, id))) {
-        return { kind: "sign-in-lockout" } as const;
-      }
       const linkedUsers = await tx
         .selectDistinct({ id: userIdentity.userId })
         .from(userIdentity)
@@ -642,10 +637,14 @@ export function registerIdentityProviderRoutes(
         .where(
           and(eq(userIdentity.providerId, id), isNull(actor.deactivatedAt)),
         );
-      const paths = await lockSignInPaths(
-        tx,
-        linkedUsers.map((user) => user.id),
-      );
+      const linked = linkedUsers.map((user) => user.id);
+      const paths = await lockSignInPaths(tx, [...linked, auth.user.id]);
+      await holdScope(tx, auth.caller);
+      if (!linked.includes(auth.user.id)) paths.delete(auth.user.id);
+      if (!row) return { kind: "not-found" } as const;
+      if (row.enabled && !(await membersCanSignIn(tx, passwordSignIn, id))) {
+        return { kind: "sign-in-lockout" } as const;
+      }
       const stranded = [...paths.values()].filter(
         (account) =>
           !canSignInWithout(

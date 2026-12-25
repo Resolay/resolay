@@ -14,6 +14,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { storeGitHubApp } from "./github-fixtures.ts";
 import {
   heldTransaction,
   runInLockOrder,
@@ -394,6 +395,7 @@ const administrativeTables = [
   "webhook_subscription",
   "webhook_delivery",
   "user_totp",
+  "github_app",
   "auth_audit",
   "event",
 ];
@@ -567,6 +569,27 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
+    "revoking an OAuth grant of an agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      const registered = await made(administrator, "POST", clients, client);
+      const { rows } = await administrator.workspace.pool.query<{ id: string }>(
+        `WITH granted AS (
+           INSERT INTO oauth_grant (id, user_id, agent_id, client_id, resource, scopes)
+           VALUES (gen_random_uuid(), $1, $2, $3, '/mcp', '{read}') RETURNING id
+         )
+         INSERT INTO oauth_refresh_token (hash, grant_id, expires_at)
+         SELECT '\\x00', id, now() + interval '1 day' FROM granted
+         RETURNING grant_id AS id`,
+        [administrator.eve.id, agent.id, registered.id],
+      );
+      return {
+        method: "DELETE",
+        path: `agents/${agent.id}/oauth-grants/${rows[0]?.id}`,
+      };
+    },
+  ],
+  [
     "setting the webhook of an agent",
     async (administrator) => {
       const agent = await made(administrator, "POST", "agents", bot);
@@ -681,6 +704,13 @@ const administrativeWrites: AdministrativeWrite[] = [
       return { method: "DELETE", path: `${providers}/${added.id}` };
     },
     "workspace",
+  ],
+  [
+    "disconnecting GitHub",
+    async ({ workspace }) => {
+      await storeGitHubApp(workspace, "a private key");
+      return { method: "DELETE", path: "admin/github/connection" };
+    },
   ],
   [
     "adding a webhook",
@@ -800,13 +830,52 @@ async function storedIn({ pool }: Workspace, tables: string[]) {
   return rows;
 }
 
-test("a workspace admin may make each administrative write", async () => {
-  for (const [name, prepare] of administrativeWrites) {
+test.each(administrativeWrites)(
+  "%s holds the role of its caller from its first write until it commits",
+  async (_name, prepare) => {
     const context = await administrator();
-    const sent = await sending(context, await prepare(context));
-    expect(sent.status, `${name}: ${sent.text}`).toBeLessThan(300);
-  }
-}, 120000);
+    const { workspace, eve } = context;
+    const prepared = await prepare(context);
+    const before = await storedIn(workspace, administrativeTables);
+    const gate = await heldTransaction(workspace);
+    const writtenAtSignIn = prepared.as
+      ? "'api_token', 'rate_limit_bucket'"
+      : "'web_session'";
+    await gate.query(
+      `DO $$ BEGIN EXECUTE (
+         SELECT 'LOCK TABLE ' || string_agg(quote_ident(tablename), ', ') || ' IN SHARE MODE'
+         FROM pg_tables
+         WHERE schemaname = 'public' AND tablename NOT IN (${writtenAtSignIn})
+       ); END $$`,
+    );
+    const sent = sending(context, prepared);
+    settledBeforeTeardown(sent);
+    await untilWaitingOnALock(workspace, {
+      waiters: [sent],
+      blockedBy: gate.pid,
+    });
+    const change = await heldTransaction(workspace);
+    const changed = change.query(
+      "SELECT 1 FROM app_user WHERE actor_id = $1 FOR NO KEY UPDATE",
+      [eve.id],
+    );
+    settledBeforeTeardown(changed);
+    await untilWaitingOnALock(workspace, {
+      waiters: [sent, changed],
+      atLeast: 2,
+    });
+    const writers = await workspace.pool.query(
+      "SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND pid = ANY(pg_blocking_pids($2))",
+      [gate.pid, change.pid],
+    );
+    expect(writers.rowCount).toBe(1);
+    await gate.end("ROLLBACK");
+    await changed;
+    expect(await storedIn(workspace, administrativeTables)).not.toEqual(before);
+    expect((await sent).status).toBeLessThan(300);
+  },
+  30000,
+);
 
 test.each(administrativeWrites)(
   "%s waits for a role change of its caller and then answers 403 and stores nothing",
@@ -831,11 +900,20 @@ test.each(administrativeWrites)(
   30000,
 );
 
-test.each(
-  administrativeWrites.flatMap(([name, prepare, lockedFirst]) =>
+test.each([
+  ...administrativeWrites.flatMap(([name, prepare, lockedFirst]) =>
     lockedFirst ? [[name, lockedFirst, prepare] as const] : [],
   ),
-)(
+  [
+    "creating a Team",
+    "workspace",
+    () => ({
+      method: "POST",
+      path: "teams",
+      body: { key: "NEW", name: "New" },
+    }),
+  ] as const,
+])(
   "%s locks the %s row before it holds the role of its caller",
   async (_name, lockedFirst, prepare) => {
     const context = await administrator();
@@ -954,6 +1032,78 @@ test.each([
   },
   30000,
 );
+
+test("inviting a person waits for the suspension of its caller and then answers 403 and stores nothing", async () => {
+  const context = await administrator();
+  const { workspace, eve } = context;
+  const before = await storedIn(workspace, ["invite"]);
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT 1 FROM actor WHERE id = $1 FOR UPDATE", [eve.id]);
+  const [suspended, invited] = await runInLockOrder(
+    workspace,
+    gate,
+    () =>
+      send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
+        as: workspace.admin,
+        body: { deactivated: true },
+      }),
+    () =>
+      sending(context, {
+        method: "POST",
+        path: "invites",
+        body: { email: "new@example.com", role: "member" },
+      }),
+  );
+  expect(suspended.status, suspended.text).toBe(200);
+  expect(invited.status, invited.text).toBe(403);
+  expect(await storedIn(workspace, ["invite"])).toEqual(before);
+}, 30000);
+
+test("deleting an identity provider and a change of its caller by a linked person with a lower ID are both answered", async () => {
+  const context = await administrator();
+  const { workspace, eve } = context;
+  const added = await made(context, "POST", providers, provider);
+  const zoe = await addUser(workspace, "zoe", "admin");
+  const [linked, caller] = zoe.id < eve.id ? [zoe, eve] : [eve, zoe];
+  await workspace.pool.query(
+    "INSERT INTO user_identity (id, user_id, provider_id, subject) VALUES (gen_random_uuid(), $1, $2, 'linked')",
+    [linked.id, added.id],
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT 1 FROM app_user FOR UPDATE");
+  const racing = [
+    send(workspace.app, "DELETE", `/api/v1/${providers}/${added.id}`, {
+      as: caller.credentials,
+    }),
+    send(workspace.app, "PATCH", `/api/v1/users/${caller.id}`, {
+      as: linked.credentials,
+      body: { role: "admin" },
+    }),
+  ];
+  racing.forEach(settledBeforeTeardown);
+  await untilWaitingOnALock(workspace, { waiters: racing, atLeast: 2 });
+  await gate.end("ROLLBACK");
+  const sent = await Promise.all(racing);
+  expect(sent.map(({ status }) => status)).toEqual([204, 200]);
+}, 30000);
+
+test("deleting an identity provider does not count a caller who is not linked to it", async () => {
+  const context = await administrator();
+  await made(context, "POST", providers, {
+    ...provider,
+    passwordSignIn: false,
+  });
+  const unused = await made(context, "POST", providers, {
+    ...provider,
+    slug: "unused",
+    passwordSignIn: undefined,
+  });
+  const sent = await sending(context, {
+    method: "DELETE",
+    path: `${providers}/${unused.id}`,
+  });
+  expect(sent.status, sent.text).toBe(204);
+});
 
 test("a replay checks the role of its caller again for each batch", async () => {
   const context = await administrator();
