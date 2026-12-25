@@ -66,14 +66,14 @@ async function pausedWebhook(
 
 async function pausedOlderWebhook(
   api: Client,
-  teamId: string,
+  teamIds: string[],
   body: Pick<CreateWebhook, "url"> & Partial<CreateWebhook>,
 ) {
   const webhook = await pausedWebhook(api, body);
   await withDatabase((database) =>
     database.query(
-      "UPDATE webhook_subscription SET resource = 'legacy', event_filter = jsonb_build_object('types', '[]'::jsonb, 'projectIds', jsonb_build_array($2::text)) WHERE id = $1",
-      [webhook.id, teamId],
+      "UPDATE webhook_subscription SET resource = 'legacy', event_filter = jsonb_build_object('types', '[]'::jsonb, 'projectIds', $2::jsonb) WHERE id = $1",
+      [webhook.id, JSON.stringify(teamIds)],
     ),
   );
   return webhook;
@@ -237,7 +237,7 @@ test("the form creates a workspace webhook without a team, and the list names it
 }) => {
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
-  const older = await pausedOlderWebhook(api, project.id, {
+  const older = await pausedOlderWebhook(api, [project.id], {
     url: `http://127.0.0.1:9/older/${suffix}`,
     description: `Older ${suffix}`,
   });
@@ -376,7 +376,7 @@ test("at 390 pixels a team name of 69 characters without a break widens neither 
     resource: "team",
     teamId: team.id,
   });
-  const older = await pausedOlderWebhook(api, team.id, {
+  const older = await pausedOlderWebhook(api, [team.id], {
     url: `http://127.0.0.1:9/long-older/${suffix}`,
   });
   const width = 390;
@@ -489,7 +489,7 @@ test("saving the edit form keeps what another admin changed in other fields sinc
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
   const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
-  const { id } = await pausedWebhook(api, {
+  const { id } = await pausedOlderWebhook(api, [], {
     url: `http://127.0.0.1:9/opened/${suffix}`,
     description: `Opened ${suffix}`,
     customHeaders,
@@ -556,7 +556,7 @@ test("the edit form's fields are disabled while a save runs, and usable again af
 }) => {
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
-  const { id } = await pausedWebhook(api, {
+  const { id } = await pausedOlderWebhook(api, [], {
     url: `http://127.0.0.1:9/held/${suffix}`,
     customHeaders: [{ name: "Authorization", value: "Bearer test" }],
   });
