@@ -9,7 +9,6 @@ import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { type Content, renderWithin } from "../chat/content.ts";
 import type { Queryable } from "../db/client.ts";
 import {
-  comment,
   notification,
   pushDelivery,
   pushSubscription,
@@ -134,11 +133,9 @@ export async function notificationPushesOf(
       actorId: notification.actorId,
       read: sql<boolean>`${notification.readAt} IS NOT NULL`,
       archived: sql<boolean>`${notification.archivedAt} IS NOT NULL`,
-      commentDeleted: sql<boolean>`${comment.deletedAt} IS NOT NULL`,
     })
     .from(pushDelivery)
     .innerJoin(notification, eq(notification.id, pushDelivery.notificationId))
-    .leftJoin(comment, eq(comment.id, notification.commentId))
     .where(
       or(
         ...deliveries.map(({ subscriptionId, eventSeq }) =>

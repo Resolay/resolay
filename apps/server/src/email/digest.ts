@@ -48,7 +48,6 @@ import {
 import {
   actor,
   appUser,
-  comment,
   instanceEmail,
   notification,
   notificationEmail,
@@ -278,11 +277,9 @@ async function unreadGroups(
       taskId: notification.taskId,
       eventSeq: notification.eventSeq,
       actorId: notification.actorId,
-      commentDeleted: sql<boolean>`${comment.deletedAt} IS NOT NULL`,
     })
     .from(notification)
     .innerJoin(task, eq(task.id, notification.taskId))
-    .leftJoin(comment, eq(comment.id, notification.commentId))
     .where(
       and(
         inArray(notification.id, [...notificationIds]),
