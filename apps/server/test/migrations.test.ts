@@ -1943,3 +1943,55 @@ test("the webhook kinds migration keeps every stored webhook with its filter as 
     );
   }
 });
+
+test("the team views migration keeps every stored record as it was, takes a record of each new view, and still takes what the previous release writes", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0046_webhook_resource_kinds"),
+  });
+  const { rows: projects } = await pool.query<{ id: string }>(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
+  );
+  const projectId = one(projects).id;
+  await pool.query(
+    "INSERT INTO project (id, key, name, next_number) VALUES ($1, 'ENG', 'Eng', 1)",
+    [projectId],
+  );
+  const save = (viewType: string, project: string | null, layout: string) =>
+    pool.query(
+      "INSERT INTO view_preferences (type, view_type, project_id, preferences) VALUES ('workspace', $1, $2, $3) ON CONFLICT (type, view_type, project_id, user_id) DO UPDATE SET preferences = excluded.preferences",
+      [viewType, project, JSON.stringify({ layout })],
+    );
+  const stored = async () =>
+    (await pool.query("SELECT * FROM view_preferences ORDER BY id")).rows;
+  await save("allTasks", projectId, "board");
+  await save("myTasks", null, "list");
+  await expect(save("activeTasks", projectId, "board")).rejects.toThrow(
+    /view_preferences_(project|view_type)/,
+  );
+  const before = await stored();
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await stored()).toEqual(before);
+  await save("activeTasks", projectId, "board");
+  await save("backlog", projectId, "list");
+  await save("allTasks", projectId, "list");
+  await save("myTasksActivity", null, "list");
+  await expect(save("allTasks", null, "list")).rejects.toThrow(
+    /view_preferences_project/,
+  );
+  expect(
+    (await stored()).map(({ view_type, preferences }) => [
+      view_type,
+      preferences.layout,
+    ]),
+  ).toEqual([
+    ["allTasks", "list"],
+    ["myTasks", "list"],
+    ["activeTasks", "board"],
+    ["backlog", "list"],
+    ["myTasksActivity", "list"],
+  ]);
+});

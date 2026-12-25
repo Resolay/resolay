@@ -1,5 +1,5 @@
 {
-  "id": "bd6862d6-7781-4ba9-af89-76f6b517c32c",
+  "id": "a6fb3151-5a1d-4995-861d-489ea007fdd5",
   "prevId": "21d8601d-8714-4f6b-b0c6-9ccdaa583b7f",
   "version": "7",
   "dialect": "postgresql",
@@ -773,7 +773,7 @@
       "checkConstraints": {
         "auth_audit_known_action": {
           "name": "auth_audit_known_action",
-          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'auditRetentionChange', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke', 'teamCreationChange', 'teamVisibilityChange', 'githubConnect', 'githubDisconnect', 'githubSecretChange')"
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'auditRetentionChange', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthClientPolicyChange', 'oauthClientDocumentApprove', 'oauthClientDocumentDisable', 'oauthClientAccessChange', 'oauthClientRegister', 'oauthClientDisable', 'oauthClientEnable', 'oauthClientSecretRotate', 'oauthRevoke', 'teamCreationChange', 'teamVisibilityChange')"
         },
         "auth_audit_known_outcome": {
           "name": "auth_audit_known_outcome",
@@ -1854,127 +1854,6 @@
         "event_log_head_singleton": {
           "name": "event_log_head_singleton",
           "value": "\"event_log_head\".\"id\" = 1"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.github_app": {
-      "name": "github_app",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "smallint",
-          "primaryKey": true,
-          "notNull": true,
-          "default": 1
-        },
-        "app_id": {
-          "name": "app_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "slug": {
-          "name": "slug",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account": {
-          "name": "account",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "installation_id": {
-          "name": "installation_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "private_key": {
-          "name": "private_key",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "webhook_secrets": {
-          "name": "webhook_secrets",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "webhook_seen_at": {
-          "name": "webhook_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "listed_at": {
-          "name": "listed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "github_app_singleton": {
-          "name": "github_app_singleton",
-          "value": "\"github_app\".\"id\" = 1"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.github_repository": {
-      "name": "github_repository",
-      "schema": "",
-      "columns": {
-        "github_id": {
-          "name": "github_id",
-          "type": "bigint",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "owner": {
-          "name": "owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "private": {
-          "name": "private",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "github_repository_lower_case": {
-          "name": "github_repository_lower_case",
-          "value": "\"github_repository\".\"owner\" = lower(\"github_repository\".\"owner\") AND \"github_repository\".\"name\" = lower(\"github_repository\".\"name\")"
         }
       },
       "isRLSEnabled": false
@@ -6203,7 +6082,7 @@
         },
         "view_preferences_view_type": {
           "name": "view_preferences_view_type",
-          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity')"
+          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity')"
         },
         "view_preferences_owner": {
           "name": "view_preferences_owner",
@@ -6211,7 +6090,7 @@
         },
         "view_preferences_project": {
           "name": "view_preferences_project",
-          "value": "(\"view_preferences\".\"view_type\" = 'allTasks') = (\"view_preferences\".\"project_id\" IS NOT NULL)"
+          "value": "(\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog')) = (\"view_preferences\".\"project_id\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false

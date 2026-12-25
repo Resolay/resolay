@@ -332,10 +332,10 @@
       "breakpoints": true
     },
     {
-      "idx": 48,
+      "idx": 47,
       "version": "7",
-      "when": 1798156915668,
-      "tag": "0048_github_connection",
+      "when": 1798156703161,
+      "tag": "0047_team_view_preferences",
       "breakpoints": true
     }
   ]
