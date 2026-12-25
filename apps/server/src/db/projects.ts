@@ -142,7 +142,7 @@ export function readsTeam(
   if (mode === "joined") return sql`${teamId} in (${joined})`;
   const visited =
     !("account" in reader) && reader.visitor && reader.authority === "full"
-      ? sql` union all select ${project.id} from ${project} where ${project.visibility} = 'public'`
+      ? sql` union all select unnest(array(select ${project.id} from ${project} where ${project.visibility} = 'public'))`
       : sql``;
   return or(
     reachesEveryTeam(reader),
