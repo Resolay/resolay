@@ -177,6 +177,9 @@ test("a pull request reads as linked or unlinked, by its repository and number",
   expect(describe({ pullRequest: { from: url, to: null } })).toEqual([
     "unlinked acme/web#128",
   ]);
+  expect(describe({ pullRequest: { from: url, to: url } })).toEqual([
+    "followed acme/web#128",
+  ]);
   expect(describe({ pullRequest: { from: null, to: "elsewhere" } })).toEqual([
     "linked a pull request",
   ]);

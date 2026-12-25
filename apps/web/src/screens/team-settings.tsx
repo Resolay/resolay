@@ -10,6 +10,7 @@ import {
   type Project,
   type ProjectId,
   type ProjectRole,
+  type PullRequestStatuses,
   removeProjectMemberRoute,
   type Status,
   StatusType,
@@ -116,6 +117,11 @@ const sections = [
   { id: "name-and-key", title: "Name and key", Content: NameAndKey },
   { id: "members", title: "Members", Content: Members },
   { id: "statuses", title: "Statuses", Content: Statuses },
+  {
+    id: "pull-requests",
+    title: "Pull requests",
+    Content: PullRequestStatusFields,
+  },
   { id: "labels", title: "Labels", Content: Labels },
   { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },
   { id: "webhooks", title: "Webhooks", Content: TeamWebhooksSection },
@@ -528,6 +534,56 @@ function Statuses({ project }: { project: Project }) {
           <ErrorAlert error={create.error} />
         </div>
       </form>
+    </Section>
+  );
+}
+
+const stages = [
+  ["draft", "Draft"],
+  ["opened", "Opened"],
+  ["review", "In review"],
+  ["merged", "Merged"],
+] as const;
+
+function PullRequestStatusFields({ project }: { project: Project }) {
+  const { data: unsorted } = useSuspenseQuery(statusesQuery(project.key));
+  const statuses = [...unsorted].sort((a, b) => a.position - b.position);
+  const save = useSettingsWrite(
+    project,
+    (pullRequestStatuses: Partial<PullRequestStatuses>) =>
+      api.request(updateProjectRoute, {
+        params: { key: project.key },
+        body: { pullRequestStatuses },
+      }),
+  );
+  return (
+    <Section title="Pull requests">
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        When the server is connected to GitHub, a task moves forward to these
+        statuses as its linked pull requests progress. It never moves back.
+      </p>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {stages.map(([stage, label]) => (
+          <SelectField
+            key={stage}
+            label={label}
+            value={project.pullRequestStatuses?.[stage] ?? ""}
+            disabled={save.isPending}
+            onChange={({ target }) => {
+              const chosen = statuses.find(({ id }) => id === target.value);
+              save.mutate({ [stage]: chosen?.id ?? null });
+            }}
+          >
+            <option value="">No change</option>
+            {statuses.map((status) => (
+              <option key={status.id} value={status.id}>
+                {status.name}
+              </option>
+            ))}
+          </SelectField>
+        ))}
+      </div>
+      <ErrorAlert error={save.error} />
     </Section>
   );
 }

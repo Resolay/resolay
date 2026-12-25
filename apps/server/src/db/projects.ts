@@ -9,8 +9,12 @@ import {
   ProjectMember,
   type ProjectRole,
   ProjectSnapshot,
+  type PullRequestStage,
+  PullRequestStatuses,
   Status,
+  type StatusId,
   suggestTeamKey,
+  type UpdateProject,
   type WorkspaceRoleWithOwner,
   withTeamId,
 } from "@resolay/schema";
@@ -40,6 +44,7 @@ import {
   projectMember,
   status,
   task,
+  teamPullRequestStatus,
 } from "./schema.ts";
 import { holdsAdminRole, holdsOwnerFlag } from "./users.ts";
 
@@ -179,7 +184,40 @@ export function joinsTeam(reader: Reader): SQL<boolean> {
 export type VisibleProject = {
   row: ProjectRow;
   myRole: ProjectRole | null;
+  pullRequestStatuses: PullRequestStatuses;
 };
+
+export const pullRequestStatusesColumn =
+  sql`(SELECT jsonb_object_agg(stages.stage, CASE WHEN chosen.project_id IS NULL THEN (SELECT usual.id FROM ${status} AS usual WHERE usual.project_id = project.id AND usual.type::text = stages.type ORDER BY usual.position, usual.id LIMIT 1) ELSE chosen.status_id END) FROM (VALUES ('draft', NULL), ('opened', 'started'), ('review', NULL), ('merged', 'completed')) AS stages(stage, type) LEFT JOIN ${teamPullRequestStatus} AS chosen ON chosen.project_id = project.id AND chosen.stage = stages.stage)`.mapWith(
+    (value) => PullRequestStatuses.parse(value),
+  );
+
+export async function pullRequestStatusesOf(
+  db: Queryable,
+  projectId: ProjectId,
+): Promise<PullRequestStatuses> {
+  const chosen = db.select({ of: pullRequestStatusesColumn }).from(project);
+  return one(await chosen.where(eq(project.id, projectId))).of;
+}
+
+export async function savePullRequestStatuses(
+  tx: Transaction,
+  projectId: ProjectId,
+  chosen: NonNullable<UpdateProject["pullRequestStatuses"]>,
+): Promise<void> {
+  const stages = Object.entries(chosen) as [
+    PullRequestStage,
+    StatusId | null,
+  ][];
+  if (stages.length === 0) return;
+  await tx
+    .insert(teamPullRequestStatus)
+    .values(stages.map(([stage, statusId]) => ({ projectId, stage, statusId })))
+    .onConflictDoUpdate({
+      target: [teamPullRequestStatus.projectId, teamPullRequestStatus.stage],
+      set: { statusId: sql`excluded.status_id` },
+    });
+}
 
 export type ProjectRefusal = { problem: "not-found" | "forbidden" };
 
@@ -196,6 +234,7 @@ export async function projectFor(
     .select({
       row: project,
       myRole: projectMember.role,
+      pullRequestStatuses: pullRequestStatusesColumn,
       reads: sql<boolean>`${readsTeam(reader, project.id)}`,
       reachesEvery: reachesEveryTeam(reader) ?? sql<boolean>`false`,
       isAdmin: actsAsWorkspaceAdmin(reader)
@@ -220,7 +259,8 @@ export async function projectFor(
     visible.myRole === "admin" ||
     (visible.myRole !== null && visible.isAdmin);
   if (need === "manage" && !manages) return { problem: "forbidden" };
-  return { found: { row: visible.row, myRole: visible.myRole } };
+  const { row, myRole, pullRequestStatuses } = visible;
+  return { found: { row, myRole, pullRequestStatuses } };
 }
 
 export async function joinedProjects(
@@ -241,8 +281,8 @@ export async function joinedProjects(
   return rows.map((row) => JoinedProject.parse(row));
 }
 
-export function toProject({ row, myRole }: VisibleProject): Project {
-  return { ...toProjectSnapshot(row), visibility: row.visibility, myRole };
+export function toProject({ row, ...shown }: VisibleProject): Project {
+  return { ...toProjectSnapshot(row), visibility: row.visibility, ...shown };
 }
 
 export function statusesOf(db: Queryable, projectId: ProjectId) {
@@ -311,7 +351,11 @@ export async function createProject(
     .returning();
   const subject = { type: "project" as const, id: row.id };
   return {
-    project: toProject({ row, myRole: "admin" }),
+    project: toProject({
+      row,
+      myRole: "admin",
+      pullRequestStatuses: await pullRequestStatusesOf(tx, row.id),
+    }),
     events: [
       newEvent(
         "project.created",

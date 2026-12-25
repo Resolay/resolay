@@ -9,6 +9,7 @@ import {
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
+import { StatusId } from "./status-id.ts";
 
 export const ProjectId = z.uuid().brand<"ProjectId">().openapi("ProjectId");
 export type ProjectId = z.infer<typeof ProjectId>;
@@ -56,6 +57,22 @@ export const TeamVisibility = z
   });
 export type TeamVisibility = z.infer<typeof TeamVisibility>;
 
+const statusOrNull = z.union([StatusId, z.null()]);
+
+export const PullRequestStatuses = z
+  .object({
+    draft: statusOrNull,
+    opened: statusOrNull,
+    review: statusOrNull,
+    merged: statusOrNull,
+  })
+  .openapi("PullRequestStatuses", {
+    description:
+      "The status that a task gets when its linked pull requests reach each stage. Null changes nothing after a merge, and uses the stage before it otherwise.",
+  });
+export type PullRequestStatuses = z.infer<typeof PullRequestStatuses>;
+export type PullRequestStage = keyof PullRequestStatuses;
+
 const projectFields = {
   id: ProjectId,
   key: ProjectKey,
@@ -85,6 +102,7 @@ export const Project = z
       description:
         "The caller's role in the project. Null when the caller has not joined it.",
     }),
+    pullRequestStatuses: PullRequestStatuses.optional(),
   })
   .openapi("Project");
 export type Project = z.infer<typeof Project>;
@@ -123,6 +141,7 @@ export const UpdateProject = z
     }),
     name: ProjectName,
     agentGuidance: AgentGuidance.nullable(),
+    pullRequestStatuses: PullRequestStatuses.partial(),
   })
   .partial()
   .openapi("UpdateProject");
@@ -239,6 +258,9 @@ export const updateProjectRoute = createRoute({
     403: settingsForbiddenResponse,
     404: projectNotFoundResponse,
     409: keyTaken,
+    422: problemResponse(
+      "`status-not-in-project`: `pullRequestStatuses` names a status of another project.",
+    ),
   },
 });
 

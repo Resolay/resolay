@@ -35,6 +35,7 @@ export function pullRequestSentence({
   const [, owner, name, number] =
     pullRequestUrlPattern.exec(to ?? from ?? "") ?? [];
   const linked = owner ? `${owner}/${name}#${number}` : "a pull request";
+  if (from === to) return `followed ${linked}`;
   return `${to === null ? "unlinked" : "linked"} ${linked}`;
 }
 

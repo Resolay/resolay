@@ -100,6 +100,21 @@ export const inventory = {
     actions: ["beginRead", "commitLink", "removeLink", "addLink", "changeList"],
     invariants: ["removedLinkStaysAway"],
   },
+  "github-status": {
+    actions: [
+      "changeOnGitHub",
+      "beginRead",
+      "storeRead",
+      "removeSecondLink",
+      "loseSecondRepository",
+      "setStatusByHand",
+    ],
+    invariants: [
+      "stageFollowsEveryLink",
+      "taskWaitsForEveryMerge",
+      "handStatusStays",
+    ],
+  },
   headers: {
     actions: [
       "requestUpdate",
@@ -498,6 +513,11 @@ export const checks = {
   "formal/github-links.tla.ts": {
     inventory: inventory["github-links"],
     minimumStates: 50,
+    singleWorker: true,
+  },
+  "formal/github-status.tla.ts": {
+    inventory: inventory["github-status"],
+    minimumStates: 4500,
     singleWorker: true,
   },
   "formal/headers.tla.ts": {
@@ -967,6 +987,27 @@ export const checks = {
     'beginRead addLink removeLink changeList("second") commitLink',
     valueIs("removal", null, "repository"),
     valueIs("link", "new", "name"),
+  ),
+  "formal/mutants/github-status-read-before-lock.tla.ts": mutant(
+    "github-status",
+    "stageFollowsEveryLink",
+    'beginRead("first") beginRead("second") storeRead("first") storeRead("second")',
+    valueIs("stage", null),
+    valueIs("stored", "open", "first"),
+    valueIs("stored", "open", "second"),
+  ),
+  "formal/mutants/github-status-only-this-one.tla.ts": mutant(
+    "github-status",
+    "taskWaitsForEveryMerge",
+    'changeOnGitHub("first","merged") beginRead("first") storeRead("first")',
+    valueIs("status", "done"),
+    valueIs("stored", "unread", "second"),
+  ),
+  "formal/mutants/github-status-every-read.tla.ts": mutant(
+    "github-status",
+    "handStatusStays",
+    'beginRead("first") beginRead("second") storeRead("first") storeRead("second") setStatusByHand loseSecondRepository',
+    valueIs("handStatusUndone", true),
   ),
   "formal/mutants/in-flight-claim-busy-receiver.tla.ts": mutant(
     "in-flight",

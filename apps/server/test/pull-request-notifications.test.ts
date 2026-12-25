@@ -285,6 +285,9 @@ async function setUpAllChannels() {
 test("subscriber pull request notifications reach Inbox Other, email, and push without GitHub's title", async () => {
   const ctx = await setUpAllChannels();
   const { workspace, team, holder, subscriber, outsider } = ctx;
+  await act(workspace, workspace.admin, "PATCH", `/api/v1/teams/${team.key}`, {
+    pullRequestStatuses: { opened: null, merged: null },
+  });
   const task = await newTask(workspace, subscriber.credentials, {
     projectId: team.id,
     title: "Ship CSV export",
@@ -550,8 +553,10 @@ test("when checks change back and forth, Inbox, email, and push send one message
     }),
   );
   expect(await ctx.read()).toBe(true);
+  expect(await readDuePullRequest(ctx.reader)).toBe(true);
   ctx.change({ runs: [failed] }, "42/8");
   expect(await ctx.read()).toBe(true);
+  expect(await readDuePullRequest(ctx.reader)).toBe(true);
   await ctx.dispatch();
   expect(
     payloadsFor(workspace.pushService.received, ctx.holderDevice),

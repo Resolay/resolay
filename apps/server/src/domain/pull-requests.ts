@@ -3,8 +3,11 @@ import {
   type PullRequestDetails,
   type PullRequestLink,
   type PullRequestLinkKind,
+  type PullRequestStage,
+  type PullRequestStatuses,
   pullRequestsPerTask,
   pullRequestUrlPattern,
+  type StatusId,
   type TaskChanges,
   type UpdateTask,
 } from "@resolay/schema";
@@ -33,6 +36,37 @@ export type LinkPlan = {
   history: TaskChanges[];
   live: Pick<PullRequestLink, "url" | "title">[];
 };
+
+export type StagedLink = {
+  url: string;
+  closes: boolean;
+  stage: PullRequestStage;
+};
+
+const statusesFrom = {
+  draft: ["draft"],
+  opened: ["opened", "draft"],
+  review: ["review", "opened", "draft"],
+  merged: ["merged"],
+} as const satisfies Record<PullRequestStage, readonly PullRequestStage[]>;
+
+export function decidingLink(
+  links: readonly StagedLink[],
+): StagedLink | undefined {
+  const open = links.filter(({ stage }) => stage !== "merged");
+  const [closing] = links.filter(({ closes }) => closes);
+  if (closing && !open.some(({ closes }) => closes)) return closing;
+  const height = ({ stage }: StagedLink) => statusesFrom[stage].length;
+  return open.toSorted((a, b) => height(a) - height(b))[0];
+}
+
+export function statusAtStage(
+  stage: PullRequestStage | null,
+  chosen: PullRequestStatuses,
+): StatusId | null {
+  const stages = stage ? statusesFrom[stage] : [];
+  return stages.map((each) => chosen[each]).find((id) => id !== null) ?? null;
+}
 
 export function addressOf(url: string) {
   const [, owner = "", name = "", number] =

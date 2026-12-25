@@ -70,6 +70,7 @@ import {
   type Departure,
   departurePatch,
   mentionedHandles,
+  statusForStage,
   type TaskContext,
   type TaskGraphContext,
   type TaskPatch,
@@ -96,6 +97,7 @@ import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
   projectFor,
   projectKeyIs,
+  pullRequestStatusesOf,
   readsTeam,
   statusesOf,
   type TeamReader,
@@ -107,6 +109,8 @@ import {
   type PullRequestAt,
   pullRequestStateOf,
   saveLinks,
+  saveStage,
+  stageOf,
   wasRemoved,
 } from "./pull-requests.ts";
 import {
@@ -796,7 +800,7 @@ async function applyAndSave(
   by: Writer,
   members: ReadonlySet<ActorId>,
   context: Omit<TaskContext, keyof Mentions>,
-  extra: Mentions & Pick<TaskContext, "links" | "visitors">,
+  extra: Mentions & Pick<TaskContext, "links" | "visitors" | "movedBy">,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const write = applyTaskPatch(target, patch, by, members, {
     ...context,
@@ -817,7 +821,7 @@ async function writeTask(
   mentions: Mentions,
   destination?: TaskPlace,
   linkedOutcome: TaskContext["outcome"] = null,
-  extra?: Pick<TaskContext, "links" | "visitors">,
+  extra?: Pick<TaskContext, "links" | "visitors" | "movedBy">,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   const projectId = destination?.projectId ?? before.task.projectId;
@@ -840,6 +844,7 @@ async function writeTaskOrThrow(
   patch: TaskPatch,
   by: Writer,
   members: ReadonlySet<ActorId>,
+  extra?: Pick<TaskContext, "movedBy">,
   destination?: TaskPlace,
   linkedOutcome?: TaskContext["outcome"],
 ): Promise<NewEvent[]> {
@@ -853,6 +858,7 @@ async function writeTaskOrThrow(
     (await writtenPeople(tx, patch)).mentions(before.task.description),
     destination,
     linkedOutcome,
+    extra,
   );
   if ("refusal" in written) {
     throw new Error(
@@ -909,6 +915,7 @@ async function moveSubTasks(
         {},
         by,
         members,
+        undefined,
         place,
         before.task.outcomeId ? outcomes.get(before.task.outcomeId) : null,
       )),
@@ -1050,6 +1057,8 @@ export async function updateTask(
     moves ||
     fields.outcomeId !== undefined ||
     movesInGraph(fields) ||
+    pullRequests ||
+    removePullRequests ||
     Object.values(edits).some((refs) => refs?.length)
   ) {
     await lockTaskGraph(tx);
@@ -1194,12 +1203,61 @@ export async function tasksNamed(
   ];
 }
 
+async function systemWriter(tx: Transaction): Promise<Writer> {
+  const { id, kind } = await systemActor(tx);
+  return { id: ActorId.parse(id), kind };
+}
+
+export async function followStages(
+  tx: Transaction,
+  pullRequestIds: readonly string[],
+): Promise<NewEvent[]> {
+  const linked = tx
+    .select({ id: taskPullRequest.taskId })
+    .from(taskPullRequest)
+    .where(inArray(taskPullRequest.pullRequestId, [...pullRequestIds]));
+  const locked = await tx
+    .select({ id: task.id, last: task.pullRequestStage })
+    .from(task)
+    .where(inArray(task.id, linked))
+    .orderBy(asc(task.id))
+    .for("update");
+  const events: NewEvent[] = [];
+  for (const { id, last } of locked) {
+    const link = await stageOf(tx, id);
+    const stage = link === "waits" ? last : (link?.stage ?? null);
+    if (stage === last) continue;
+    await saveStage(tx, id, stage);
+    if (!link || link === "waits") continue;
+    const before = await loadTask(tx, id);
+    const { projectId } = before.task;
+    const chosen = await pullRequestStatusesOf(tx, projectId);
+    const statuses = await statusesOf(tx, projectId);
+    const statusId = statusForStage(before.task, last, stage, chosen, statuses);
+    if (!statusId) continue;
+    const by = await systemWriter(tx);
+    const extra = { movedBy: link.url };
+    events.push(
+      ...(await writeTaskOrThrow(
+        tx,
+        before,
+        { statusId },
+        by,
+        new Set(),
+        extra,
+      )),
+    );
+  }
+  return events;
+}
+
 export async function followName(
   tx: Transaction,
   at: PullRequestAt,
   taskId: TaskId,
   kind: NamedKind,
 ): Promise<NewEvent[]> {
+  await lockTaskGraph(tx);
   const url = await addressToLink(tx, at);
   if (!url) return [];
   const skipped = kind === "skip";
@@ -1219,8 +1277,7 @@ export async function followName(
     : same.length > 0 || (await wasRemoved(tx, taskId, at));
   if (before.task.archivedAt || settled) return [];
   for (const link of stored) ids.set(link.url, link.id);
-  const system = await systemActor(tx);
-  const by = { id: ActorId.parse(system.id), kind: system.kind };
+  const by = await systemWriter(tx);
   const written = await writeTask(
     tx,
     before,
@@ -1286,7 +1343,6 @@ export async function returnDelegatedTasks(
   departure: Departure,
   projectId: ProjectId | null,
 ): Promise<NewEvent[]> {
-  const system = await systemActor(tx);
   const patch = departurePatch(departure, departed.handle);
   return writeEachTask(
     tx,
@@ -1295,7 +1351,7 @@ export async function returnDelegatedTasks(
       projectId === null ? undefined : eq(task.projectId, projectId),
     ) as SQL,
     () => patch,
-    { id: ActorId.parse(system.id), kind: system.kind },
+    await systemWriter(tx),
   );
 }
 

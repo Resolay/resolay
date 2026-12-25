@@ -42,6 +42,7 @@ const teamSections = [
   "Name and key",
   "Members",
   "Statuses",
+  "Pull requests",
   "Labels",
   "Chat channels",
   "Webhooks",
