@@ -89,10 +89,10 @@ function focusAfterTheListMoves(
 }
 
 function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
-  const focused = document.activeElement
-    ?.closest("li")
-    ?.querySelector("a[data-row]")
-    ?.getAttribute("href");
+  const row = document.activeElement?.closest("li") ?? null;
+  const focused =
+    region.current?.contains(row) &&
+    row?.querySelector("a[data-row]")?.getAttribute("href");
   useLayoutEffect(() => {
     if (focused && focusIsLost())
       region.current

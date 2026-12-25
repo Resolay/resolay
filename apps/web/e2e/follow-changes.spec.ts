@@ -128,6 +128,30 @@ for (const layout of ["list", "board"]) {
   });
 }
 
+test("a team list that opens leaves out the focus on a notification about one of its tasks", async ({
+  page,
+}) => {
+  const { key, reader, create } = await setUp(page);
+  await create("Prune the hedge", { assigneeId: reader.user.id });
+  await page.goto(`/teams/${key}?view=list`);
+  const link = page
+    .getByRole("main")
+    .getByRole("link", { name: "Prune the hedge" });
+  await expect(link).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: /^Inbox/ })
+    .click();
+  const rows = page.getByRole("list", { name: "Notifications" });
+  const notification = rows.getByRole("link", { name: "Prune the hedge" });
+  await notification.focus();
+  await expect(notification).toBeFocused();
+  await page.goBack();
+  await expect(rows).toHaveCount(0);
+  await expect(link).toBeVisible();
+  await expect(link).not.toBeFocused();
+});
+
 test("My tasks and the Inbox show an assignment by another person", async ({
   page,
 }) => {

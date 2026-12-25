@@ -22,7 +22,7 @@ const isBusy = (client: QueryClient) =>
   document.querySelector(openOverlay) !== null;
 
 const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
-  ["tasks", "projects", "notifications"].includes(`${subject}`) &&
+  /^(tasks|projects|joinable-teams|notifications)$/.test(`${subject}`) &&
   part !== "connection-events";
 
 export const changesQuery = queryOptions({

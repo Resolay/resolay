@@ -108,11 +108,12 @@ test("a page without a position asks from beyond the end, reads its lists once m
   expect(tasks).toHaveBeenCalledTimes(2);
 });
 
-test("a change makes the page read its tasks, teams and notifications again, once more at the next question, and nothing else", async () => {
+test("a change makes the page read its tasks, teams, teams to join and notifications again, once more at the next question, and nothing else", async () => {
   await followAndSettle();
   const reads = [
     shown("tasks"),
     shown("projects"),
+    shown("joinable-teams"),
     shown("notifications"),
     shown("admin"),
     shown("tasks", undefined, ["tasks", "ENG-1", "connection-events"]),
@@ -122,12 +123,12 @@ test("a change makes the page read its tasks, teams and notifications again, onc
   const counts = () => reads.map((read) => read.mock.calls.length);
   log.lastSeq = 9;
   await pass(5);
-  expect(counts()).toEqual([2, 2, 2, 1, 1]);
+  expect(counts()).toEqual([2, 2, 2, 2, 1, 1]);
   expect(client.getQueryState(["tasks", "left"])?.isInvalidated).toBe(true);
   await pass(5);
-  expect(counts()).toEqual([3, 3, 3, 1, 1]);
+  expect(counts()).toEqual([3, 3, 3, 3, 1, 1]);
   await pass(20);
-  expect(counts()).toEqual([3, 3, 3, 1, 1]);
+  expect(counts()).toEqual([3, 3, 3, 3, 1, 1]);
   expect(asked.slice(0, 3)).toEqual(["7", "9", "9"]);
 });
 

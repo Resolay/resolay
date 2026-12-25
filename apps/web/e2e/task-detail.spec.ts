@@ -542,13 +542,13 @@ test("a property change waits for the server: two quick changes both save, a cha
   await expect(page.getByRole("alert")).toContainText(
     `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
   );
-  await followAgain();
   await expect(
     properties(page).getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();
   await expect(
     properties(page).getByRole("button", { name: "Status: Todo" }),
   ).toBeVisible();
+  await followAgain();
 
   await choose("Status", "Todo", "In Progress");
   await expect(

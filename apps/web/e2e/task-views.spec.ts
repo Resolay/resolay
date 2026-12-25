@@ -1292,10 +1292,10 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
   await expect(page.getByRole("alert")).toContainText(
     `${loaf.identifier} changed since the list loaded`,
   );
-  await followAgain();
   await expect(
     taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
   ).toBeVisible();
+  await followAgain();
 
   await context.setOffline(true);
   await expect(
