@@ -52,6 +52,7 @@ export type Caller = {
   owner: boolean;
   authority: WorkspaceAuthority;
   scopes: ReadonlySet<Scope>;
+  visits?: boolean;
   credential:
     | { kind: "session"; sessionId: string; endsAt: Date }
     | { kind: "token" }
@@ -281,6 +282,16 @@ export async function authorizeVisit(c: Context<AppEnv>, db: Database) {
   if (!auth.caller) return auth;
   const visits = await visitsPublicTeams(db, auth.caller);
   return { caller: { ...auth.caller, visits } };
+}
+
+export function visiting<Auth extends { caller?: Caller }>(auth: Auth): Auth {
+  if (!auth.caller) return auth;
+  const visits = auth.caller.authority === "full";
+  return { ...auth, caller: { ...auth.caller, visits } };
+}
+
+export function authorizeWrite(c: Context<AppEnv>, scope: Scope) {
+  return visiting(authorize(c, scope));
 }
 
 export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {

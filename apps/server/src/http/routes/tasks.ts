@@ -20,9 +20,8 @@ import {
   withTeamId,
 } from "@resolay/schema";
 import { type Database, readSnapshot } from "../../db/client.ts";
-import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
+import { holdPair, linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
-import { holdCallerRole } from "../../db/locks.ts";
 import {
   outcomeVisibility,
   showChangeOutcome,
@@ -48,8 +47,8 @@ import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
-  authorize,
   authorizeVisit,
+  authorizeWrite,
   type Caller,
 } from "../caller.ts";
 import {
@@ -176,7 +175,7 @@ export function registerTaskRoutes(
 
   const createWithTeam = withTeamBody(createTaskRoute, "projectId", "teamId");
   app.openapi(createWithTeam, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const request = c.req.valid("json");
@@ -204,7 +203,7 @@ export function registerTaskRoutes(
 
   const updateWithTeam = withTeamBody(updateTaskRoute, "projectId", "teamId");
   app.openapi(updateWithTeam, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
@@ -239,7 +238,7 @@ export function registerTaskRoutes(
     [restoreTaskRoute, false],
   ] as const) {
     app.openapi(route, async (c) => {
-      const auth = authorize(c, "tasks:write");
+      const auth = authorizeWrite(c, "tasks:write");
       if ("denied" in auth) return auth.denied;
       const { actor } = auth.caller;
       const { ref } = c.req.valid("param");
@@ -281,7 +280,7 @@ export function registerTaskRoutes(
   });
 
   app.openapi(createDependencyRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
@@ -295,8 +294,11 @@ export function registerTaskRoutes(
         request,
       ),
       async (tx) => {
-        await holdCallerRole(tx, auth.caller);
-        return linkTasks(tx, auth.caller, ref, request.blockerId);
+        const { blockerId } = request;
+        const caller = await holdPair(tx, auth.caller, ref, blockerId);
+        return caller
+          ? linkTasks(tx, caller, ref, blockerId)
+          : { refusal: { problem: "not-found" as const } };
       },
       ({ dependency, created }) => ({
         status: created ? 201 : 200,
@@ -323,7 +325,7 @@ export function registerTaskRoutes(
   });
 
   app.openapi(deleteDependencyRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref, blockerRef } = c.req.valid("param");
@@ -336,8 +338,10 @@ export function registerTaskRoutes(
         null,
       ),
       async (tx) => {
-        await holdCallerRole(tx, auth.caller);
-        return unlinkTasks(tx, auth.caller, ref, blockerRef);
+        const caller = await holdPair(tx, auth.caller, ref, blockerRef);
+        return caller
+          ? unlinkTasks(tx, caller, ref, blockerRef)
+          : { refusal: { problem: "not-found" as const } };
       },
       () => ({ status: 204, body: null }),
     );

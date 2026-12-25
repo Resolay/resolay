@@ -13,7 +13,9 @@ import {
 import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import { acceptedPreferences } from "../domain/view-preferences.ts";
-import { one, type Queryable } from "./client.ts";
+import { one, type Queryable, type Transaction } from "./client.ts";
+import { holdEachTeam } from "./held-teams.ts";
+import { holdCallerRole } from "./locks.ts";
 import { type ProjectRefusal, projectFor, projectKeyIs } from "./projects.ts";
 import { project, viewPreferences } from "./schema.ts";
 
@@ -112,7 +114,7 @@ export async function namedViewPreferences(
 export async function visibleTo(
   db: Queryable,
   reader: Reader,
-  row: ViewPreferencesRow,
+  row: Pick<ViewPreferencesRow, "type" | "projectId" | "userId">,
 ): Promise<boolean> {
   if (row.type === "user" && row.userId !== reader.actor.id) return false;
   if (row.projectId === null) return true;
@@ -123,6 +125,18 @@ export async function visibleTo(
     "read",
   );
   return !("problem" in lookup);
+}
+
+export async function holdView(
+  tx: Transaction,
+  reader: Reader,
+  row: Parameters<typeof visibleTo>[2],
+): Promise<boolean> {
+  const team = row.type === "workspace" ? row.projectId : null;
+  const caller = await holdCallerRole(tx, reader, team ? { team } : {});
+  return team
+    ? (await holdEachTeam(tx, caller, [team])) !== null
+    : visibleTo(tx, caller, row);
 }
 
 export async function replacePreferences(

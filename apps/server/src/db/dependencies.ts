@@ -28,7 +28,8 @@ import {
 } from "../domain/graph.ts";
 import type { NewEvent, Refusable } from "../events/log.ts";
 import type { Transaction } from "./client.ts";
-import { lockTaskGraph } from "./locks.ts";
+import { holdEachTeam } from "./held-teams.ts";
+import { holdCallerRole, lockTaskGraph } from "./locks.ts";
 import { dependency, project, task } from "./schema.ts";
 import {
   dependentsWhere,
@@ -64,6 +65,23 @@ async function locatePair(
   return blocked && blocker
     ? { blockedId: blocked.id, blockerId: blocker.id }
     : null;
+}
+
+export async function holdPair<Caller extends Reader>(
+  tx: Transaction,
+  reader: Caller,
+  ref: TaskRef,
+  blockerRef: TaskRef,
+): Promise<Caller | null> {
+  const located = await locateTask(tx, reader, ref);
+  if (!located) return null;
+  const caller = await holdCallerRole(tx, reader, { team: located.projectId });
+  await lockTaskGraph(tx);
+  const blocked = await locateTask(tx, caller, ref);
+  const blocker = blocked && (await locateTask(tx, caller, blockerRef));
+  if (!blocker) return null;
+  const teams = [blocked.projectId, blocker.projectId];
+  return (await holdEachTeam(tx, caller, teams)) && caller;
 }
 
 async function loadPair(

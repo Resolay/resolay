@@ -15,7 +15,7 @@ import {
   updateNotificationSettingsRoute,
 } from "@resolay/schema";
 import { and, eq } from "drizzle-orm";
-import { holdCallerRole } from "../../db/locks.ts";
+import { holdTask } from "../../db/held-teams.ts";
 import {
   archiveGroup,
   archiveReadUpTo,
@@ -40,7 +40,12 @@ import { findUser } from "../../db/users.ts";
 import { effectiveSettings } from "../../domain/notification-settings.ts";
 import { unsubscribingUser } from "../../email/unsubscribe-token.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import {
+  type AppEnv,
+  authorizeHuman,
+  authorizeVisit,
+  authorizeWrite,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -129,7 +134,7 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(listTaskSubscribersRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -146,65 +151,58 @@ export function registerNotificationRoutes(
   });
 
   app.openapi(subscribeToTaskRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor: caller } = auth.caller;
     const { ref, userId } = c.req.valid("param");
-    const located = await locateTask(db, auth.caller, ref);
-    if (!located) return problem(c, "not-found");
     const targetId = personNamed(userId, caller);
-    const [target] = await db
-      .select({ deactivatedAt: actor.deactivatedAt })
-      .from(appUser)
-      .innerJoin(actor, eq(actor.id, appUser.actorId))
-      .where(eq(appUser.actorId, targetId));
-    if (!target || target.deactivatedAt !== null) {
-      return problem(c, "actor-not-eligible");
-    }
-    if (targetId !== caller.id) {
-      const [member] = await db
-        .select({ actorId: projectMember.actorId })
-        .from(projectMember)
-        .where(memberKey(located.projectId, targetId));
-      if (!member) return problem(c, "actor-not-member");
-    }
-    const subscribed = await db.transaction(async (tx) => {
-      await holdCallerRole(tx, auth.caller);
-      if (!(await locateTask(tx, auth.caller, located.id))) return false;
+    const refusal = await db.transaction(async (tx) => {
+      const held = await holdTask(tx, auth.caller, ref, [targetId]);
+      if (!held) return "not-found";
+      const [target] = await tx
+        .select({
+          deactivatedAt: actor.deactivatedAt,
+          joined: projectMember.actorId,
+        })
+        .from(appUser)
+        .innerJoin(actor, eq(actor.id, appUser.actorId))
+        .leftJoin(projectMember, memberKey(held.projectId, targetId))
+        .where(eq(appUser.actorId, targetId));
+      if (!target || target.deactivatedAt !== null) return "actor-not-eligible";
+      if (targetId !== caller.id && !target.joined && !held.teamIsOpen) {
+        return "actor-not-member";
+      }
       await tx
         .insert(taskSubscriber)
-        .values({ taskId: located.id, userId: targetId })
+        .values({ taskId: held.id, userId: targetId })
         .onConflictDoNothing();
-      return true;
+      return null;
     });
-    if (!subscribed) return problem(c, "not-found");
+    if (refusal) return problem(c, refusal);
     return c.body(null, 204);
   });
 
   app.openapi(unsubscribeFromTaskRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor: caller } = auth.caller;
     const { ref, userId } = c.req.valid("param");
-    const located = await locateTask(db, auth.caller, ref);
-    if (!located) return problem(c, "not-found");
-    if (personNamed(userId, caller).toLowerCase() !== caller.id) {
-      return problem(c, "forbidden");
-    }
-    const unsubscribed = await db.transaction(async (tx) => {
-      await holdCallerRole(tx, auth.caller);
-      if (!(await locateTask(tx, auth.caller, located.id))) return false;
+    const named = personNamed(userId, caller).toLowerCase();
+    const refusal = await db.transaction(async (tx) => {
+      const held = await holdTask(tx, auth.caller, ref);
+      if (!held) return "not-found";
+      if (named !== caller.id) return "forbidden";
       await tx
         .delete(taskSubscriber)
         .where(
           and(
-            eq(taskSubscriber.taskId, located.id),
+            eq(taskSubscriber.taskId, held.id),
             eq(taskSubscriber.userId, caller.id),
           ),
         );
-      return true;
+      return null;
     });
-    if (!unsubscribed) return problem(c, "not-found");
+    if (refusal) return problem(c, refusal);
     return c.body(null, 204);
   });
 

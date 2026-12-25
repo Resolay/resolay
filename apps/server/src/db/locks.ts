@@ -1,6 +1,8 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import type { ProjectId } from "@resolay/schema";
+import { and, asc, eq, inArray, not, or, sql } from "drizzle-orm";
 import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
 import type { Connection, Transaction } from "./client.ts";
+import { readsTeam } from "./projects.ts";
 import {
   actor,
   appUser,
@@ -112,17 +114,40 @@ export function lockUserAccount(
   return lockUserAccounts(tx, [userId], mode);
 }
 
-export async function holdCallerRole<Caller extends Reader>(
+export async function holdCallerRole<
+  Caller extends Reader & { credential?: { kind: string } },
+>(
   tx: Transaction,
   caller: Caller,
+  { people = [], team }: { people?: readonly string[]; team?: ProjectId } = {},
 ): Promise<Caller> {
-  if (!actsAsWorkspaceAdmin(caller)) return caller;
-  const [held] = await tx
-    .select({ role: appUser.role })
+  const me = caller.actor.id;
+  const asAdmin = actsAsWorkspaceAdmin(caller);
+  const visited = caller.visits ? team : undefined;
+  const named = asAdmin ? [me, ...people] : people;
+  if (named.length === 0 && visited === undefined) return caller;
+  const held = await tx
+    .select({ id: appUser.actorId, role: appUser.role, owner: appUser.owner })
     .from(appUser)
-    .where(eq(appUser.actorId, caller.actor.id))
+    .where(
+      or(
+        inArray(appUser.actorId, [...new Set(named)]),
+        visited &&
+          and(
+            eq(appUser.actorId, me),
+            not(readsTeam({ account: me }, sql`${visited}::uuid`, "joined")),
+          ),
+      ),
+    )
+    .orderBy(asc(appUser.actorId))
     .for("share");
-  return held?.role === "admin" ? caller : { ...caller, authority: "member" };
+  if (!asAdmin) return caller;
+  const row = held.find(({ id }) => id === me);
+  if (row?.role === "admin") {
+    return { ...caller, owner: caller.owner && row.owner };
+  }
+  const visits = caller.visits && caller.credential?.kind === "session";
+  return { ...caller, authority: "member", visits };
 }
 
 export async function lockAccountForChange(

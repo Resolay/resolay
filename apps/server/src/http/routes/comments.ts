@@ -15,7 +15,7 @@ import {
 } from "../../db/comments.ts";
 import { locateCurrentTask } from "../../db/tasks.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeVisit } from "../caller.ts";
+import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
 import {
   idempotencyRequest,
   replayHeaders,
@@ -48,7 +48,7 @@ export function registerCommentRoutes(
   });
 
   app.openapi(createCommentRoute, async (c) => {
-    const auth = authorize(c, "comments:write");
+    const auth = authorizeWrite(c, "comments:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
@@ -75,7 +75,7 @@ export function registerCommentRoutes(
   });
 
   app.openapi(updateCommentRoute, async (c) => {
-    const auth = authorize(c, "comments:write");
+    const auth = authorizeWrite(c, "comments:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { body } = c.req.valid("json");
@@ -87,7 +87,7 @@ export function registerCommentRoutes(
   });
 
   app.openapi(deleteCommentRoute, async (c) => {
-    const auth = authorize(c, "comments:write");
+    const auth = authorizeWrite(c, "comments:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const done = await transactRefusable(db, (tx) =>

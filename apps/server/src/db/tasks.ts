@@ -43,7 +43,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
+import type { Reader } from "../auth/scopes.ts";
 import {
   type DependencyEdits,
   type DependencyField,
@@ -83,7 +83,8 @@ import {
   type Transaction,
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
-import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
+import { holdEachTeam } from "./held-teams.ts";
+import { holdCallerRole, lockTaskGraph } from "./locks.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
@@ -466,45 +467,34 @@ async function subTasksMovingWith(
   return rows.map((row) => TaskId.parse(row.id));
 }
 
-function membershipTargets(patch: TaskPatch, callerId: ActorId): ActorId[] {
-  return [
-    patch.assigneeId,
-    patch.delegateId,
-    patch.outcomeId ? callerId : null,
-  ].flatMap((id) => (id === undefined || id === null ? [] : [id]));
+async function writtenPeople(
+  tx: Transaction,
+  { assigneeId, delegateId, description, handoffNote }: Partial<UpdateTask>,
+) {
+  const actorIds = [assigneeId, delegateId].flatMap((id) => id ?? []);
+  const mentioned = [
+    ...(await resolveMentions(tx, description ?? "")),
+    ...(await resolveMentions(tx, handoffNote ?? "")),
+  ];
+  return { actorIds, people: [...actorIds, ...mentioned] };
 }
 
-async function lockActiveMembers(
+async function teamsOfTasks(
   tx: Transaction,
-  projectId: ProjectId,
-  actorIds?: readonly ActorId[],
-): Promise<Set<ActorId>> {
-  if (actorIds?.length === 0) return new Set();
-  const held = await tx
-    .select({ actorId: projectMember.actorId })
-    .from(projectMember)
-    .where(
-      and(
-        eq(projectMember.projectId, projectId),
-        actorIds && inArray(projectMember.actorId, [...new Set(actorIds)]),
-      ),
-    )
-    .orderBy(asc(projectMember.actorId))
-    .for("share");
-  if (held.length === 0) return new Set();
-  const active = await tx
-    .select({ id: actor.id })
-    .from(actor)
-    .where(
-      and(
-        inArray(
-          actor.id,
-          held.map((row) => row.actorId),
-        ),
-        isNull(actor.deactivatedAt),
-      ),
-    );
-  return new Set(active.map((row) => ActorId.parse(row.id)));
+  ids: readonly (TaskId | null | undefined)[],
+): Promise<ProjectId[]> {
+  const named = ids.flatMap((id) => id ?? []);
+  if (named.length === 0) return [];
+  const teams = tx.selectDistinct({ id: task.projectId }).from(task);
+  const rows = await teams.where(inArray(task.id, named));
+  return rows.map((row) => row.id);
+}
+
+function membershipsOf(teamId: ProjectId, actorIds?: readonly ActorId[]) {
+  return and(
+    eq(projectMember.projectId, teamId),
+    actorIds && inArray(projectMember.actorId, [...actorIds]),
+  );
 }
 
 async function allocatePlace(
@@ -625,17 +615,9 @@ async function lockOutcomeAtDestination(
   tx: Transaction,
   teamId: ProjectId,
   id: OutcomeId | null | undefined,
-  caller: Caller,
-  members: ReadonlySet<ActorId>,
   mode: "link" | "carry",
 ): Promise<TaskContext["outcome"]> {
   if (!id) return null;
-  const reader = await callerInSnapshot(tx, caller);
-  if (
-    !reader ||
-    (!members.has(reader.actor.id) && !actsAsWorkspaceOwner(reader))
-  )
-    return null;
   const [requestedOutcome] =
     mode === "link"
       ? await tx
@@ -808,6 +790,8 @@ async function saveTaskWrite(
   }
 }
 
+type WriteExtra = Pick<TaskContext, "links" | "visitors">;
+
 async function applyAndSave(
   tx: Transaction,
   target: TaskTarget,
@@ -815,11 +799,11 @@ async function applyAndSave(
   by: Writer,
   members: ReadonlySet<ActorId>,
   context: TaskContext,
-  links?: TaskContext["links"],
+  extra?: WriteExtra,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const write = applyTaskPatch(target, patch, by, members, {
     ...context,
-    links,
+    ...extra,
   });
   if ("problem" in write) return { refusal: write };
   await saveTaskWrite(tx, write, by, target.kind);
@@ -835,7 +819,7 @@ async function writeTask(
   labels: Placements,
   destination?: TaskPlace,
   linkedOutcome: TaskContext["outcome"] = null,
-  links?: TaskContext["links"],
+  extra?: WriteExtra,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   const projectId = destination?.projectId ?? before.task.projectId;
@@ -848,7 +832,7 @@ async function writeTask(
     by,
     members,
     await loadContext(tx, projectId, before, patch, labels, ids, linkedOutcome),
-    links,
+    extra,
   );
 }
 
@@ -977,43 +961,45 @@ function movesInGraph(patch: UpdateTask): boolean {
   return patch.statusId !== undefined || patch.parentId !== undefined;
 }
 
+function namesTasks(edits: DependencyEdits): boolean {
+  return Object.values(edits).some((refs) => refs && refs.length > 0);
+}
+
 export async function createTask(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   { projectId, blocks, blockedBy, pullRequests, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
-  const by = caller.actor;
-  await holdCallerRole(tx, caller);
-  const lookup = await projectFor(
-    tx,
-    caller,
-    eq(project.id, projectId),
-    "read",
-  );
-  if ("problem" in lookup) return { refusal: { problem: "not-found" } };
-  const dependencies = await locateDependencyEdits(tx, caller, {
-    blocks,
-    blockedBy,
+  const by = authenticated.actor;
+  const { actorIds, people } = await writtenPeople(tx, request);
+  const caller = await holdCallerRole(tx, authenticated, {
+    people: [by.id, ...people],
+    team: projectId,
   });
-  if (!dependencies) return { refusal: { problem: "not-found" } };
-  const { located, counterparts } = dependencies;
-  if (request.outcomeId || movesInGraph(request) || counterparts.length > 0) {
+  const edits = { blocks, blockedBy };
+  if (request.outcomeId || movesInGraph(request) || namesTasks(edits)) {
     await lockTaskGraph(tx);
   }
+  const dependencies = await locateDependencyEdits(tx, caller, edits);
+  if (!dependencies) return { refusal: { problem: "not-found" } };
+  const { located, counterparts } = dependencies;
   const patch = await withParent(tx, caller, request);
   if (!patch) return { refusal: { problem: "not-found" } };
-  const members = await lockActiveMembers(
-    tx,
-    projectId,
-    membershipTargets(patch, by.id),
-  );
+  const relatedTeams = await teamsOfTasks(tx, [
+    patch.parentId,
+    ...counterparts,
+  ]);
+  const held = await holdEachTeam(tx, caller, [projectId, ...relatedTeams], {
+    actorIds,
+    memberships: membershipsOf(projectId, actorIds),
+  });
+  if (!held) return { refusal: { problem: "not-found" } };
+  const members = held.membersOf(projectId);
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
   const linkedOutcome = await lockOutcomeAtDestination(
     tx,
     projectId,
     patch.outcomeId,
-    caller,
-    members,
     "link",
   );
   const place = await allocatePlace(tx, projectId);
@@ -1028,7 +1014,10 @@ export async function createTask(
     by,
     members,
     await loadContext(tx, projectId, null, patch, labels, ids, linkedOutcome),
-    pullRequests && { stored: [], edits: { pullRequests } },
+    {
+      visitors: held.visitorsOf(projectId),
+      links: pullRequests && { stored: [], edits: { pullRequests } },
+    },
   );
   if ("refusal" in written) return written;
   await saveLinks(tx, written.result, by.id, pullRequestIds);
@@ -1037,7 +1026,7 @@ export async function createTask(
 
 export async function updateTask(
   tx: Transaction,
-  caller: Caller,
+  authenticated: Caller,
   ref: TaskRef,
   request: UpdateTask,
   expectedVersion: number | null,
@@ -1047,9 +1036,8 @@ export async function updateTask(
     TaskWriteRefusal | { problem: "precondition-failed"; version: number }
   >
 > {
-  const by = caller.actor;
-  await holdCallerRole(tx, caller);
-  const located = await locateTask(tx, caller, ref);
+  const by = authenticated.actor;
+  const located = await locateTask(tx, authenticated, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   const {
     projectId: destinationId,
@@ -1063,52 +1051,42 @@ export async function updateTask(
   } = request;
   const moves =
     destinationId !== undefined && destinationId !== located.projectId;
-  if (moves) {
-    const lookup = await projectFor(
-      tx,
-      caller,
-      eq(project.id, destinationId),
-      "read",
-    );
-    if ("problem" in lookup) return { refusal: { problem: "not-found" } };
-  }
-  const dependencies = await locateDependencyEdits(tx, caller, {
-    removeBlocks,
-    removeBlockedBy,
-    blocks,
-    blockedBy,
+  const target = destinationId ?? located.projectId;
+  const { actorIds, people } = await writtenPeople(tx, fields);
+  const caller = await holdCallerRole(tx, authenticated, {
+    people: fields.handoffNote === undefined ? people : [by.id, ...people],
+    team: target,
   });
-  if (!dependencies) return { refusal: { problem: "not-found" } };
-  const { located: dependencyIds, counterparts } = dependencies;
-  if (moves) await lockActor(tx, by.id, "share");
+  const edits = { removeBlocks, removeBlockedBy, blocks, blockedBy };
   if (
     moves ||
     fields.outcomeId !== undefined ||
     movesInGraph(fields) ||
-    counterparts.length > 0
+    namesTasks(edits)
   ) {
     await lockTaskGraph(tx);
   }
+  const dependencies = await locateDependencyEdits(tx, caller, edits);
+  if (!dependencies) return { refusal: { problem: "not-found" } };
+  const { located: dependencyIds, counterparts } = dependencies;
   const patch = await withParent(tx, caller, fields);
   if (!patch) return { refusal: { problem: "not-found" } };
-  const members = moves
-    ? await lockActiveMembers(tx, destinationId)
-    : await lockActiveMembers(
-        tx,
-        located.projectId,
-        membershipTargets(patch, by.id),
-      );
-  if (moves) {
-    const current = await callerInSnapshot(tx, caller);
-    if (
-      !current ||
-      (!members.has(current.actor.id) && !actsAsWorkspaceOwner(current))
-    ) {
-      return { refusal: { problem: "not-found" } };
-    }
-  }
+  const relatedTeams = await teamsOfTasks(tx, [
+    patch.parentId,
+    ...counterparts,
+  ]);
+  const held = await holdEachTeam(
+    tx,
+    caller,
+    [located.projectId, target, ...relatedTeams],
+    {
+      actorIds,
+      memberships: membershipsOf(target, moves ? undefined : actorIds),
+    },
+  );
+  if (!held) return { refusal: { problem: "not-found" } };
+  const members = held.membersOf(target);
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
-  const target = destinationId ?? located.projectId;
   const subTasks = moves
     ? await subTasksMovingWith(tx, located.id, located.projectId)
     : [];
@@ -1122,14 +1100,7 @@ export async function updateTask(
       if (id)
         carried.set(
           id,
-          await lockOutcomeAtDestination(
-            tx,
-            target,
-            id,
-            caller,
-            members,
-            "carry",
-          ),
+          await lockOutcomeAtDestination(tx, target, id, "carry"),
         );
     }
   }
@@ -1137,14 +1108,12 @@ export async function updateTask(
     tx,
     target,
     patch.outcomeId,
-    caller,
-    members,
     "link",
   );
   const place = moves ? await allocatePlace(tx, target) : undefined;
   const pullRequestIds = await lockPullRequests(tx, pullRequests);
   await lockTaskRows(tx, [located.id, ...subTasks, ...counterparts], "update");
-  const confirmed = await locateCurrentTask(tx, caller, located.id);
+  const confirmed = await locateTask(tx, caller, located.id);
   if (!confirmed) return { refusal: { problem: "not-found" } };
   if (confirmed.projectId !== located.projectId) {
     const { version } = one(
@@ -1176,7 +1145,10 @@ export async function updateTask(
     labels,
     place,
     linkedOutcome,
-    stored && { stored, edits: { pullRequests, removePullRequests } },
+    {
+      visitors: held.visitorsOf(target),
+      links: stored && { stored, edits: { pullRequests, removePullRequests } },
+    },
   );
   if ("refusal" in written) return written;
   await saveLinks(tx, written.result, by.id, pullRequestIds);
@@ -1200,17 +1172,20 @@ export async function updateTask(
 
 export async function setTaskArchived(
   tx: Transaction,
-  caller: Reader,
+  authenticated: Reader,
   ref: TaskRef,
   archived: boolean,
 ): Promise<Refusable<Task, { problem: "not-found" }>> {
-  const by = caller.actor;
-  await holdCallerRole(tx, caller);
-  const located = await locateTask(tx, caller, ref);
+  const by = authenticated.actor;
+  const located = await locateTask(tx, authenticated, ref);
   if (!located) return { refusal: { problem: "not-found" } };
+  const team = located.projectId;
+  const caller = await holdCallerRole(tx, authenticated, { team });
   await lockTaskGraph(tx);
+  if (!(await holdEachTeam(tx, caller, [team])))
+    return { refusal: { problem: "not-found" } };
   await lockTaskRows(tx, [located.id], "update");
-  const confirmed = await locateCurrentTask(tx, caller, located.id);
+  const confirmed = await locateTask(tx, caller, located.id);
   if (confirmed?.projectId !== located.projectId)
     return { refusal: { problem: "not-found" } };
   const before = await loadTask(tx, located.id);
@@ -1520,7 +1495,7 @@ async function taskPage(
   if (query.outcome === "none") {
     inOutcome = isNull(task.outcomeId);
   } else if (query.outcome !== undefined) {
-    const teams = await participatingTeams(db, caller, query.outcome, "read");
+    const teams = await participatingTeams(db, caller, query.outcome);
     if (!teams.size) return { problem: "not-found" };
     inOutcome = and(
       eq(task.outcomeId, query.outcome),
