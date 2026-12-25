@@ -463,7 +463,7 @@ test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Sh
   await expect(trigger).not.toBeFocused();
 });
 
-test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to team, Enter opens the dialog, and Escape returns focus to Task actions", async ({
+test("Tab reaches Task actions, Enter opens the menu on Move to team, Enter opens the dialog, and Escape returns focus to Task actions", async ({
   openByKeyboard,
 }) => {
   const identifier = world.tasks.imagePipeline;
@@ -476,7 +476,6 @@ test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to 
   await keys.press("Enter");
   const menu = keys.screen.getByRole("menu", { name: "Task actions" });
   await expect(menu).toBeVisible();
-  await keys.press("ArrowDown");
   await keys.expectFocusOn(
     menu.getByRole("menuitem", { name: "Move to team…" }),
   );

@@ -246,8 +246,11 @@ async function setUpAllChannels() {
   await reader.listRepositories();
   const dispatch = () =>
     dispatchOnce({ ...dispatcherFor(workspace), email: smtp.delivery });
-  const read = async () => {
-    await workspace.pool.query("UPDATE pull_request SET next_read_at = now()");
+  const read = async (number = 7) => {
+    await workspace.pool.query(
+      "UPDATE pull_request SET next_read_at = CASE WHEN number = $1 THEN now() END",
+      [number],
+    );
     return readDuePullRequest(reader);
   };
   const change = (changes: Partial<HostedPull>, key = "42/7") =>
@@ -549,9 +552,9 @@ test("when checks change back and forth, Inbox, email, and push send one message
       pullRequests: [{ url: webSecond }],
     }),
   );
-  expect(await ctx.read()).toBe(true);
+  expect(await ctx.read(8)).toBe(true);
   ctx.change({ runs: [failed] }, "42/8");
-  expect(await ctx.read()).toBe(true);
+  expect(await ctx.read(8)).toBe(true);
   await ctx.dispatch();
   expect(
     payloadsFor(workspace.pushService.received, ctx.holderDevice),

@@ -85,8 +85,8 @@ test("a task moved to another project takes that project's next number, and its 
   await page.getByRole("button", { name: "Task actions" }).click();
   const actions = page.getByRole("menu", { name: "Task actions" });
   await expect(actions.getByRole("menuitem")).toHaveText([
-    "Copy git branch name",
     "Move to team…",
+    "Copy git branch name",
   ]);
   await actions.getByRole("menuitem", { name: "Move to team…" }).click();
   const move = page.getByRole("dialog");

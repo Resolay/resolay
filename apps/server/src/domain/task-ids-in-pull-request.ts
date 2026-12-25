@@ -1,9 +1,11 @@
 import type { PullRequestLinkKind } from "@resolay/schema";
+import { markdownReader, type Token } from "./tasks.ts";
 
 export type NamedKind = PullRequestLinkKind | "skip";
 export type TaskNames = ReadonlyMap<string, NamedKind>;
 
-export const tasksNamedAtMost = 10;
+export const automaticLinksAtMost = 10;
+export const namesReadAtMost = 100;
 
 const strongestFirst: NamedKind[] = [
   "skip",
@@ -31,8 +33,7 @@ const inText = new RegExp(
 );
 const eachName = new RegExp(name, "g");
 const address = /https?:\/\/[^\s<>()[\],]+/gi;
-const notProse =
-  /<!--[\s\S]*?(?:-->|(?![\s\S]))|(```|~~~)[\s\S]*?(?:\1|(?![\s\S]))|`[^`\n]*`|^ {0,3}>.*/gm;
+const markdown = markdownReader(true);
 
 export function keepStrongest<Key>(
   kinds: Map<Key, NamedKind>,
@@ -52,14 +53,28 @@ export function taskNamesIn(
 ): TaskNames {
   const kinds = new Map<string, NamedKind>();
   const tasks = new URL("/tasks/", publicUrl).href;
+  const taskAt = (url: string) =>
+    url.startsWith(tasks)
+      ? url.slice(tasks.length).replace(/[/?#].*/, "")
+      : null;
+  const proseOf = (tokens: readonly Token[]): string => {
+    let hidden = 0;
+    let prose = "";
+    for (const token of tokens) {
+      const { type, nesting, content, children } = token;
+      const task = taskAt(`${token.attrGet("href")}`);
+      const leaves = type === "link_close" && hidden > 0;
+      if (type.startsWith("blockquote") || task || leaves) hidden += nesting;
+      if (nesting !== 0) prose += ` ${task ?? ""} `;
+      else if (hidden === 0)
+        prose += type === "text" ? content : `${proseOf(children ?? [])}|`;
+    }
+    return prose;
+  };
   const read = (text: string, bare: NamedKind | null) => {
     const plain = text
-      .replace(address, (url) =>
-        url.startsWith(tasks)
-          ? url.slice(tasks.length).replace(/[/?#].*/, "")
-          : "|",
-      )
-      .replace(/[*_[\]]/g, "");
+      .replace(address, (url) => taskAt(url) ?? "|")
+      .replace(/[*_[\]]/g, " ");
     for (const { groups = {} } of plain.matchAll(inText)) {
       const kind = strongestFirst.find((each) => groups[each]) ?? bare;
       for (const [found] of (groups.names ?? "").matchAll(eachName)) {
@@ -71,6 +86,6 @@ export function taskNamesIn(
     keepStrongest(kinds, found.toUpperCase(), "closes");
   }
   read(texts.title, "closes");
-  read((texts.description ?? "").replace(notProse, "|"), null);
+  read(proseOf(markdown.parse(texts.description ?? "", {})), null);
   return kinds;
 }

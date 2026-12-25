@@ -1,6 +1,7 @@
 import { type Event, page, type Task, TaskDetail } from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
+import { pullsRead } from "../src/db/github.ts";
 import { githubLink } from "../src/github/client.ts";
 import { linkNamedTasks, startReader } from "../src/github/reader.ts";
 import { repositoryLister } from "../src/http/routes/github.ts";
@@ -324,6 +325,67 @@ test("the first 10 tasks that exist are linked, and names of no task do not coun
     tasks.map(async (each) => (await urlsOf(each)).length),
   );
   expect(counts).toEqual([...Array(10).fill(1), 0]);
+});
+
+test("a pull request gets at most 10 automatic links over several changes of its text, and links that someone added do not count", async () => {
+  const { workspace, task, opened, urlsOf } = await linker();
+  const tasks: Task[] = [];
+  for (let at = 0; at < 13; at += 1) tasks.push(await task());
+  const [byHand, ...others] = tasks;
+  written(
+    await patchTask(workspace, workspace.admin, (byHand as Task).id, {
+      pullRequests: [{ url: address() }],
+    }),
+  );
+  const title = (from: number, to?: number) =>
+    others
+      .slice(from, to)
+      .map((each) => each.identifier)
+      .join(" ");
+  const linked = async () =>
+    (await Promise.all(others.map(urlsOf))).map((urls) => urls.length);
+  await opened({ title: title(0, 6) });
+  await opened({ title: title(6) });
+  expect(await linked()).toEqual([...Array(10).fill(1), 0, 0]);
+  await opened({ title: `skip ${title(0, 1)}. ${title(10)}` });
+  expect(await linked()).toEqual([0, ...Array(10).fill(1), 0]);
+});
+
+test("the first 100 names of a pull request are looked up, and a description of thousands of names stops no later change", async () => {
+  const { task, push, opened, urlsOf } = await linker();
+  const [near, far, later] = [await task(), await task(), await task()];
+  const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+  const names = letters.flatMap((one) =>
+    letters.flatMap((two) =>
+      Array.from({ length: 17 }, (_, at) => `${one}${two}-${at + 1}`),
+    ),
+  );
+  names.splice(99, 0, near.identifier, far.identifier);
+  push({ number: 8, title: later.identifier });
+  await opened({ body: `Fixes ${names.join(",")}` });
+  expect(await urlsOf(near)).toEqual([address()]);
+  expect(await urlsOf(far)).toEqual([]);
+  expect(await urlsOf(later)).toEqual([address(8)]);
+});
+
+test("a pass that ends after a later one keeps the time up to which the later one read", async () => {
+  const { workspace, reader, push, read } = await linker();
+  const stored = async () => {
+    const { rows } = await workspace.pool.query(
+      "SELECT pulls_read_until AS until, pulls_etag AS etag FROM github_repository",
+    );
+    return rows[0];
+  };
+  push();
+  await read();
+  const { until, etag } = await stored();
+  await pullsRead(reader.db, 42, new Date(until.getTime() - 1), "earlier");
+  expect(await stored()).toEqual({ until, etag });
+  await workspace.pool.query(
+    "UPDATE github_repository SET pulls_read_until = pulls_read_until + interval '0.9 milliseconds'",
+  );
+  await pullsRead(reader.db, 42, until, "same");
+  expect(await stored()).toEqual({ until, etag: "same" });
 });
 
 test("skip removes an automatic link, which comes back when the word is gone, and leaves a link that someone added", async () => {

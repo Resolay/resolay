@@ -132,7 +132,12 @@ export async function pullsRead(
   await db
     .update(githubRepository)
     .set({ pullsReadUntil, pullsEtag })
-    .where(eq(githubRepository.githubId, repositoryId));
+    .where(
+      and(
+        eq(githubRepository.githubId, repositoryId),
+        sql`date_trunc('milliseconds', ${githubRepository.pullsReadUntil}) <= ${pullsReadUntil}`,
+      ),
+    );
 }
 
 export async function deleteGitHubApp(db: Queryable) {
