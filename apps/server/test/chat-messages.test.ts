@@ -424,9 +424,9 @@ describe("excerpts", () => {
     ["a code block", "```\na < b\n- c\n```", "a \\< b\n\\- c", "a &lt; b\n- c"],
     [
       "the indentation and inner spaces of code",
-      "```\nif x:\n    a  = 1\n```\n`c  d`",
-      "if x:\n    a  = 1\nc  d",
-      "if x:\n    a  = 1\nc  d",
+      "```\nif x:\n\n    a  = 1\n```\n`c  d`",
+      "if x:\n\n    a  = 1\nc  d",
+      "if x:\n\n    a  = 1\nc  d",
     ],
     [
       "an image without a description",
@@ -459,14 +459,13 @@ describe("excerpts", () => {
     });
   });
 
-  test("a note cut inside a link keeps the link's text", () => {
-    const body = `One\n\n[Notes](https://a.example/${"b".repeat(3000)})`;
+  test("a note cut inside a link shows the link's text without its address", () => {
+    const body = `One\n\n${"a".repeat(480)}\n\n[Notes about the release](https://a.example/${"b".repeat(3000)})`;
+    const text = `One\n${"a".repeat(480)}\nNotes about th`;
     expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
-      `One\nNotes[…](${taskUrl})`,
+      `${text}[…](${taskUrl})`,
     );
-    expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(
-      `One\nNotes…`,
-    );
+    expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(`${text}…`);
   });
 
   test("keeps a 500-character note whole", () => {

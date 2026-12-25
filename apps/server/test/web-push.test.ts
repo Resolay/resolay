@@ -610,7 +610,7 @@ describe("the push payload", () => {
     expect(payloadsTo(workspace, laptop).map(({ body }) => body)).toEqual([
       `${line}\nDone, see the notes one two`,
       line,
-      `${line}\nOne Notes…`,
+      `${line}\nOne Notes`,
     ]);
   });
 
