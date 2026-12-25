@@ -7,6 +7,7 @@ import {
   type UpdateTask,
   updateTaskRoute,
 } from "@resolay/schema";
+import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -284,6 +285,31 @@ test("a link that somebody else removes while its title is edited stays removed,
   expect(await linked()).toEqual([]);
 });
 
+for (const viewport of sizes) {
+  test(`at ${viewport.width} pixels a pull request that the app reads shows its title, state, review and checks beside the typed title, and one that it cannot read shows its address and typed title only`, async ({
+    page,
+    context,
+  }) => {
+    const { reader, task } = await taskWith([
+      { url: address, title: "Print faster" },
+      { url: "https://github.com/elsewhere/tool/pull/3", title: "Fold faster" },
+    ]);
+    await readAcmeWebFromGitHub(context);
+    await page.setViewportSize(viewport);
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    const shown = parts(page);
+    if (viewport.width < 1024) await shown.toggle.click();
+    await expect(shown.links.nth(0)).toHaveAccessibleName(
+      `acme/web#128 ${details.title} Open Changes requested Checks passing Print faster`,
+    );
+    await expect(shown.links.nth(1)).toHaveAccessibleName(
+      "elsewhere/tool#3 Fold faster",
+    );
+    await expectNoHorizontalScroll(page);
+  });
+}
+
 test("offline, when the task cannot be edited, its links stay and every control for them is gone", async ({
   page,
   context,
@@ -311,8 +337,9 @@ test("offline, when the task cannot be edited, its links stay and every control 
 });
 
 for (const view of ["list", "board"]) {
-  test(`the ${view} shows how many pull requests a task links, and nothing for a task without one`, async ({
+  test(`the ${view} shows how many pull requests a task links, and nothing for a task without one, and their state once the app reads them`, async ({
     page,
+    context,
   }) => {
     const { api, project, reader, task } = await taskWith([{ url: address }]);
     const { data: statuses } = await api.request(listStatusesRoute, {
@@ -341,6 +368,11 @@ for (const view of ["list", "board"]) {
     await page.reload();
     await expect(row).toHaveAccessibleDescription(
       `${description} 2 pull requests Unassigned`,
+    );
+    await readAcmeWebFromGitHub(context);
+    await page.reload();
+    await expect(row).toHaveAccessibleDescription(
+      `${description} 2 pull requests, open Unassigned`,
     );
   });
 }

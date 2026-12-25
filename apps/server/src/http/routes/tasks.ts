@@ -28,7 +28,7 @@ import {
   showChangeOutcome,
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
-import { linksOf } from "../../db/pull-requests.ts";
+import { linksOf, pullRequestStateOf } from "../../db/pull-requests.ts";
 import {
   createTask,
   findTask,
@@ -77,7 +77,12 @@ async function showWriteResult(
   stored: TaskWriteResult,
   replayed: boolean,
 ): Promise<TaskWriteResult | null> {
-  const body = { ...stored, task: withTeamId(stored.task) };
+  const [shown] = await pullRequestStateOf(db, stored.task.id);
+  const pullRequestState = shown?.state ?? null;
+  const body = {
+    ...stored,
+    task: { ...withTeamId(stored.task), pullRequestState },
+  };
   const projectReferences =
     body.task.outcomeId || body.change?.change.changes.outcomeId;
   if (!replayed && !projectReferences) return body;

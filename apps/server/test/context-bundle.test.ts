@@ -17,6 +17,7 @@ import {
 } from "./fixtures.ts";
 import {
   eventsAfter,
+  inEvents,
   lastSeq,
   link,
   newTask,
@@ -131,7 +132,7 @@ describe("the context of a hand-off", () => {
     }
 
     const context = contextOf(await lastOfType(from, "task.delegated"));
-    expect(context.task).toEqual(results.at(-1)?.task);
+    expect(context.task).toEqual(inEvents(results.at(-1)?.task));
     const trail = await send(
       workspace.app,
       "GET",
@@ -209,7 +210,7 @@ describe("the context of a hand-off", () => {
     });
     for (const event of [assigned, delegated]) {
       const context = contextOf(event);
-      expect(context.task).toEqual(task);
+      expect(context.task).toEqual(inEvents(task));
       expect(context.relayTrail).toHaveLength(1);
       expect(context.relayTrail[0]?.handoff?.body).toBe("Start here.");
     }

@@ -518,6 +518,14 @@
               "false"
             ]
           },
+          "pullRequestState": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "merged"
+            ]
+          },
           "priority": {
             "type": "integer",
             "minimum": 0,

@@ -94,6 +94,11 @@ export function written(sent: Sent, status = 200): TaskWriteResult {
   return TaskWriteResult.parse(sent.body);
 }
 
+export const inEvents = (task: Task | undefined) => ({
+  ...task,
+  pullRequestState: undefined,
+});
+
 export function refused(
   sent: Sent,
   slug: ProblemSlug,

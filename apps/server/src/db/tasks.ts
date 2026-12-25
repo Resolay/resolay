@@ -91,7 +91,12 @@ import {
   statusesOf,
   type TeamReader,
 } from "./projects.ts";
-import { linksOf, lockPullRequests, saveLinks } from "./pull-requests.ts";
+import {
+  linksOf,
+  lockPullRequests,
+  pullRequestStateOf,
+  saveLinks,
+} from "./pull-requests.ts";
 import {
   actor,
   comment,
@@ -178,7 +183,10 @@ type TaskRow = Awaited<
 
 const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
 
-export function toTask(row: TaskRow): Task {
+const pullRequestStateColumn = (db: Queryable) =>
+  sql<Task["pullRequestState"]>`(${pullRequestStateOf(db, task.id)})`;
+
+export function toTask(row: TaskRow & Pick<Task, "pullRequestState">): Task {
   return Task.parse({
     ...row,
     identifier: `${row.key}-${row.number}`,
@@ -256,9 +264,11 @@ export async function findTask(
   caller: Caller,
   ref: TaskRef,
 ): Promise<Task | null> {
-  const [row] = await tasksQuery(db, undefined, caller).where(
-    and(refCondition(ref), visibleTo(caller)),
-  );
+  const [row] = await tasksQuery(
+    db,
+    { pullRequestState: pullRequestStateColumn(db) },
+    caller,
+  ).where(and(refCondition(ref), visibleTo(caller)));
   return row ? toTask(row) : null;
 }
 
@@ -1518,9 +1528,11 @@ async function taskPage(
   const actorOf = (filter: ActorId | "me") =>
     filter === "me" ? reader.id : filter;
   const after = start.after;
+  const pullRequestState = pullRequestStateColumn(db);
   const listed = tasksQuery(
     db,
     {
+      pullRequestState,
       myActivityAt: activity ? activity.at : sql<null>`null`,
     },
     caller,
@@ -1561,6 +1573,9 @@ async function taskPage(
         query.blocked === undefined
           ? undefined
           : sql`${isBlockedColumn} = ${query.blocked}`,
+        query.pullRequestState === undefined
+          ? undefined
+          : eq(pullRequestState, query.pullRequestState),
         query.status === undefined
           ? undefined
           : eq(task.statusId, query.status),

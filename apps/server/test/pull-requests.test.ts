@@ -25,6 +25,7 @@ import {
 import {
   eventsAfter,
   eventsOfType,
+  inEvents,
   lastSeq,
   newTask,
   patchTask,
@@ -273,7 +274,7 @@ describe("pull request links on a task", () => {
     const events = await taskEvents(from);
     expect(events.map((event) => event.type)).toEqual(["task.updated"]);
     const [updated] = eventsOfType(events, "task.updated");
-    expect(updated?.data.object).toEqual(result.task);
+    expect(updated?.data.object).toEqual(inEvents(result.task));
     expect(updated?.data.previous).toEqual({
       title: "Export",
       pullRequestCount: 0,
