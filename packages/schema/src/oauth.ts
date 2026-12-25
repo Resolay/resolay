@@ -119,7 +119,7 @@ export const oauthTokenRoute = createRoute({
               "refresh_token",
             ]),
             scope: FormValue.optional().openapi({
-              description: `Separated by spaces or commas, up to ${oauthScopeMaxItems} entries of ${oauthScopeMaxLength} characters each. With \`client_credentials\`, the scopes to grant, by default \`read write\`. An agent holds at most \`read\`, \`tasks:write\`, and \`comments:write\`, and \`write\` stands for the last two. A token for a different set of scopes revokes the agent's earlier tokens. With \`refresh_token\`, optional: \`read write\` when the grant has \`write\`, or \`read\`, which narrows the grant itself, so the new pair and every later refresh of it hold \`read\`, and the grant's earlier access tokens that can write stop working; never wider than the grant.`,
+              description: `Separated by spaces or commas, up to ${oauthScopeMaxItems} entries of ${oauthScopeMaxLength} characters each. With \`client_credentials\`, the scopes to grant, by default \`write\`. An agent holds at most \`read\`, \`tasks:write\`, and \`comments:write\`, and \`write\` stands for all three. A token for a different set of scopes revokes the agent's earlier tokens. With \`refresh_token\`, optional: \`read write\` when the grant has \`write\`, or \`read\`, which narrows the grant itself, so the new pair and every later refresh of it hold \`read\`, and the grant's earlier access tokens that can write stop working; never wider than the grant.`,
               example: "read tasks:write comments:write",
             }),
             code: FormValue.optional().openapi({

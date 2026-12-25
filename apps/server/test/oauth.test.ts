@@ -380,7 +380,8 @@ describe("POST /oauth/token", () => {
   });
 
   test.each([
-    ["write", "tasks:write comments:write"],
+    ["write", "read tasks:write comments:write"],
+    ["tasks:write", "tasks:write"],
     ["read write", "read tasks:write comments:write"],
     ["read tasks:write write", "read tasks:write comments:write"],
     ["", "read tasks:write comments:write"],

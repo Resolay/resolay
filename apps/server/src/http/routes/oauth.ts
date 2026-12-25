@@ -43,6 +43,7 @@ import {
   capAccess,
   parseScope,
   scopeAnswerOf,
+  tokenScopesOf,
   within,
 } from "../../auth/oauth/access.ts";
 import {
@@ -369,11 +370,14 @@ function requestedScopes(form: Form, entries: string[]): Scope[] | Refusal {
     return { error: "invalid_request", description: "grant_type is missing." };
   }
   if (grantType !== "client_credentials") return onlyClientCredentials;
-  const names = new Set(form.has("scope") ? entries : ["read", "write"]);
+  const names = new Set<string>(
+    (form.has("scope") ? entries : ["write"]).flatMap((name) =>
+      name === "write" ? tokenScopesOf.full : name,
+    ),
+  );
   if (names.size === 0) {
     return { error: "invalid_request", description: "scope has no entry." };
   }
-  if (names.delete("write")) names.add("tasks:write").add("comments:write");
   const held = scopesHeldBy("agent");
   const known = Scope.options.filter((scope) => names.has(scope));
   const grant = grantScopes(held, known);

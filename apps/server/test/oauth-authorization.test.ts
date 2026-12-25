@@ -241,6 +241,24 @@ describe("client registration", () => {
     },
   );
 
+  test.each([
+    ["an https", "https://client.example.test/a\0b"],
+    ["a loopback", "http://127.0.0.1:33418/a\0b"],
+    ["a private-use", "com.example.client:/a\0b"],
+    ["a query", "https://client.example.test/callback?a=\0b"],
+  ])(
+    "%s redirect URI with a NUL character is refused with invalid_redirect_uri and no client is stored",
+    async (_form, uri) => {
+      const { workspace, app } = await team();
+      const sent = await register(app, { redirect_uris: [redirectUri, uri] });
+      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
+        400,
+        "invalid_redirect_uri",
+      ]);
+      expect(await count(workspace, "oauth_client")).toBe(0);
+    },
+  );
+
   test.each(responseParameters)(
     "a redirect URI whose query already holds %s, which Resolay adds when it sends the browser back, is refused with invalid_redirect_uri and no client is stored",
     async (name) => {
@@ -1147,6 +1165,24 @@ describe("an authorization end to end", () => {
         client_id: url,
         client_name: "Test client",
         redirect_uris: ["http://127.0.0.1:1/elsewhere"],
+      }),
+      egress: undefined,
+    },
+    {
+      case: "a document with a NUL in client_name",
+      document: (url: string) => ({
+        client_id: url,
+        client_name: "Test\0client",
+        redirect_uris: [redirectUri],
+      }),
+      egress: undefined,
+    },
+    {
+      case: "a document with a NUL in redirect_uris",
+      document: (url: string) => ({
+        client_id: url,
+        client_name: "Test client",
+        redirect_uris: [redirectUri, "https://client.example.test/a\0b"],
       }),
       egress: undefined,
     },

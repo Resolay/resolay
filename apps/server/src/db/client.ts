@@ -59,18 +59,22 @@ export function one<Row>(rows: readonly Row[]): Row {
   return row;
 }
 
-const transactionConflictCodes = new Set(["40P01", "40001"]);
+const transactionConflictCodes = new Set<unknown>(["40P01", "40001"]);
 
-export function isTransactionConflict(error: unknown): boolean {
+function sqlStateOf(error: unknown): unknown {
   const cause =
     error instanceof Error && "cause" in error ? error.cause : error;
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    typeof cause.code === "string" &&
-    transactionConflictCodes.has(cause.code)
-  );
+  return typeof cause === "object" && cause !== null && "code" in cause
+    ? cause.code
+    : undefined;
+}
+
+export function isTransactionConflict(error: unknown): boolean {
+  return transactionConflictCodes.has(sqlStateOf(error));
+}
+
+export function isUnstorableText(error: unknown): boolean {
+  return sqlStateOf(error) === "22021";
 }
 
 export function isUniqueViolation(error: unknown, constraint: string): boolean {
