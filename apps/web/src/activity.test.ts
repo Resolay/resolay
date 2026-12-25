@@ -37,6 +37,8 @@ test("invalid activity search fields overwrite the original router search with u
     kind: undefined,
   });
   expect(activitySearchOf({ kind: "nope,status" }).kind).toBe("status");
+  expect(activitySearchOf({ teams: "all" }).teams).toBe("all");
+  expect(activitySearchOf({ teams: "joined" }).teams).toBeUndefined();
 });
 
 describe("activity sentences", () => {

@@ -424,14 +424,18 @@ export function taskTitleQuery(identifier: string) {
 
 export function activityQuery(
   userId: ActorId,
-  filters: Pick<ActivityQuery, "actorId" | "kind">,
+  filters: Pick<ActivityQuery, "actorId" | "kind" | "joined">,
 ) {
   return infiniteQueryOptions({
     queryKey: ["activity", userId, filters],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       api.request(listActivityRoute, {
-        query: { ...filters, cursor: pageParam ?? undefined },
+        query: {
+          ...filters,
+          joined: filters.joined ? "true" : "false",
+          cursor: pageParam ?? undefined,
+        },
         signal,
       }),
     getNextPageParam: (page) => page.nextCursor,

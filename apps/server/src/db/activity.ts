@@ -28,6 +28,7 @@ import {
   outcomeVisibility,
   showChangeOutcome,
 } from "./outcome-visibility.ts";
+import { readsTeam } from "./projects.ts";
 import {
   actor,
   comment,
@@ -37,7 +38,6 @@ import {
   task,
   taskChange,
 } from "./schema.ts";
-import { visibleTo } from "./tasks.ts";
 
 type Cursor = { at: string; id: string };
 type Row = {
@@ -143,13 +143,13 @@ export function excerpt(body: string): string {
 async function activityRows(
   tx: Transaction,
   reader: Reader,
-  { actorId, kind, limit }: ActivityQuery,
+  { actorId, kind, joined, limit }: ActivityQuery,
   after: Cursor | null,
 ): Promise<Row[]> {
   const matchesActor = (
     column: typeof taskChange.actorId | typeof comment.authorId,
   ) => (actorId === undefined ? undefined : eq(column, actorId));
-  const allowed = visibleTo(reader);
+  const allowed = readsTeam(reader, task.projectId, joined ? "joined" : "read");
   const changeActor = matchesActor(taskChange.actorId);
   const selectedChanges =
     kind === undefined
@@ -260,7 +260,7 @@ async function statusesOf(
     })
     .from(status)
     .where(
-      and(inArray(status.id, [...ids]), visibleTo(reader, status.projectId)),
+      and(inArray(status.id, [...ids]), readsTeam(reader, status.projectId)),
     );
   return new Map(found.map((row) => [row.id, ActivityStatus.parse(row)]));
 }
@@ -372,8 +372,8 @@ export async function listActivity(
   query: ActivityQuery,
 ): Promise<ActivityPage | { errors: ValidationIssue[] }> {
   const reader = caller.actor;
-  const scope = `${reader.id} ${query.actorId?.toLowerCase() ?? "-"} ${query.kind?.toSorted().join(",") ?? "-"}`;
-  const start = decodeCursor(query.cursor, /^\S+ \S+ \S+ \S+ \S+$/);
+  const scope = `${reader.id} ${query.actorId?.toLowerCase() ?? "-"} ${query.kind?.toSorted().join(",") ?? "-"}${query.joined ? " joined" : ""}`;
+  const start = decodeCursor(query.cursor, /^\S+ \S+ \S+ \S+ \S+( joined)?$/);
   if (!start.valid) return { errors: start.errors };
   let after: Cursor | null = null;
   if (start.after !== null) {

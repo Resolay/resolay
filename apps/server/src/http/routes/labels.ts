@@ -63,7 +63,12 @@ import {
   transactWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, type Caller } from "../caller.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeVisit,
+  type Caller,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -251,7 +256,7 @@ export function registerLabelRoutes(
   { db }: AppDependencies,
 ): void {
   app.openapi(withTeamQuery(listLabelGroupsRoute), async (c) => {
-    const auth = authorize(c, "read");
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor, project: key } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -383,7 +388,7 @@ export function registerLabelRoutes(
   });
 
   app.openapi(withTeamQuery(listLabelsRoute), async (c) => {
-    const auth = authorize(c, "read");
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor, project: key } = c.req.valid("query");
     const start = decodeCursor(cursor);
