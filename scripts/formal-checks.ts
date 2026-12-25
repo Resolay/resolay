@@ -176,6 +176,18 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  "repeated-writes": {
+    actions: [
+      "changeByOther",
+      "choose",
+      "readPage",
+      "beginWrite",
+      "send",
+      "readLatest",
+      "repeat",
+    ],
+    invariants: ["unseenChangeStays"],
+  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
@@ -606,6 +618,11 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
+    singleWorker: true,
+  },
+  "formal/repeated-writes.tla.ts": {
+    inventory: inventory["repeated-writes"],
+    minimumStates: 2000,
     singleWorker: true,
   },
   "formal/saved-answers.tla.ts": {
@@ -1196,6 +1213,25 @@ export const checks = {
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
   ),
+  "formal/mutants/repeated-writes-no-comparison.tla.ts": mutant(
+    "repeated-writes",
+    "unseenChangeStays",
+    "send readLatest repeat",
+    valueIs("unseenChangeLost", true),
+  ),
+  "formal/mutants/repeated-writes-no-version.tla.ts": mutant(
+    "repeated-writes",
+    "unseenChangeStays",
+    "send readLatest changeByOther(*) repeat",
+    valueIs("unseenChangeLost", true),
+  ),
+  "formal/mutants/repeated-writes-show-repeated-save.tla.ts": mutant(
+    "repeated-writes",
+    "unseenChangeStays",
+    "repeat beginWrite send",
+    valueIs("unseenChangeLost", true),
+    valueIs("savedByRepeat", true),
+  ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",
     "endedSessionAnswersStayDeleted",
@@ -1590,6 +1626,13 @@ export const checks = {
     valueIs("sent", "old", 0, "headersFor"),
     valueIs("sent", "new", 1, "url"),
     valueIs("sent", null, 1, "headersFor"),
+  ),
+  "formal/coverage/repeated-writes-repeat-saved.tla.ts": cover(
+    "repeated-writes",
+    "RepeatSaved",
+    "beginWrite send readLatest repeat",
+    valueIs("savedByRepeat", true),
+    valueIs("unseenChangeLost", false),
   ),
   "formal/coverage/in-flight-later-claim-during-earlier.tla.ts": cover(
     "in-flight",

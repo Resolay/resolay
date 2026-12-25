@@ -59,6 +59,7 @@ import {
   outcomesQuery,
   projectById,
   projectsQuery,
+  saveChange,
   showSavedTask,
   statusesQuery,
   taskQuery,
@@ -234,14 +235,13 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
         const body = change(seen);
         try {
-          const written = await api.request(updateTaskRoute, {
-            params: { ref: task.identifier },
-            headers: { "if-match": `"${seen.version}"` },
-            body,
-          });
+          const written = await saveChange(seen, body);
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
-          showSavedTask(queryClient, written.task, session);
+          const { outcomeId } = written.task;
+          if (written.repeated)
+            invalidateOutcomeProgress(queryClient, session, outcomeId);
+          else showSavedTask(queryClient, written.task, session);
           return written;
         } catch (caught) {
           await discardRefusedOutcome(
