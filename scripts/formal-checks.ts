@@ -96,6 +96,10 @@ export const inventory = {
       "topologicalOrderCoversTasks",
     ],
   },
+  "github-links": {
+    actions: ["beginRead", "commitLink", "removeLink", "addLink", "changeList"],
+    invariants: ["removedLinkStaysAway"],
+  },
   headers: {
     actions: [
       "requestUpdate",
@@ -502,6 +506,11 @@ export const checks = {
   "formal/graph.tla.ts": {
     inventory: inventory.graph,
     minimumStates: 900,
+    singleWorker: true,
+  },
+  "formal/github-links.tla.ts": {
+    inventory: inventory["github-links"],
+    minimumStates: 50,
     singleWorker: true,
   },
   "formal/headers.tla.ts": {
@@ -962,6 +971,27 @@ export const checks = {
     "readSubscription commitUpdate(*) commitUpdate(*) recordFailure(true)",
     valueIs("disabled", "old", "failed", "headersFor"),
     valueIs("disabled", null, "current", "headersFor"),
+  ),
+  "formal/mutants/github-links-no-removal-check.tla.ts": mutant(
+    "github-links",
+    "removedLinkStaysAway",
+    "beginRead addLink removeLink commitLink",
+    valueIs("removedByPerson", true),
+    valueIs("link", "reader", "by"),
+  ),
+  "formal/mutants/github-links-check-before-lock.tla.ts": mutant(
+    "github-links",
+    "removedLinkStaysAway",
+    "beginRead addLink removeLink commitLink",
+    valueIs("removedByPerson", true),
+    valueIs("link", "reader", "by"),
+  ),
+  "formal/mutants/github-links-forget-repository.tla.ts": mutant(
+    "github-links",
+    "removedLinkStaysAway",
+    'beginRead addLink removeLink changeList("second") commitLink',
+    valueIs("removal", null, "repository"),
+    valueIs("link", "new", "name"),
   ),
   "formal/mutants/in-flight-claim-busy-receiver.tla.ts": mutant(
     "in-flight",

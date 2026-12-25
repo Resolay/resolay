@@ -62,6 +62,11 @@ export function PullRequests({ task }: { task: TaskDetail }) {
                 {link.title === link.details?.title ? null : (
                   <span className="text-ink-muted">{link.title}</span>
                 )}
+                {link.automatic ? (
+                  <span className="text-xs text-ink-muted">
+                    Added automatically
+                  </span>
+                ) : null}
               </a>
               {editable ? (
                 <LinkActions

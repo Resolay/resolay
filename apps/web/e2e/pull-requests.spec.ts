@@ -376,3 +376,69 @@ for (const view of ["list", "board"]) {
     );
   });
 }
+
+test.describe("with the clipboard", () => {
+  test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("the task menu, the command menu and Ctrl+Shift+. copy the git branch name", async ({
+    page,
+  }) => {
+    const { reader, task } = await taskWith();
+    const branch = task.identifier.toLowerCase();
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    const copied = page.getByRole("status").filter({ hasText: branch });
+    const expectCopied = async () => {
+      await expect(copied).toHaveText(`Copied ${branch}`);
+      expect(
+        await page.evaluate<string>("navigator.clipboard.readText()"),
+      ).toBe(branch);
+    };
+    const start = async () => {
+      await page.reload();
+      await expect(parts(page).add).toBeVisible();
+      await page.evaluate("navigator.clipboard.writeText('before')");
+    };
+
+    await start();
+    await page.getByRole("button", { name: "Task actions" }).click();
+    await page.getByRole("menuitem", { name: "Copy git branch name" }).click();
+    await expectCopied();
+
+    await start();
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("git branch");
+    await page.getByRole("option", { name: "Copy git branch name" }).click();
+    await expectCopied();
+
+    await start();
+    await page.keyboard.press("Control+Shift+Period");
+    await expectCopied();
+  });
+});
+
+test("a link that the server added says so, and one that a person added does not", async ({
+  page,
+  context,
+}) => {
+  const other = "https://github.com/elsewhere/tool/pull/3";
+  const { reader, task } = await taskWith([{ url: address }, { url: other }]);
+  await context.route(`**/api/v1/tasks/${task.identifier}*`, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const pullRequests = json.pullRequests.map((link: { url: string }) => ({
+      ...link,
+      automatic: link.url === address,
+    }));
+    await route.fulfill({ response, json: { ...json, pullRequests } });
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const { links } = parts(page);
+  await expect(links.filter({ hasText: "acme/web#128" })).toContainText(
+    "Added automatically",
+  );
+  await expect(links.filter({ hasText: "elsewhere/tool#3" })).toHaveText(
+    "elsewhere/tool#3 ",
+  );
+});
