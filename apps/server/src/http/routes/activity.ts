@@ -10,7 +10,7 @@ export function registerActivityRoute(
   { db }: AppDependencies,
 ): void {
   app.openapi(listActivityRoute, async (c) => {
-    const auth = authorizeVisit(c);
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const result = await listActivity(db, auth.caller, c.req.valid("query"));
     if ("errors" in result) return problem(c, "validation", result);

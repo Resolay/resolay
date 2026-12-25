@@ -141,7 +141,7 @@ export function registerStatusRoutes(
     app,
     [listStatusesRoute, listTeamStatusesRoute],
     async (c) => {
-      const auth = authorizeVisit(c);
+      const auth = await authorizeVisit(c, db);
       if ("denied" in auth) return auth.denied;
       const { key } = c.req.valid("param");
       const lookup = await projectFor(

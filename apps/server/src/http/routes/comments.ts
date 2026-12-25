@@ -31,7 +31,7 @@ export function registerCommentRoutes(
   { db }: AppDependencies,
 ): void {
   app.openapi(listCommentsRoute, async (c) => {
-    const auth = authorizeVisit(c);
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const query = c.req.valid("query");
     const start = decodeCursor(query.cursor);

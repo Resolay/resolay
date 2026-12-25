@@ -25,6 +25,7 @@ import {
 } from "../auth/tokens.ts";
 import { findAgent } from "../db/agents.ts";
 import type { Database, Queryable } from "../db/client.ts";
+import { publicTeams } from "../db/projects.ts";
 import type { EventConnection } from "../db/schema.ts";
 import { findUserRow, toUser } from "../db/users.ts";
 import { requestConnection } from "../events/log.ts";
@@ -281,9 +282,11 @@ export function authorize(c: Context<AppEnv>, scope: Scope) {
   return { caller } as const;
 }
 
-export function authorizeVisit(c: Context<AppEnv>) {
+export async function authorizeVisit(c: Context<AppEnv>, db: Database) {
   const auth = authorize(c, "read");
-  return auth.caller ? { caller: { ...auth.caller, visitor: true } } : auth;
+  if (!auth.caller) return auth;
+  const visits = await publicTeams(db, auth.caller);
+  return { caller: { ...auth.caller, visits } };
 }
 
 export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {

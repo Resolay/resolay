@@ -133,6 +133,18 @@ export function reachesEveryTeam(reader: TeamReader): SQL<boolean> | undefined {
     : undefined;
 }
 
+export async function publicTeams(
+  db: Queryable,
+  reader: Reader,
+): Promise<ProjectId[]> {
+  if (reader.authority !== "full") return [];
+  const rows = await db
+    .select({ id: project.id })
+    .from(project)
+    .where(eq(project.visibility, "public"));
+  return rows.map((row) => row.id);
+}
+
 export function readsTeam(
   reader: TeamReader,
   teamId: SQLWrapper,
@@ -141,8 +153,8 @@ export function readsTeam(
   const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
   if (mode === "joined") return sql`${teamId} in (${joined})`;
   const visited =
-    !("account" in reader) && reader.visitor && reader.authority === "full"
-      ? sql` union all select unnest(array(select ${project.id} from ${project} where ${project.visibility} = 'public'))`
+    !("account" in reader) && reader.visits?.length
+      ? sql` union all select ${project.id} from ${project} where ${project.visibility} = 'public' and ${inArray(project.id, [...reader.visits])}`
       : sql``;
   return or(
     reachesEveryTeam(reader),

@@ -120,7 +120,7 @@ export function registerTaskRoutes(
   { db }: AppDependencies,
 ): void {
   app.openapi(withTeamQuery(listTasksRoute), async (c) => {
-    const auth = authorizeVisit(c);
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const page = await listTasks(db, auth.caller, c.req.valid("query"));
     if ("problem" in page) {
@@ -132,7 +132,7 @@ export function registerTaskRoutes(
   });
 
   app.openapi(getTaskRoute, async (c) => {
-    const auth = authorizeVisit(c);
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const found = await findTask(db, auth.caller, c.req.valid("param").ref);
     if (!found) return problem(c, "not-found");
@@ -164,7 +164,7 @@ export function registerTaskRoutes(
   });
 
   app.openapi(getTaskTimelineRoute, async (c) => {
-    const auth = authorizeVisit(c);
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!located) return problem(c, "not-found");
@@ -268,7 +268,7 @@ export function registerTaskRoutes(
   }
 
   app.openapi(getTaskGraphRoute, async (c) => {
-    const auth = authorizeVisit(c);
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const root = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!root) return problem(c, "not-found");
