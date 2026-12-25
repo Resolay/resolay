@@ -196,19 +196,25 @@ test.each([
     statusId: { from: todo, to: done },
     pullRequest: { from: url, to: url, stage },
   });
-  expect(moveReason(changes)).toEqual({ url, name: "acme/web#128", words });
+  const reason = { url, name: "acme/web#128", lead: "because", words };
+  expect(moveReason(changes)).toEqual(reason);
   expect(describeChange(changes, names)).toEqual([
     "moved the task from Todo to Done",
   ]);
 });
 
-test("a move without a recorded stage ends after the status", () => {
+test("a move without a recorded stage names the pull request alone", () => {
   const url = "https://github.com/acme/web/pull/128";
   const changes = TaskChanges.parse({
     statusId: { from: todo, to: done },
     pullRequest: { from: url, to: url },
   });
-  expect(moveReason(changes)).toBeNull();
+  expect(moveReason(changes)).toEqual({
+    url,
+    name: "acme/web#128",
+    lead: "because of",
+    words: "",
+  });
   expect(describeChange(changes, names)).toEqual([
     "moved the task from Todo to Done",
   ]);

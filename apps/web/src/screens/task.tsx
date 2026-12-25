@@ -1004,7 +1004,7 @@ function ChangeLine({
         {describeChange(changes, names).join(", ")}
         {reason && (
           <>
-            {" because "}
+            {` ${reason.lead} `}
             <a
               href={reason.url}
               target="_blank"

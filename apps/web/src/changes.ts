@@ -47,9 +47,10 @@ const movedByPullRequest = ({ statusId, pullRequest }: TaskChanges) =>
 
 export function moveReason(changes: TaskChanges) {
   const { to, stage } = changes.pullRequest ?? {};
-  return movedByPullRequest(changes) && to && stage
-    ? { url: to, name: pullRequestName(to), words: stageReasons[stage] }
-    : null;
+  if (!movedByPullRequest(changes) || !to) return null;
+  const words = stage ? stageReasons[stage] : "";
+  const lead = stage ? "because" : "because of";
+  return { url: to, name: pullRequestName(to), lead, words };
 }
 
 export function pullRequestSentence({
