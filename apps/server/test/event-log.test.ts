@@ -648,7 +648,7 @@ describe("GET /connection-events", () => {
         ["Old", "Recent"][rows.findIndex((row) => row.id === id)];
       for (const table of ["event", "connection_event"]) {
         await pool.query(
-          `UPDATE ${table} SET occurred_at = now() - ($2::interval[])[(seq - $1)::int] WHERE seq > $1`,
+          `UPDATE ${table} SET occurred_at = now() - ($2::interval[])[greatest(seq - $1, 1)::int]`,
           [start, ages],
         );
       }
