@@ -422,12 +422,10 @@ function Properties({
     actor.id !== task.assigneeId && actor.id !== task.delegateId;
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
-  const people = [...assigneeGroups.members, ...assigneeGroups.others];
   const online = useOnline();
+  const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
-    online &&
-    task.assigneeId !== me.id &&
-    people.some(({ id }) => id === me.id);
+    task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
   const take = () => write.mutate(() => ({ assigneeId: me.id }));
   const openPicker = (name: Picker) => {
     flushSync(() => setExpanded(true));
@@ -440,9 +438,9 @@ function Properties({
     ["status", "Change status…", true],
     ["priority", "Change priority…", true],
     ["due", "Change due date…", true],
-    ["assignee", "Change assignee…", online && people.length > 0],
+    ["assignee", "Change assignee…", people.length > 0],
     ["labels", "Change labels…", online && labels.length > 0],
-    ["delegate", "Delegate to…", online && people.some(canDelegate)],
+    ["delegate", "Delegate to…", people.some(canDelegate)],
   ];
   usePageCommands(task.identifier, () => [
     ...choices

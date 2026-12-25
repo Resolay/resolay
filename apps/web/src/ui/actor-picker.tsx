@@ -30,7 +30,7 @@ export function ActorChoices({
   const all = [...actors, ...others];
   const gone = current && !all.some(({ id }) => id === current);
   const searchable = query !== "" || gone || all.length > limit;
-  const duplicates = duplicateNames(all);
+  const duplicates = duplicateNames([...actors, ...others]);
   useEffect(() => {
     if (searchable) return inputRef.current?.focus();
     startRef.current?.focus({ preventScroll: true });

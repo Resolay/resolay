@@ -8,16 +8,29 @@ import {
   createTaskRoute,
   createViewPreferencesRoute,
   getTaskRoute,
+  type Project,
   type Task,
+  updateProjectRoute,
   updateTaskRoute,
   updateUserRoute,
 } from "@resolay/schema";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
+
+const publicTeams: Project["key"][] = [];
+
+test.afterEach(async () => {
+  const { api } = await workspace();
+  for (const key of publicTeams.splice(0))
+    await api.request(updateProjectRoute, {
+      params: { key },
+      body: { visibility: "private" },
+    });
+});
 
 async function team(visibility: "private" | "public" = "private") {
   const { api } = await workspace();
@@ -25,6 +38,7 @@ async function team(visibility: "private" | "public" = "private") {
   const project = await api.request(createProjectRoute, {
     body: { key: `Q${suffix}`, name: `Quay ${suffix}`, visibility },
   });
+  if (visibility === "public") publicTeams.push(project.key);
   const me = await newReader(api, project, `Zora ${suffix}`);
   const other = await newReader(api, project, `Milo ${suffix}`);
   const newTask = async (title: string) =>
@@ -161,7 +175,7 @@ test("the status, priority and assignee menus mark the present value and no othe
   const task = await newTask("Coil the rope");
   await assign(task, me.user.id);
   await signIn(page, me.credentials);
-  const expectMarks = async () => {
+  const expectMarks = async (focused?: Locator) => {
     for (const [key, value] of [
       ["s", "Backlog"],
       ["p", "No priority"],
@@ -177,18 +191,22 @@ test("the status, priority and assignee menus mark the present value and no othe
       ).toContain("✓");
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
+      if (focused) await expect(focused).toBeFocused();
     }
   };
+  const row = page.locator("a[data-row]");
   await open(page, `/tasks/${task.identifier}`);
   await expectMarks();
   await open(page, `/teams/${project.key}`);
-  await expect(page.locator("a[data-row]")).toBeVisible();
+  await expect(row).toBeVisible();
   await page.keyboard.press("j");
-  await expectMarks();
+  await expect(row).toBeFocused();
+  await expectMarks(row);
   await open(page, "/my-tasks/assigned");
-  await expect(page.locator("a[data-row]")).toBeVisible();
+  await expect(row).toBeVisible();
   await page.keyboard.press("j");
-  await expectMarks();
+  await expect(row).toBeFocused();
+  await expectMarks(row);
 });
 
 test("the command menu of a task assigns, labels, delegates, adds a sub-task and goes to the comment field, and leaves out what the person cannot use", async ({
@@ -279,6 +297,7 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   await open(page, `/teams/${shed.key}`);
   await expect(page.locator("a[data-row]")).toBeVisible();
   await page.keyboard.press("j");
+  await expect(page.locator("a[data-row]")).toBeFocused();
   await page.keyboard.press("i");
   await page.keyboard.press("p");
   await page.keyboard.type("Low");
@@ -459,7 +478,8 @@ test("a quick Enter in the assignee menu changes nothing when the assignee is su
   });
   await signIn(page, me.credentials);
   const sent = patchesOf(page);
-  const expectNoChange = async () => {
+  const row = page.locator("a[data-row]");
+  const expectNoChange = async (focused?: Locator) => {
     await page.keyboard.press("a");
     const menu = page.getByRole("menu", { name: "Assignee" });
     await expect(
@@ -472,6 +492,7 @@ test("a quick Enter in the assignee menu changes nothing when the assignee is su
     await page.keyboard.press("Enter");
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
+    if (focused) await expect(focused).toBeFocused();
     await page.keyboard.press("p");
     await page.keyboard.type("High");
     await expect(focusedItem(page)).toHaveText("High");
@@ -486,7 +507,8 @@ test("a quick Enter in the assignee menu changes nothing when the assignee is su
   await open(page, `/teams/${project.key}`);
   await expect(page.locator("a[data-row]")).toBeVisible();
   await page.keyboard.press("j");
-  await expectNoChange();
+  await expect(row).toBeFocused();
+  await expectNoChange(row);
   expect(sent).not.toContainEqual(
     expect.objectContaining({ assigneeId: expect.anything() }),
   );
