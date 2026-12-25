@@ -126,7 +126,7 @@ export const createPushSubscriptionRoute = createRoute({
       "`vapid-key-changed`: `vapidPublicKey` is not the instance's current key, or push is off. Nothing is stored. Subscribe again with the instance's `vapidPublicKey`.",
     ),
     422: problemResponse(
-      "`egress-blocked`: the endpoint is not https or not an allowed destination.",
+      "`egress-blocked`: the endpoint is not https or not a public address. `RESOLAY_EGRESS_ALLOW` does not apply to it.",
     ),
   },
 });

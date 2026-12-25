@@ -188,7 +188,10 @@ function outcomeOf(result: PostResult): Outcome {
 }
 
 export async function sendPush(
-  { publicUrl, egressAllow }: { publicUrl: URL; egressAllow: EgressAllowList },
+  {
+    publicUrl,
+    pushEgressAllow,
+  }: { publicUrl: URL; pushEgressAllow: EgressAllowList },
   vapid: VapidKeys,
   target: PushTarget,
   payload: PushPayload,
@@ -214,7 +217,7 @@ export async function sendPush(
       ),
     },
     body,
-    egressAllow,
+    pushEgressAllow,
     timeoutMs,
     { canWrite },
   );

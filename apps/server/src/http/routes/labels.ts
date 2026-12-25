@@ -27,6 +27,7 @@ import {
   isNull,
   notInArray,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
@@ -43,6 +44,8 @@ import {
   type ProjectRefusal,
   projectFor,
   projectKeyIs,
+  readsTeam,
+  visitsPublicTeams,
 } from "../../db/projects.ts";
 import {
   label,
@@ -101,6 +104,26 @@ async function refusalFor(
     held,
   );
   return "problem" in lookup ? lookup : null;
+}
+
+async function groupRefusal(
+  tx: Transaction,
+  caller: Caller,
+  id: LabelGroupId,
+  projectId: ProjectId | null,
+  lock: "key share" | "update",
+): Promise<{ problem: "not-found" | "label-scope-mismatch" } | null> {
+  const find = (where: SQL | undefined) =>
+    tx
+      .select({ id: labelGroup.id })
+      .from(labelGroup)
+      .where(and(eq(labelGroup.id, id), where));
+  const ownScope = sql`${labelGroup.projectId} IS NOT DISTINCT FROM ${projectId}`;
+  if ((await find(ownScope).for(lock)).length > 0) return null;
+  const visits = await visitsPublicTeams(tx, caller);
+  const read = readsTeam({ ...caller, visits }, labelGroup.projectId);
+  const [seen] = await find(or(isNull(labelGroup.projectId), read));
+  return { problem: seen ? "label-scope-mismatch" : "not-found" };
 }
 
 type SharedGroup = {
@@ -445,18 +468,14 @@ export function registerLabelRoutes(
           return { result: { problem: "forbidden" }, events: [] };
         }
         if (request.groupId !== null) {
-          const [group] = await tx
-            .select({ projectId: labelGroup.projectId })
-            .from(labelGroup)
-            .where(eq(labelGroup.id, request.groupId))
-            .for("key share");
-          if (!group) return { result: { problem: "not-found" }, events: [] };
-          if (group.projectId !== request.projectId) {
-            return {
-              result: { problem: "label-scope-mismatch" },
-              events: [],
-            };
-          }
+          const refusal = await groupRefusal(
+            tx,
+            caller,
+            request.groupId,
+            request.projectId,
+            "key share",
+          );
+          if (refusal) return { result: refusal, events: [] };
           if (namesakes.length > 0) {
             const crowded = await tasksCrowdingGroup(
               tx,
@@ -542,15 +561,14 @@ export function registerLabelRoutes(
           change.groupId !== undefined && change.groupId !== before.groupId;
         const groupId = regrouped ? change.groupId : before.groupId;
         if (regrouped && groupId) {
-          const [group] = await tx
-            .select({ projectId: labelGroup.projectId })
-            .from(labelGroup)
-            .where(eq(labelGroup.id, groupId))
-            .for("update");
-          if (!group) return { result: { problem: "not-found" }, events: [] };
-          if (group.projectId !== before.projectId) {
-            return { result: { problem: "label-scope-mismatch" }, events: [] };
-          }
+          const refusal = await groupRefusal(
+            tx,
+            caller,
+            groupId,
+            before.projectId,
+            "update",
+          );
+          if (refusal) return { result: refusal, events: [] };
         }
         if (groupId && (regrouped || namesakes.length > 0)) {
           const crowded = await tasksCrowdingGroup(
