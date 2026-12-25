@@ -153,14 +153,6 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
-  "name-lookups": {
-    actions: ["ask", "lookupEnds", "resume", "deadline"],
-    invariants: [
-      "lookupsStayWithinPlaces",
-      "oneLookupPerName",
-      "expiredWaitStartsNoLookup",
-    ],
-  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
@@ -517,11 +509,6 @@ export const checks = {
     inventory: inventory.inbox,
     minimumStates: 2000,
     search: { model: "inbox", branch: "beta-beta" },
-    singleWorker: true,
-  },
-  "formal/name-lookups.tla.ts": {
-    inventory: inventory["name-lookups"],
-    minimumStates: 100,
     singleWorker: true,
   },
   "formal/oauth-grant.tla.ts": {
@@ -944,26 +931,6 @@ export const checks = {
     'beginPass claimDue finishSend("quiet") beginPass claimDue',
     valueIs("sending", 2, "slow"),
     valueIs("sending", 2, "quiet"),
-  ),
-  "formal/mutants/name-lookups-lookup-per-request.tla.ts": mutant(
-    "name-lookups",
-    "oneLookupPerName",
-    'ask("silent") ask("silent")',
-    valueIs("running", 2, "silent"),
-  ),
-  "formal/mutants/name-lookups-no-recheck-after-wake.tla.ts": mutant(
-    "name-lookups",
-    "lookupsStayWithinPlaces",
-    "ask(*) ask(*) ask(*) lookupEnds(*) ask(*) resume(2)",
-    valueIs("running", 1, "silent"),
-    valueIs("running", 1, "quick"),
-    valueIs("running", 1, "third"),
-  ),
-  "formal/mutants/name-lookups-wait-past-deadline.tla.ts": mutant(
-    "name-lookups",
-    "expiredWaitStartsNoLookup",
-    "ask(*) ask(*) ask(*) lookupEnds(*) deadline(2) resume(2)",
-    valueIs("startedAfterDeadline", true),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",

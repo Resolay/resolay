@@ -1,4 +1,5 @@
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
+import { Resolver } from "node:dns/promises";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 
 export type EgressAllowList = {
@@ -135,24 +136,24 @@ export class EgressBlockedError extends Error {
   readonly code = "egress-blocked";
 }
 
-type NameAnswer = {
-  error: NodeJS.ErrnoException | null;
-  addresses: LookupAddress[];
-};
-
+type Answered = (
+  error: NodeJS.ErrnoException | null,
+  addresses: LookupAddress[],
+) => void;
 export type ResolveName = (
   hostname: string,
   options: { all: true },
-  callback: (
-    error: NodeJS.ErrnoException | null,
-    addresses: LookupAddress[],
-  ) => void,
+  callback: Answered,
 ) => void;
+type NameAnswer = Parameters<Answered>;
+
+export class NameTimeoutError extends Error {}
 
 export function boundedLookup(resolveName: ResolveName, places: number) {
   const running = new Map<string, Promise<NameAnswer>>();
   return async (hostname: string, timeoutMs: number): Promise<NameAnswer> => {
-    const late: NameAnswer = { error: new Error("timeout"), addresses: [] };
+    const late: NameAnswer = [new NameTimeoutError("timeout"), []];
+    const expires = performance.now() + timeoutMs;
     const deadline = Promise.withResolvers<NameAnswer>();
     const timer = setTimeout(deadline.resolve, timeoutMs, late);
     try {
@@ -165,12 +166,13 @@ export function boundedLookup(resolveName: ResolveName, places: number) {
       }
       let lookup = running.get(hostname);
       if (!lookup) {
+        if (performance.now() >= expires) return late;
         const answer = Promise.withResolvers<NameAnswer>();
         lookup = answer.promise;
         running.set(hostname, lookup);
         resolveName(hostname, { all: true }, (error, addresses) => {
           running.delete(hostname);
-          answer.resolve({ error, addresses });
+          answer.resolve([error, addresses]);
         });
       }
       return await Promise.race([deadline.promise, lookup]);
@@ -182,21 +184,44 @@ export function boundedLookup(resolveName: ResolveName, places: number) {
 
 export function lookupPlaces(threadPoolSize: string | undefined): number {
   const threads = Number.parseInt(threadPoolSize ?? "", 10) || 4;
-  return Math.max(1, Math.min(3, Math.floor((threads + 1) / 2) - 1));
+  return Math.max(1, Math.min(3, Math.floor((threads + 1) / 2) - 2));
 }
 
-const lookupName = boundedLookup(
-  (hostname, options, callback) => dnsLookup(hostname, options, callback),
+const resolveName: ResolveName = (hostname, options, callback) =>
+  dnsLookup(hostname, options, callback);
+const lookupAnswered = boundedLookup(
+  resolveName,
   lookupPlaces(process.env.UV_THREADPOOL_SIZE),
 );
+const lookupSilent = boundedLookup(resolveName, 1);
+const nameServer = new Resolver({ timeout: 1_000, tries: 1 });
 const saveLookupTimeoutMs = 10_000;
+
+async function lookupName(
+  hostname: string,
+  timeoutMs: number,
+): Promise<NameAnswer> {
+  const began = performance.now();
+  const asked = await Promise.allSettled([
+    nameServer.resolve4(hostname),
+    nameServer.resolve6(hostname),
+  ]);
+  const silent = asked.some(
+    (answer) =>
+      answer.status === "rejected" && answer.reason.code === "ETIMEOUT",
+  );
+  return (silent ? lookupSilent : lookupAnswered)(
+    hostname,
+    timeoutMs - (performance.now() - began),
+  );
+}
 
 export function checkedLookup(
   allow: EgressAllowList,
   timeoutMs: number,
 ): LookupFunction {
   return (hostname, options, callback) => {
-    void lookupName(hostname, timeoutMs).then(({ error, addresses }) => {
+    void lookupName(hostname, timeoutMs).then(([error, addresses]) => {
       if (error) return callback(error, []);
       const [first] = addresses;
       const blocked = addresses.find(
@@ -223,9 +248,11 @@ export function resolveAllowed(
   if (isIP(host) !== 0) {
     return Promise.resolve(destinationAllowed(allow, host, host));
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     checkedLookup(allow, saveLookupTimeoutMs)(host, { all: true }, (error) =>
-      resolve(error === null),
+      error instanceof NameTimeoutError
+        ? reject(error)
+        : resolve(error === null),
     );
   });
 }
