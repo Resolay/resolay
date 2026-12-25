@@ -58,6 +58,8 @@ import {
   projectWithStatuses,
   refused,
   type TestProject,
+  textChanges,
+  writeText,
   written,
 } from "./task-fixtures.ts";
 
@@ -250,6 +252,12 @@ function spoken(receiver: Receiver): string[] {
     })
     .map((line) => line.replaceAll(/\[([^\]]+)\]\([^)]+\)/g, "$1"))
     .toSorted();
+}
+
+function excerpts(receiver: Receiver): (string | undefined)[] {
+  return posted(receiver).map(
+    ({ embeds }) => (embeds as { description?: string }[])[0]?.description,
+  );
 }
 
 async function comment(
@@ -680,6 +688,51 @@ describe("what a project channel posts", () => {
     );
     expect(bodies.filter((body) => /OPS|reorg/.test(body))).toEqual([]);
   });
+
+  test.each([
+    ["with its note while nobody changed it", undefined, "At first this"],
+    ["without its note once it was edited", "Now this", undefined],
+    ["without its note once it was deleted", null, undefined],
+  ])(
+    "an assignment of a task moved before the send is posted %s",
+    async (_, changed, shown) => {
+      const { workspace, project, ada, mia } = await teamWithProject();
+      const channel = await startReceiver();
+      const personal = await startReceiver();
+      const other = await projectWithStatuses(
+        workspace,
+        ada.credentials,
+        "OPS",
+      );
+      await connectProjectChannel(workspace, "ENG", channel.url, {
+        types: ["task.assigned"],
+      });
+      await connectMyChannel(workspace, mia.credentials, personal.url);
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+      const changeText = await writeText(
+        workspace,
+        ada.credentials,
+        task,
+        mia.id,
+        "assigneeId",
+        "At first this",
+      );
+      written(
+        await patchTask(workspace, ada.credentials, task.id, {
+          projectId: other.id,
+        }),
+      );
+      if (changed !== undefined) await changeText(changed);
+      await dispatchOnce(dispatcherFor(workspace));
+      for (const receiver of [channel, personal]) {
+        expect(spoken(receiver)).toEqual(["ada assigned ENG-1 Export to mia"]);
+        expect(excerpts(receiver)).toEqual([shown]);
+      }
+    },
+  );
 
   test("an event about a task moved before the send that carries no snapshot of it is dropped", async () => {
     const { workspace, project, ada } = await teamWithProject();
@@ -1156,6 +1209,44 @@ describe("chat delivery", () => {
       { state: "succeeded", attempt: 2 },
     ]);
   });
+
+  test.each(textChanges)(
+    "a chat message that failed before %s goes out with the text of now",
+    async (_, on, changed) => {
+      const { workspace, project, ada, mia } = await teamWithProject();
+      const receiver = await startReceiver();
+      await connectProjectChannel(workspace, "ENG", receiver.url, {
+        types: ["task.assigned", "task.delegated", "comment.created"],
+      });
+      const task = await newTask(workspace, mia.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+      const changeText = await writeText(
+        workspace,
+        ada.credentials,
+        task,
+        mia.id,
+        on,
+        "At first this",
+      );
+      receiver.respondWith([serviceBroken]);
+      await dispatchOnce(dispatcherFor(workspace));
+      await changeText(changed);
+      await makeDue(workspace);
+      await sendDue(dispatcherFor(workspace));
+      const line = {
+        assigneeId: "ada assigned ENG-1 Export to mia",
+        delegateId: "ada delegated ENG-1 Export to mia",
+        comment: "ada commented on ENG-1 Export",
+      }[on];
+      expect(spoken(receiver)).toEqual([line, line]);
+      expect(excerpts(receiver)).toEqual([
+        "At first this",
+        changed ?? undefined,
+      ]);
+    },
+  );
 
   test("a 429 waits for Retry-After, from the header and from Discord's retry_after body", async () => {
     const header = await channelWithOneEvent("slack");
