@@ -11,18 +11,15 @@ import {
 import { and, asc, desc, eq, ne } from "drizzle-orm";
 import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
-import {
-  type OutcomeReader,
-  outcomeVisibility,
-  showChangeOutcome,
-} from "./outcome-visibility.ts";
+import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
+import type { TeamReader } from "./projects.ts";
 import { comment, taskChange } from "./schema.ts";
 
 export async function changeItemsOf(
   db: Queryable,
   taskId: TaskId,
   relayOnly: boolean,
-  reader?: OutcomeReader,
+  reader?: TeamReader,
 ): Promise<ChangeTimelineItem[]> {
   const rows = await db
     .select({ change: taskChange, handoff: comment })
@@ -77,7 +74,7 @@ function timeOf(item: TimelineItem): string {
 export async function timelineOf(
   db: Queryable,
   taskId: TaskId,
-  reader: OutcomeReader,
+  reader: TeamReader,
 ): Promise<TimelineItem[]> {
   const changes = await changeItemsOf(db, taskId, false, reader);
   const comments: CommentTimelineItem[] = (

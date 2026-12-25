@@ -45,7 +45,7 @@ export function holdsAdminRole(actorId: string): SQL<boolean> {
   return sql<boolean>`exists (select 1 from ${appUser} where ${and(eq(appUser.actorId, actorId), eq(appUser.role, "admin"))})`;
 }
 
-export function holdsOwnerFlag(actorId: string): SQL<boolean> {
+export function holdsOwnerFlag(actorId: string | SQL): SQL<boolean> {
   return sql<boolean>`exists (select 1 from ${appUser} where ${and(eq(appUser.actorId, actorId), appUser.owner)})`;
 }
 

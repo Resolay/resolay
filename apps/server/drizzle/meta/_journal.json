@@ -337,6 +337,13 @@
       "when": 1798156703161,
       "tag": "0047_team_view_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798157140122,
+      "tag": "0048_known_browser",
+      "breakpoints": true
     }
   ]
 }

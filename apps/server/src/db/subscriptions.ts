@@ -1,23 +1,15 @@
 import type { ActorId, TaskId } from "@resolay/schema";
 import { and, asc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
 import type { Queryable } from "./client.ts";
-import { actorSummaries } from "./projects.ts";
-import {
-  actor,
-  appUser,
-  projectMember,
-  task,
-  taskSubscriber,
-} from "./schema.ts";
+import { actorSummaries, readsTeam } from "./projects.ts";
+import { actor, appUser, task, taskSubscriber } from "./schema.ts";
 
 export function canReadTask(userId: SQL | ActorId, taskId: SQL | TaskId): SQL {
   return sql`EXISTS (
     SELECT 1 FROM ${appUser} u JOIN ${actor} a ON a.id = u.actor_id
     JOIN ${task} t ON t.id = ${taskId}
     WHERE u.actor_id = ${userId} AND a.deactivated_at IS NULL
-      AND (u.role = 'admin' OR EXISTS (
-        SELECT 1 FROM ${projectMember} m
-        WHERE m.project_id = t.project_id AND m.actor_id = u.actor_id)))`;
+      AND ${readsTeam({ account: sql`u.actor_id` }, sql`t.project_id`)})`;
 }
 
 export async function subscribeReaders(
