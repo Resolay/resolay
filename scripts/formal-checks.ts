@@ -180,6 +180,17 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
+  "sub-task-queue": {
+    actions: [
+      "enterTitle",
+      "sendNext",
+      "reachServer",
+      "receiveAnswer",
+      "loseAnswer",
+      "sendAgain",
+    ],
+    invariants: ["noSubTaskIsMadeTwice", "titlesAreSavedInTheOrderTyped"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -611,6 +622,11 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
+    singleWorker: true,
+  },
+  "formal/sub-task-queue.tla.ts": {
+    inventory: inventory["sub-task-queue"],
+    minimumStates: 100,
     singleWorker: true,
   },
   "formal/visibility.tla.ts": {
@@ -1210,6 +1226,20 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
+    "sub-task-queue",
+    "noSubTaskIsMadeTwice",
+    "enterTitle sendNext loseAnswer(0) sendAgain(0) sendNext reachServer(0) reachServer(1)",
+    valueIs("made", 0, 0, "title"),
+    valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/sub-task-queue-no-wait.tla.ts": mutant(
+    "sub-task-queue",
+    "titlesAreSavedInTheOrderTyped",
+    "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
+    valueIs("made", 1, 0, "title"),
+    valueIs("made", 0, 1, "title"),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

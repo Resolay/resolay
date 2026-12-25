@@ -6,13 +6,19 @@ import {
   type UpdateTask,
 } from "@resolay/schema";
 import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  type Mutation,
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
+import { inTurn } from "../task-writes.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
@@ -170,64 +176,75 @@ function TaskLink({ node }: { node: GraphNode }) {
 }
 
 type Submission = { title: string; parent: TaskDetail; key: string };
-type Draft = { title: string; sent?: Submission };
+type Sent = Mutation<unknown, Error, Submission>;
 
 function AddSubtask({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();
   const editable = useOnline();
   const button = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const mutationKey = ["add-sub-task", task.id];
   const create = useMutation({
+    mutationKey,
+    gcTime: Number.POSITIVE_INFINITY,
     mutationFn: ({ title, parent, key }: Submission) => {
       const { projectId, id: parentId, priority, outcomeId } = parent;
       const me = captureSession(queryClient)?.userId;
       const assigneeId = parent.assigneeId === me ? me : null;
-      return api.request(createTaskRoute, {
-        headers: { "idempotency-key": key },
-        body: { projectId, title, parentId, priority, outcomeId, assigneeId },
-      });
+      const sub = { projectId, title, parentId, priority, outcomeId };
+      const headers = { "idempotency-key": key };
+      return inTurn(`${parentId}/sub-tasks`, () =>
+        api.request(createTaskRoute, { headers, body: { ...sub, assigneeId } }),
+      );
     },
     onMutate: () => captureSession(queryClient),
-    onSuccess: ({ task: { outcomeId } }, sent, session) => {
+    onSuccess: ({ task: { outcomeId } }, _, session) => {
       if (!session?.isCurrent()) return;
-      setDraft((open) => (open?.sent === sent ? { title: "" } : open));
       invalidateOutcomeProgress(queryClient, session, outcomeId);
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
+  const unsaved = useMutationState({
+    filters: { mutationKey, status: "error" },
+    select: (mutation) => mutation as Sent,
+  });
+  const forget = (mutation: Sent) => {
+    queryClient.getMutationCache().remove(mutation);
+    (field.current ?? button.current)?.focus();
+  };
+  const sendAgain = (mutation: Sent) => {
+    const sent = mutation.state.variables as Submission;
+    const archived = isProblem(mutation.state.error, "outcome-archived");
+    const parent = { ...sent.parent, outcomeId: null };
+    forget(mutation);
+    create.mutate(archived ? { ...sent, parent, key: idempotencyKey() } : sent);
+  };
   const close = () => {
     setDraft(null);
-    create.reset();
     button.current?.focus();
   };
   const press = () => {
-    if (create.isPending) return;
-    const title = draft?.title.trim();
-    if (title === "") return close();
-    if (title) {
-      const archived = isProblem(create.error, "outcome-archived");
-      const parent = archived ? { ...task, outcomeId: null } : task;
-      let sent = archived ? undefined : draft?.sent;
-      if (sent?.title !== title)
-        sent = { title, parent, key: idempotencyKey() };
-      setDraft({ title, sent });
-      create.mutate(sent);
-    } else flushSync(() => setDraft({ title: "" }));
+    const title = draft?.trim();
+    if (title === "") return create.isPending ? undefined : close();
+    flushSync(() => setDraft(""));
     field.current?.focus();
+    const same = unsaved.find((each) => each.state.variables?.title === title);
+    if (same) sendAgain(same);
+    else if (title)
+      create.mutate({ title, parent: task, key: idempotencyKey() });
   };
   return (
     <div className="grid gap-2">
-      {draft && (
+      {draft !== null && (
         <input
           ref={field}
           aria-label="Sub-task title"
           placeholder="Sub-task title"
           maxLength={500}
           className="h-9 min-w-0 rounded-md border border-field-boundary bg-surface px-2.5 text-sm placeholder:text-ink-muted"
-          value={draft.title}
-          readOnly={create.isPending}
-          onChange={({ target }) => setDraft({ ...draft, title: target.value })}
+          value={draft}
+          onChange={({ target }) => setDraft(target.value)}
           onKeyDown={({ key, nativeEvent }) => {
             if (composing(nativeEvent)) return;
             if (key === "Escape") close();
@@ -235,7 +252,14 @@ function AddSubtask({ task }: { task: TaskDetail }) {
           }}
         />
       )}
-      <ErrorAlert error={create.error} />
+      {unsaved.map((sent) => (
+        <div key={sent.mutationId} className="wrap-anywhere *:m-1">
+          {sent.state.variables?.title}
+          <ErrorAlert error={sent.state.error} />
+          <Button onClick={() => sendAgain(sent)}>Add again</Button>
+          <Button onClick={() => forget(sent)}>Discard</Button>
+        </div>
+      ))}
       {editable && (
         <Button ref={button} className="justify-self-start" onClick={press}>
           Add sub-task

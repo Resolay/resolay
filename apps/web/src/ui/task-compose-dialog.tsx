@@ -76,6 +76,7 @@ function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   );
 }
 
+const lastTeam = "resolay.last-team.";
 function openingDraft(
   queryClient: QueryClient,
   userId: ActorId,
@@ -83,17 +84,16 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const stillVisible =
-    kept.projectId === null || projectById(projects, kept.projectId)
-      ? kept
-      : inProject(kept, null, new Set());
-  if (context === null) return stillVisible;
-  const project = projectById(projects, context.projectId);
-  if (project === undefined) return stillVisible;
+  const wanted = context?.projectId ?? (hasContent(kept) && kept.projectId);
+  const project =
+    projects.find(({ id }) => id === wanted) ??
+    projects.find(({ id }) => id === localStorage.getItem(lastTeam + userId)) ??
+    projects.find((team) => team.myRole && team.visibility === "public");
+  if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
   return inProject(
-    stillVisible,
+    kept,
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
@@ -272,6 +272,7 @@ export function TaskComposeDialog({
     },
     onSuccess: async ({ task }) => {
       if (!session?.isCurrent()) return;
+      localStorage.setItem(lastTeam + session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
@@ -344,9 +345,18 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField(draft.projectId === null ? "projectId" : "title");
+        focusField("title");
       }}
       onCloseAutoFocus={onCloseAutoFocus}
+      onKeyDownCapture={(event) => {
+        const ownKeys = '[data-field="description"], [role="menu"]';
+        if (event.key !== "Enter" || composing(event.nativeEvent)) return;
+        if (!event.ctrlKey && !event.metaKey) return;
+        if ((event.target as Element).closest(ownKeys)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        formRef.current?.requestSubmit();
+      }}
       onEscapeKeyDown={(event) => {
         if (create.isPending) event.preventDefault();
       }}

@@ -1042,7 +1042,9 @@ function Handoff(props: HandoffProps) {
 
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const write = useTaskWrite(props.task);
+  const { data: me } = useSuspenseQuery(meQuery);
   const candidates = "candidates" in props ? props.candidates : null;
+  const slot: DraftSlot = `${props.task.id}/${candidates ? "to" : "back"}`;
   const isPublic = "candidates" in props && props.isPublic;
   const all = candidates ? [...candidates.members, ...candidates.others] : [];
   const empty = candidates !== null && all.length === 0;
@@ -1073,13 +1075,14 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
           const delegateId = candidates === null ? null : (chosenId as ActorId);
-          write.mutate(
-            () => ({
-              delegateId,
-              ...(note === "" ? {} : { handoffNote: note }),
-            }),
-            { onSuccess: props.onDone },
-          );
+          const sent = () => {
+            if (keptCommentDraft(me.id, slot).trim() === note)
+              keepCommentDraft(me.id, slot, "");
+            props.onDone();
+          };
+          const change = note === "" ? {} : { handoffNote: note };
+          const send = write.mutateAsync(() => ({ delegateId, ...change }));
+          send.then(sent, () => {});
         }}
       >
         {candidates === null ? null : empty ? (
@@ -1121,6 +1124,8 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           }}
           label="Hand-off note"
           name="note"
+          defaultValue={keptCommentDraft(me.id, slot)}
+          onChange={(note) => keepCommentDraft(me.id, slot, note)}
           placeholder="What they need to know. Optional."
           mentions={props.mentions}
         />
@@ -1647,7 +1652,7 @@ function keyOf(row: TimelineRow): string {
 }
 
 const lostTask =
-  "This task cannot be found, or you no longer have access to it. Your comment was not sent.";
+  "This task cannot be found, or you no longer have access to it. Your text was not sent.";
 
 function commentProblem(error: Error | null): Error | null {
   if (error?.message === offlineMessage)
@@ -1661,6 +1666,8 @@ function UnsentComment({ taskId }: { taskId: TaskId }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const drafts = keptTaskDrafts(me.id, taskId);
   if (drafts.length === 0) return null;
+  const kindOf = (slot: string) =>
+    slot === taskId ? "comment" : /\/(to|back)$/.test(slot) ? "note" : "reply";
   return (
     <div className="mx-auto -mt-16 mb-8 grid max-w-xl gap-2 px-6">
       <FormAlert>{lostTask}</FormAlert>
@@ -1668,16 +1675,13 @@ function UnsentComment({ taskId }: { taskId: TaskId }) {
         <div key={slot} className="grid gap-2">
           <textarea
             readOnly
-            aria-label={slot === taskId ? "Unsent comment" : "Unsent reply"}
+            aria-label={`Unsent ${kindOf(slot)}`}
             rows={6}
             value={text}
             className="min-w-0 rounded-md border border-field-boundary bg-surface p-2.5 text-sm"
           />
           <div className="justify-self-end">
-            <CopyButton
-              label={`Copy unsent ${slot === taskId ? "comment" : "reply"}`}
-              value={text}
-            />
+            <CopyButton label={`Copy unsent ${kindOf(slot)}`} value={text} />
           </div>
         </div>
       ))}

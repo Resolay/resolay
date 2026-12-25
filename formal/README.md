@@ -190,6 +190,17 @@ The search covers one queue with three places, a limit of two per receiver, and 
 
 The search covers one request with three answers and two session ends, with bodies that end in every order. In traces, `latest` is the answer that arrived last and is not yet written, `queue` holds the steps that wait, and `deletedBefore` is the session whose cleanup ran last. The model leaves out the comparison of the signed-in person, cache operations that fail, and a restart of the worker, which the worker tests cover.
 
+## Sub-task queue
+
+| Invariant                       | Property                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------------------------- |
+| `noSubTaskIsMadeTwice`          | A title typed once makes at most one sub-task, also when its answer was lost.                 |
+| `titlesAreSavedInTheOrderTyped` | Titles whose first request was answered are saved in the order in which the person typed them. |
+
+`enterTitle` models `Enter` in the sub-task field, and `sendNext` the request for the title that waits longest, which goes out once no other answer is awaited. `reachServer` applies a request, which can happen after its answer was given up. `loseAnswer` ends a request without an answer, and `sendAgain` queues its title with the same idempotency key. [Sub-task field](../apps/web/src/screens/task-relations.tsx), [browser tests](../apps/web/e2e/task-relations.spec.ts)
+
+The search covers three titles and four requests. The model leaves out refusals by the server, which make nothing.
+
 ## Automatic links
 
 | Invariant              | Property                                                                          |

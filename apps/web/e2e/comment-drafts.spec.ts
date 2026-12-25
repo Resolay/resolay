@@ -194,3 +194,70 @@ test("sending on a slow connection clears the draft before the answer so returni
       .filter({ hasText: "Posted once on a slow link." }),
   ).toHaveCount(1);
 });
+
+test("a hand-off note closed with Escape or a click outside is there again for the same task, after a reload too, and goes away when it is sent or the person signs out", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Relay");
+  const reader = await newReader(api, project);
+  const teammate = await newReader(api, project);
+  const task = await newTask(api, project, `Relay ${suffix()}`);
+  const other = await newTask(api, project, `Other ${suffix()}`);
+  const dialog = page.getByRole("dialog");
+  const note = dialog.getByRole("textbox", { name: "Hand-off note" });
+  const open = async (identifier: string, name = "Delegate to…") => {
+    await page.goto(`/tasks/${identifier}`);
+    await page.getByRole("button", { name }).click();
+    await expect(note).toBeVisible();
+  };
+  await signIn(page, reader.credentials);
+  await open(task.identifier);
+  await note.click();
+  await page.keyboard.type("The key is under the pot.");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Delegate to…" }).click();
+  await expect(note).toHaveText("The key is under the pot.");
+  await page.mouse.click(5, 5);
+  await expect(dialog).toHaveCount(0);
+
+  await open(other.identifier);
+  await expect(note).toHaveText("");
+  await open(task.identifier);
+  await expect(note).toHaveText("The key is under the pot.");
+
+  const held = Promise.withResolvers<void>();
+  const arrived = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      arrived.resolve();
+      await held.promise;
+    }
+    await route.fallback();
+  });
+  await dialog.getByLabel("Delegate").selectOption(teammate.user.id);
+  await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+  await arrived.promise;
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  held.resolve();
+  await expect(page.getByRole("button", { name: "Hand back" })).toBeVisible();
+  await open(task.identifier);
+  await expect(note).toHaveText("");
+
+  await open(task.identifier, "Hand back");
+  await note.click();
+  await page.keyboard.type("Done early.");
+  await page.keyboard.press("Escape");
+  await open(task.identifier, "Hand back");
+  await expect(note).toHaveText("Done early.");
+  await page.keyboard.press("Escape");
+  await (await openWorkspaceMenu(page))
+    .getByRole("menuitem", { name: "Sign out" })
+    .click();
+  await expect(page).toHaveURL("/sign-in");
+  await signIn(page, reader.credentials);
+  await open(task.identifier, "Hand back");
+  await expect(note).toHaveText("");
+});
