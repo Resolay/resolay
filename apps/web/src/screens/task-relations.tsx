@@ -1,0 +1,239 @@
+import {
+  createTaskRoute,
+  type GraphNode,
+  type TaskDetail,
+  type TaskRef,
+  type UpdateTask,
+} from "@resolay/schema";
+import { idempotencyKey, isHiddenTask } from "@resolay/sdk";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import { usePageCommands } from "../shell/command-host.tsx";
+import { composing } from "../shell-keys.ts";
+import { ActorName } from "../ui/actor-name.tsx";
+import { Button } from "../ui/button.tsx";
+import { CommandPalette } from "../ui/command-palette.tsx";
+import { Dialog } from "../ui/dialog.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
+import { StatusDot } from "../ui/status-dot.tsx";
+import { useOnline } from "../ui/use-online.ts";
+import { useTaskWrite } from "./task.tsx";
+
+const relations = {
+  "Sub-task of": ["parent", "from", "to", null],
+  "Sub-tasks": ["parent", "to", "from", null],
+  "Blocked by": ["blocks", "from", "to", "removeBlockedBy"],
+  Blocks: ["blocks", "to", "from", "removeBlocks"],
+} as const;
+
+type Listed = { task: TaskDetail; label: keyof typeof relations };
+
+function related({ task: { id, graph }, label }: Listed): GraphNode[] {
+  const [kind, far, near] = relations[label];
+  const ids = graph?.edges.map((edge) =>
+    edge.kind === kind && edge[near] === id ? edge[far] : null,
+  );
+  return graph?.nodes.filter((node) => ids?.includes(node.id)) ?? [];
+}
+
+export function ParentLink({ task }: { task: TaskDetail }) {
+  return related({ task, label: "Sub-task of" }).map((parent) => (
+    <p key={parent.id} className="flex items-center text-[13px] text-ink-muted">
+      <span className="shrink-0">Sub-task of</span> <TaskLink node={parent} />
+    </p>
+  ));
+}
+
+type Picker = { title: string; change: (ref: TaskRef) => UpdateTask };
+
+export function useRelations(task: TaskDetail, focusOpener: () => void) {
+  const editable = useOnline();
+  const { mutate, error } = useTaskWrite(task);
+  const [picker, setPicker] = useState<Picker | null>(null);
+  const pick = (title: string, change: Picker["change"]) => ({
+    id: title,
+    label: `${title}…`,
+    run: () => setPicker({ title, change }),
+  });
+  const id = "Remove parent";
+  const remove = () => mutate(() => ({ parentId: null }));
+  const commands = [
+    pick("Set parent", (parentId) => ({ parentId })),
+    ...(task.parentId === null ? [] : [{ id, label: id, run: remove }]),
+    pick("Add blocker", (ref) => ({ blockedBy: [ref] })),
+    pick("Add blocked task", (ref) => ({ blocks: [ref] })),
+  ].filter(() => editable);
+  usePageCommands(task.identifier, () => commands);
+  return {
+    commands,
+    dialog: (
+      <>
+        <Dialog open={picker !== null} onOpenChange={() => setPicker(null)}>
+          {picker && (
+            <CommandPalette
+              title={picker.title}
+              groups={() => []}
+              onOpenTask={(ref) => {
+                setPicker(null);
+                mutate(() => picker.change(ref));
+              }}
+              onCloseAutoFocus={focusOpener}
+            />
+          )}
+        </Dialog>
+        <div className="basis-full empty:hidden">
+          <ErrorAlert error={error} />
+        </div>
+      </>
+    ),
+  };
+}
+
+export function TaskRelations({ task }: { task: TaskDetail }) {
+  return (
+    <section tabIndex={-1} aria-label="Relations" className="mt-6 grid gap-4">
+      <RelatedTasks task={task} label="Sub-tasks" />
+      <AddSubtask task={task} />
+      <RelatedTasks task={task} label="Blocked by" />
+      <RelatedTasks task={task} label="Blocks" />
+      {task.graph?.truncated && (
+        <p className="text-[13px]">Some related tasks are not shown.</p>
+      )}
+    </section>
+  );
+}
+
+function RelatedTasks({ task, label }: Listed) {
+  const removal = relations[label][3];
+  const { completed, canceled, ...open } = task.childCounts;
+  const finished = completed + canceled;
+  const total = Object.values(open).reduce((sum, n) => sum + n, finished);
+  const editable = useOnline();
+  const { mutate, error } = useTaskWrite(task);
+  const nodes = related({ task, label });
+  if (nodes.length === 0) return null;
+  return (
+    <div className="text-[13px]">
+      <h2 className="font-medium text-ink-muted">
+        {label} {removal ? null : `${finished} of ${total}`}
+      </h2>
+      <ErrorAlert error={error} />
+      <ul aria-label={label}>
+        {nodes.map((node) => (
+          <li key={node.id} className="flex items-center gap-1">
+            <TaskLink node={node} />
+            {removal && editable && !isHiddenTask(node) && (
+              <Button
+                variant="ghost"
+                aria-label={`Remove ${node.identifier}`}
+                onClick={({ currentTarget }) => {
+                  const section = currentTarget.closest("section");
+                  section?.focus({ preventScroll: true });
+                  mutate(() => ({ [removal]: [node.id] }));
+                }}
+              >
+                ×
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function TaskLink({ node }: { node: GraphNode }) {
+  if (isHiddenTask(node))
+    return <span className="px-2 py-1.5">A task you cannot see</span>;
+  const { identifier, title, statusType: type, assigneeId } = node;
+  const finished = type === "completed" || type === "canceled";
+  return (
+    <Link
+      to="/tasks/$identifier"
+      params={{ identifier }}
+      className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-ink-muted hover:bg-hover"
+    >
+      <StatusDot status={{ type, color: "var(--ink-muted)" }} />
+      <span className="sr-only">{finished ? "Finished" : "Open"}</span>{" "}
+      <span className="shrink-0 font-mono text-xs">{identifier}</span>{" "}
+      <span
+        className={`wrap-anywhere ${finished ? "line-through" : "font-medium text-ink"}`}
+      >
+        {title}
+      </span>{" "}
+      {assigneeId && <ActorName id={assigneeId} />}
+    </Link>
+  );
+}
+
+type Draft = { title: string; key: string };
+const newDraft = (title = ""): Draft => ({ title, key: idempotencyKey() });
+
+function AddSubtask({ task }: { task: TaskDetail }) {
+  const queryClient = useQueryClient();
+  const editable = useOnline();
+  const button = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const create = useMutation({
+    mutationFn: ({ title, key }: Draft) => {
+      const { projectId, id: parentId, priority, outcomeId } = task;
+      const me = captureSession(queryClient)?.userId;
+      const assigneeId = task.assigneeId === me ? me : null;
+      return api.request(createTaskRoute, {
+        headers: { "idempotency-key": key },
+        body: { projectId, title, parentId, priority, outcomeId, assigneeId },
+      });
+    },
+    onMutate: () => captureSession(queryClient),
+    onSuccess: ({ task: { outcomeId } }, _, session) => {
+      if (!session?.isCurrent()) return;
+      setDraft((open) => open && newDraft());
+      invalidateOutcomeProgress(queryClient, session, outcomeId);
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+  });
+  const close = () => {
+    setDraft(null);
+    create.reset();
+    button.current?.focus();
+  };
+  const press = () => {
+    if (create.isPending) return;
+    const title = draft?.title.trim();
+    if (title === "") return close();
+    if (draft && title) create.mutate({ ...draft, title });
+    else flushSync(() => setDraft(newDraft()));
+    field.current?.focus();
+  };
+  return (
+    <div className="grid gap-2">
+      {draft && (
+        <input
+          ref={field}
+          aria-label="Sub-task title"
+          placeholder="Sub-task title"
+          maxLength={500}
+          className="h-9 min-w-0 rounded-md border border-field-boundary bg-surface px-2.5 text-sm placeholder:text-ink-muted"
+          value={draft.title}
+          readOnly={create.isPending}
+          onChange={({ target }) => setDraft(newDraft(target.value))}
+          onKeyDown={({ key, nativeEvent }) => {
+            if (composing(nativeEvent)) return;
+            if (key === "Escape") close();
+            if (key === "Enter") press();
+          }}
+        />
+      )}
+      <ErrorAlert error={create.error} />
+      {editable && (
+        <Button ref={button} className="justify-self-start" onClick={press}>
+          Add sub-task
+        </Button>
+      )}
+    </div>
+  );
+}

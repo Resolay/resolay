@@ -162,6 +162,9 @@ test("Task actions offers no move to a member with no other project to move the 
   await expect(header(page)).toContainText(task.identifier);
   await page.getByRole("button", { name: "Task actions" }).click();
   await expect(page.getByRole("menuitem")).toHaveText([
+    "Set parent…",
+    "Add blocker…",
+    "Add blocked task…",
     "Copy git branch name",
     "Archive task",
   ]);

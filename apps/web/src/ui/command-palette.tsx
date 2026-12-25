@@ -1,4 +1,4 @@
-import { listTasksRoute } from "@resolay/schema";
+import { listTasksRoute, type TaskIdentifier } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { api, meQuery, projectsQuery, statusesQuery } from "../api.ts";
@@ -68,15 +68,18 @@ function Marked({ text, query }: { text: string; query: string }) {
 }
 
 export function CommandPalette({
+  title = "Command menu",
   groups,
   onOpenTask,
   onCloseAutoFocus,
 }: {
+  title?: string;
   groups: () => CommandGroup[];
-  onOpenTask: (identifier: string) => void;
+  onOpenTask: (identifier: TaskIdentifier) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const [commands] = useState(groups);
+  const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listId = useId();
@@ -145,28 +148,28 @@ export function CommandPalette({
     ? "Searching tasks…"
     : search.error !== null
       ? `Couldn't search tasks. ${problemMessage(search.error)}`
-      : options.length === 0
+      : options.length === 0 && query.trim() !== ""
         ? "No results"
         : null;
 
   let index = -1;
   return (
     <DialogContent
-      title="Command menu"
+      title={title}
       titleHidden
       placement="command"
       onCloseAutoFocus={onCloseAutoFocus}
     >
       <input
         role="combobox"
-        aria-label="Command menu"
+        aria-label={title}
         aria-expanded={options.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={activeId}
         autoComplete="off"
         spellCheck={false}
-        placeholder="Type a command or search…"
+        placeholder={onlyTasks ? `${title}…` : "Type a command or search…"}
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
@@ -187,7 +190,7 @@ export function CommandPalette({
       <div
         id={listId}
         role="listbox"
-        aria-label="Commands and tasks"
+        aria-label={onlyTasks ? "Tasks" : "Commands and tasks"}
         className="min-h-0 overflow-y-auto p-1.5 empty:p-0"
       >
         {shown.map((group) => (
