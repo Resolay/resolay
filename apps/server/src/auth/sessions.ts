@@ -1,5 +1,18 @@
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
-import type { Queryable, Transaction } from "../db/client.ts";
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
+import { one, type Queryable, type Transaction } from "../db/client.ts";
 import {
   type AccountLock,
   lockOAuthGrantsOf,
@@ -21,6 +34,11 @@ const sessionLifetime = sql`make_interval(days => ${sessionLifetimeDays})`;
 const renewOncePerDayBelow = sql`make_interval(days => ${sessionLifetimeDays - 1})`;
 
 export const liveSession = gt(webSession.expiresAt, sql`now()`);
+
+export const endedWithPasswordSignIn = and(
+  liveSession,
+  or(isNull(webSession.openedWith), eq(webSession.openedWith, "password")),
+);
 
 export type ClientInfo = { ip: string | null; userAgent: string | null };
 
@@ -59,11 +77,38 @@ export async function endSession(
   return ended.length > 0;
 }
 
-export async function endSessionsOf(
+export function endSessions(db: Queryable, which: SQL | undefined) {
+  return db
+    .delete(webSession)
+    .where(
+      inArray(
+        webSession.idHash,
+        db
+          .select({ idHash: webSession.idHash })
+          .from(webSession)
+          .where(which)
+          .orderBy(asc(webSession.idHash))
+          .for("update"),
+      ),
+    )
+    .returning({ userId: webSession.userId });
+}
+
+export async function passwordSessionsOf(
   db: Queryable,
-  userId: string,
-): Promise<void> {
-  await db.delete(webSession).where(eq(webSession.userId, userId));
+  sessionId: string | null,
+) {
+  const yours = sessionId === null ? null : sha256(sessionId);
+  return one(
+    await db
+      .select({
+        sessions: count(),
+        people: countDistinct(webSession.userId),
+        includesYours: sql<boolean>`coalesce(bool_or(${webSession.idHash} = ${yours}), false)`,
+      })
+      .from(webSession)
+      .where(endedWithPasswordSignIn),
+  );
 }
 
 export async function endAccessOf(
@@ -71,7 +116,7 @@ export async function endAccessOf(
   userId: string,
   ending: GrantEnding,
 ): Promise<void> {
-  await endSessionsOf(tx, userId);
+  await endSessions(tx, eq(webSession.userId, userId));
   await lockOAuthGrantsOf(tx, userId);
   await endAgentGrants(tx, eq(oauthGrant.userId, userId), ending);
   await tx.delete(oauthGrant).where(eq(oauthGrant.userId, userId));

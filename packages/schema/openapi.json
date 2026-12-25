@@ -1644,6 +1644,49 @@
           }
         }
       },
+      "AuthPolicyState": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuthPolicy"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "passwordSessions": {
+                "type": "object",
+                "properties": {
+                  "sessions": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "people": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "includesYours": {
+                    "type": "boolean",
+                    "description": "Whether the session that sent this request is one of them. `false` for a token."
+                  }
+                },
+                "required": [
+                  "sessions",
+                  "people",
+                  "includesYours"
+                ],
+                "description": "The sessions that turning password sign-in off ends: those opened with a password, and those whose way in is not stored."
+              },
+              "canTurnOffPasswordSignIn": {
+                "type": "boolean",
+                "description": "Whether an active workspace owner has an identity at an enabled identity provider. While it is `false`, turning password sign-in off answers `sign-in-lockout`."
+              }
+            },
+            "required": [
+              "passwordSessions",
+              "canTurnOffPasswordSignIn"
+            ]
+          }
+        ]
+      },
       "AuthPolicy": {
         "type": "object",
         "properties": {
@@ -1654,6 +1697,26 @@
         },
         "required": [
           "passwordSignIn"
+        ]
+      },
+      "UpdatedAuthPolicy": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuthPolicyState"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sessionsEnded": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The sessions that this request ended. More than 0 only when it turned password sign-in from on to off."
+              }
+            },
+            "required": [
+              "sessionsEnded"
+            ]
+          }
         ]
       },
       "OAuthClientApproval": {
@@ -16162,7 +16225,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthPolicy"
+                  "$ref": "#/components/schemas/AuthPolicyState"
                 }
               }
             }
@@ -16214,11 +16277,11 @@
         },
         "responses": {
           "200": {
-            "description": "The policy now in force.",
+            "description": "The policy now in force. Turning password sign-in from on to off ends, in the same request, every session in `passwordSessions`, the caller's own included. Sessions from single sign-on and from a sign-in link stay.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthPolicy"
+                  "$ref": "#/components/schemas/UpdatedAuthPolicy"
                 }
               }
             }
@@ -16254,7 +16317,7 @@
             }
           },
           "409": {
-            "description": "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
+            "description": "sign-in-lockout: turning password sign-in off needs an enabled identity provider, and an active workspace owner with an identity at an enabled one. The `detail` says which is missing.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27053,7 +27116,7 @@
             }
           },
           "409": {
-            "description": "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
+            "description": "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included, or password sign-in is on and no active workspace owner has an identity at another enabled provider.",
             "content": {
               "application/problem+json": {
                 "schema": {

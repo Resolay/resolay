@@ -21,8 +21,10 @@ import {
   listUsersRoute,
   loginRoute,
   logoutRoute,
+  meRoute,
   type OidcIdentityProvider,
   sessionCookieName,
+  signInWithLinkTokenRoute,
   type User,
   unlinkIdentityRoute,
   updateAuthPolicyRoute,
@@ -913,6 +915,16 @@ async function passwordSignInOff(
 ): Promise<void> {
   const { config, prepared } = checklist;
   await check(
+    "The checklist's API session of the break-glass admin is opened with a sign-in link, so it stays",
+    async () => {
+      const { token } = await printedSignInLink(checklist);
+      await prepared.breakGlass.api.request(signInWithLinkTokenRoute, {
+        body: { token },
+      });
+      return "Signed in through the link";
+    },
+  );
+  await check(
     "An admin turns Password sign-in off under Settings > Administration > Security",
     () =>
       inWindow(checklist, async (page) => {
@@ -987,6 +999,20 @@ async function openSignInLink(page: Page, link: string): Promise<void> {
   });
 }
 
+async function printedSignInLink(checklist: Checklist) {
+  const { config, prepared } = checklist;
+  const { email } = prepared.breakGlass.account;
+  const output = await runCommand(
+    variable("BREAK_GLASS_COMMAND"),
+    config.commands.breakGlass,
+    ["--email", email],
+  );
+  const parsed = breakGlassOutputOf(output, email, config.resolayUrl);
+  if (!parsed.ok) throw new Error(parsed.problem);
+  checklist.redact.alsoHide(parsed.token);
+  return parsed;
+}
+
 async function breakGlassSignInLink(
   checklist: Checklist,
   { check, notRun }: Recorder,
@@ -1011,15 +1037,7 @@ async function breakGlassSignInLink(
   }
   let link = "";
   await check("The break-glass command prints a sign-in link", async () => {
-    const output = await runCommand(
-      variable("BREAK_GLASS_COMMAND"),
-      config.commands.breakGlass,
-      ["--email", email],
-    );
-    const parsed = breakGlassOutputOf(output, email, config.resolayUrl);
-    if (!parsed.ok) throw new Error(parsed.problem);
-    checklist.redact.alsoHide(parsed.token);
-    link = parsed.link;
+    link = (await printedSignInLink(checklist)).link;
     return expectedText.breakGlassLinkIntro(email);
   });
   await inWindow(checklist, async (page) => {
@@ -1116,6 +1134,21 @@ async function providerChecks(
 }
 
 async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
+  try {
+    return await writePasswordSignInBack(ledger);
+  } finally {
+    const totp = { codes: ledger.totpCodes, signal: interruption.signal };
+    await Promise.allSettled(
+      ledger.sessions.map(({ api, account }) =>
+        api
+          .request(meRoute)
+          .catch(() => signInWithResolayApi(api, account, totp)),
+      ),
+    );
+  }
+}
+
+async function writePasswordSignInBack(ledger: Ledger): Promise<string> {
   const wanted = ledger.passwordSignInBefore;
   if (wanted === null) return "not read, so not changed";
   const onOrOff = wanted ? "on" : "off";

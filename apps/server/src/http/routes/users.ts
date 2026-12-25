@@ -23,8 +23,10 @@ import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { startSession } from "../../auth/sessions.ts";
 import {
   applyPasswordSignIn,
+  authPolicyOf,
   holdPasswordSignIn,
   noProviderEnabled,
+  ownerNotLinked,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
@@ -363,10 +365,18 @@ export function registerUserRoutes(
     return c.json(result.user, 200);
   });
 
+  const authPolicy = (c: Context<AppEnv>) => {
+    const credential = c.get("caller")?.credential;
+    return authPolicyOf(
+      db,
+      credential?.kind === "session" ? credential.sessionId : null,
+    );
+  };
+
   app.openapi(getAuthPolicyRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
-    return c.json({ passwordSignIn: await passwordSignInOf(db) }, 200);
+    return c.json(await authPolicy(c), 200);
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
@@ -382,6 +392,10 @@ export function registerUserRoutes(
     if (settings === "sign-in-lockout") {
       return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
     }
-    return c.json({ passwordSignIn: settings.passwordSignIn }, 200);
+    if (settings === "owner-not-linked") {
+      return problem(c, "sign-in-lockout", { detail: ownerNotLinked });
+    }
+    const { sessionsEnded } = settings;
+    return c.json({ ...(await authPolicy(c)), sessionsEnded }, 200);
   });
 }

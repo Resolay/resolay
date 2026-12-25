@@ -51,6 +51,7 @@ import {
   memberPassword,
   setUpWorkspace,
   type Workspace,
+  withSessionsThatStay,
 } from "./fixtures.ts";
 import { identitiesOf } from "./sso-round-trip.ts";
 
@@ -2251,12 +2252,19 @@ describe("a SAML provider's configuration", () => {
     const metadata = `http://127.0.0.1:${port}/metadata`;
     const created = await create(workspace, {
       fields: { metadata },
-      ...(staleWrite === "disable" && {
-        enabled: true,
-        passwordSignIn: false,
-      }),
+      ...(staleWrite === "disable" && { enabled: true }),
     });
     const { id } = SamlIdentityProvider.parse(created.body);
+    if (staleWrite === "disable") {
+      await withSessionsThatStay(workspace);
+      const off = await send(
+        workspace.app,
+        "PATCH",
+        "/api/v1/admin/auth-policy",
+        { as: workspace.admin, body: { passwordSignIn: false } },
+      );
+      expect(off.status).toBe(200);
+    }
     const providerPath = `/api/v1/admin/identity-providers/${id}`;
     const as = workspace.admin;
     const refresh = () =>

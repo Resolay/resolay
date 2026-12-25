@@ -468,7 +468,7 @@ async function expectRestored(
   signedInAdmin?: Client,
 ): Promise<void> {
   const admin = signedInAdmin ?? (await world.api());
-  expect(await admin.request(getAuthPolicyRoute)).toEqual({
+  expect(await admin.request(getAuthPolicyRoute)).toMatchObject({
     passwordSignIn: true,
   });
   for (const person of [world.secondAdmin, world.member]) {
@@ -493,7 +493,7 @@ async function expectFailedPreflight(
   expectNoSecretIn(run);
   const admin = signedInAdmin ?? (await world.api());
   expect(await admin.requestAll(listIdentityProvidersRoute)).toEqual([]);
-  expect(await admin.request(getAuthPolicyRoute)).toEqual({
+  expect(await admin.request(getAuthPolicyRoute)).toMatchObject({
     passwordSignIn: true,
   });
 }
@@ -555,7 +555,8 @@ test.describe("the Authentik checklist script", () => {
       "pass: [redacted] has one identity at each provider",
     );
     expectNoSecretIn(run);
-    await expectRestored(world, admin);
+    const secondAdmin = await world.api(world.secondAdmin);
+    await expectRestored(world, secondAdmin);
     expect(world.idp.accessHeaderRequests).toBe(0);
     expect(world.gate.refusedRequests).toBe(0);
 
@@ -563,7 +564,7 @@ test.describe("the Authentik checklist script", () => {
       { AUTHENTIK_CHECKLIST_RESOLAY_URL: world.publicUrl.origin },
       ["--print-redirect-uris"],
     );
-    const providers = await admin.requestAll(listIdentityProvidersRoute);
+    const providers = await secondAdmin.requestAll(listIdentityProvidersRoute);
     expect(printed.stdout.trim().split("\n")).toEqual(
       providers
         .filter((provider) => provider.protocol === "oidc")
@@ -812,7 +813,7 @@ test.describe("the Authentik checklist script", () => {
     expect(world.idp.unknownRequests).toBe(0);
   });
 
-  test("a break-glass command that fails after password sign-in went off fails step 7, and password sign-in still comes back on, also when nobody reads the script's output any more", async () => {
+  test("a break-glass command that fails stops step 6 before password sign-in goes off, and step 7 is not run, also when nobody reads the script's output any more", async () => {
     world = await startWorld({
       memberEmailVerified: true,
       passwordOnIdentification: false,
@@ -834,10 +835,15 @@ test.describe("the Authentik checklist script", () => {
 
     expect(run.stdout).toBe("");
 
-    expect(stepOf(run, 6).status).toBe("pass");
-    expect(stepOf(run, 7)).toMatchObject({
+    expect(stepOf(run, 6)).toMatchObject({
       status: "fail",
       reason: expect.stringContaining("failed with exit code 3"),
+    });
+    expect(stepOf(run, 7).status).toBe("not-run");
+    expect(run.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: "already on, as before the run",
+      ok: true,
     });
     expect(run.exitCode).toBe(1);
     expectNoSecretIn(run);
@@ -974,9 +980,6 @@ test.describe("the Authentik checklist script", () => {
       passwordOnIdentification: false,
     });
     const { gate } = world;
-    const admin = await world.api();
-    const secondAdmin = await world.api(world.secondAdmin);
-    const member = await world.api(world.member);
     let delayed: (() => Promise<Response>) | undefined;
     const applied: boolean[] = [];
     gate.intercept.set(
@@ -1014,7 +1017,10 @@ test.describe("the Authentik checklist script", () => {
       ok: false,
     });
     expect(run.exitCode).toBe(1);
-    expect(await admin.request(getAuthPolicyRoute)).toEqual({
+    const admin = await world.api();
+    const secondAdmin = await world.api(world.secondAdmin);
+    const member = await world.api(world.member);
+    expect(await admin.request(getAuthPolicyRoute)).toMatchObject({
       passwordSignIn: true,
     });
     expect(await secondAdmin.requestAll(listIdentitiesRoute)).toMatchObject([
@@ -1082,7 +1088,7 @@ test.describe("the Authentik checklist script", () => {
       },
     });
 
-    expect(stepOf(run, 7)).toMatchObject({
+    expect(stepOf(run, 6)).toMatchObject({
       status: "fail",
       reason: expect.stringContaining("was stopped"),
     });
