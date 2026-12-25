@@ -46,7 +46,6 @@ export async function applyPasswordSignIn(
   passwordSignIn: boolean,
   by: { userId: string; client: ClientInfo },
 ): Promise<WorkspaceSettings | "sign-in-lockout"> {
-  await lockPasswordSignIn(tx);
   if (!(await membersCanSignIn(tx, passwordSignIn))) return "sign-in-lockout";
   await audit(tx, {
     action: "setPolicy",

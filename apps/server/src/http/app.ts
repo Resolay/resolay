@@ -10,7 +10,7 @@ import type pg from "pg";
 import type { Database } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
 import { queryFailure } from "../db/query-failure.ts";
-import type { EgressAllowList } from "../events/egress.ts";
+import { type EgressAllowList, NameTimeoutError } from "../events/egress.ts";
 import type { GitHubLink } from "../github/client.ts";
 import type { SecretKey } from "../secret-box.ts";
 import {
@@ -81,9 +81,17 @@ export function createApp(dependencies: AppDependencies) {
   const { pool, db, publicUrl, trustedProxies, now } = dependencies;
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
   app.onError((error, c) => {
+    if (error instanceof HTTPException && error.status === 403) {
+      return problem(c, "forbidden");
+    }
     if (error instanceof HTTPException && error.status < 500) {
       return problem(c, "validation", {
         errors: [{ in: "body", pointer: "", detail: error.message }],
+      });
+    }
+    if (error instanceof NameTimeoutError) {
+      return problem(c, "egress-blocked", {
+        detail: "The name in the URL did not resolve in time.",
       });
     }
     process.stderr.write(`${queryFailure(error) ?? error.stack ?? error}\n`);

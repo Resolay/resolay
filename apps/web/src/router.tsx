@@ -3,6 +3,7 @@ import {
   IdentityLinkResult,
   oauthConsentPagePath,
   SsoDenyReason,
+  type TeamViewType,
 } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -43,6 +44,7 @@ import {
 import { ApiKeysScreen, loadApiKeys } from "./screens/api-keys.tsx";
 import { AuditLogScreen, loadAuditLog } from "./screens/audit-log.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
+import { GitHubScreen } from "./screens/github.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { loadMembers, MembersScreen } from "./screens/members.tsx";
@@ -185,10 +187,14 @@ const emailUnsubscribeRoute = createRoute({
   },
 });
 
-function signInRedirect(location: ParsedLocation) {
+function signInRedirect({ href, pathname, search }: ParsedLocation) {
+  const back =
+    pathname === "/settings/admin/github" && "code" in search
+      ? `${pathname}?code=unused&state=unused`
+      : href;
   return redirect({
     to: "/sign-in",
-    search: location.href === "/" ? {} : { redirect: location.href },
+    search: back === "/" ? {} : { redirect: back },
   });
 }
 
@@ -321,26 +327,35 @@ const projectRoute = createRoute({
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        href: `/teams/${encodeURIComponent(project.key)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+        href: `${location.pathname.replace(/^\/teams\/[^/]+/i, `/teams/${encodeURIComponent(project.key)}`)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
         replace: true,
       });
     }
     return { project };
   },
-  loader: async ({ context: { queryClient, project } }) => {
-    if (project === undefined) return null;
-    await loadProject(queryClient, project);
-    return project.id;
-  },
-  component: function ProjectRoute() {
-    return (
-      <ProjectScreen
-        projectId={projectRoute.useLoaderData()}
-        layout={projectRoute.useSearch().view}
-      />
-    );
-  },
 });
+
+function teamViewRoute<Path extends string>(
+  path: Path,
+  viewType: TeamViewType,
+) {
+  return createRoute({
+    getParentRoute: () => projectRoute,
+    path,
+    loader: ({ context: { queryClient, project } }) =>
+      project && loadProject(queryClient, project, viewType),
+    component: function TeamViewRoute() {
+      const { project } = projectRoute.useRouteContext();
+      return (
+        <ProjectScreen
+          projectId={project?.id ?? null}
+          viewType={viewType}
+          layout={projectRoute.useSearch().view}
+        />
+      );
+    },
+  });
+}
 
 const legacyProjectRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -551,6 +566,19 @@ const webhooksRoute = createRoute({
   component: WebhooksScreen,
 });
 
+const githubRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/admin/github",
+  ...adminScreen,
+  validateSearch: ({ code, state }: Record<string, unknown>) =>
+    typeof code === "string" && typeof state === "string"
+      ? { code, state }
+      : {},
+  component: function GitHubRoute() {
+    return <GitHubScreen returned={githubRoute.useSearch()} />;
+  },
+});
+
 const webhookRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/admin/webhooks/$id",
@@ -605,7 +633,11 @@ const routeTree = rootRoute.addChildren([
     activityRoute,
     outcomesRoute,
     outcomeRoute,
-    projectRoute,
+    projectRoute.addChildren([
+      teamViewRoute("/", "allTasks"),
+      teamViewRoute("/active", "activeTasks"),
+      teamViewRoute("/backlog", "backlog"),
+    ]),
     legacyProjectRoute,
     taskRoute,
     settingsRoute.addChildren([
@@ -622,6 +654,7 @@ const routeTree = rootRoute.addChildren([
       ]),
       webhooksRoute,
       webhookRoute,
+      githubRoute,
       agentsRoute,
       agentRoute,
       auditLogRoute,

@@ -1,6 +1,6 @@
 {
-  "id": "736e5806-e98d-4ceb-9c3a-d69a4ec5bdaf",
-  "prevId": "cb977875-48f4-42cb-a004-75dc2af88b41",
+  "id": "d55cd2bc-7abc-40b7-9b20-60df33a89a9e",
+  "prevId": "cba3ec17-0f77-44d1-860d-b2befeab66c5",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -5855,7 +5855,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "task_pull_request_pull_request": {
+          "name": "task_pull_request_pull_request",
+          "columns": [
+            {
+              "expression": "pull_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "task_pull_request_task_id_task_id_fk": {
           "name": "task_pull_request_task_id_task_id_fk",

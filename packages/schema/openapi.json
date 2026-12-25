@@ -3669,6 +3669,12 @@
         ],
         "description": "Keeps the direct children of this task."
       },
+      "PullRequestUrl": {
+        "type": "string",
+        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
+        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
+        "example": "https://github.com/acme/web/pull/128"
+      },
       "TaskSort": {
         "type": "string",
         "enum": [
@@ -4403,12 +4409,6 @@
         ],
         "additionalProperties": false,
         "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
-      },
-      "PullRequestUrl": {
-        "type": "string",
-        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
-        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
-        "example": "https://github.com/acme/web/pull/128"
       },
       "TaskDetail": {
         "allOf": [
@@ -14074,7 +14074,7 @@
             }
           },
           "429": {
-            "description": "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "description": "Too many failed sign-ins for this email, from this address, or with this known browser cookie. Retry after the `Retry-After` header. `detail` says how many minutes that is. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds to wait before retrying.",
@@ -22258,6 +22258,15 @@
           },
           {
             "schema": {
+              "$ref": "#/components/schemas/PullRequestUrl"
+            },
+            "required": false,
+            "description": "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
+            "name": "pullRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": [
                 "integer",
                 "null"
@@ -22285,10 +22294,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
+              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it."
             },
             "required": false,
-            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
+            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it.",
             "name": "q",
             "in": "query"
           },
