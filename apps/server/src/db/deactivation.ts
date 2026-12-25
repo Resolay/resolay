@@ -33,5 +33,5 @@ export async function deactivateActor(
       reason: "agent-deactivated",
     });
   }
-  return returnDelegatedTasks(tx, target, "deactivated", null);
+  return returnDelegatedTasks(tx, [target], "deactivated", null);
 }

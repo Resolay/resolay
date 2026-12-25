@@ -25,9 +25,10 @@ import {
   updateTeamRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
+import { audit } from "../../auth/audit.ts";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
-import { lockTeams } from "../../db/held-teams.ts";
+import { holdTeamForVisibility, lockTeams } from "../../db/held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
@@ -60,7 +61,9 @@ import {
   authorize,
   authorizeHuman,
   authorizeSession,
+  authorizeVisibilityChange,
   authorizeVisit,
+  clientInfo,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
@@ -171,22 +174,26 @@ export function registerProjectRoutes(
   });
 
   registerTeamRoute(app, [updateProjectRoute, updateTeamRoute], async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const change = c.req.valid("json");
+    const { visibility } = change;
+    const auth =
+      visibility === undefined
+        ? authorize(c, "tasks:write")
+        : authorizeVisibilityChange(c);
     if ("denied" in auth) return auth.denied;
     const { actor: me } = auth.caller;
-    const { key } = c.req.valid("param");
-    const change = c.req.valid("json");
+    const team = projectKeyIs(c.req.valid("param").key);
     const { result } = await transactWithEvents<
       ProjectRefusal | { problem: "project-key-taken" } | Project
     >(db, async (tx) => {
-      await holdCallerRole(tx, auth.caller);
-      const lookup = await projectFor(
-        tx,
-        auth.caller,
-        projectKeyIs(key),
-        "manage",
-        { lock: change.key === undefined ? "no key update" : "update" },
-      );
+      const delegates =
+        visibility === undefined
+          ? []
+          : await holdTeamForVisibility(tx, auth.caller, team, visibility);
+      if (visibility === undefined) await holdCallerRole(tx, auth.caller);
+      const lookup = await projectFor(tx, auth.caller, team, "manage", {
+        lock: change.key === undefined ? "no key update" : "update",
+      });
       if ("problem" in lookup) return { result: lookup, events: [] };
       const { row: before, myRole } = lookup.found;
       if (
@@ -207,6 +214,24 @@ export function registerProjectRoutes(
             );
       const after = toProjectSnapshot(row);
       const previous = previousValues(toProjectSnapshot(before), after);
+      if (previous.visibility !== undefined) {
+        await audit(tx, {
+          action: "teamVisibilityChange",
+          outcome: "success",
+          actorId: me.id,
+          userId: me.id,
+          client: clientInfo(c),
+          detail: {
+            teamId: row.id,
+            from: before.visibility,
+            to: row.visibility,
+          },
+        });
+      }
+      const returned =
+        previous.visibility === "public"
+          ? await returnDelegatedTasks(tx, delegates, "closed", row.id)
+          : [];
       return {
         result: toProject({ row, myRole }),
         events:
@@ -220,6 +245,7 @@ export function registerProjectRoutes(
                   { object: after, previous },
                   after.id,
                 ),
+                ...returned,
               ],
       };
     });
@@ -379,7 +405,7 @@ export function registerProjectRoutes(
           );
           const returned = await returnDelegatedTasks(
             tx,
-            target,
+            [target],
             "left",
             projectId,
           );

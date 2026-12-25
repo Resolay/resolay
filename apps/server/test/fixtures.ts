@@ -11,6 +11,7 @@ import {
   oauthAuthorizationRequestMaxLength,
   Project,
   type ProjectRole,
+  type TeamVisibility,
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
@@ -214,6 +215,18 @@ export async function createProject(
   });
   expect(sent.status).toBe(201);
   return Project.parse(sent.body);
+}
+
+export function changeVisibility(
+  { app }: Workspace,
+  as: Credentials,
+  key: string,
+  visibility: TeamVisibility,
+): Promise<Sent> {
+  return send(app, "PATCH", `/api/v1/teams/${key}`, {
+    as,
+    body: { visibility },
+  });
 }
 
 export async function setMember(

@@ -3,12 +3,13 @@ type Visibility = "private" | "public";
 type Write = { holdsHead: boolean; teamPublic: boolean | null; done: boolean };
 type Entry =
   | { by: Writer; teamPublic: boolean }
-  | { by: "change"; to: Visibility };
+  | { by: "change"; to: Visibility; teamPublic: boolean };
 
 const mutation = {};
 const visibilityOptions = {
   readBeforeHeadLock: false,
   matchCurrentVisibility: false,
+  storeNewVisibilityOnChange: false,
   ...mutation,
 };
 
@@ -62,16 +63,20 @@ export const lockHeadForChange = () => {
 export const commitChange = () => {
   if (!change?.holdsHead) return;
   visibility = change.to;
-  log.push({ by: "change", to: change.to });
+  log.push({
+    by: "change",
+    to: change.to,
+    teamPublic:
+      !visibilityOptions.storeNewVisibilityOnChange || change.to === "public",
+  });
   headHolder = null;
   change = null;
 };
 
 const selects = (entry: Entry) =>
-  entry.by !== "change" &&
-  (visibilityOptions.matchCurrentVisibility
+  entry.by !== "change" && visibilityOptions.matchCurrentVisibility
     ? visibility === "public"
-    : entry.teamPublic);
+    : entry.teamPublic;
 
 const queue = (position: number) => {
   if (!queued.includes(position)) queued.push(position);
@@ -109,12 +114,12 @@ export const teamPublicMatchesLogOrder = () => {
   });
 };
 
-export const webhookQueuesPublicTimeEvents = () => {
+export const webhookQueuesPublicTimeAndChanges = () => {
   let current: Visibility = "private";
   return log.every((entry, position) => {
     if (entry.by === "change") current = entry.to;
     const isQueued = queued.includes(position);
-    return entry.by !== "change" && current === "public"
+    return entry.by === "change" || current === "public"
       ? isQueued || position >= webhook.fanoutThrough
       : !isQueued;
   });

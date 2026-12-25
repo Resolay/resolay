@@ -472,6 +472,50 @@ test("GET /events keeps related tasks of unjoined public teams hidden, also afte
   ).toBe(404);
 }, 60_000);
 
+test("GET /events shows a person who has not joined a public team the related tasks of that team, until they move out of it", async () => {
+  const workspace = await setUpWorkspace();
+  const lead = await addUser(workspace, "lead");
+  const noah = await addUser(workspace, "noah");
+  const as = lead.credentials;
+  const ops = await createProject(workspace, as, "OPS");
+  const next = await createProject(workspace, as, "NEXT");
+  const secret = await createProject(workspace, as, "SEC");
+  await setVisibility(workspace, ops.id, lead.id, "public");
+  await setVisibility(workspace, next.id, lead.id, "public");
+  const inOps = (title: string) =>
+    newTask(workspace, as, { projectId: ops.id, title });
+  const waiting = await inOps("Waiting");
+  const blocker = await inOps("Blocker");
+  expect((await link(workspace, as, waiting.id, blocker.id)).status).toBe(201);
+  written(
+    await patchTask(workspace, as, blocker.id, {
+      statusId: await statusIdOf(workspace, "OPS", "completed"),
+    }),
+  );
+  await commentOn(workspace, as, waiting.id, "Look at this @noah");
+  const neighbours = async () => {
+    const res = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/events?types=task.unblocked,comment.created&limit=50",
+      { as: noah.credentials },
+    );
+    return EventsPage.parse(res.body).data.map((each) =>
+      each.type === "task.unblocked"
+        ? each.data.blockers
+        : each.type === "comment.created" && each.data.context?.graph.blockers,
+    );
+  };
+  const shown = { id: blocker.id, projectId: ops.id };
+  expect(await neighbours()).toMatchObject([[shown], [shown]]);
+
+  const hidden = { id: blocker.id, hidden: true };
+  for (const { id: projectId } of [next, secret]) {
+    written(await patchTask(workspace, as, blocker.id, { projectId }));
+    expect(await neighbours()).toEqual([[hidden], [hidden]]);
+  }
+}, 60_000);
+
 test("GET /connection-events shows a non-owner admin tasks of a public team and hides them once private", async () => {
   const workspace = await setUpWorkspace();
   const lead = await addUser(workspace, "lead");
