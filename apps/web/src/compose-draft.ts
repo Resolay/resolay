@@ -53,7 +53,7 @@ export function forgetComposeDraft(): void {
 }
 
 export function hasContent(draft: ComposeDraft): boolean {
-  return draft.title.trim() !== "" || draft.description.trim() !== "";
+  return `${draft.title}${draft.description}${draft.dueOn ?? ""}`.trim() !== "";
 }
 
 export function inProject(

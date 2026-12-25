@@ -403,7 +403,10 @@ function Properties({
   );
   const pickerState = (name: "status" | "priority" | "due") => ({
     open: picker === name,
-    onOpenChange: (open: boolean) => setPicker(open ? name : null),
+    onOpenChange: (open: boolean) => {
+      if (open) (document.activeElement as HTMLElement).blur();
+      setPicker(open ? name : null);
+    },
   });
   const actorName = useActorNames();
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
