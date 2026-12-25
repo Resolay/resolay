@@ -21,6 +21,7 @@ import {
   refreshRoleWhenForbidden,
 } from "./audit-access.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
+import { forgetCommentDrafts } from "./comment-draft.ts";
 import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity } from "./connectivity.ts";
 import { createAppRouter } from "./router.tsx";
@@ -35,7 +36,9 @@ const queryClient: QueryClient = new QueryClient({
   queryCache: new QueryCache({
     onSuccess: (data, query) => {
       if (query.queryHash === hashKey(meQuery.queryKey)) {
-        forgetAuditDenialForOtherUser(queryClient, (data as { id: string }).id);
+        const userId = (data as { id: string }).id;
+        forgetAuditDenialForOtherUser(queryClient, userId);
+        forgetCommentDrafts(userId);
       }
     },
     onError: (error, query) => {
@@ -57,10 +60,11 @@ const queryClient: QueryClient = new QueryClient({
   }),
 });
 
-startOverWhenTold(() => {
+startOverWhenTold((nextPerson) => {
   app.unmount();
   queryClient.clear();
   forgetComposeDraft();
+  forgetCommentDrafts(nextPerson);
 }, checkTheSession);
 
 const router = createAppRouter(queryClient);

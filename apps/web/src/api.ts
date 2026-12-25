@@ -80,7 +80,7 @@ import {
   workerSavesTheRequest,
 } from "./connectivity.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
-import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
+import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { savedAnswerReasonOf } from "./offline.ts";
 import {
@@ -544,13 +544,19 @@ export const inboxQuery = queryOptions({
 
 export const unreadInboxBadgeQuery = queryOptions({
   queryKey: ["notifications", "unread-count"],
-  queryFn: async ({ signal }) =>
-    unreadBadgeOf(
+  queryFn: async ({ client, signal }) => {
+    const badge = unreadBadgeOf(
       await api.request(listNotificationsRoute, {
         query: { unreadOnly: "true", limit: unreadBadgePageSize },
         signal,
       }),
-    ),
+    );
+    const held = client.getQueryData(inboxQuery.queryKey);
+    if (held !== undefined && unreadCountOf(undefined, held) !== badge) {
+      void client.invalidateQueries({ queryKey: inboxQuery.queryKey });
+    }
+    return badge;
+  },
   refetchInterval: 30_000,
 });
 
