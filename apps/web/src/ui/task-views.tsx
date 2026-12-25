@@ -27,6 +27,7 @@ import type {
 } from "../task-list.ts";
 import { identifierWidth } from "../task-list.ts";
 import { FormAlert } from "./form-alert.tsx";
+import { PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
@@ -262,6 +263,15 @@ export function TaskPropertySummary({
       {task.isBlocked ? (
         <span className="shrink-0 text-xs text-danger">Blocked</span>
       ) : null}
+      {task.pullRequestCount === 0 ? null : (
+        <span className="flex shrink-0 items-center gap-0.5 text-xs text-ink-muted">
+          <PullRequestIcon />
+          {task.pullRequestCount}
+          <span className="sr-only">
+            {task.pullRequestCount === 1 ? " pull request" : " pull requests"}
+          </span>
+        </span>
+      )}
     </span>
   );
 }

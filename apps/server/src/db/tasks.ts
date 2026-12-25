@@ -43,7 +43,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
+import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
 import {
   type DependencyEdits,
   type DependencyField,
@@ -84,13 +84,14 @@ import {
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
 import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
-import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
+import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
   projectFor,
   projectKeyIs,
-  reachesEveryTeam,
+  readsTeam,
   statusesOf,
+  type TeamReader,
 } from "./projects.ts";
 import { linksOf, lockPullRequests, saveLinks } from "./pull-requests.ts";
 import {
@@ -160,7 +161,7 @@ const taskColumns = {
 function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
   db: Queryable,
   extra?: Extra,
-  reader?: OutcomeReader,
+  reader?: TeamReader,
 ) {
   return db
     .select({
@@ -239,19 +240,13 @@ function refCondition(ref: TaskRef): SQL {
 }
 
 export function visibleTo(
-  reader: Reader,
+  reader: TeamReader,
   projectId: AnyColumn = task.projectId,
 ): SQL {
-  return or(
-    reachesEveryTeam(reader),
-    inArray(
-      projectId,
-      sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${reader.actor.id})`,
-    ),
-  ) as SQL;
+  return readsTeam(reader, projectId);
 }
 
-export function readableBy(reader: Reader): SQL<boolean> {
+export function readableBy(reader: TeamReader): SQL<boolean> {
   return sql<boolean>`${visibleTo(reader)}`;
 }
 
@@ -638,7 +633,7 @@ async function lockOutcomeAtDestination(
   const reader = await callerInSnapshot(tx, caller);
   if (
     !reader ||
-    (!members.has(reader.actor.id) && !actsAsWorkspaceAdmin(reader))
+    (!members.has(reader.actor.id) && !actsAsWorkspaceOwner(reader))
   )
     return null;
   const [requestedOutcome] =
@@ -1107,7 +1102,7 @@ export async function updateTask(
     const current = await callerInSnapshot(tx, caller);
     if (
       !current ||
-      (!members.has(current.actor.id) && !actsAsWorkspaceAdmin(current))
+      (!members.has(current.actor.id) && !actsAsWorkspaceOwner(current))
     ) {
       return { refusal: { problem: "not-found" } };
     }

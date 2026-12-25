@@ -3066,7 +3066,7 @@
           "replaceProjectLabels": {
             "type": "boolean",
             "default": false,
-            "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
+            "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. The caller must be able to manage each of those projects, or the answer is `403 forbidden`. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
           },
           "teamId": {
             "anyOf": [
@@ -5837,7 +5837,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The project of an `allTasks` view. Null for the other view types."
+            "description": "The project of an `allTasks`, `activeTasks` or `backlog` view. Null for the other view types."
           },
           "preferences": {
             "$ref": "#/components/schemas/ViewPreferencesValues"
@@ -5887,12 +5887,14 @@
         "type": "string",
         "enum": [
           "allTasks",
+          "activeTasks",
+          "backlog",
           "myTasks",
           "myTasksCreatedByMe",
           "myTasksSubscribedTo",
           "myTasksActivity"
         ],
-        "description": "`allTasks` is a project's task view. The others are the tabs of My tasks."
+        "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks."
       },
       "ViewPreferencesValues": {
         "type": "object",
@@ -5964,6 +5966,164 @@
                 "type": "string",
                 "enum": [
                   "allTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
+                  },
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "project": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  {
+                    "description": "A project key, or a key the project used before."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences",
+              "project"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "activeTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
+                  },
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "project": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  {
+                    "description": "A project key, or a key the project used before."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences",
+              "project"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "backlog"
                 ]
               },
               "preferences": {
@@ -6284,7 +6444,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Each view type takes only its own keys and values. `allTasks` needs `project`, and the other view types take none."
+        "description": "Each view type takes only its own keys and values. `allTasks`, `activeTasks` and `backlog` need `project`, and the other view types take none."
       },
       "UpdateViewPreferences": {
         "type": "object",
@@ -20492,7 +20652,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists them.",
+            "description": "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists those the caller can read, and `hiddenTaskCount` counts the others.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20610,7 +20770,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. When only project labels hold the new name of a workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: some tasks would carry two labels of the label's group, through the move or through the conversion; the problem's `tasks` lists them.",
+            "description": "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. When only project labels hold the new name of a workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: some tasks would carry two labels of the label's group, through the move or through the conversion; the problem's `tasks` lists those the caller can read, and `hiddenTaskCount` counts the others.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24763,7 +24923,7 @@
               "$ref": "#/components/schemas/ViewType"
             },
             "required": true,
-            "description": "`allTasks` is a project's task view. The others are the tabs of My tasks.",
+            "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks.",
             "name": "viewType",
             "in": "query"
           },
@@ -24774,12 +24934,12 @@
                   "$ref": "#/components/schemas/ProjectKey"
                 },
                 {
-                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, `activeTasks` and `backlog`, and refused for the other view types."
                 }
               ]
             },
             "required": false,
-            "description": "For allTasks, provide either project or team. Other views take neither.",
+            "description": "For allTasks, activeTasks and backlog, provide either project or team. Other views take neither.",
             "name": "project",
             "in": "query"
           },
@@ -24790,12 +24950,12 @@
                   "$ref": "#/components/schemas/ProjectKey"
                 },
                 {
-                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, `activeTasks` and `backlog`, and refused for the other view types."
                 }
               ]
             },
             "required": false,
-            "description": "Alias for project. For allTasks, provide either project or team. Other views take neither.",
+            "description": "Alias for project. For allTasks, activeTasks and backlog, provide either project or team. Other views take neither.",
             "name": "team",
             "in": "query"
           }

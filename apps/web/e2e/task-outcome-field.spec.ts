@@ -262,6 +262,10 @@ test("set, change and clear the project with the keyboard, and remove an archive
   await signIn(page, admin);
   await page.goto(`/tasks/${task.identifier}`);
   const picker = () => page.getByRole("button", { name: /^Project:/ });
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link")
+    .focus();
   await tabTo(page, picker());
   const options = projectsAnswered(page, team.key);
   await page.keyboard.press("Enter");

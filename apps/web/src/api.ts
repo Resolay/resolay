@@ -364,7 +364,7 @@ export function taskQuery(identifier: string) {
     queryFn: keepingANewerShownTask(({ signal }) =>
       api.request(getTaskRoute, {
         params: { ref: identifier },
-        query: { include: "relay,graph" },
+        query: { include: "relay,graph,pullRequests" },
         signal,
       }),
     ),

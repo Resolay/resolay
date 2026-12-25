@@ -589,6 +589,89 @@ describe("view preferences", () => {
     expect(await stored()).toEqual([both]);
   });
 
+  test("the views of all, active and backlog tasks of a project each keep their own settings and their own shared default", async () => {
+    const { workspace, ada, eng } = await engWithMember();
+    const settings = {
+      allTasks: { layout: "list", showEmptyGroupsList: true },
+      activeTasks: { layout: "board", taskGrouping: "priority" },
+      backlog: { viewOrdering: "dateCreated", fieldAssignee: false },
+    };
+    const views = Object.keys(settings) as (keyof typeof settings)[];
+    const saved = new Map<string, ViewPreferences[]>();
+    for (const viewType of views) {
+      expect(
+        await records(
+          workspace,
+          ada.credentials,
+          `viewType=${viewType}&project=ENG`,
+        ),
+      ).toEqual([]);
+      const own = await created(workspace, ada.credentials, {
+        type: "user",
+        viewType,
+        project: "ENG",
+        preferences: settings[viewType],
+      });
+      expect(own).toMatchObject({
+        viewType,
+        projectId: eng.id,
+        preferences: settings[viewType],
+      });
+      const shared = await created(workspace, ada.credentials, {
+        type: "workspace",
+        viewType,
+        team: "ENG",
+        preferences: { fieldPriority: viewType === "backlog" },
+      });
+      saved.set(viewType, [own, shared]);
+    }
+
+    const [active] = saved.get("activeTasks") ?? [];
+    const patched = await patch(
+      workspace,
+      ada.credentials,
+      active?.id as string,
+      { layout: "list" },
+    );
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    saved.get("activeTasks")?.splice(0, 1, patched.body as ViewPreferences);
+    for (const viewType of views) {
+      expect(
+        await records(
+          workspace,
+          ada.credentials,
+          `viewType=${viewType}&project=ENG`,
+        ),
+      ).toEqual(saved.get(viewType));
+    }
+  });
+
+  test.each(["activeTasks", "backlog"])(
+    "the %s view answers 400 without a project, and 404 for a project the caller cannot see",
+    async (viewType) => {
+      const { workspace, bob } = await engWithMember();
+      const body = { type: "user", viewType, preferences: {} };
+      refused(await create(workspace, workspace.admin, body), "validation");
+      refused(
+        await read(workspace, workspace.admin, `viewType=${viewType}`),
+        "validation",
+      );
+      refused(
+        await create(workspace, bob.credentials, { ...body, project: "ENG" }),
+        "not-found",
+      );
+      refused(
+        await read(
+          workspace,
+          bob.credentials,
+          `viewType=${viewType}&project=ENG`,
+        ),
+        "not-found",
+      );
+      expect(await storedCount(workspace)).toBe(0);
+    },
+  );
+
   test("a stored key or value the release no longer accepts is dropped on read, and the stored record is not rewritten", async () => {
     const { workspace, ada } = await engWithMember();
     const record = await created(workspace, ada.credentials, {
