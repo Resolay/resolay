@@ -379,3 +379,55 @@ test("a change to an agent's secret, webhook or app connections and the restorin
     url: webhook.url,
   });
 }, 30_000);
+
+test("a change that waits while its caller becomes a workspace owner is decided for an owner", async () => {
+  const { workspace, app, owner, ada, webhook, onAgent } =
+    await agentInAPrivateAndAPublicTeam();
+  const whileBecomingOwner = (
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<Sent> =>
+    requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = true WHERE actor_id = ${ada.id}`,
+        ),
+      request: () =>
+        send(app, method, `/api/v1/${path}`, { as: ada.credentials, body }),
+    }).finally(() =>
+      workspace.pool.query(
+        "UPDATE app_user SET owner = false WHERE actor_id = $1",
+        [ada.id],
+      ),
+    );
+  const byId = `webhooks/${webhook.id}`;
+  const ofAgent = `agents/${webhook.ownerId}`;
+  for (const [method, path, body, status] of [
+    ["PATCH", byId, moved, 200],
+    ["POST", `${byId}/rotate-secret`, undefined, 200],
+    ["POST", `${byId}/replay`, { fromSeq: 1 }, 202],
+    ["POST", `${byId}/ping`, undefined, 202],
+    ["DELETE", byId, undefined, 204],
+    ["PUT", `${ofAgent}/webhook`, moved, 201],
+    ["POST", `${ofAgent}/rotate-secret`, undefined, 200],
+    ["DELETE", `${ofAgent}/webhook`, undefined, 204],
+  ] as const) {
+    const refused = await send(app, method, `/api/v1/${path}`, {
+      as: ada.credentials,
+      body,
+    });
+    expect(refused.status, `${method} ${path}`).toBeGreaterThanOrEqual(403);
+    const sent = await whileBecomingOwner(method, path, body);
+    expect(sent.status, `${method} ${path}`).toBe(status);
+  }
+  const suspend = await onAgent(owner, "PATCH", "", { deactivated: true });
+  const restore = await whileBecomingOwner("PATCH", ofAgent, {
+    deactivated: false,
+  });
+  expect([suspend.status, restore.status, restore.body]).toMatchObject([
+    200,
+    200,
+    { deactivatedAt: null },
+  ]);
+}, 30_000);

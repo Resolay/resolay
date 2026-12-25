@@ -220,9 +220,9 @@ export function registerWebhookRoutes(
       return problem(c, "egress-blocked");
     }
     const row = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       if (Object.keys(change).length === 0) {
-        return findOwned(tx, auth.caller, id);
+        return findOwned(tx, caller, id);
       }
       const [updated] = await tx
         .update(webhookSubscription)
@@ -230,7 +230,7 @@ export function registerWebhookRoutes(
           ...settings,
           ...(url && destinationUpdate(secretKey, url, customHeaders)),
         })
-        .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
+        .where(and(eq(webhookSubscription.id, id), ownedBy(caller)))
         .returning();
       return updated;
     });
@@ -242,13 +242,13 @@ export function registerWebhookRoutes(
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
     const deleted = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       return tx
         .delete(webhookSubscription)
         .where(
           and(
             eq(webhookSubscription.id, c.req.valid("param").id),
-            ownedBy(auth.caller),
+            ownedBy(caller),
           ),
         )
         .returning({ id: webhookSubscription.id });
@@ -262,7 +262,7 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const secret = newSecret();
     const row = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       const [current] = await tx
         .select({
           id: webhookSubscription.id,
@@ -272,7 +272,7 @@ export function registerWebhookRoutes(
         .where(
           and(
             eq(webhookSubscription.id, c.req.valid("param").id),
-            ownedBy(auth.caller),
+            ownedBy(caller),
           ),
         )
         .for("update");
@@ -329,7 +329,9 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { fromSeq, toSeq } = c.req.valid("json");
-    const subscription = await findOwned(db, auth.caller, id);
+    const subscription = await db.transaction(async (tx) =>
+      findOwned(tx, await holdScope(tx, auth.caller), id),
+    );
     if (!subscription) return problem(c, "not-found");
     const [oldest] = await db.select({ seq: min(event.seq) }).from(event);
     if (oldest?.seq == null || fromSeq < oldest.seq) {
@@ -395,8 +397,8 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { result, seqs } = await transactWithEvents(db, async (tx) => {
-      await holdScope(tx, auth.caller);
-      const subscription = await findOwned(tx, auth.caller, id);
+      const caller = await holdScope(tx, auth.caller);
+      const subscription = await findOwned(tx, caller, id);
       if (!subscription) return { result: false, events: [] };
       return {
         result: true,
