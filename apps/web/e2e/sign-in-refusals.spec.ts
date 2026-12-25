@@ -1,10 +1,12 @@
+import { randomBytes } from "node:crypto";
 import {
+  loginRoute,
   problemCatalog,
   problemMediaType,
   problemType,
   ssoDenyDetail,
 } from "@resolay/schema";
-import { newReader, workspace } from "./people.ts";
+import { fromTheApp, newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
@@ -29,6 +31,26 @@ test("a sign-in refused with 429 too-many-attempts shows the server's title", as
   await page.getByLabel("Password").fill("any password");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText(tooManyAttempts.title)).toBeVisible();
+});
+
+test("after ten failed sign-ins for an email from elsewhere, the sign-in page says how many minutes to wait and that a browser which signed in before still works", async ({
+  page,
+}) => {
+  const email = `nobody-${randomBytes(4).toString("hex")}@example.test`;
+  const password = "not the password";
+  const elsewhere = fromTheApp();
+  for (let failed = 0; failed < 10; failed++) {
+    await expect(
+      elsewhere.request(loginRoute, { body: { email, password } }),
+    ).rejects.toMatchObject({ slug: "invalid-credentials" });
+  }
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    /^Too many failed sign-ins\. Try again in \d+ minutes\. If you have signed in to this account in another browser, you can still sign in there\.$/,
+  );
 });
 
 for (const reason of ["state-mismatch", "session-changed"] as const) {
