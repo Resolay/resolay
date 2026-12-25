@@ -1,0 +1,1211 @@
+import { createHash } from "node:crypto";
+import { type Event, type Task, TaskDetail } from "@resolay/schema";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { database } from "../src/db/client.ts";
+import { deleteGitHubApp } from "../src/db/github.ts";
+import { claimPullRequest, storeRead } from "../src/db/pull-requests.ts";
+import { dispatchOnce } from "../src/events/dispatcher.ts";
+import { systemActor } from "../src/events/log.ts";
+import { githubLink } from "../src/github/client.ts";
+import { readDuePullRequest, startReader } from "../src/github/reader.ts";
+import { repositoryLister } from "../src/http/routes/github.ts";
+import {
+  type Credentials,
+  dispatcherFor,
+  loopbackAllowed,
+  secretKey,
+  send,
+} from "./client.ts";
+import type { FakeGitHubRequest } from "./fake-github.ts";
+import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
+import {
+  ageList,
+  type HostedGitHub,
+  startGitHubWithApp,
+  storeGitHubApp,
+} from "./github-fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
+import { startReceiver } from "./receiver.ts";
+import {
+  act,
+  eventsAfter,
+  lastSeq,
+  newTask,
+  patchTask,
+  person,
+  written,
+} from "./task-fixtures.ts";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const web = "https://github.com/acme/web/pull/7";
+const sha = (letter: string) => letter.repeat(40);
+const repositoryPath =
+  /^\/repos\/([^/]+)\/([^/]+)\/(pulls|commits)\/([^/?]+)(?:\/([a-z-]+))?/;
+
+type Review = { user: number; state: string; association?: string };
+type Run = { status: string; conclusion: string | null };
+
+type HostedPull = {
+  title: string;
+  state: "open" | "closed";
+  merged: boolean;
+  draft: boolean;
+  head: string;
+  closedAt: string | null;
+  requestedReviewers: number;
+  reviews: Review[];
+  runs: Run[];
+  status: { state: string; total_count: number };
+};
+
+const approved: Review = { user: 1, state: "APPROVED" };
+const passed: Run = { status: "completed", conclusion: "success" };
+
+function pullOf(changes: Partial<HostedPull> = {}): HostedPull {
+  return {
+    title: "Add export",
+    state: "open",
+    merged: false,
+    draft: false,
+    head: sha("a"),
+    closedAt: null,
+    requestedReviewers: 0,
+    reviews: [],
+    runs: [],
+    status: { state: "pending", total_count: 0 },
+    ...changes,
+  };
+}
+
+function bodyOf(pull: HostedPull, repositoryId: number, part: string) {
+  if (part === "pulls") {
+    return {
+      title: pull.title,
+      state: pull.state,
+      merged: pull.merged,
+      draft: pull.draft,
+      closed_at: pull.closedAt,
+      body: "The description stays on GitHub",
+      head: { sha: pull.head, ref: "branch-that-stays-on-github" },
+      base: { repo: { id: repositoryId } },
+      requested_reviewers: Array.from(
+        { length: pull.requestedReviewers },
+        () => ({ login: "reviewer-who-stays-on-github" }),
+      ),
+      requested_teams: [],
+    };
+  }
+  if (part === "reviews") {
+    return pull.reviews.map(({ user, state, association = "MEMBER" }) => ({
+      user: { id: user, login: "reviewer-who-stays-on-github" },
+      state,
+      author_association: association,
+      body: "A review comment that stays on GitHub",
+    }));
+  }
+  return part === "check-runs"
+    ? { total_count: pull.runs.length, check_runs: pull.runs }
+    : pull.status;
+}
+
+function hostPulls(hosted: HostedGitHub) {
+  const pulls = new Map<string, HostedPull>();
+  const moved = new Set<string>();
+  const served: { path: string; status: number; etag: string | undefined }[] =
+    [];
+  const others = hosted.github.answer;
+  const answerTo = (request: FakeGitHubRequest) => {
+    const [, owner, name, kind, ref, part = kind] =
+      request.path.match(repositoryPath) ?? [];
+    if (!kind) return others(request);
+    if (moved.has(`${owner}/${name}`)) return { status: 301 };
+    const repository = hosted.repositories.find(
+      (listed) =>
+        listed.owner.login.toLowerCase() === owner &&
+        listed.name.toLowerCase() === name,
+    );
+    const granted = Object(request.grant).repository_ids ?? [];
+    const pull = [...pulls].find(
+      ([key, { head }]) =>
+        key === `${repository?.id}/${ref}` ||
+        (key.startsWith(`${repository?.id}/`) && head === ref),
+    )?.[1];
+    if (!repository || !pull || !granted.includes(repository.id)) {
+      return { status: 404, body: { message: "Not Found" } };
+    }
+    const body = bodyOf(pull, repository.id, part ?? "");
+    const hash = createHash("sha1").update(JSON.stringify(body)).digest("hex");
+    const etag = `"${hash}"`;
+    return request.headers["if-none-match"] === etag
+      ? { status: 304, headers: { etag } }
+      : { status: 200, headers: { etag }, body };
+  };
+  hosted.github.answer = async (request) => {
+    const answered = await answerTo(request);
+    if (repositoryPath.test(request.path)) {
+      served.push({
+        path: request.path,
+        status: answered.status,
+        etag: request.headers["if-none-match"],
+      });
+    }
+    return answered;
+  };
+  return { pulls, moved, served };
+}
+
+async function readerWithGitHub() {
+  const workspace = await setUpWorkspace();
+  const hosted = await startGitHubWithApp();
+  await storeGitHubApp(workspace, hosted.pem);
+  const { pulls, moved, served } = hostPulls(hosted);
+  pulls.set("42/7", pullOf());
+  const access = {
+    db: database(workspace.pool),
+    secretKey,
+    github: githubLink(loopbackAllowed, { apiUrl: hosted.github.url }),
+  };
+  const reader = {
+    ...access,
+    listRepositories: repositoryLister({ ...access, now: () => new Date() }),
+  };
+  const team = await createProject(workspace, workspace.admin, "ENG");
+  const due = () =>
+    workspace.pool.query("UPDATE pull_request SET next_read_at = now()");
+  return {
+    workspace,
+    hosted,
+    pulls,
+    moved,
+    served,
+    reader,
+    team,
+    due,
+    row: async () => {
+      const { rows } = await workspace.pool.query(
+        `SELECT *, next_read_at - now() <= interval '10 seconds' AS soon,
+                round(extract(epoch FROM next_read_at - now()) / 60)::int AS minutes
+         FROM pull_request`,
+      );
+      return rows[0];
+    },
+    change: (changes: Partial<HostedPull>) =>
+      pulls.set("42/7", pullOf({ ...pulls.get("42/7"), ...changes })),
+    list: async () => {
+      await ageList(workspace);
+      await reader.listRepositories();
+    },
+    read: async () => {
+      await due();
+      return readDuePullRequest(reader);
+    },
+    link: (projectId = team.id, url = web) =>
+      newTask(workspace, workspace.admin, {
+        projectId,
+        title: "Ship the export",
+        pullRequests: [{ url }],
+      }),
+    linkOf: async (task: Task, as: Credentials = workspace.admin) => {
+      const sent = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${task.id}?include=pullRequests`,
+        { as },
+      );
+      expect(sent.status, sent.text).toBe(200);
+      return TaskDetail.parse(sent.body).pullRequests?.[0];
+    },
+    updates: async (as: Credentials = workspace.admin) => {
+      const sent = await send(
+        workspace.app,
+        "GET",
+        "/api/v1/events?types=pull_request.updated&limit=500",
+        { as },
+      );
+      expect(sent.status, sent.text).toBe(200);
+      return (sent.body as { data: Event[] }).data.map(
+        ({ taskId, projectId, subject, data }) => ({
+          taskId,
+          projectId,
+          subject,
+          data,
+        }),
+      );
+    },
+  };
+}
+
+type Setup = Awaited<ReturnType<typeof readerWithGitHub>>;
+
+const detailsOf = async (setup: Setup, task: Task, as?: Credentials) =>
+  (await setup.linkOf(task, as))?.details;
+
+async function readOnce(setup: Setup) {
+  const task = await setup.link();
+  await setup.reader.listRepositories();
+  expect(await readDuePullRequest(setup.reader)).toBe(true);
+  return task;
+}
+
+function holdFirstPull({ hosted }: Setup, end = "/pulls/7") {
+  const answer = hosted.github.answer;
+  const arrived = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let held = false;
+  hosted.github.answer = async (request) => {
+    const answered = await answer(request);
+    if (held || !request.path.endsWith(end)) return answered;
+    held = true;
+    arrived.resolve();
+    await released.promise;
+    return answered;
+  };
+  return { arrived: arrived.promise, release: () => released.resolve() };
+}
+
+async function ageListTo({ workspace }: Setup, minutes: number) {
+  await workspace.pool.query(
+    "UPDATE github_app SET listed_at = now() - make_interval(mins => $1)",
+    [minutes],
+  );
+}
+
+test("whoever can read the task reads the title, state, draft, review and checks that GitHub answers to a token for that one repository, and nothing else of the pull request is stored", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  setup.change({
+    title: "Add CSV export",
+    draft: true,
+    requestedReviewers: 1,
+    runs: [passed],
+  });
+  const member = await person(workspace, "mika");
+  const outsider = await person(workspace, "omar");
+  await setMember(workspace, team.key, member.id);
+
+  const task = await setup.link();
+  expect(await detailsOf(setup, task)).toBeNull();
+  await setup.reader.listRepositories();
+  expect(await readDuePullRequest(setup.reader)).toBe(true);
+
+  expect(await detailsOf(setup, task, member.credentials)).toEqual({
+    title: "Add CSV export",
+    state: "open",
+    draft: true,
+    review: "requested",
+    checks: "passing",
+    readAt: expect.any(String),
+  });
+  const hidden = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/tasks/${task.id}?include=pullRequests`,
+    { as: outsider.credentials },
+  );
+  expect(hidden.status).toBe(404);
+  expect(
+    setup.hosted.github
+      .tokenRequests()
+      .map(({ body }) => Object(body).repository_ids),
+  ).toEqual([undefined, [42]]);
+  expect(setup.served.map(({ path, status }) => [path, status])).toEqual([
+    ["/repos/acme/web/pulls/7", 200],
+    ["/repos/acme/web/pulls/7/reviews?per_page=100", 200],
+    [`/repos/acme/web/commits/${sha("a")}/check-runs?per_page=100`, 200],
+    [`/repos/acme/web/commits/${sha("a")}/status`, 200],
+  ]);
+  const { rows } = await workspace.pool.query(
+    "SELECT to_jsonb(pull_request)::text AS stored FROM pull_request",
+  );
+  expect(rows[0].stored).toContain("Add CSV export");
+  expect(rows[0].stored).not.toMatch(/stays on GitHub|stays-on-github/);
+});
+
+test.each([
+  ["no review and no check", {}, { review: "none", checks: "none" }],
+  [
+    "a requested review loses to an approval",
+    { requestedReviewers: 1, reviews: [approved] },
+    { review: "approved" },
+  ],
+  [
+    "a reviewer's dismissed request for changes counts as no review and does not bring back their older approval",
+    { reviews: [approved, { user: 1, state: "DISMISSED" }] },
+    { review: "none" },
+  ],
+  [
+    "one reviewer's request for changes wins over another's approval",
+    { reviews: [{ user: 2, state: "CHANGES_REQUESTED" }, approved] },
+    { review: "changesRequested" },
+  ],
+  [
+    "a reviewer's newer approval replaces their request for changes, and a later comment changes nothing",
+    {
+      reviews: [
+        { user: 1, state: "CHANGES_REQUESTED" },
+        approved,
+        { user: 1, state: "COMMENTED" },
+      ],
+    },
+    { review: "approved" },
+  ],
+  [
+    "an approval from outside the repository does not count",
+    { reviews: [{ ...approved, association: "CONTRIBUTOR" }] },
+    { review: "none" },
+  ],
+  [
+    "100 reviews may not be all of them",
+    { reviews: Array.from({ length: 100 }, () => approved) },
+    { review: "none" },
+  ],
+  [
+    "99 reviews are all of them",
+    { reviews: Array.from({ length: 99 }, () => approved) },
+    { review: "approved" },
+  ],
+  [
+    "a failed run wins over a running and a passed one",
+    {
+      runs: [
+        passed,
+        { status: "in_progress", conclusion: null },
+        { status: "completed", conclusion: "timed_out" },
+      ],
+    },
+    { checks: "failing" },
+  ],
+  [
+    "a running run wins over a passed one",
+    { runs: [passed, { status: "queued", conclusion: null }] },
+    { checks: "pending" },
+  ],
+  [
+    "a skipped run alone is no check",
+    { runs: [{ status: "completed", conclusion: "skipped" }] },
+    { checks: "none" },
+  ],
+  [
+    "a failed commit status wins over a passed run",
+    { runs: [passed], status: { state: "failure", total_count: 2 } },
+    { checks: "failing" },
+  ],
+  [
+    "a pending commit status wins over a passed run",
+    { runs: [passed], status: { state: "pending", total_count: 1 } },
+    { checks: "pending" },
+  ],
+  [
+    "a passed commit status counts without a run",
+    { status: { state: "success", total_count: 1 } },
+    { checks: "passing" },
+  ],
+  [
+    "100 runs may not be all of them, so a passed commit status does not count either",
+    {
+      runs: Array.from({ length: 100 }, () => passed),
+      status: { state: "success", total_count: 1 },
+    },
+    { checks: "none" },
+  ],
+  [
+    "a merged pull request is merged, not closed",
+    { state: "closed", merged: true, closedAt: "2026-12-01T10:00:00Z" },
+    { state: "merged" },
+  ],
+  [
+    "a title of 300 characters is cut to 256",
+    { title: "t".repeat(300) },
+    { title: "t".repeat(256) },
+  ],
+] as [string, Partial<HostedPull>, object][])(
+  "%s",
+  async (_name, hostedPull, expected) => {
+    const setup = await readerWithGitHub();
+    setup.change(hostedPull);
+
+    const task = await readOnce(setup);
+
+    expect(await detailsOf(setup, task)).toMatchObject(expected);
+  },
+);
+
+test.each([
+  ["an open pull request is read again in 5 minutes", {}, 5],
+  [
+    "a pull request closed in the last 30 days is read again in a day",
+    { state: "closed", closedAt: new Date().toISOString() },
+    1440,
+  ],
+  [
+    "a pull request closed more than 30 days ago is not read again",
+    { state: "closed", closedAt: "2026-01-01T10:00:00Z" },
+    null,
+  ],
+  [
+    "a merged pull request is not read again",
+    { state: "closed", merged: true, closedAt: new Date().toISOString() },
+    null,
+  ],
+] as [string, Partial<HostedPull>, number | null][])(
+  "%s",
+  async (_name, hostedPull, minutes) => {
+    const setup = await readerWithGitHub();
+    setup.change(hostedPull);
+
+    await readOnce(setup);
+
+    expect(await setup.row()).toMatchObject({ minutes, claimed_until: null });
+    expect(await readDuePullRequest(setup.reader)).toBe(false);
+  },
+);
+
+test("the first read writes no event, a change writes one with the address, the four values and the old ones but no title, to the task's Team and its webhook, and a read without a change writes none", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  const member = await person(workspace, "mika");
+  const outsider = await person(workspace, "omar");
+  await setMember(workspace, team.key, member.id);
+  const receiver = await startReceiver();
+  await act(workspace, workspace.admin, "POST", "/api/v1/webhooks", {
+    url: receiver.url,
+    filter: { types: ["pull_request.updated"] },
+  });
+  const task = await readOnce(setup);
+  expect(await setup.updates()).toEqual([]);
+
+  setup.change({ title: "Renamed", reviews: [approved], runs: [passed] });
+  expect(await setup.read()).toBe(true);
+  expect(await setup.read()).toBe(true);
+
+  const expected = {
+    taskId: task.id,
+    projectId: team.id,
+    subject: { type: "task", id: task.id },
+    data: {
+      object: {
+        url: web,
+        state: "open",
+        draft: false,
+        review: "approved",
+        checks: "passing",
+      },
+      previous: { review: "none", checks: "none" },
+    },
+  };
+  expect(await setup.updates()).toEqual([expected]);
+  expect(await setup.updates(member.credentials)).toEqual([expected]);
+  expect(await setup.updates(outsider.credentials)).toEqual([]);
+  await dispatchOnce(dispatcherFor(workspace));
+  const [delivery] = await receiver.waitFor(1);
+  expect(delivery?.headers["resolay-event-type"]).toBe("pull_request.updated");
+  expect(JSON.parse(delivery?.body ?? "")).toMatchObject(expected);
+  expect(delivery?.body).not.toContain("Renamed");
+
+  setup.change({ title: "Renamed again" });
+  expect(await setup.read()).toBe(true);
+  expect(await setup.updates()).toHaveLength(1);
+  expect(await detailsOf(setup, task)).toMatchObject({
+    title: "Renamed again",
+  });
+});
+
+test("a read sends the stored ETags, keeps the values of an unchanged answer beside a changed one, and asks for the checks of a new head commit without the old ETags", async () => {
+  const setup = await readerWithGitHub();
+  setup.change({ runs: [passed] });
+  const task = await readOnce(setup);
+  setup.served.length = 0;
+
+  setup.change({ reviews: [approved] });
+  expect(await setup.read()).toBe(true);
+
+  expect(setup.served.map(({ status }) => status)).toEqual([
+    304, 200, 304, 304,
+  ]);
+  expect(await detailsOf(setup, task)).toMatchObject({
+    title: "Add export",
+    review: "approved",
+    checks: "passing",
+  });
+  setup.served.length = 0;
+
+  setup.change({ head: sha("b") });
+  expect(await setup.read()).toBe(true);
+
+  expect(
+    setup.served.map(({ status, etag }) => [status, etag !== undefined]),
+  ).toEqual([
+    [200, true],
+    [304, true],
+    [200, false],
+    [200, false],
+  ]);
+});
+
+test("details of a repository that the app lost go away with the next list, write no event, and come back only with a new read once the app has it again", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  const lost = setup.hosted.repositories.splice(0, 1);
+
+  await setup.list();
+
+  expect(await detailsOf(setup, task)).toBeNull();
+  setup.change({ state: "closed", merged: true });
+  expect(await setup.read()).toBe(false);
+  expect(setup.served).toHaveLength(4);
+
+  setup.hosted.repositories.push(...lost);
+  await setup.list();
+  expect(await detailsOf(setup, task)).toBeNull();
+  expect(await setup.row()).toMatchObject({ soon: true });
+  expect(await setup.read()).toBe(true);
+
+  expect(await detailsOf(setup, task)).toMatchObject({ state: "merged" });
+  expect(await setup.updates()).toEqual([]);
+});
+
+test("when no list arrives for 10 minutes the details are hidden and nothing is read, and they are back with the next list", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  const answer = setup.hosted.github.answer;
+  setup.hosted.github.answer = () => ({ status: 503 });
+
+  await ageListTo(setup, 9);
+  await setup.reader.listRepositories();
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+
+  await ageListTo(setup, 11);
+  await setup.reader.listRepositories();
+  expect(await detailsOf(setup, task)).toBeNull();
+  expect(await setup.read()).toBe(false);
+  expect(setup.served).toHaveLength(4);
+
+  setup.hosted.github.answer = answer;
+  await setup.reader.listRepositories();
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+});
+
+test("a read that ends after the list became 10 minutes old stores nothing and writes no event", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  setup.change({ state: "closed", merged: true });
+  const held = holdFirstPull(setup);
+
+  const reading = setup.read();
+  settledBeforeTeardown(reading);
+  await held.arrived;
+  await ageListTo(setup, 11);
+  held.release();
+
+  expect(await reading).toBe(false);
+  expect(await setup.updates()).toEqual([]);
+  await ageListTo(setup, 1);
+  expect(await detailsOf(setup, task)).toMatchObject({ state: "open" });
+});
+
+test("a refused token puts the read off by 5 minutes and ends its claim, and the details stay until the list is 10 minutes old", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  setup.hosted.github.revokeTokens();
+  setup.hosted.github.tokenAnswer = () => ({ status: 401 });
+
+  expect(await setup.read()).toBe(true);
+  expect(await setup.row()).toMatchObject({ minutes: 5, claimed_until: null });
+  expect(await readDuePullRequest(setup.reader)).toBe(false);
+  await setup.list();
+
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+  await ageListTo(setup, 11);
+  expect(await detailsOf(setup, task)).toBeNull();
+});
+
+test.each([403, 404])(
+  "a pull request that answers %i loses its details and keeps its link, and is asked for again a day later",
+  async (status) => {
+    const setup = await readerWithGitHub();
+    const task = await readOnce(setup);
+    const answer = setup.hosted.github.answer;
+    setup.hosted.github.answer = (request) =>
+      request.path.endsWith("/pulls/7") ? { status } : answer(request);
+
+    expect(await setup.read()).toBe(true);
+
+    expect(await setup.linkOf(task)).toMatchObject({ url: web, details: null });
+    expect(await setup.row()).toMatchObject({ minutes: 1440, etags: {} });
+
+    setup.hosted.github.answer = answer;
+    expect(await setup.read()).toBe(true);
+    expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+    expect(await setup.updates()).toEqual([]);
+  },
+);
+
+test("a link to a renamed repository keeps its address and is read under the new name after the redirect", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  Object.assign(Object(setup.hosted.repositories[0]), { name: "storefront" });
+  setup.moved.add("acme/web");
+  setup.change({ title: "Read after the rename" });
+  await ageList(setup.workspace);
+
+  expect(await setup.read()).toBe(true);
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+  expect(await setup.row()).toMatchObject({ minutes: 5, claimed_until: null });
+  expect(await setup.read()).toBe(true);
+
+  expect(setup.served.at(-1)?.path).toContain("/repos/acme/storefront/");
+  expect(await setup.linkOf(task)).toMatchObject({
+    url: web,
+    repository: "acme/web",
+    details: { title: "Read after the rename" },
+  });
+});
+
+test("when another repository takes the name, the link shows no title of the old one and then the pull request of the new one", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  Object.assign(Object(setup.hosted.repositories[0]), { name: "legacy" });
+  setup.hosted.repositories.push({
+    id: 99,
+    name: "web",
+    private: true,
+    owner: { login: "Acme" },
+  });
+  setup.pulls.set("99/7", pullOf({ title: "Of the new repository" }));
+
+  await setup.list();
+
+  expect(await detailsOf(setup, task)).toBeNull();
+  expect(await setup.read()).toBe(true);
+  expect(await detailsOf(setup, task)).toMatchObject({
+    title: "Of the new repository",
+  });
+  expect(await setup.updates()).toEqual([]);
+});
+
+test("an answer about another repository than the listed one is dropped, and the list is read again", async () => {
+  const setup = await readerWithGitHub();
+  const task = await setup.link();
+  await setup.reader.listRepositories();
+  const answer = setup.hosted.github.answer;
+  setup.hosted.github.answer = async (request) => {
+    const answered = await answer(request);
+    const base = { repo: { id: 99 } };
+    return request.path.endsWith("/pulls/7")
+      ? { ...answered, body: { ...Object(answered).body, base } }
+      : answered;
+  };
+  await ageList(setup.workspace);
+
+  expect(await readDuePullRequest(setup.reader)).toBe(true);
+
+  expect(await detailsOf(setup, task)).toBeNull();
+  expect(await setup.row()).toMatchObject({ minutes: 5, state: null });
+  expect(setup.hosted.requestsTo("/installation/repositories")).toHaveLength(2);
+});
+
+test("a link that is added again starts without the old details and is read within 10 seconds, and a new title keeps them", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace } = setup;
+  const task = await readOnce(setup);
+  const patch = (body: Record<string, unknown>) =>
+    patchTask(workspace, workspace.admin, task.id, body);
+  const { reads_wanted: wanted } = await setup.row();
+
+  written(await patch({ pullRequests: [{ url: web, title: "Typed" }] }));
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+  expect(await readDuePullRequest(setup.reader)).toBe(false);
+
+  written(await patch({ removePullRequests: [web] }));
+  setup.change({ state: "closed", merged: true });
+  written(await patch({ pullRequests: [{ url: web }] }));
+
+  expect(await detailsOf(setup, task)).toBeNull();
+  expect(await setup.row()).toMatchObject({
+    reads_wanted: wanted + 1,
+    reads_done: wanted,
+    soon: true,
+  });
+  expect(await setup.read()).toBe(true);
+  expect(await detailsOf(setup, task)).toMatchObject({ state: "merged" });
+  expect(await setup.row()).toMatchObject({ reads_done: wanted + 1 });
+  expect(await setup.updates()).toEqual([]);
+});
+
+test("a pull request without a link is not read", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace } = setup;
+  const task = await readOnce(setup);
+  written(
+    await patchTask(workspace, workspace.admin, task.id, {
+      removePullRequests: [web],
+    }),
+  );
+
+  expect(await setup.read()).toBe(false);
+
+  expect(setup.served).toHaveLength(4);
+});
+
+test("a link that is added after a list is read before the next list", async () => {
+  const setup = await readerWithGitHub();
+  await setup.reader.listRepositories();
+  const task = await setup.link();
+
+  expect(await readDuePullRequest(setup.reader)).toBe(true);
+
+  expect(await detailsOf(setup, task)).toMatchObject({ state: "open" });
+  expect(setup.hosted.requestsTo("/installation/repositories")).toHaveLength(1);
+});
+
+test("two readers do not read the same pull request at once, and no transaction is open while GitHub answers", async () => {
+  const setup = await readerWithGitHub();
+  const task = await setup.link();
+  await setup.reader.listRepositories();
+  const held = holdFirstPull(setup);
+
+  const first = readDuePullRequest(setup.reader);
+  settledBeforeTeardown(first);
+  await held.arrived;
+  const second = await readDuePullRequest(setup.reader);
+  const { rows } = await setup.workspace.pool.query(
+    `SELECT count(*)::int AS open FROM pg_stat_activity
+     WHERE datname = current_database() AND backend_type = 'client backend'
+       AND xact_start IS NOT NULL AND pid <> pg_backend_pid()`,
+  );
+  held.release();
+
+  expect([await first, second]).toEqual([true, false]);
+  expect(rows[0].open).toBe(0);
+  expect(setup.served).toHaveLength(4);
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+});
+
+test("a reader whose claim ended before it stores loses to the reader that claimed next", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  setup.change({ draft: true });
+  const held = holdFirstPull(setup);
+
+  const late = setup.read();
+  settledBeforeTeardown(late);
+  await held.arrived;
+  await setup.workspace.pool.query(
+    "UPDATE pull_request SET claimed_until = now() - interval '1 second'",
+  );
+  setup.change({ draft: false, state: "closed", merged: true });
+  expect(await readDuePullRequest(setup.reader)).toBe(true);
+  held.release();
+
+  expect(await late).toBe(false);
+  expect(await detailsOf(setup, task)).toMatchObject({
+    state: "merged",
+    draft: false,
+  });
+  expect(await setup.updates()).toHaveLength(1);
+});
+
+test("a hint that arrives during a read makes the pull request due again within 10 seconds, and the stored state covers only the hints from before the read", async () => {
+  const setup = await readerWithGitHub();
+  await readOnce(setup);
+  const { reads_wanted: wanted } = await setup.row();
+  const held = holdFirstPull(setup);
+
+  const reading = setup.read();
+  settledBeforeTeardown(reading);
+  await held.arrived;
+  await setup.workspace.pool.query(
+    "UPDATE pull_request SET reads_wanted = reads_wanted + 1",
+  );
+  held.release();
+
+  expect(await reading).toBe(true);
+  expect(await setup.row()).toMatchObject({
+    reads_wanted: wanted + 1,
+    reads_done: wanted,
+    soon: true,
+  });
+  expect(await setup.read()).toBe(true);
+  expect(await setup.row()).toMatchObject({
+    reads_done: wanted + 1,
+    minutes: 5,
+  });
+});
+
+test("a read waits for a task that is being moved and sends the event to the Team that the task is in then", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  const other = await createProject(workspace, workspace.admin, "OPS");
+  const stayed = await person(workspace, "mika");
+  const arrived = await person(workspace, "omar");
+  await setMember(workspace, team.key, stayed.id);
+  await setMember(workspace, other.key, arrived.id);
+  const task = await readOnce(setup);
+  setup.change({ draft: true });
+  const held = holdFirstPull(setup);
+
+  const reading = setup.read();
+  settledBeforeTeardown(reading);
+  await held.arrived;
+  written(
+    await patchTask(workspace, workspace.admin, task.id, {
+      projectId: other.id,
+    }),
+  );
+  const moving = await heldTransaction(workspace);
+  await moving.query("SELECT id FROM task WHERE id = $1 FOR UPDATE", [task.id]);
+  held.release();
+  await untilWaitingOnALock(workspace, {
+    waiters: [reading],
+    blockedBy: moving.pid,
+  });
+  await moving.end("COMMIT");
+
+  expect(await reading).toBe(true);
+  expect(await setup.updates(arrived.credentials)).toMatchObject([
+    { taskId: task.id, projectId: other.id },
+  ]);
+  expect(await setup.updates(stayed.credentials)).toEqual([]);
+});
+
+test("each Team gets events for its 50 oldest links, whatever another Team links", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  const other = await createProject(workspace, workspace.admin, "OPS");
+  const oldest = await readOnce(setup);
+  for (let count = 1; count <= 50; count += 1) await setup.link();
+  const ofOther = await setup.link(other.id);
+  const after = await lastSeq(workspace);
+
+  setup.change({ draft: true });
+  expect(await setup.read()).toBe(true);
+
+  const events = await eventsAfter(workspace, after, "pull_request.updated");
+  const of = (teamId: string) =>
+    events.filter(({ projectId }) => projectId === teamId);
+  expect(of(team.id)).toHaveLength(50);
+  expect(of(team.id).map(({ taskId }) => taskId)).toContain(oldest.id);
+  expect(of(other.id)).toMatchObject([{ taskId: ofOther.id }]);
+});
+
+const pullAt = (number: number) => `https://github.com/acme/web/pull/${number}`;
+
+test("a first read that fails is put off by 5 minutes with its claim ended, so the link after it is read", async () => {
+  const setup = await readerWithGitHub();
+  setup.pulls.set("42/8", pullOf());
+  setup.pulls.set("42/9", pullOf({ head: sha("b"), title: "Healthy" }));
+  await setup.reader.listRepositories();
+  await setup.link();
+  await setup.link(setup.team.id, pullAt(8));
+  const healthy = await setup.link(setup.team.id, pullAt(9));
+  const answer = setup.hosted.github.answer;
+  setup.hosted.github.answer = (request) =>
+    request.path.includes(`${sha("a")}/check-runs`)
+      ? { status: 502 }
+      : answer(request);
+
+  for (const _read of [7, 8, 9]) {
+    expect(await readDuePullRequest(setup.reader)).toBe(true);
+  }
+  expect(await readDuePullRequest(setup.reader)).toBe(false);
+
+  expect(await detailsOf(setup, healthy)).toMatchObject({ title: "Healthy" });
+  const { rows } = await setup.workspace.pool.query(
+    `SELECT number, state, claimed_until,
+            round(extract(epoch FROM next_read_at - now()) / 60)::int AS minutes
+     FROM pull_request ORDER BY number`,
+  );
+  const putOff = { state: null, claimed_until: null, minutes: 5 };
+  expect(rows).toMatchObject([putOff, putOff, { number: 9, state: "open" }]);
+});
+
+test("with half of the hourly limit left no link is claimed, and the list still arrives, so the details stay", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  const answer = setup.hosted.github.answer;
+  const half = {
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "2500",
+    "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + 3600),
+  };
+  setup.hosted.github.answer = async (request) => {
+    const answered = await answer(request);
+    return { ...answered, headers: { ...answered.headers, ...half } };
+  };
+
+  await setup.list();
+  expect(await setup.read()).toBe(false);
+  expect(await setup.row()).toMatchObject({ claimed_until: null });
+  expect(setup.served).toHaveLength(4);
+
+  await ageListTo(setup, 11);
+  expect(await detailsOf(setup, task)).toBeNull();
+  await setup.reader.listRepositories();
+  expect(setup.hosted.requestsTo("/installation/repositories")).toHaveLength(3);
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+});
+
+const removals: [string, (setup: Setup) => Promise<unknown>][] = [
+  [
+    "a disconnect",
+    ({ reader }) => reader.db.transaction((tx) => deleteGitHubApp(tx)),
+  ],
+  [
+    "a list without the repository",
+    (setup) => {
+      setup.hosted.repositories.splice(0);
+      return setup.list();
+    },
+  ],
+];
+
+const storedTitle = async ({ workspace }: Setup) =>
+  (await workspace.pool.query("SELECT title FROM pull_request")).rows[0].title;
+
+test.each(removals)(
+  "a read that ends while %s is being stored waits for it, and then stores nothing and writes no event",
+  async (_name, remove) => {
+    const setup = await readerWithGitHub();
+    const { workspace } = setup;
+    const task = await readOnce(setup);
+    setup.change({ state: "closed", merged: true });
+    const held = holdFirstPull(setup, "/status");
+    const reading = setup.read();
+    settledBeforeTeardown(reading);
+    await held.arrived;
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM github_repository FOR UPDATE");
+    const removing = remove(setup);
+    settledBeforeTeardown(removing);
+    await untilWaitingOnALock(workspace, {
+      waiters: [removing],
+      blockedBy: gate.pid,
+    });
+
+    held.release();
+    await untilWaitingOnALock(workspace, { waiters: [reading], atLeast: 2 });
+    await gate.end("COMMIT");
+
+    expect(await reading).toBe(false);
+    await removing;
+    expect(await setup.updates()).toEqual([]);
+    expect(await detailsOf(setup, task)).toBeNull();
+    expect(await storedTitle(setup)).toBeNull();
+  },
+);
+
+test.each(removals)(
+  "%s that starts while a read is being stored waits for it, and then deletes what the read stored",
+  async (_name, remove) => {
+    const setup = await readerWithGitHub();
+    const { workspace } = setup;
+    const task = await readOnce(setup);
+    setup.change({ state: "closed", merged: true });
+    const held = holdFirstPull(setup, "/status");
+    const reading = setup.read();
+    settledBeforeTeardown(reading);
+    await held.arrived;
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT id FROM task WHERE id = $1 FOR UPDATE", [task.id]);
+    held.release();
+    await untilWaitingOnALock(workspace, {
+      waiters: [reading],
+      blockedBy: gate.pid,
+    });
+    const removing = remove(setup);
+    settledBeforeTeardown(removing);
+    await untilWaitingOnALock(workspace, { waiters: [removing], atLeast: 2 });
+
+    await gate.end("COMMIT");
+
+    expect(await reading).toBe(true);
+    await removing;
+    expect(await setup.updates()).toHaveLength(1);
+    expect(await detailsOf(setup, task)).toBeNull();
+    expect(await storedTitle(setup)).toBeNull();
+  },
+);
+
+test("a claim whose 60 seconds have passed stores nothing", async () => {
+  const setup = await readerWithGitHub();
+  const { db, github } = setup.reader;
+  const task = await setup.link();
+  await setup.reader.listRepositories();
+  const claimed = await claimPullRequest(db, github);
+  const ended = new Date(Date.now() - 1000);
+  await setup.workspace.pool.query(
+    "UPDATE pull_request SET claimed_until = $1",
+    [ended],
+  );
+  const row = { ...Object(claimed).row, claimedUntil: ended };
+  const read = { title: "Late", state: "open" as const };
+
+  const stored = await storeRead(db, row, read, null, await systemActor(db));
+
+  expect(stored).toBe(false);
+  expect(await detailsOf(setup, task)).toBeNull();
+  expect(await storedTitle(setup)).toBeNull();
+});
+
+test("a repository that leaves the list ends the claim of a link that was never read", async () => {
+  const setup = await readerWithGitHub();
+  const task = await setup.link();
+  await setup.reader.listRepositories();
+  const held = holdFirstPull(setup);
+  const reading = readDuePullRequest(setup.reader);
+  settledBeforeTeardown(reading);
+  await held.arrived;
+
+  setup.hosted.repositories.splice(0);
+  await setup.list();
+
+  expect(await setup.row()).toMatchObject({ claimed_until: null });
+  held.release();
+  expect(await reading).toBe(false);
+  expect(await detailsOf(setup, task)).toBeNull();
+});
+
+test("a link that answered 404 while its repository was away is due at once when the repository is on the list again", async () => {
+  const setup = await readerWithGitHub();
+  const task = await readOnce(setup);
+  const lost = setup.hosted.repositories.splice(0, 1);
+  expect(await setup.read()).toBe(true);
+  expect(await setup.row()).toMatchObject({ minutes: 1440 });
+  await setup.list();
+
+  setup.hosted.repositories.push(...lost);
+  await setup.list();
+
+  expect(await setup.row()).toMatchObject({ soon: true });
+  expect(await setup.read()).toBe(true);
+  expect(await detailsOf(setup, task)).toMatchObject({ title: "Add export" });
+});
+
+test("a disconnect deletes the stored details and keeps the link with its typed title", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace } = setup;
+  const task = await readOnce(setup);
+  const typed = { pullRequests: [{ url: web, title: "Typed" }] };
+  written(await patchTask(workspace, workspace.admin, task.id, typed));
+
+  await deleteGitHubApp(setup.reader.db);
+
+  const { rows } = await workspace.pool.query(
+    "SELECT to_jsonb(pull_request)::text AS stored FROM pull_request",
+  );
+  expect(rows[0].stored).not.toContain("Add export");
+  expect(await setup.row()).toMatchObject({
+    state: null,
+    head_sha: null,
+    etags: {},
+    github_repository_id: null,
+  });
+  expect(await setup.linkOf(task)).toMatchObject({
+    url: web,
+    title: "Typed",
+    details: null,
+  });
+});
+
+test.each<[string, (setup: Setup) => Promise<unknown>]>([
+  ["a list", (setup) => setup.reader.listRepositories()],
+  [
+    "a task that links both",
+    ({ workspace, team }) =>
+      newTask(workspace, workspace.admin, {
+        projectId: team.id,
+        title: "Ship both",
+        pullRequests: [{ url: pullAt(8) }, { url: pullAt(9) }],
+      }),
+  ],
+])(
+  "%s changes two pull requests in the order of their IDs, whatever order they are stored in",
+  async (_name, change) => {
+    const setup = await readerWithGitHub();
+    const { workspace } = setup;
+    const [later, earlier] = [
+      "ffffffff-ffff-7fff-8fff-ffffffffffff",
+      "00000000-0000-7000-8000-000000000000",
+    ];
+    await workspace.pool.query(
+      `INSERT INTO pull_request (id, owner, name, number)
+       VALUES ($1, 'acme', 'web', 8), ($2, 'acme', 'web', 9)`,
+      [later, earlier],
+    );
+    const lock = "SELECT FROM pull_request WHERE id = $1 FOR NO KEY UPDATE";
+    const gate = await heldTransaction(workspace);
+    await gate.query(lock, [earlier]);
+
+    const changing = change(setup);
+    settledBeforeTeardown(changing);
+    await untilWaitingOnALock(workspace, {
+      waiters: [changing],
+      blockedBy: gate.pid,
+    });
+
+    await workspace.pool.query(`${lock} NOWAIT`, [later]);
+    await gate.end("COMMIT");
+    await changing;
+  },
+);
+
+test("a store that fails writes the query to the log without the values it was sent", async () => {
+  const setup = await readerWithGitHub();
+  setup.change({ title: "A private title" });
+  await setup.link();
+  await setup.workspace.pool.query(
+    "ALTER TABLE pull_request ADD CHECK (title IS NULL)",
+  );
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  onTestFinished(() => stderr.mockRestore());
+  const logged = () =>
+    stderr.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.startsWith("github reader:"));
+
+  const stop = startReader(setup.reader);
+  await vi.waitFor(() => expect(logged()).not.toEqual([]), {
+    timeout: 20_000,
+    interval: 50,
+  });
+  await stop();
+
+  expect(logged().join()).toContain("Failed query");
+  expect(logged().join()).not.toContain("A private title");
+});
+
+test("the started reader asks for a list that failed again after one minute", async () => {
+  const setup = await readerWithGitHub();
+  setup.hosted.github.answer = () => ({ status: 503 });
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  onTestFinished(() => stderr.mockRestore());
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const asked = () => setup.hosted.requestsTo("/app/installations").length;
+
+  const stop = startReader(setup.reader);
+  onTestFinished(stop);
+  await vi.waitFor(() => expect(asked()).toBe(1), { timeout: 20_000 });
+  vi.setSystemTime(Date.now() + 61_000);
+
+  await vi.waitFor(() => expect(asked()).toBe(2), { timeout: 20_000 });
+});
+
+test("the started reader reads the list and the due pull requests by itself until it is stopped", async () => {
+  const setup = await readerWithGitHub();
+  const task = await setup.link();
+
+  const stop = startReader(setup.reader);
+
+  await vi.waitFor(
+    async () => expect(await detailsOf(setup, task)).toBeTruthy(),
+    { timeout: 20_000, interval: 50 },
+  );
+  await stop();
+  expect(await setup.read()).toBe(true);
+});
