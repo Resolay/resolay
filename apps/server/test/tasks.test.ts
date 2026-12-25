@@ -1454,6 +1454,80 @@ describe("listing tasks", () => {
     ).toEqual(["ENG-3"]);
   });
 
+  test("q finds every term inside the title or the description, and keeps the operators of the word search", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const titles = {
+      meeting: "会議の資料を準備する",
+      merge: "PRのMergeを直す",
+      percent: "Reach 100% coverage",
+      number: "Reach 1000 users",
+      snake: "Rename user_id",
+      camel: "Rename userXid",
+      path: "Open C:\\temp",
+      export: "Export tasks as CSV",
+      exporter: "CSV exporter drops rows",
+      flags: "Pass -exporter, (-exporter or <-exporter to the CSV job",
+      weight: "Weigh 1e5 kg of paper",
+    };
+    const names = new Map<string, string>();
+    for (const [name, title] of Object.entries(titles)) {
+      const { identifier } = await newTask(workspace, as, {
+        projectId: eng.id,
+        title,
+        description: name === "meeting" ? "来週の月曜日まで" : "",
+      });
+      names.set(identifier, name);
+    }
+    for (const [q, expected] of [
+      ["資料", ["meeting"]],
+      ["資料 会議", ["meeting"]],
+      ["資料　月曜", ["meeting"]],
+      ["資料 merge", []],
+      ["会 議 の 資 料 を 準 備", ["meeting"]],
+      ["会 議 の 資 料 を 準 備 す", []],
+      ["merge", ["merge"]],
+      ["%", ["percent"]],
+      ["100%", ["percent"]],
+      ["r_i", ["snake"]],
+      ["\\", ["path"]],
+      ["c:\\t", ["path"]],
+      ["export", ["export", "exporter", "flags"]],
+      ["csv, tasks!", ["export"]],
+      ["1e5kg", ["weight"]],
+      ['"tasks as"', ["export"]],
+      ["csv -exporter", ["export"]],
+      ["csv (-exporter", ["export"]],
+      ["csv <-exporter", ["export"]],
+      ["exporter OR users", ["exporter", "flags", "number"]],
+      ["export OR(users", ["export", "number"]],
+    ] as const) {
+      const found = await listed(workspace, as, `q=${encodeURIComponent(q)}`);
+      expect([q, found.map((id) => names.get(id)).sort()]).toEqual([
+        q,
+        [...expected].sort(),
+      ]);
+    }
+  });
+
+  test("q keeps the other filters and the tasks that the caller may read, in every form", async () => {
+    const { workspace, alice, bob, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const ops = await createProject(workspace, as, "OPS");
+    for (const projectId of [eng.id, ops.id]) {
+      await newTask(workspace, as, { projectId, title: "Export tasks as CSV" });
+    }
+    for (const q of ["export", "csv, tasks!", "OPS-1"]) {
+      const search = `q=${encodeURIComponent(q)}`;
+      expect([
+        q,
+        await listed(workspace, as, `${search}&project=OPS`),
+        await listed(workspace, as, `${search}&archived=true`),
+        (await listed(workspace, bob.credentials, search)).includes("OPS-1"),
+      ]).toEqual([q, ["OPS-1"], [], false]);
+    }
+  });
+
   test("updatedAfter takes Z or a UTC offset as the same instant, and refuses an unencoded offset sign, a local time, a date, and a duration", async () => {
     const { workspace, alice } = await listingWorkspace();
     const as = alice.credentials;

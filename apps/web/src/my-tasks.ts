@@ -3,6 +3,7 @@ import type {
   Project,
   ProjectKey,
   Task,
+  TeamViewType,
   ViewType,
 } from "@resolay/schema";
 import type { RequestOptions } from "@resolay/sdk";
@@ -24,7 +25,7 @@ export type TaskListRequest = NonNullable<
 type TaskListFilter = Omit<TaskListRequest, "open" | "sort" | "limit">;
 
 type ViewSpec = {
-  viewType: Exclude<ViewType, "allTasks">;
+  viewType: Exclude<ViewType, TeamViewType>;
   filters: readonly [TaskListFilter, ...TaskListFilter[]];
   empty: { title: string; body: string };
 };

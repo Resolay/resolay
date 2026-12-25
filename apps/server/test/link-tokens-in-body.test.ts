@@ -1,5 +1,6 @@
 import { sessionCookieName, User } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import { knownBrowserCookieName } from "../src/auth/known-browsers.ts";
 import { issueSignInLink } from "../src/auth/sign-in-link.ts";
 import { database } from "../src/db/client.ts";
 import { type Sent, send, type TestApp } from "./client.ts";
@@ -122,7 +123,11 @@ function withoutRunValues(answers: unknown) {
     JSON.stringify(answers)
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}/g, "<id>")
       .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>")
-      .replace(new RegExp(`${sessionCookieName}=[^;]+`, "g"), "<session>"),
+      .replace(new RegExp(`${sessionCookieName}=[^;]+`, "g"), "<session>")
+      .replace(
+        new RegExp(`(?<=${knownBrowserCookieName("<id>")}=)[^;]+`, "g"),
+        "<browser>",
+      ),
   );
 }
 
