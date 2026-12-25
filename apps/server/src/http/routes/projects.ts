@@ -121,10 +121,11 @@ export function registerProjectRoutes(
   registerTeamRoute(app, [createProjectRoute, createTeamRoute], async (c) => {
     const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { caller, user } = auth;
+    const { user } = auth;
     const { result } = await transactWithEvents<
       { problem: "project-key-taken" | "team-creation-restricted" } | Project
     >(db, async (tx) => {
+      const caller = await holdCallerRole(tx, auth.caller);
       if (!actsAsWorkspaceAdmin(caller)) {
         const workspace = await readWorkspace(tx, { lock: "share" });
         if (workspace?.settings.teamCreation === "admins") {
