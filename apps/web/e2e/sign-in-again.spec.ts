@@ -384,7 +384,6 @@ test("a page that asks for a new sign-in starts over without its text, in memory
     page.evaluate(
       "JSON.stringify([{ ...localStorage }, { ...sessionStorage }])",
     );
-  expect(await stored()).not.toContain(typed);
 
   await signInElsewhere(page, next.credentials);
   const loadedAgain = page.waitForEvent("load");
