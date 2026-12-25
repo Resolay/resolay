@@ -137,7 +137,9 @@ test("a direct link and a previous identifier open the task under its project, i
   await expect(page.getByRole("link", { name: identifier })).toBeFocused();
 
   await page.goto(`/tasks/${identifier}`);
-  await header(page).getByRole("link", { name: after.name }).click();
+  const crumb = header(page).getByRole("link", { name: after.name });
+  await expect(crumb).toHaveAttribute("href", `/teams/${after.key}`);
+  await crumb.click();
   await expect(page).toHaveURL(`/teams/${after.key}`);
   await page.getByRole("link", { name: identifier }).focus();
   await page.keyboard.press("Enter");
