@@ -1,6 +1,6 @@
 # Password sign-in
 
-**Password sign-in** under **Settings > Administration > Security** is one switch for the whole workspace. While it is on, admins and members alike sign in with a password. While it is off, everyone signs in through an identity provider. It can be off only while an identity provider is enabled, so Resolay refuses to turn it off with none enabled, and refuses to disable or delete the last enabled provider while it is off. A new install has it on. The form that adds an identity provider offers the same choice and applies it together with the new provider.
+**Password sign-in** under **Settings > Administration > Security** is one switch for the whole workspace. While it is on, admins and members alike sign in with a password. While it is off, everyone signs in through an identity provider. It can be off only while an identity provider is enabled, so Resolay refuses to turn it off with none enabled, and refuses to disable or delete the last enabled provider while it is off. A new install has it on. `POST /api/v1/admin/identity-providers` takes the same choice as `passwordSignIn` and applies it together with the new provider.
 
 ## Turning it off
 
@@ -8,7 +8,7 @@ Turning the switch off needs an active workspace owner with an identity at an en
 
 Turning it off ends, in the same request, every session that was opened with a password: by password sign-in, by setup, or by an invite accepted with a password. It also ends every session that does not record how it was opened, which a session from before 0.7.0 does not. Sessions from single sign-on and from a break-glass link stay. Each ended session takes its push subscription with it. API keys and app connections stay, and `resolay-server admin reset-password` ends those of one person. Turning the switch on again brings no session back, and turning it off while it is already off ends none. An open page whose session ended asks for a new sign-in and, like the sign-in page, offers only the identity providers.
 
-The web app asks first, and names how many sessions of how many people end and whether yours is one of them. `GET /api/v1/admin/auth-policy` answers the same numbers as `passwordSessions`. The `PATCH` answers how many sessions it ended as `sessionsEnded`, and the `setPolicy` entry of the audit log records the same number.
+The web app asks first, in a dialog that names how many sessions of how many people end, whether yours is one of them, and how you sign in afterwards. `GET /api/v1/admin/auth-policy` answers the same numbers as `passwordSessions`. The `PATCH` answers how many sessions it ended as `sessionsEnded`, and the `setPolicy` entry of the audit log records the same number.
 
 ## Two-factor authentication
 

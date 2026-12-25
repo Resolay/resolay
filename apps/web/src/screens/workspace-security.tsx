@@ -12,8 +12,12 @@ import {
   updateAuthPolicyRoute,
   updateIdentityProviderRoute,
 } from "@resolay/schema";
-import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Fragment, useId, useState } from "react";
+import {
+  type QueryClient,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { Fragment, useId, useRef, useState } from "react";
 import {
   api,
   authPolicyQuery,
@@ -57,7 +61,6 @@ export async function loadWorkspaceSecurity(
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
     queryClient.fetchQuery({ ...authPolicyQuery, staleTime: 0 }),
-    queryClient.ensureQueryData(linkedIdentitiesQuery),
   ]);
 }
 
@@ -124,8 +127,9 @@ const shownPasswordSignIn = [
 ];
 
 function LoginMethods() {
-  const { data: instance } = useSuspenseQuery(instanceQuery);
-  const { data: policy, refetch } = useSuspenseQuery(authPolicyQuery);
+  const { data: instance, refetch: readInstance } =
+    useSuspenseQuery(instanceQuery);
+  const { data: policy } = useSuspenseQuery(authPolicyQuery);
   const update = useInvalidatingWrite(
     shownPasswordSignIn,
     (passwordSignIn: boolean) =>
@@ -134,7 +138,14 @@ function LoginMethods() {
   const [chosen, choose] = useState<boolean | null>(null);
   const [confirming, setConfirming] = useState(false);
   const shownOn = chosen ?? policy.passwordSignIn;
-  const keptOn = policy.passwordSignIn && !policy.canTurnOffPasswordSignIn;
+  const keptOnBecause =
+    !policy.passwordSignIn || policy.canTurnOffPasswordSignIn
+      ? null
+      : instance.ssoProviders.length === 0
+        ? passwordSignInNeedsProvider
+        : passwordSignInNeedsLinkedOwner;
+  const locked = keptOnBecause !== null || chosen !== null;
+  const control = useRef<HTMLInputElement>(null);
   const hintId = useId();
   const set = (on: boolean) => {
     choose(on);
@@ -145,14 +156,17 @@ function LoginMethods() {
       <div className="grid gap-1">
         <label className="flex items-center gap-2 text-[13px] font-medium">
           <input
+            ref={control}
             type="checkbox"
             role="switch"
+            className="aria-disabled:opacity-50"
             aria-checked={shownOn}
             checked={shownOn}
-            disabled={keptOn || chosen !== null}
+            aria-disabled={locked}
             onChange={(event) => {
+              if (locked) return;
               if (event.currentTarget.checked) return set(true);
-              void refetch();
+              void readInstance();
               setConfirming(true);
             }}
             aria-describedby={hintId}
@@ -160,21 +174,21 @@ function LoginMethods() {
           Password sign-in
         </label>
         <p id={hintId} className="text-xs text-ink-muted">
-          {!keptOn
-            ? passwordSignInHint
-            : instance.ssoProviders.length === 0
-              ? passwordSignInNeedsProvider
-              : passwordSignInNeedsLinkedOwner}
+          {keptOnBecause ?? passwordSignInHint}
         </p>
       </div>
       <ErrorAlert error={update.error} />
       <Dialog open={confirming} onOpenChange={setConfirming}>
         {confirming ? (
           <TurnOffPasswordSignIn
-            ended={policy.passwordSessions}
+            keptOnBecause={keptOnBecause}
             onConfirm={() => {
               setConfirming(false);
               set(false);
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              control.current?.focus();
             }}
           />
         ) : null}
@@ -187,37 +201,62 @@ function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+function whatEnds(ended: AuthPolicyState["passwordSessions"]): string {
+  const { sessions, people, includesYours } = ended;
+  if (sessions === 0)
+    return "No session ends, because none was opened with a password.";
+  const which = "opened with a password or does not record how it was opened";
+  return sessions === 1 && includesYours
+    ? `This signs you out at once. Yours is the only session that was ${which}.`
+    : `This signs out ${counted(sessions, "session", "sessions")} of ${counted(people, "person", "people")} at once${includesYours ? ", yours included" : ""}: every session that was ${which}.`;
+}
+
 function TurnOffPasswordSignIn({
-  ended: { sessions, people, includesYours },
+  keptOnBecause,
   onConfirm,
+  onCloseAutoFocus,
 }: {
-  ended: AuthPolicyState["passwordSessions"];
+  keptOnBecause: string | null;
   onConfirm: () => void;
+  onCloseAutoFocus: (event: Event) => void;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: providers } = useSuspenseQuery(identityProvidersQuery);
-  const { data: identities } = useSuspenseQuery(linkedIdentitiesQuery);
-  const canReturn = identities.some(({ provider }) =>
+  const identities = useQuery(linkedIdentitiesQuery);
+  const policy = useSuspenseQuery({
+    ...authPolicyQuery,
+    refetchOnMount: "always",
+  });
+  const { sessions, includesYours } = policy.data.passwordSessions;
+  const reading = policy.isFetching || identities.isPending;
+  const failed = !reading && policy.isError;
+  const asks = !reading && !failed && keptOnBecause === null;
+  const canReturn = identities.data?.some(({ provider }) =>
     providers.some(({ id, enabled }) => enabled && id === provider.id),
   );
+  const description = reading
+    ? "Reading which sessions end…"
+    : failed
+      ? "Which sessions end could not be read."
+      : (keptOnBecause ?? whatEnds(policy.data.passwordSessions));
   return (
     <DialogContent
       title="Turn off password sign-in?"
-      description={
-        sessions === 0
-          ? "No session ends, because none was opened with a password."
-          : `This signs out ${counted(sessions, "session", "sessions")} of ${counted(people, "person", "people")} at once: every session that was opened with a password or does not record how it was opened.`
-      }
+      description={description}
+      onCloseAutoFocus={onCloseAutoFocus}
     >
+      <p role="status" className="sr-only">
+        {description}
+      </p>
       <div className="grid gap-4 text-[13px]">
-        {includesYours ? (
+        <ErrorAlert error={failed ? policy.error : null} />
+        {asks && includesYours && (me.breakGlass || identities.data) ? (
           <p>
-            <strong>Your own session is one of them.</strong>{" "}
             {canReturn
-              ? "Sign in again through your identity provider."
+              ? "Afterwards, sign in again through your identity provider."
               : me.breakGlass
-                ? "Your account never signs in through an identity provider, so you come back only with a sign-in link from the server's shell."
-                : "Your account has no identity at an enabled identity provider. Link one first, or you come back only with a sign-in link from the server's shell."}
+                ? "Afterwards, you come back only with a sign-in link from the server's shell, because your account never signs in through an identity provider."
+                : "Afterwards, you come back only with a sign-in link from the server's shell, because your account has no identity at an enabled identity provider. Link one first to sign in through it."}
           </p>
         ) : null}
         <p>
@@ -232,9 +271,15 @@ function TurnOffPasswordSignIn({
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button variant="primary" onClick={onConfirm}>
-            Turn off and end sessions
-          </Button>
+          {failed ? (
+            <Button onClick={() => void policy.refetch()}>Try again</Button>
+          ) : reading || asks ? (
+            <Button variant="primary" disabled={reading} onClick={onConfirm}>
+              {sessions === 0
+                ? "Turn off password sign-in"
+                : "Turn off and end sessions"}
+            </Button>
+          ) : null}
         </div>
       </div>
     </DialogContent>
@@ -245,11 +290,6 @@ const shownProviders = [
   identityProvidersQuery.queryKey,
   instanceQuery.queryKey,
   authPolicyQuery.queryKey,
-];
-
-const shownNewProvider = [
-  identityProvidersQuery.queryKey,
-  ...shownPasswordSignIn,
 ];
 
 function settingsInputsOf(form: FormData): ProviderSettingsInputs {
@@ -279,12 +319,10 @@ function NewProviderForm({
   firstPreset: OidcIdentityProviderPreset;
   onClose: () => void;
 }) {
-  const { data: policy } = useSuspenseQuery(authPolicyQuery);
-  const [passwordSignInWhenOpened] = useState(policy.passwordSignIn);
   const [preset, setPreset] = useState(firstPreset);
   const [slug, setSlug] = useState("");
   const create = useInvalidatingWrite(
-    shownNewProvider,
+    shownProviders,
     (body: CreateProviderBody) =>
       api.request(createIdentityProviderRoute, { body }),
   );
@@ -302,16 +340,8 @@ function NewProviderForm({
             textOf(form, `fields.${name}`),
           ]),
         );
-        const passwordSignIn = form.has("passwordSignIn");
-        const body = createBodyOf(preset, {
-          ...settingsInputsOf(form),
-          slug,
-          fields,
-        });
         create.mutate(
-          passwordSignIn === passwordSignInWhenOpened
-            ? body
-            : { ...body, passwordSignIn },
+          createBodyOf(preset, { ...settingsInputsOf(form), slug, fields }),
           { onSuccess: onClose },
         );
       }}
@@ -382,12 +412,6 @@ function NewProviderForm({
           configPointer=""
         />
       </Fragment>
-      <CheckboxField
-        label="Password sign-in"
-        name="passwordSignIn"
-        defaultChecked={passwordSignInWhenOpened}
-        hint={`${passwordSignInHint} Turning it off needs a workspace owner with an identity at another enabled provider.`}
-      />
       {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" disabled={create.isPending}>
