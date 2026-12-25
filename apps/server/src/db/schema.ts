@@ -24,6 +24,7 @@ import {
   OutcomeState,
   type ProjectId,
   ProjectRole,
+  type PullRequestDetails,
   PushChannel,
   type PushSubscriptionId,
   projectKeyPattern,
@@ -1286,6 +1287,8 @@ export const dependency = pgTable(
   ],
 );
 
+type CheckValue = PullRequestDetails["checks"] | "unknown";
+
 export const pullRequest = pgTable(
   "pull_request",
   {
@@ -1294,6 +1297,22 @@ export const pullRequest = pgTable(
     name: text().notNull(),
     number: integer().notNull(),
     createdAt: instant().notNull().defaultNow(),
+    githubRepositoryId: bigint({ mode: "number" }),
+    title: text(),
+    headSha: text(),
+    state: text().$type<PullRequestDetails["state"]>(),
+    draft: boolean(),
+    reviewRequested: boolean(),
+    reviewDecision: text().$type<"none" | "approved" | "changesRequested">(),
+    checkRuns: text().$type<CheckValue>(),
+    commitStatus: text().$type<CheckValue>(),
+    etags: jsonb().$type<Record<string, string>>().notNull().default({}),
+    closedAt: instant(),
+    readAt: instant(),
+    nextReadAt: instant().defaultNow(),
+    claimedUntil: instant(),
+    readsWanted: integer().notNull().default(0),
+    readsDone: integer().notNull().default(0),
   },
   (table) => [
     unique("pull_request_address").on(table.owner, table.name, table.number),

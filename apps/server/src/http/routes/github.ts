@@ -1,4 +1,3 @@
-import { createPrivateKey, type KeyObject } from "node:crypto";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   type AuditEntryType,
@@ -28,6 +27,7 @@ import {
 import { appUser } from "../../db/schema.ts";
 import { failureOf } from "../../github/client.ts";
 import { readRepositoryList } from "../../github/repositories.ts";
+import { rsaKeyOf } from "../../github/token.ts";
 import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -93,15 +93,6 @@ function stateOf(key: SecretKey, sealed: string): z.infer<typeof State> | null {
   }
 }
 
-function rsaKeyOf(pem: string | null): KeyObject | null {
-  try {
-    const key = createPrivateKey(pem ?? "");
-    return key.asymmetricKeyType === "rsa" ? key : null;
-  } catch {
-    return null;
-  }
-}
-
 function toConnection(
   { appId, slug, account, installationId, listedAt }: StoredGitHubApp,
   repositories: GitHubConnection["repositories"],
@@ -111,11 +102,45 @@ function toConnection(
   return { appId, slug, account, installed, listedAt: listed, repositories };
 }
 
+export function repositoryLister({
+  db,
+  secretKey,
+  github,
+  now,
+}: Pick<AppDependencies, "db" | "secretKey" | "github" | "now">) {
+  let listing: Promise<boolean> | null = null;
+  async function list(): Promise<boolean> {
+    const begun = await beginRepositoryList(db);
+    const age = begun?.app.listedAt
+      ? begun.startedAt.getTime() - begun.app.listedAt.getTime()
+      : listFreshMs;
+    const privateKey =
+      begun && rsaKeyOf(openedOrNull(secretKey, begun.app.privateKey));
+    if (!begun || !privateKey || age < listFreshMs) return true;
+    const { appId, clientId, accountId } = begun.app;
+    const end = now().getTime() + listBudgetMs;
+    const read = await readRepositoryList(
+      github.as({ clientId, privateKey }),
+      accountId,
+      () => now().getTime() >= end,
+    );
+    if ("failure" in read) failed("list", read.failure);
+    else await saveRepositoryList(db, appId, begun.startedAt, read);
+    return !("failure" in read);
+  }
+
+  return () => {
+    listing ??= list().finally(() => {
+      listing = null;
+    });
+    return listing;
+  };
+}
+
 export function registerGitHubRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, github, now }: AppDependencies,
+  { db, publicUrl, secretKey, github, listRepositories, now }: AppDependencies,
 ): void {
-  let listing: Promise<void> | null = null;
   const record = (
     tx: Transaction,
     c: Context<AppEnv>,
@@ -130,25 +155,6 @@ export function registerGitHubRoutes(
       client: clientInfo(c),
       detail,
     });
-
-  async function list(): Promise<void> {
-    const begun = await beginRepositoryList(db);
-    const age = begun?.app.listedAt
-      ? begun.startedAt.getTime() - begun.app.listedAt.getTime()
-      : listFreshMs;
-    const privateKey =
-      begun && rsaKeyOf(openedOrNull(secretKey, begun.app.privateKey));
-    if (!begun || !privateKey || age < listFreshMs) return;
-    const { appId, clientId, accountId } = begun.app;
-    const end = now().getTime() + listBudgetMs;
-    const read = await readRepositoryList(
-      github.as({ clientId, privateKey }),
-      accountId,
-      () => now().getTime() >= end,
-    );
-    if ("failure" in read) failed("list", read.failure);
-    else await saveRepositoryList(db, appId, begun.startedAt, read);
-  }
 
   app.openapi(createGitHubManifestRoute, (c) => {
     const auth = authorizeOwnerSession(c);
@@ -231,10 +237,7 @@ export function registerGitHubRoutes(
   app.openapi(getGitHubConnectionRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
-    listing ??= list().finally(() => {
-      listing = null;
-    });
-    await listing;
+    await listRepositories();
     const connection = await db.transaction(async (tx) => {
       const current = await findGitHubApp(tx);
       return current && toConnection(current, await listedRepositories(tx));

@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database, Queryable } from "./client.ts";
+import { bindPullRequests } from "./pull-requests.ts";
 import { githubApp, githubRepository } from "./schema.ts";
 
 export type StoredGitHubApp = typeof githubApp.$inferSelect;
@@ -83,10 +84,12 @@ export async function saveRepositoryList(
     if (repositories.length > 0) {
       await tx.insert(githubRepository).values(repositories);
     }
+    await bindPullRequests(tx);
   });
 }
 
 export async function deleteGitHubApp(db: Queryable) {
   const [removed] = await db.delete(githubApp).returning();
+  await bindPullRequests(db);
   return removed ?? null;
 }
