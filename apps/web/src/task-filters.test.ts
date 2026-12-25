@@ -215,6 +215,19 @@ describe("filterTasks", () => {
   test("keeps gone status IDs as active filters that match nothing", () => {
     expect(titles({ status: goneStatusId })).toEqual([]);
   });
+
+  test("matches uppercase UUIDs in search parameters", () => {
+    expect(
+      titles({
+        status: todoId.toUpperCase(),
+        assignee: ada.toUpperCase(),
+        label: bug.toUpperCase(),
+      }),
+    ).toEqual(["Overdue bug"]);
+    expect(
+      teamSearchOf({ status: `${todoId.toUpperCase()},${todoId}` }),
+    ).toEqual({ status: todoId });
+  });
 });
 
 describe("teamSearchOf and helpers", () => {

@@ -1,9 +1,8 @@
-import type { ActorId, ProjectKey, Status } from "@resolay/schema";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useState } from "react";
-import { labelsQuery, membersQuery, meQuery } from "../api.ts";
-import { useActorNames } from "../names.ts";
+import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
   type FilterKey,
@@ -13,6 +12,7 @@ import {
   type TaskFilters,
   toggleFilter,
 } from "../task-filters.ts";
+import { duplicateNames } from "../team-actors.ts";
 import { Button, buttonStyles } from "./button.tsx";
 import { Chevron } from "./chevron.tsx";
 import {
@@ -44,11 +44,25 @@ type Props = {
   onChange: (next: TaskFilters) => void;
 };
 
-export function TaskFilterMenu(p: Props) {
-  const { projectKey, filters, statuses, onChange } = p;
+export const focusFilterButton = () =>
+  document.querySelector<HTMLElement>('button[aria-label="Filter"]')?.focus();
+
+const actorLabel = (
+  a: { displayName: string; handle: string } | undefined,
+  dupes: Set<string>,
+) =>
+  !a
+    ? "A former member"
+    : dupes.has(a.displayName)
+      ? `${a.displayName} @${a.handle}`
+      : a.displayName;
+
+export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
+  const { projectKey, filters, statuses, onChange, tasks } = p;
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: members } = useSuspenseQuery(membersQuery(projectKey));
-  const { data: labels } = useSuspenseQuery(labelsQuery(projectKey));
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: labels } = useQuery(labelsQuery(projectKey));
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -59,21 +73,33 @@ export function TaskFilterMenu(p: Props) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  const byId = new Map<ActorId, { displayName: string; handle: string }>([
+    [me.id, me],
+    ...actors.map((a) => [a.id, a] as const),
+  ]);
+  const ids = [
+    ...new Set<ActorId>([
+      me.id,
+      ...members.flatMap((m) => (m.actor.deactivatedAt ? [] : [m.actor.id])),
+      ...tasks.flatMap((t) => (t.assigneeId ? [t.assigneeId] : [])),
+    ]),
+  ];
+  const dupes = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
   const choices: Record<FilterKey, [string, string][]> = {
     status: [...statuses]
       .sort((a, b) => a.position - b.position)
       .map((s) => [s.id, s.name]),
     assignee: [
       ["none", "No assignee"],
-      [me.id, me.displayName],
-      ...members
-        .filter((m) => m.actor.id !== me.id)
-        .map((m): [string, string] => [m.actor.id, m.actor.displayName]),
+      ...ids.map((id): [string, string] => [
+        id,
+        actorLabel(byId.get(id), dupes),
+      ]),
     ],
     priority: priorities.map((x) => [String(x.value), x.label]),
     label: [
       ["none", "No label"],
-      ...labels.map((l): [string, string] => [l.id, l.name]),
+      ...(labels ?? []).map((l): [string, string] => [l.id, l.name]),
     ],
     due: Object.entries(dueText),
   };
@@ -82,7 +108,7 @@ export function TaskFilterMenu(p: Props) {
       <MenuTrigger
         aria-label="Filter"
         title="Filter"
-        className={buttonStyles("secondary")}
+        className={`${buttonStyles("secondary")} max-lg:w-7 max-lg:px-0`}
       >
         <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
           <path
@@ -129,18 +155,31 @@ export function TaskFilterMenu(p: Props) {
 
 export function TaskFilterChips(p: Props) {
   const { projectKey, filters, statuses, onChange } = p;
-  const { data: labels } = useSuspenseQuery(labelsQuery(projectKey));
-  const actorName = useActorNames();
+  const { data: labels } = useQuery(labelsQuery(projectKey));
+  const { data: actors } = useSuspenseQuery(actorsQuery);
   if (!hasFilters(filters)) return null;
+  const dupes = duplicateNames(actors);
   const nameOf: Record<FilterKey, (v: string) => string> = {
     status: (v) => statuses.find((s) => s.id === v)?.name ?? "Unknown status",
-    assignee: (v) => (v === "none" ? "No assignee" : actorName(v as ActorId)),
+    assignee: (v) =>
+      v === "none"
+        ? "No assignee"
+        : actorLabel(
+            actors.find((x) => x.id === v),
+            dupes,
+          ),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) =>
       v === "none"
         ? "No label"
-        : (labels.find((l) => l.id === v)?.name ?? "Unknown label"),
+        : labels
+          ? (labels.find((l) => l.id === v)?.name ?? "Unknown label")
+          : "…",
     due: (v) => dueText[v] ?? v,
+  };
+  const update = (next: TaskFilters) => {
+    onChange(next);
+    focusFilterButton();
   };
   return (
     <section
@@ -161,7 +200,7 @@ export function TaskFilterChips(p: Props) {
             <button
               type="button"
               aria-label={`Remove ${label} filter`}
-              onClick={() => onChange({ ...filters, [k]: [] })}
+              onClick={() => update({ ...filters, [k]: [] })}
               className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
             >
               ×
@@ -171,7 +210,7 @@ export function TaskFilterChips(p: Props) {
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
-        onClick={() => onChange(filtersFromSearch({}))}
+        onClick={() => update(filtersFromSearch({}))}
       >
         Clear filters
       </Button>

@@ -11,7 +11,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   actorsQuery,
-  labelsQuery,
   managesProject,
   membersQuery,
   meQuery,
@@ -55,7 +54,11 @@ import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
-import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
+import {
+  focusFilterButton,
+  TaskFilterChips,
+  TaskFilterMenu,
+} from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import {
   type DisplayOptions,
@@ -89,7 +92,6 @@ export async function loadProject(
     queryClient.ensureQueryData(statusesQuery(project.key)),
     queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(membersQuery(project.key)),
-    queryClient.ensureQueryData(labelsQuery(project.key)),
   ]);
 }
 
@@ -124,7 +126,10 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       search: searchWithFilters(next, layout),
       resetScroll: false,
     });
-  const clearFilters = () => setFilters(filtersFromSearch({}));
+  const clearFilters = () => {
+    setFilters(filtersFromSearch({}));
+    focusFilterButton();
+  };
   const options: DisplayOptions = {
     ...saved,
     change: (key, value) => {
@@ -168,6 +173,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
             projectKey={project.key}
             filters={filters}
             statuses={shown.statuses}
+            tasks={tasks.data ?? []}
             onChange={setFilters}
           />
         }

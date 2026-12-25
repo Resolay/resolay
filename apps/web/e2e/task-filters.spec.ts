@@ -4,9 +4,11 @@ import {
   createProjectRoute,
   createTaskRoute,
   listStatusesRoute,
+  setProjectMemberRoute,
 } from "@resolay/schema";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { newReader, workspace } from "./people.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
@@ -346,6 +348,121 @@ test("keyboard-only filtering opens the menu with F, toggles a filter, and remov
   await page.keyboard.press("Enter");
   await expect(activeFilters(page)).toHaveCount(0);
   await expect(rowsOf(page)).toHaveCount(4);
+  await expect(
+    page.getByRole("button", { name: "Filter", exact: true }),
+  ).toBeFocused();
+
+  await open(page, `/teams/${project.key}?priority=4`);
+  const clearEmpty = page
+    .getByRole("main")
+    .getByRole("button", { name: "Clear filters" })
+    .last();
+  await clearEmpty.focus();
+  await page.keyboard.press("Enter");
+  await expect(rowsOf(page)).toHaveCount(4);
+  await expect(
+    page.getByRole("button", { name: "Filter", exact: true }),
+  ).toBeFocused();
+});
+
+test.describe("when labels fail to load", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("team page still opens, offers No label, and shows ellipsis on label chips", async ({
+    page,
+  }) => {
+    const { project, reader, bug } = await seedTeam();
+    await signIn(page, reader.credentials);
+    await page.route(/\/api\/v1\/labels/, (route) =>
+      route.fulfill({ status: 503, body: "Unavailable" }),
+    );
+    await open(page, `/teams/${project.key}?label=${bug.id}`);
+
+    await expect(rowsOf(page)).toHaveCount(2);
+    await expect(activeFilters(page)).toContainText("Labels: …");
+    await expect(activeFilters(page)).not.toContainText("Unknown label");
+
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Labels" }).hover();
+    await expect(
+      page.getByRole("menu").last().getByRole("menuitemcheckbox"),
+    ).toHaveText(["No label"]);
+  });
+});
+
+test("assignee menu includes non-member assignees on team tasks and disambiguates duplicate names with handles", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const key = `P${randomBytes(3).toString("hex").toUpperCase()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Public ${key}`, visibility: "public" },
+  });
+  const reader = await newReader(api, project);
+  const s1 = randomBytes(3).toString("hex");
+  const s2 = randomBytes(3).toString("hex");
+  const samMember = await joinByInvite(api, {
+    email: `sam-${s1}@example.test`,
+    handle: `sam-${s1}`,
+    displayName: "Sam Lee",
+    password: passphrases.reader,
+    role: "member",
+  });
+  const samOutsider = await joinByInvite(api, {
+    email: `sam-${s2}@example.test`,
+    handle: `sam-${s2}`,
+    displayName: "Sam Lee",
+    password: passphrases.reader,
+    role: "member",
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key, actorId: samMember.id },
+    body: { role: "member" },
+  });
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key },
+  });
+  const todo = statuses.find((s) => s.name === "Todo");
+  if (!todo) throw new Error("Missing Todo status");
+  const todoId = todo.id;
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Member task",
+      statusId: todoId,
+      assigneeId: samMember.id,
+    },
+  });
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Outsider task",
+      statusId: todoId,
+      assigneeId: samOutsider.id,
+    },
+  });
+
+  await signIn(page, reader.credentials);
+  await open(page, `/teams/${project.key}`);
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Assignee" }).hover();
+  const menu = page.getByRole("menu").last();
+  await expect(menu.getByRole("menuitemcheckbox")).toContainText([
+    "No assignee",
+    reader.user.displayName,
+    `Sam Lee @${samMember.handle}`,
+    `Sam Lee @${samOutsider.handle}`,
+  ]);
+  await menu
+    .getByRole("menuitemcheckbox", { name: `Sam Lee @${samOutsider.handle}` })
+    .click();
+  await page.keyboard.press("Escape");
+
+  await expect(rowsOf(page)).toHaveCount(1);
+  await expect(rowsOf(page).first()).toContainText("Outsider task");
+  await expect(activeFilters(page)).toContainText(
+    `Assignee: Sam Lee @${samOutsider.handle}`,
+  );
 });
 
 test.describe("at 390 pixels by touch", () => {

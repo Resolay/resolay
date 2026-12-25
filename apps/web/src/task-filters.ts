@@ -38,7 +38,7 @@ export const filtersFromSearch = (s: Record<string, unknown>) =>
       return [
         k,
         typeof raw === "string" && raw
-          ? [...new Set(raw.split(",").filter(valid[k]))]
+          ? [...new Set(raw.toLowerCase().split(",").filter(valid[k]))]
           : [],
       ];
     }),
