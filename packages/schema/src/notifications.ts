@@ -342,7 +342,7 @@ export const restoreNotificationRoute = createRoute({
     ...archiveNotificationRoute.responses,
     204: {
       description:
-        "The notifications that were archived together with this one are back in the inbox, not snoozed. Nothing changes if this one is not archived.",
+        "The notifications of this task that were archived together with this one are back in the inbox. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived.",
     },
   },
 });

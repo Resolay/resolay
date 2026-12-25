@@ -134,7 +134,7 @@ export async function skipEmailNotYetSent(
   );
 }
 
-export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
+export const archivedNow = { archivedAt: sql`now()` };
 
 export type InboxFilter = {
   unreadOnly: boolean;

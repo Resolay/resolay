@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { api, inboxQuery } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
@@ -53,9 +54,9 @@ import { When } from "../ui/when.tsx";
 type Undo = {
   done: string;
   task: Notification["task"];
-  revert: () => void;
+  request: () => Promise<unknown>;
   held?: boolean;
-  reverting?: boolean;
+  sent?: boolean;
 };
 
 const undoShownMs = 8000;
@@ -64,20 +65,31 @@ type Change = { send: () => Promise<unknown>; undo?: Undo };
 
 function useInboxChanges(offerUndo: (undo: Undo) => void) {
   const queryClient = useQueryClient();
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ["notifications"] });
+  const scope = { id: "notifications" };
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
     onSettled: async (_answer, error, { undo }) => {
-      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      await refresh();
       if (error === null && undo !== undefined) offerUndo(undo);
     },
-    scope: { id: "notifications" },
+    scope,
   });
-  const send = (request: Change["send"], undo?: Undo) =>
+  const undoing = useMutation({
+    mutationFn: ({ request }: Undo) => request(),
+    onSettled: refresh,
+    scope,
+  });
+  const send = (request: Change["send"], undo?: Undo) => {
+    if (undoing.isError) undoing.reset();
     change.mutate({ send: request, ...(undo && { undo }) });
+  };
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
   return {
-    error: change.error,
+    error: undoing.error ?? change.error,
+    undoing,
     markRead: (id: NotificationId, read: boolean) => {
       const readAt = read ? new Date().toISOString() : null;
       queryClient.setQueryData(inboxQuery.queryKey, (items) =>
@@ -92,17 +104,14 @@ function useInboxChanges(offerUndo: (undo: Undo) => void) {
       send(() => update(id, { snoozedUntilAt: until }), {
         done: until === null ? "Unsnoozed" : "Snoozed",
         task,
-        revert: () => send(() => update(id, { snoozedUntilAt })),
+        request: () => update(id, { snoozedUntilAt }),
       }),
-    archive: ({ id, task, snoozedUntilAt }: Notification) =>
+    archive: ({ id, task }: Notification) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: "Archived",
         task,
-        revert: () =>
-          send(async () => {
-            await api.request(restoreNotificationRoute, { params: { id } });
-            await update(id, { snoozedUntilAt });
-          }),
+        request: () =>
+          api.request(restoreNotificationRoute, { params: { id } }),
       }),
     readAll: (body: NotificationsUpTo) =>
       send(() => api.request(readAllNotificationsRoute, { body })),
@@ -165,11 +174,10 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
   const inboxTab = everyItemHasATab(everyGroup) ? tab : undefined;
-  const listed = everyGroup.filter(
-    (item) => showSnoozed || item.snoozedUntilAt === null,
-  );
-  const items = listed.filter(
-    (item) => inboxTab === undefined || item.inboxTab === inboxTab,
+  const items = everyGroup.filter(
+    (item) =>
+      (showSnoozed || item.snoozedUntilAt === null) &&
+      (inboxTab === undefined || item.inboxTab === inboxTab),
   );
   const unreadInOther = unreadCountOf("other", everyGroup);
   const otherTab = useRef<HTMLAnchorElement>(null);
@@ -189,15 +197,15 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
     const timer = setTimeout(() => setUndo(null), undoShownMs);
     return () => clearTimeout(timer);
   }, [undo]);
-  useEffect(() => {
-    if (!undo?.reverting) return;
-    const { id, identifier } = undo.task;
-    if (!listed.some(({ task }) => task.id === id)) return;
-    focusAfterLeaving(
-      listRef.current?.querySelector(`a[href="/tasks/${identifier}"]`) ?? null,
+  function afterUndo({ task, request }: Undo) {
+    flushSync(() =>
+      setUndo((shown) => (shown?.request === request ? null : shown)),
     );
-    setUndo(null);
-  });
+    focusAfterLeaving(
+      listRef.current?.querySelector(`a[href="/tasks/${task.identifier}"]`) ??
+        null,
+    );
+  }
 
   function focusedRow(): Focused | null {
     const shown = Array.from(
@@ -313,11 +321,14 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
+              disabled={undo.sent}
               onFocus={() => changeUndo({ held: true })}
               onBlur={() => changeUndo({ held: false })}
               onClick={() => {
-                changeUndo({ reverting: true });
-                undo.revert();
+                changeUndo({ sent: true });
+                inbox.undoing.mutate(undo, {
+                  onSettled: () => afterUndo(undo),
+                });
               }}
             >
               Undo
@@ -470,7 +481,6 @@ function InboxRow({
           {actions.map(([command, label, key]) => (
             <MenuItem
               key={command}
-              aria-keyshortcuts={key}
               className="any-pointer-coarse:h-11"
               onSelect={() => {
                 chosen.current = command;

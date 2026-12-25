@@ -20,7 +20,12 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { holdTaskSummary, settledBeforeTeardown } from "./held-locks.ts";
+import {
+  heldTransaction,
+  holdTaskSummary,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import {
   eventsOf,
@@ -1189,6 +1194,39 @@ describe("the inbox", () => {
     );
   });
 
+  test("a group whose notifications are snoozed until different times comes back from an archive with both times", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const times = ["2099-01-01T09:00:00.000Z", "2099-01-02T09:00:00.000Z"];
+    let id: string | undefined;
+    for (const snoozedUntilAt of times.toReversed()) {
+      await comment(workspace, bob.credentials, task.id, "Later");
+      id = (await inbox(workspace, ada.credentials))[0]?.id;
+      await workspace.pool.query(
+        "UPDATE notification SET snoozed_until_at = $1 WHERE id = $2",
+        [snoozedUntilAt, id],
+      );
+    }
+    const path = `/api/v1/notifications/${id}`;
+    await act(workspace, ada.credentials, "POST", `${path}/archive`);
+    expect(
+      await inbox(workspace, ada.credentials, "includeSnoozed=true"),
+    ).toEqual([]);
+    await act(workspace, ada.credentials, "POST", `${path}/restore`);
+    expect(
+      (await rowsOf(workspace, ada.id)).map((row) => [
+        row.archived_at,
+        row.snoozed_until_at?.toISOString(),
+      ]),
+    ).toEqual(times.toReversed().map((time) => [null, time]));
+    expect(
+      await inbox(workspace, ada.credentials, "includeSnoozed=true"),
+    ).toMatchObject([{ id, snoozedUntilAt: times[0] }]);
+  });
+
   test("a notification of a task the reader can no longer read is hidden and cannot be changed", async () => {
     const { workspace, ada, bob } = await team();
     const task = await newTask(workspace, ada.credentials, {
@@ -1304,6 +1342,38 @@ describe("the inbox", () => {
     expect(archived.rows.map((row) => Number(row.event_seq))).toEqual([
       -inboxCap,
     ]);
+  });
+
+  test("fan-out past the Inbox cap keeps the time of an archive that ran at the same time", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await workspace.pool.query(
+      `INSERT INTO notification (user_id, event_seq, type, task_id, created_at)
+       SELECT $1, -seq, 'taskNewComment', $2, now() FROM generate_series(1, ${inboxCap}) AS seq`,
+      [ada.id, task.id],
+    );
+    await comment(workspace, bob.credentials, task.id, "one more");
+    const archivedAt = new Date("2026-01-01T09:00:00.000Z");
+    const holder = await heldTransaction(workspace);
+    await holder.query(
+      "UPDATE notification SET archived_at = $1 WHERE event_seq = $2",
+      [archivedAt, -inboxCap],
+    );
+    const fanningOut = fanOut(database(workspace.pool));
+    settledBeforeTeardown(fanningOut);
+    await untilWaitingOnALock(workspace, {
+      waiters: [fanningOut],
+      blockedBy: holder.pid,
+    });
+    await holder.end("COMMIT");
+    await fanningOut;
+    const { rows } = await workspace.pool.query(
+      "SELECT archived_at FROM notification WHERE archived_at IS NOT NULL",
+    );
+    expect(rows).toEqual([{ archived_at: archivedAt }]);
   });
 });
 

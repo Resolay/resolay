@@ -367,6 +367,54 @@ test("by key the actions open from the row's button, and Undo gives a snoozed ro
   await expect(lobby).toBeFocused();
 });
 
+test.describe("while the server's answer to an Undo is held back", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const outcome of ["accepted", "refused"] as const) {
+    test(`a double click on Undo sends one request, and the message goes away once it is ${outcome}`, async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      await assign("Order the desks");
+      await untilInbox(reader, [
+        { title: "Order the desks", type: "taskAssignedToYou" },
+      ]);
+      const answer = Promise.withResolvers<void>();
+      let sent = 0;
+      await page.route("**/api/v1/notifications/*/restore", async (route) => {
+        sent++;
+        await answer.promise;
+        if (outcome === "accepted") await route.fallback();
+        else await route.fulfill({ status: 404, json: {} });
+      });
+
+      const row = await openInbox(page, reader);
+      const { undo } = rowActions(page);
+      const desks = row("Order the desks");
+      await desks.focus();
+      await page.keyboard.press("Backspace");
+      await undo.dblclick();
+      await expect(undo).toBeDisabled();
+      answer.resolve();
+      await expect(undo).toHaveCount(0);
+      const alert = page.getByRole("main").getByRole("alert");
+      if (outcome === "accepted") {
+        await expect(desks).toBeFocused();
+        await expect(alert).toHaveCount(0);
+      } else {
+        await expect(alert).toBeVisible();
+        await expect(desks).toHaveCount(0);
+        await expect(
+          page
+            .getByRole("navigation", { name: "Inbox" })
+            .getByRole("link", { name: /^Priority/ }),
+        ).toBeFocused();
+      }
+      expect(sent).toBe(1);
+    });
+  }
+});
+
 test("the Undo message leaves the focus alone, stays while its button has the focus and goes away by itself", async ({
   page,
 }) => {
