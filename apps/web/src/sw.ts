@@ -9,6 +9,7 @@ import {
   offlineRuleFor,
   openTask,
   savedAnswerInTheSameSession,
+  withoutPullRequestDetails,
   withoutSavedAnswerHeader,
 } from "./offline.ts";
 import {
@@ -250,7 +251,7 @@ async function save(
     if (startedIn !== session || personUnknown || !response.ok) return;
     if (latestAnswers.get(request.url) !== response) return;
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
-    await cache.put(request, response);
+    await cache.put(request, await withoutPullRequestDetails(response));
   });
 }
 

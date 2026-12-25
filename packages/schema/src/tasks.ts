@@ -83,6 +83,18 @@ export const PullRequestUrl = z
 
 export const pullRequestsPerTask = 20;
 
+export const PullRequestDetails = z
+  .object({
+    title: z.string(),
+    state: z.enum(["open", "closed", "merged"]),
+    draft: z.boolean(),
+    review: z.enum(["none", "requested", "approved", "changesRequested"]),
+    checks: z.enum(["none", "pending", "passing", "failing"]),
+    readAt: z.iso.datetime(),
+  })
+  .openapi("PullRequestDetails");
+export type PullRequestDetails = z.infer<typeof PullRequestDetails>;
+
 export const PullRequestLink = z
   .object({
     url: z.string(),
@@ -91,10 +103,14 @@ export const PullRequestLink = z
     title: z.nullable(z.string()),
     addedById: ActorId,
     addedAt: z.iso.datetime(),
+    details: z.nullable(PullRequestDetails).optional().openapi({
+      description:
+        "`null` unless the connected GitHub App is installed on the repository and listed it in the last 10 minutes.",
+    }),
   })
   .openapi("PullRequestLink", {
     description:
-      "A pull request linked to the task. The server does not ask GitHub whether it exists.",
+      "A pull request linked to the task. `title` is the one typed for this link.",
   });
 export type PullRequestLink = z.infer<typeof PullRequestLink>;
 

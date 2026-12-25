@@ -626,7 +626,7 @@ test("a scoped activity cursor rejects a year-zero timestamp", async () => {
   });
 });
 
-test.each(["reader", "actor filter", "kind filter"])(
+test.each(["reader", "actor filter", "kind filter", "joined filter"])(
   "an activity cursor returns unknown cursor validation after a change of %s",
   async (changed) => {
     const { reader, writer, create, comment, feed, raw } = await environment();
@@ -646,6 +646,7 @@ test.each(["reader", "actor filter", "kind filter"])(
       cursor,
       changed === "kind filter" ? "kind=comment" : kinds,
       changed === "actor filter" ? `actorId=${reader.id}` : actor,
+      changed === "joined filter" ? "joined=true" : "",
     ].join("&");
     const response = await raw(
       query,
@@ -656,6 +657,23 @@ test.each(["reader", "actor filter", "kind filter"])(
     });
   },
 );
+
+test("joined=true keeps the entries of the teams the caller has joined, also for a workspace owner who reads every team", async () => {
+  const { workspace, shared, hidden, create, feed } = await environment();
+  const owner = workspace.admin;
+  const { task: open } = await create("Shared work");
+  const { task: closed } = await create("Hidden work", hidden);
+  const tasksOf = async (query: string) =>
+    (await feed(query, owner)).data.map((entry) => entry.task.id);
+  expect(await tasksOf("")).toEqual([closed.id, open.id]);
+  expect(await tasksOf("joined=true")).toEqual([]);
+  await setMember(workspace, shared.key, await adminId(workspace));
+  expect(await tasksOf("joined=true")).toEqual([open.id]);
+  await create("More shared work");
+  const first = await feed("joined=true&limit=1", owner);
+  const rest = await feed(`joined=true&cursor=${first.nextCursor}`, owner);
+  expect(rest.data.map((entry) => entry.task.id)).toEqual([open.id]);
+}, 30_000);
 
 test("an existing cursor continues without repeats or gaps after new writes, which appear on a fresh first page", async () => {
   const { workspace, create, change, comment, feed } = await environment();

@@ -25,6 +25,16 @@ function goToActivity(page: Page) {
   });
 }
 
+function answeredFor(page: Page, joined: "true" | "false") {
+  return page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      activityPath.test(url.pathname) &&
+      url.searchParams.get("joined") === joined
+    );
+  });
+}
+
 function entries(page: Page) {
   return page
     .getByRole("list", { name: "Activity entries" })
@@ -119,7 +129,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await signIn(page, reader.credentials);
   const nav = goToActivity(page);
   await expect(nav).toBeVisible();
-  const firstPage = answered(page, "GET", activityPath);
+  const firstPage = answeredFor(page, "true");
   await nav.click();
   expect((await firstPage).status()).toBe(200);
   await expect(nav).toHaveAttribute("aria-current", "page");
@@ -172,6 +182,18 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await expect(page).toHaveURL(/kind=status/);
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page).toHaveURL("/activity");
+
+  const everyTeam = answeredFor(page, "false");
+  await page.getByRole("button", { name: "Teams: Joined" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "All" }).click();
+  expect((await everyTeam).status()).toBe(200);
+  await expect(page).toHaveURL("/activity?teams=all");
+  await expect(page.getByRole("button", { name: "Teams: All" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL("/activity");
+  await expect(
+    page.getByRole("button", { name: "Teams: Joined" }),
+  ).toBeVisible();
 
   await chooseActor(page, agent);
   await chooseKind(page, "Created");
@@ -294,6 +316,8 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /^Kind/ })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: /^Teams/ })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Refresh" })).toBeFocused();
   const links = await rows.getByRole("link").all();
   for (const link of links) {
@@ -302,6 +326,24 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   }
   await page.keyboard.press("Tab");
   await expect(loadMore).toBeFocused();
+});
+
+test("an empty Activity page of the joined teams names the Teams filter", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { name: "Quiet team", key: `Q${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  await signIn(page, reader.credentials);
+  await goToActivity(page).click();
+  await expect(
+    page.getByText(
+      "No activity in the teams you have joined. Choose Teams: All for every team you can read.",
+    ),
+  ).toBeVisible();
 });
 
 test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", async ({

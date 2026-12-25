@@ -15,6 +15,7 @@ import {
 import { githubLink } from "../src/github/client.ts";
 import { type AppDependencies, createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
+import { repositoryLister } from "../src/http/routes/github.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 
 export const publicUrl = new URL("https://resolay.test");
@@ -43,17 +44,21 @@ export function appFor(
 ): TestApp {
   const { githubApiUrl = "http://127.0.0.1:1", ...dependencies } = overrides;
   const now = dependencies.now ?? (() => new Date());
-  return createApp({
-    pool,
+  const access = {
     db: database(pool),
-    publicUrl,
-    trustedProxies: parseTrustedProxies(undefined),
-    secretKey,
-    egressAllow: loopbackAllowed,
+    secretKey: dependencies.secretKey ?? secretKey,
     github: githubLink(dependencies.egressAllow ?? loopbackAllowed, {
       apiUrl: githubApiUrl,
       now: () => now().getTime(),
     }),
+  };
+  return createApp({
+    pool,
+    ...access,
+    listRepositories: repositoryLister({ ...access, now }),
+    publicUrl,
+    trustedProxies: parseTrustedProxies(undefined),
+    egressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),

@@ -18,6 +18,7 @@ export const kindLabels: Record<ActivityKind, string> = {
 export type ActivitySearch = {
   actor?: ActorId | undefined;
   kind?: string | undefined;
+  teams?: "all" | undefined;
 };
 
 export function kindsOf(value: unknown): ActivityKind[] {
@@ -33,6 +34,7 @@ export function activitySearchOf(
   return {
     actor: actor.data,
     kind: kinds.length > 0 ? kinds.join(",") : undefined,
+    teams: search.teams === "all" ? "all" : undefined,
   };
 }
 

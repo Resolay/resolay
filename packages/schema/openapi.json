@@ -2826,7 +2826,7 @@
               "member",
               null
             ],
-            "description": "The caller's role in the project. Null for a workspace admin who has not joined it."
+            "description": "The caller's role in the project. Null when the caller has not joined it."
           }
         },
         "required": [
@@ -5024,6 +5024,59 @@
           "addedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "details": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed",
+                  "merged"
+                ]
+              },
+              "draft": {
+                "type": "boolean"
+              },
+              "review": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "requested",
+                  "approved",
+                  "changesRequested"
+                ]
+              },
+              "checks": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "pending",
+                  "passing",
+                  "failing"
+                ]
+              },
+              "readAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "title",
+              "state",
+              "draft",
+              "review",
+              "checks",
+              "readAt"
+            ],
+            "description": "`null` unless the connected GitHub App is installed on the repository and listed it in the last 10 minutes."
           }
         },
         "required": [
@@ -5034,7 +5087,7 @@
           "addedById",
           "addedAt"
         ],
-        "description": "A pull request linked to the task. The server does not ask GitHub whether it exists."
+        "description": "A pull request linked to the task. `title` is the one typed for this link."
       },
       "UpdateTask": {
         "type": "object",
@@ -6759,6 +6812,9 @@
             "$ref": "#/components/schemas/TaskUpdatedEvent"
           },
           {
+            "$ref": "#/components/schemas/PullRequestUpdatedEvent"
+          },
+          {
             "$ref": "#/components/schemas/TaskArchivedEvent"
           },
           {
@@ -6816,6 +6872,7 @@
             "label.deleted": "#/components/schemas/LabelDeletedEvent",
             "task.created": "#/components/schemas/TaskCreatedEvent",
             "task.updated": "#/components/schemas/TaskUpdatedEvent",
+            "pull_request.updated": "#/components/schemas/PullRequestUpdatedEvent",
             "task.archived": "#/components/schemas/TaskArchivedEvent",
             "task.restored": "#/components/schemas/TaskRestoredEvent",
             "task.unblocked": "#/components/schemas/TaskUnblockedEvent",
@@ -9823,6 +9880,200 @@
           "type",
           "data"
         ]
+      },
+      "PullRequestUpdatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "pull_request.updated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "closed",
+                      "merged"
+                    ]
+                  },
+                  "draft": {
+                    "type": "boolean"
+                  },
+                  "review": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "requested",
+                      "approved",
+                      "changesRequested"
+                    ]
+                  },
+                  "checks": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "pending",
+                      "passing",
+                      "failing"
+                    ]
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "draft",
+                  "review",
+                  "checks",
+                  "url"
+                ]
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "closed",
+                      "merged"
+                    ]
+                  },
+                  "draft": {
+                    "type": "boolean"
+                  },
+                  "review": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "requested",
+                      "approved",
+                      "changesRequested"
+                    ]
+                  },
+                  "checks": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "pending",
+                      "passing",
+                      "failing"
+                    ]
+                  }
+                }
+              }
+            },
+            "required": [
+              "object",
+              "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ],
+        "description": "GitHub reports another state, draft, review or checks value for a pull request that the task links. The subject is the task. `previous` holds the values that changed."
       },
       "TaskArchivedEvent": {
         "type": "object",
@@ -19335,7 +19586,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28723,7 +28974,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30000,6 +30251,20 @@
             "required": false,
             "description": "Comma-separated or repeated filters: created, status, assignment, comment, other. An entry matching any selected filter is returned once.",
             "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` keeps only the entries on tasks of teams the caller has joined."
+            },
+            "required": false,
+            "description": "`true` keeps only the entries on tasks of teams the caller has joined.",
+            "name": "joined",
             "in": "query"
           }
         ],

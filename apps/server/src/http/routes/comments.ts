@@ -15,7 +15,7 @@ import {
 } from "../../db/comments.ts";
 import { locateCurrentTask } from "../../db/tasks.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, authorizeVisit } from "../caller.ts";
 import {
   idempotencyRequest,
   replayHeaders,
@@ -31,7 +31,7 @@ export function registerCommentRoutes(
   { db }: AppDependencies,
 ): void {
   app.openapi(listCommentsRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const query = c.req.valid("query");
     const start = decodeCursor(query.cursor);

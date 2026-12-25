@@ -1,8 +1,13 @@
 import type { OutcomeId, ProjectId, TaskChange } from "@resolay/schema";
 import { and, eq, exists, isNull, or, sql } from "drizzle-orm";
 import type { Queryable } from "./client.ts";
-import { accountOf, reachesEveryTeam, type TeamReader } from "./projects.ts";
-import { actor, outcomeTeam, projectMember, task } from "./schema.ts";
+import {
+  accountOf,
+  reachesEveryTeam,
+  readsTeam,
+  type TeamReader,
+} from "./projects.ts";
+import { actor, outcomeTeam, task } from "./schema.ts";
 
 function activeActor(db: Queryable, reader: TeamReader) {
   return exists(
@@ -21,11 +26,10 @@ function outcomeMemberships(
   return db
     .selectDistinct({ id: outcomeTeam.outcomeId })
     .from(outcomeTeam)
-    .innerJoin(projectMember, eq(projectMember.projectId, outcomeTeam.teamId))
     .where(
       and(
         id && eq(outcomeTeam.outcomeId, id),
-        eq(projectMember.actorId, accountOf(reader)),
+        readsTeam(reader, outcomeTeam.teamId),
       ),
     );
 }
