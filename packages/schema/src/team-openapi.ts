@@ -128,7 +128,7 @@ export function documentTeamAliases(document: Document): Document {
     }
     if (path === "/api/v1/view-preferences") {
       project.description =
-        "For allTasks, provide either project or team. Other views take neither.";
+        "For allTasks, activeTasks and backlog, provide either project or team. Other views take neither.";
     }
     parameters.push({
       ...structuredClone(project),

@@ -252,6 +252,38 @@ describe("a session stores how it was opened", () => {
   );
 });
 
+describe("the known browser cookie of a single sign-on", () => {
+  const browsers = (workspace: Workspace) =>
+    count(workspace, "known_browser JOIN app_user ON actor_id = user_id");
+  const browserCookies = (attempt: RoundTrip) =>
+    attempt.callbackCookies.filter((cookie) =>
+      cookie.startsWith("resolay_browser_"),
+    );
+
+  test("is issued for an account that has a password", async () => {
+    const workspace = await workspaceWithOidc();
+    const mia = await addUser(workspace, "mia", "member", nora.email);
+    const before = await browsers(workspace);
+    const attempt = await ssoRoundTrip(workspace.app);
+    expect((await signedInUser(workspace.app, attempt)).id).toBe(mia.id);
+    expect(browserCookies(attempt)).toEqual([
+      expect.stringMatching(
+        new RegExp(`^resolay_browser_${mia.id}=[A-Za-z0-9_-]{43}; `),
+      ),
+    ]);
+    expect(await browsers(workspace)).toBe(before + 1);
+  });
+
+  test("is not issued for an account without a password", async () => {
+    const workspace = await workspaceWithOidc();
+    const before = await browsers(workspace);
+    const attempt = await ssoRoundTrip(workspace.app);
+    await signedInUser(workspace.app, attempt);
+    expect(browserCookies(attempt)).toEqual([]);
+    expect(await browsers(workspace)).toBe(before);
+  });
+});
+
 describe("an OIDC completion is bound to the provider's issuer when the code was exchanged", () => {
   test("a sign-in whose provider issuer changes before the account is written is refused, and nothing is stored", async () => {
     const workspace = await workspaceWithOidc();

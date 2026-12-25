@@ -353,9 +353,10 @@ test("at 390 pixels Tab visits a task row's priority, status and title in the or
 });
 
 const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
+const teamLinks = ["All", "Active", "Backlog", "Settings", "Projects"];
 
 for (const width of [1440, 768, 390]) {
-  test(`at ${width} pixels the Inbox, My tasks and a team share one header: the same heading, the controls at the right end, New task last, Tab in reading order, and no sideways scrolling`, async ({
+  test(`at ${width} pixels the Inbox, My tasks and a team share one header: the same edges and heading, the controls at the right end, New task last, Tab in reading order, and no sideways scrolling`, async ({
     browser,
   }) => {
     const headings: unknown[] = [];
@@ -367,16 +368,8 @@ for (const width of [1440, 768, 390]) {
       ],
       ["my-tasks-assigned", ["Display options"], myTasksLinks],
       ["my-tasks-activity", ["Display options"], myTasksLinks],
-      [
-        "project-list",
-        ["List", "Board", "Display options"],
-        ["Settings", "Projects"],
-      ],
-      [
-        "project-board",
-        ["List", "Board", "Display options"],
-        ["Settings", "Projects"],
-      ],
+      ["project-list", ["List", "Board", "Display options"], teamLinks],
+      ["project-board", ["List", "Board", "Display options"], teamLinks],
     ] as const) {
       await showScreen(
         browser,
@@ -410,9 +403,10 @@ for (const width of [1440, 768, 390]) {
                 fontWeight: style.fontWeight,
                 height: box.height,
                 top: box.top - main.top,
+                headerLeft: header.left,
+                headerRight: header.right,
               },
               middle: (box.top + box.bottom) / 2,
-              right: header.right,
             };
           });
           headings.push(row.heading);
@@ -444,7 +438,7 @@ for (const width of [1440, 768, 390]) {
           ]);
           expect(outOfReadingOrder(stops)).toEqual([]);
           const inRow = stops.slice(0, controls.length + 1);
-          expect(row.right - (inRow.at(-1)?.right ?? 0)).toBe(8);
+          expect(row.heading.headerRight - (inRow.at(-1)?.right ?? 0)).toBe(8);
           if (width >= 768 || !id.startsWith("project-")) {
             for (const { label, top, bottom } of inRow) {
               expect(
@@ -452,6 +446,15 @@ for (const width of [1440, 768, 390]) {
                 `${label} shares the row of the ${id} heading`,
               ).toBeLessThanOrEqual(1);
             }
+          }
+          if (id.startsWith("project-")) {
+            const inLinks = stops.slice(-teamLinks.length);
+            expect(new Set(inLinks.map(({ top }) => top)).size).toBe(1);
+            const gaps = inLinks
+              .slice(1)
+              .map(({ left }, index) => left - (inLinks[index]?.right ?? 0));
+            expect(gaps).toEqual([4, 4, expect.any(Number), 4]);
+            expect(gaps[2]).toBeGreaterThanOrEqual(12);
           }
         },
       );

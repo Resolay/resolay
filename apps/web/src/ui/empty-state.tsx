@@ -11,7 +11,7 @@ export function EmptyState({
 }) {
   return (
     <div className="mt-24 flex flex-wrap items-center justify-center gap-3 text-center">
-      <div>
+      <div className="wrap-anywhere">
         <p className="font-medium">{title}</p>
         <p className="mt-1 text-ink-muted">{children}</p>
       </div>

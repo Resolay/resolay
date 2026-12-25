@@ -87,27 +87,32 @@ const fields: readonly {
 ];
 
 export function LayoutSwitch({
-  options: { display, change },
+  options: { display, change, saved },
 }: {
   options: DisplayOptions;
 }) {
   return (
-    <fieldset
-      aria-label="Layout"
-      className="flex h-8 rounded-md border border-line bg-surface p-0.5"
-    >
-      {layoutChoices.map(({ value, label }) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={display.layout === value}
-          onClick={() => change("layout", value)}
-          className="rounded px-2 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
-        >
-          {label}
-        </button>
-      ))}
-    </fieldset>
+    <div className="flex items-center gap-2">
+      <p role="status" className="text-xs text-ink-muted empty:sr-only">
+        {saved ? null : "Not saved"}
+      </p>
+      <fieldset
+        aria-label="Layout"
+        className="flex min-w-0 rounded-md border border-line bg-surface p-0.5"
+      >
+        {layoutChoices.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={display.layout === value}
+            onClick={() => change("layout", value)}
+            className="min-h-6.5 min-w-0 rounded px-2 text-[13px] font-medium text-ink-muted [overflow-wrap:anywhere] hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
+          >
+            {label}
+          </button>
+        ))}
+      </fieldset>
+    </div>
   );
 }
 

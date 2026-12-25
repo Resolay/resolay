@@ -49,3 +49,32 @@ test("old team links keep their search, resolve earlier keys, and leave Back at 
   await page.goBack();
   await expect(page).toHaveURL("/my-tasks/assigned");
 });
+
+test("a link with an earlier key and Teams in capital letters opens the same view of the team", async ({
+  page,
+}) => {
+  const suffix = randomBytes(2).toString("hex").toUpperCase();
+  const api = await signedInApi(admin);
+  const team = await api.request(createProjectRoute, {
+    body: { key: `CAP${suffix}`, name: "Capital letters" },
+  });
+  const key = `LOW${suffix}`;
+  await api.request(updateProjectRoute, {
+    params: { key: team.key },
+    body: { key },
+  });
+  await signIn(page, admin);
+  for (const [view, name] of [
+    ["", "All"],
+    ["/active", "Active"],
+    ["/backlog", "Backlog"],
+  ] as const) {
+    await page.goto(`/Teams/${team.key}${view}?view=list`);
+    await expect(page).toHaveURL(`/teams/${key}${view}?view=list`);
+    await expect(
+      page
+        .getByRole("group", { name: "Team views" })
+        .getByRole("link", { name, exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+  }
+});

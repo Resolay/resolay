@@ -33,6 +33,13 @@ export type GitHubClient = {
   kept: () => number;
 };
 
+export type GitHubLink = {
+  convert: (code: string) => Promise<GitHubAnswer>;
+  as: (app: GitHubApp) => GitHubClient;
+};
+
+export type GitHubFailure = "blocked" | "no answer" | "refused" | "limited";
+
 type Issued = InstallationToken | GitHubAnswer;
 type Held = { issuing: Promise<Issued>; renewAt: number };
 
@@ -79,14 +86,8 @@ function jsonOf(body: Buffer): unknown {
   }
 }
 
-export function githubClient(
-  app: GitHubApp,
-  allow: EgressAllowList,
-  { apiUrl = githubApiUrl, now = Date.now } = {},
-): GitHubClient {
-  const api = new URL(apiUrl);
+function transport(api: URL, allow: EgressAllowList, now: () => number) {
   const waits = new Map<string, number>();
-  const tokens = new Map<string, Held>();
 
   function limited(budget: string): GitHubAnswer | null {
     const until = waits.get(budget) ?? 0;
@@ -95,7 +96,7 @@ export function githubClient(
 
   async function send(
     budget: string,
-    credential: string,
+    credential: string | null,
     path: string,
     { etag, post }: { etag?: string | null | undefined; post?: unknown },
   ): Promise<GitHubAnswer> {
@@ -109,7 +110,9 @@ export function githubClient(
           accept: "application/vnd.github+json",
           "x-github-api-version": "2026-03-10",
           "user-agent": "resolay",
-          authorization: `Bearer ${credential}`,
+          ...(credential === null
+            ? {}
+            : { authorization: `Bearer ${credential}` }),
           ...(etag ? { "if-none-match": etag } : {}),
           ...(post === undefined ? {} : { "content-type": "application/json" }),
         },
@@ -134,6 +137,55 @@ export function githubClient(
     }
     return { kind: "answered", status, etag: headers.etag ?? null, body };
   }
+
+  return { api, now, waits, limited, send };
+}
+
+export function failureOf(answer: GitHubAnswer): GitHubFailure | null {
+  if (answer.kind === "answered") {
+    if (answer.status < 300) return null;
+    return answer.status < 500 ? "refused" : "no answer";
+  }
+  if (answer.kind === "limited") return "limited";
+  if (answer.kind === "token-refused") return "refused";
+  const blocked = answer.kind === "failed" && answer.error === "egress-blocked";
+  return blocked ? "blocked" : "no answer";
+}
+
+export function githubLink(
+  allow: EgressAllowList,
+  { apiUrl = githubApiUrl, now = Date.now } = {},
+): GitHubLink {
+  const shared = transport(new URL(apiUrl), allow, now);
+  let held: { app: GitHubApp; client: GitHubClient } | null = null;
+  return {
+    convert: (code) => {
+      const path = `/app-manifests/${encodeURIComponent(code)}/conversions`;
+      return shared.send("manifest", null, path, { post: {} });
+    },
+    as: (app) => {
+      const { clientId, privateKey } = held?.app ?? {};
+      if (clientId !== app.clientId || !privateKey?.equals(app.privateKey)) {
+        held = { app, client: clientOver(app, shared) };
+      }
+      return (held as { client: GitHubClient }).client;
+    },
+  };
+}
+
+export function githubClient(
+  app: GitHubApp,
+  allow: EgressAllowList,
+  { apiUrl = githubApiUrl, now = Date.now } = {},
+): GitHubClient {
+  return clientOver(app, transport(new URL(apiUrl), allow, now));
+}
+
+function clientOver(
+  app: GitHubApp,
+  { api, now, waits, limited, send }: ReturnType<typeof transport>,
+): GitHubClient {
+  const tokens = new Map<string, Held>();
 
   async function issue(scope: TokenScope): Promise<Issued> {
     const path = `/app/installations/${scope.installationId}/access_tokens`;

@@ -77,6 +77,11 @@ const ownerOnly: OperationId[] = [
   "disableOAuthClientApproval",
   "listAuditEntries",
   "listAuditEntryTypes",
+  "createGitHubManifest",
+  "connectGitHub",
+  "getGitHubConnection",
+  "replaceGitHubPrivateKey",
+  "disconnectGitHub",
 ];
 
 const ownerAnswers: Partial<Record<OperationId, number>> = {
@@ -84,6 +89,9 @@ const ownerAnswers: Partial<Record<OperationId, number>> = {
   approveOAuthClientDocument: 400,
   getOAuthClientApproval: 404,
   disableOAuthClientApproval: 404,
+  connectGitHub: 400,
+  getGitHubConnection: 404,
+  replaceGitHubPrivateKey: 404,
 };
 
 const adminAnswers: Partial<Record<OperationId, number>> = {
@@ -194,6 +202,7 @@ test("an admin who is not an owner edits the workspace's agent guidance and no o
     { name: "Renamed" },
     { eventRetentionDays: 30 },
     { auditRetentionDays: 30 },
+    { teamCreation: "admins" },
     { agentGuidance: "Ask first.", name: "Renamed" },
   ]) {
     expectOwnerRequired(

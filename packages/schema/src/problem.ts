@@ -6,6 +6,10 @@ export const problemCatalog = {
     status: 400,
     title: "No single sign-on is in progress in this browser, or it expired",
   },
+  "github-state-invalid": {
+    status: 400,
+    title: "The GitHub setup was started in another session, or it expired",
+  },
   unauthenticated: { status: 401, title: "Authentication required" },
   "invalid-credentials": { status: 401, title: "Invalid email or password" },
   "totp-required": {
@@ -47,7 +51,15 @@ export const problemCatalog = {
     status: 403,
     title: "Only a workspace owner can do this",
   },
+  "team-creation-restricted": {
+    status: 403,
+    title: "Only workspace admins can create teams",
+  },
   "sso-denied": { status: 403, title: "Single sign-on refused" },
+  "github-already-connected": {
+    status: 409,
+    title: "GitHub is already connected",
+  },
   "oauth-registration-changed": {
     status: 409,
     title: "Dynamic client registration changed since the dialog opened",
@@ -146,6 +158,10 @@ export const problemCatalog = {
     status: 422,
     title: "The URL is not an allowed destination",
   },
+  "github-refused": {
+    status: 422,
+    title: "GitHub did not accept the code or the key",
+  },
   "saml-metadata-invalid": {
     status: 422,
     title: "The identity provider's metadata could not be read",
@@ -213,6 +229,7 @@ export const problemCatalog = {
     status: 502,
     title: "The identity provider could not be reached",
   },
+  "github-unavailable": { status: 502, title: "GitHub could not be reached" },
   "database-unavailable": { status: 503, title: "Database unavailable" },
   "migrations-pending": { status: 503, title: "Database migrations pending" },
 } as const;

@@ -19,7 +19,12 @@ import { createUser, type NewUser } from "../../db/users.ts";
 import { actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents, type WriteWithEvents } from "../../events/log.ts";
 import { audit } from "../audit.ts";
-import { type ClientInfo, holdSessionOf, startSession } from "../sessions.ts";
+import {
+  type ClientInfo,
+  holdSessionOf,
+  type StartedSession,
+  startSession,
+} from "../sessions.ts";
 import { consumeFlow, type SsoFlowId } from "./flows.ts";
 import {
   bindingOf,
@@ -52,7 +57,7 @@ export type SsoRequest = {
 };
 
 export type SsoOutcome =
-  | { outcome: "signed-in"; userId: ActorId; sessionId: string }
+  | { outcome: "signed-in"; userId: ActorId; session: StartedSession }
   | { outcome: "linked"; userId: ActorId }
   | { outcome: "denied"; reason: SsoDenyReason }
   | { outcome: "flow-used" }
@@ -276,11 +281,11 @@ async function apply(
     return owner ? "identity-in-use" : "provider-already-linked";
   };
   const signIn = async (userId: ActorId): Promise<SsoOutcome> => {
-    const sessionId = await startSession(tx, userId, client, "sso");
+    const session = await startSession(tx, userId, client, "sso");
     await record({ outcome: "success", actorId: userId }, userId, {
       decision: decision.kind,
     });
-    return { outcome: "signed-in", userId, sessionId };
+    return { outcome: "signed-in", userId, session };
   };
   const denied = (reason: SsoDenyReason, userId: ActorId | null) =>
     deny(tx, request, reason, userId);
