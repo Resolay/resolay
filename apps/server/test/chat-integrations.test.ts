@@ -58,6 +58,8 @@ import {
   projectWithStatuses,
   refused,
   type TestProject,
+  textChanges,
+  writeText,
   written,
 } from "./task-fixtures.ts";
 
@@ -1156,6 +1158,46 @@ describe("chat delivery", () => {
       { state: "succeeded", attempt: 2 },
     ]);
   });
+
+  test.each(textChanges)(
+    "a chat message that failed before %s goes out with the text of now",
+    async (_, on, changed) => {
+      const { workspace, project, ada, mia } = await teamWithProject();
+      const receiver = await startReceiver();
+      await connectProjectChannel(workspace, "ENG", receiver.url, {
+        types: ["task.assigned", "task.delegated", "comment.created"],
+      });
+      const task = await newTask(workspace, mia.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+      const changeText = await writeText(
+        workspace,
+        ada.credentials,
+        task,
+        mia.id,
+        on,
+        "At first this",
+      );
+      receiver.respondWith([serviceBroken]);
+      await dispatchOnce(dispatcherFor(workspace));
+      await changeText(changed);
+      await makeDue(workspace);
+      await sendDue(dispatcherFor(workspace));
+      const line = {
+        assigneeId: "ada assigned ENG-1 Export to mia",
+        delegateId: "ada delegated ENG-1 Export to mia",
+        comment: "ada commented on ENG-1 Export",
+      }[on];
+      expect(spoken(receiver)).toEqual([line, line]);
+      expect(
+        posted(receiver).map(
+          ({ embeds }) =>
+            (embeds as { description?: string }[])[0]?.description,
+        ),
+      ).toEqual(["At first this", changed ?? undefined]);
+    },
+  );
 
   test("a 429 waits for Retry-After, from the header and from Discord's retry_after body", async () => {
     const header = await channelWithOneEvent("slack");

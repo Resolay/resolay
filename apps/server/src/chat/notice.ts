@@ -2,7 +2,10 @@ import { ChatEventType, type Event } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import type { Queryable } from "../db/client.ts";
 import { actor, project, task } from "../db/schema.ts";
-import { type EventRow, toEvent } from "../events/log.ts";
+import {
+  type MessageEvent,
+  withCurrentText,
+} from "../events/message-events.ts";
 import type { ChatEvent, ChatNotice } from "./content.ts";
 
 type NamedTask = { projectId: string; identifier: string; title: string };
@@ -31,9 +34,9 @@ function nameInEventProject(
 export async function chatNoticeOf(
   db: Queryable,
   publicUrl: URL,
-  row: EventRow,
+  queued: MessageEvent,
 ): Promise<ChatNotice | null> {
-  const event = toEvent(row);
+  const event = withCurrentText(queued);
   if (!isChatEvent(event) || event.taskId === null) return null;
   const [subject] = await db
     .select({
