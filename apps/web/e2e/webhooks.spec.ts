@@ -701,7 +701,7 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
   ).toHaveValue(url);
 });
 
-test("a team owner who is a member creates, sees the creator of, edits, pings, rotates, replays, and deletes their team's webhook from Team settings, and cannot open another team's webhook", async ({
+test("a team owner who is a member creates, sees the creator of, pings, edits, and deletes their team's webhook from Team settings, and cannot open another team's webhook", async ({
   page,
 }) => {
   const receiver = await startReceiver();
