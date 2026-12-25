@@ -14,6 +14,7 @@ import {
 import {
   eventsOf,
   eventsOfType,
+  inEvents,
   listTasks,
   newTask,
   patchTask,
@@ -1032,11 +1033,11 @@ describe("task events", () => {
     const [updated] = eventsOfType(events, "task.updated");
     expect(updated?.subject).toEqual({ type: "task", id: created.id });
     expect(updated?.data).toEqual({
-      object: result.task,
+      object: inEvents(result.task),
       previous: { assigneeId: alice.id, delegateId: null, holderId: alice.id },
     });
     const handOff = {
-      object: result.task,
+      object: inEvents(result.task),
       change: result.change?.change,
       handoff: result.change?.handoff,
     };
@@ -1079,7 +1080,7 @@ describe("task events", () => {
       "task.delegated",
     ]);
     expect(eventsOfType(events, "task.created")[0]?.data).toEqual({
-      object: created.task,
+      object: inEvents(created.task),
       mentions: [],
     });
     expect(eventsOfType(events, "task.assigned")[0]?.data).toMatchObject({
@@ -1185,9 +1186,9 @@ describe("archive and restore", () => {
         "object" in event.data ? event.data.object : null,
       ]),
     ).toEqual([
-      ["task.created", created],
-      ["task.archived", archived],
-      ["task.restored", restored],
+      ["task.created", inEvents(created)],
+      ["task.archived", inEvents(archived)],
+      ["task.restored", inEvents(restored)],
     ]);
     expect(await storedRows(workspace, "task_change", created.id)).toBe(3);
   });

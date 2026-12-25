@@ -212,8 +212,9 @@ test("from three days before the end of a session a line names the day and time,
   await expect(line(page)).toBeVisible();
   await expect(signInNow(page)).toBeFocused();
 
-  endsSoon = false;
   await signInNow(page).click();
+  await expect(question(page)).toBeVisible();
+  endsSoon = false;
   await enterPassword(page, reader);
   for (const tab of [page, otherTab]) {
     await expect(line(tab)).toHaveCount(0);

@@ -1,4 +1,8 @@
-import type { PullRequestLink, TaskDetail } from "@resolay/schema";
+import type {
+  PullRequestDetails,
+  PullRequestLink,
+  TaskDetail,
+} from "@resolay/schema";
 import { useRef, useState } from "react";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { useTaskWrite } from "../screens/task.tsx";
@@ -7,6 +11,7 @@ import { Button } from "./button.tsx";
 import { DetailDisclosure } from "./detail-properties.tsx";
 import { Dialog, DialogContent } from "./dialog.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
+import { PullRequestIcon, VerdictIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { TextField } from "./text-field.tsx";
 import { useOnline } from "./use-online.ts";
@@ -53,7 +58,10 @@ export function PullRequests({ task }: { task: TaskDetail }) {
                 className="grid min-w-0 flex-1 rounded-md px-2 py-1.5 text-[13px] wrap-anywhere hover:bg-hover"
               >
                 <span className="font-mono text-xs">{nameOf(link)}</span>{" "}
-                <span className="text-ink-muted">{link.title}</span>
+                {link.details ? <Details {...link.details} /> : null}
+                {link.title === link.details?.title ? null : (
+                  <span className="text-ink-muted">{link.title}</span>
+                )}
               </a>
               {editable ? (
                 <LinkActions
@@ -89,6 +97,38 @@ export function PullRequests({ task }: { task: TaskDetail }) {
         )}
       </Dialog>
     </DetailDisclosure>
+  );
+}
+
+const stateLabels = { open: "Open", closed: "Closed", merged: "Merged" };
+const verdicts = {
+  approved: { verdict: "good", label: "Approved" },
+  changesRequested: { verdict: "bad", label: "Changes requested" },
+  requested: { verdict: "waiting", label: "Review requested" },
+  passing: { verdict: "good", label: "Checks passing" },
+  failing: { verdict: "bad", label: "Checks failing" },
+  pending: { verdict: "waiting", label: "Checks pending" },
+} as const;
+
+function Details({ title, state, draft, review, checks }: PullRequestDetails) {
+  return (
+    <>
+      <span>{title}</span>{" "}
+      <span className="flex flex-wrap gap-x-2 text-xs text-ink-muted">
+        <span className="flex items-center gap-1">
+          <PullRequestIcon state={state} />
+          {draft && state === "open" ? "Draft" : stateLabels[state]}
+        </span>{" "}
+        {[review, checks].map((value) =>
+          value === "none" ? null : (
+            <span key={value} className="flex items-center gap-1">
+              <VerdictIcon verdict={verdicts[value].verdict} />
+              {verdicts[value].label}{" "}
+            </span>
+          ),
+        )}
+      </span>
+    </>
   );
 }
 

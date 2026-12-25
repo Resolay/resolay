@@ -460,6 +460,7 @@ test("a public team opens its reads to the session of a person who has not joine
     "timeline GET",
     "graph GET",
     "comments GET",
+    "subscribers GET",
     "outcomes GET",
     "outcomes GET",
     "outcomes GET",
@@ -475,14 +476,17 @@ test("a public team opens its reads to the session of a person who has not joine
     const opened = (await answers(access)).filter(
       (answer, index) => !isDeepStrictEqual(answer, closed[index]),
     );
+    const expected =
+      access === setup.outsider ? [...reads, "notifications GET"] : reads;
     expect(
       opened.map(([request]) => request),
       name,
-    ).toEqual(reads);
+    ).toEqual(expected);
     for (const [request, status] of opened) {
       expect(status, `${name}: ${request}`).toBe(200);
     }
-    for (const [request, , body] of opened.slice(-6)) {
+    const listCount = access === setup.outsider ? 7 : 6;
+    for (const [request, , body] of opened.slice(-listCount)) {
       expect(JSON.stringify(body), `${name}: ${request}`).toContain(ops.id);
     }
   }
@@ -714,7 +718,7 @@ test("a read for managers of a team that began for a joined workspace admin answ
   expect((await read(mia.credentials)).status).toBe(403);
 }, 60_000);
 
-test("the event log and a webhook show a person who has not joined a public team no event of that team", async () => {
+test("an older webhook does not expand to an unjoined public team while GET /events shows only public-period events to a browser session", async () => {
   const { workspace, app, mia, ops, task, outsider } = await teamEvents();
   await makePublic(workspace, "OPS");
   await commentOn(workspace, mia.credentials, task.id, "Rotated.");
@@ -738,10 +742,10 @@ test("the event log and a webhook show a person who has not joined a public team
   expect(read.status).toBe(200);
   const logged = await send(app, "GET", "/api/v1/events?limit=500", outsider);
   expect(
-    EventsPage.parse(logged.body).data.filter(
-      (each) => each.projectId === ops.id,
-    ),
-  ).toEqual([]);
+    EventsPage.parse(logged.body)
+      .data.filter((each) => each.projectId === ops.id)
+      .map((each) => each.type),
+  ).toEqual(["comment.created"]);
 }, 60_000);
 
 test("a workspace admin who is not an owner manages a private team only after joining it", async () => {

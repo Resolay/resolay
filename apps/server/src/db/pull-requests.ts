@@ -1,5 +1,13 @@
 import type { ActorId, CreateTask, TaskId } from "@resolay/schema";
-import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import {
+  type AnyColumn,
+  and,
+  asc,
+  eq,
+  inArray,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import {
   addressOf,
   canonical,
@@ -222,6 +230,17 @@ export async function linksOf(
     createdAt: link.createdAt.toISOString(),
     details: shown ? detailsOf(at) : null,
   }));
+}
+
+export function pullRequestStateOf(db: Queryable, taskId: TaskId | AnyColumn) {
+  const { id, state } = pullRequest;
+  return db
+    .select({ state })
+    .from(taskPullRequest)
+    .innerJoin(pullRequest, eq(id, taskPullRequest.pullRequestId))
+    .where(and(eq(taskPullRequest.taskId, taskId), listed))
+    .orderBy(sql`array_position(array['open', 'merged', 'closed'], ${state})`)
+    .limit(1);
 }
 
 export async function saveLinks(
