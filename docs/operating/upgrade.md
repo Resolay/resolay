@@ -17,9 +17,11 @@ Stop every replica older than 0.6.0 before an admin uses one of these:
 - [Connections that act as an agent](../agents.md#app-connections): it answers their requests with `401`, and reads them as connections of the admin who approved them.
 - [Audit log retention](audit-log.md#retention): it still deletes entries after 90 days, and drops the setting when it saves another workspace setting.
 
-Stop every replica of version 0.6.0 or earlier before an owner changes this setting:
+Stop every replica older than 0.7.0 before an owner changes this setting:
 
 - [Who can create teams](../guide/teams.md#create-a-team): it lets everyone create teams, and drops the setting when it saves another workspace setting. No audit entry records that. A page of audit entries that holds a change of the setting fails with `500` there.
+
+Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, because the task search answers an error on a database with another encoding.
 
 1. Note the version that runs now. You need it to go back:
 
@@ -83,6 +85,7 @@ The backup goes back together with the image. Version 0.5.0 starts on a database
 - **Audit log.** A page of audit entries that holds a change of the audit log retention fails with `500`.
 - **Who can create teams.** Version 0.6.0 or earlier lets everyone create teams, whatever is set, and drops the setting without an audit entry when it saves another workspace setting. A page of audit entries that holds a change of the setting fails with `500`.
 - **Audit log retention.** It deletes audit entries, and the records of changes made through an app connection, after 90 days, whatever is set.
+- **Webhooks and notifications.** Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
 
 If only the image went back, stop the server and restore the backup. If you must start it before that, delete the connections that act as an agent first. Their clients have to sign in again. This does not help with the audit log:
 

@@ -21727,10 +21727,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
+              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
             },
             "required": false,
-            "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
+            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
             "name": "q",
             "in": "query"
           },

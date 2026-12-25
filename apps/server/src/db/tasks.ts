@@ -1428,12 +1428,26 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
-function searchCondition(q: string): SQL {
-  const words = sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${q})`;
+function searchCondition(q: string): SQL | undefined {
+  const text = sql`${task.title} || ' ' || ${task.description}`;
+  const lowered = (value: SQL | string) =>
+    sql`lower((${value}) collate pg_c_utf8)`;
+  const terms = q.split(/\s+/);
+  const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+  const patterns = terms
+    .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
+    .join(" ");
+  const words = sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`;
   const identifier = TaskIdentifier.safeParse(q);
-  return identifier.success
-    ? sql`(${words} or ${refCondition(identifier.data)})`
-    : words;
+  return or(
+    wholeWords
+      ? undefined
+      : sql`${lowered(text)} like all (string_to_array(${lowered(patterns)}, ' '))`,
+    wholeWords
+      ? words
+      : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
+    identifier.success ? refCondition(identifier.data) : undefined,
+  );
 }
 
 function descendantsOf(ancestorId: TaskId): SQL {
