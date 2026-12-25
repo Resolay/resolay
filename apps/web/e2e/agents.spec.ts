@@ -68,6 +68,7 @@ test("an admin opens Administration > Agents after Security, and creating an age
     "Security",
     "Agents",
     "Webhooks",
+    "GitHub",
     "OAuth clients",
     "Audit log",
   ]);

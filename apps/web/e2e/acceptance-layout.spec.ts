@@ -1132,6 +1132,7 @@ const settingsPages: {
   },
   { path: "agents", heading: "Agents" },
   { path: "audit-log", heading: "Audit log" },
+  { path: "github", heading: "GitHub" },
   {
     path: "webhooks",
     heading: "Webhooks",
