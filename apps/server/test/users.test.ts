@@ -51,6 +51,22 @@ describe("invites", () => {
     expect(accepted.sessionId).not.toBeNull();
   });
 
+  test("accepting an invite ends the session that the browser had", async () => {
+    const workspace = await setUpWorkspace();
+    const token = await invite(workspace, "ada@example.com", "member");
+    const accepted = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/invite-tokens/${token}/accept`,
+      { ...account("ada"), as: workspace.admin },
+    );
+    expect(accepted.status).toBe(201);
+    const before = await send(workspace.app, "GET", "/api/v1/me", {
+      as: workspace.admin,
+    });
+    expect(before.status).toBe(401);
+  });
+
   test("an invite acceptance with an unknown token is refused without hashing a password", async () => {
     const { app } = await setUpWorkspace();
     using hashPassword = vi.spyOn(secrets, "hashPassword");

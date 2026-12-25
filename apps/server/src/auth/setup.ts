@@ -134,7 +134,13 @@ export async function bootstrapWorkspace(
       });
       const session =
         proof.kind === "setup-token"
-          ? await startSession(tx, created.user.id, proof.client, "password")
+          ? await startSession(
+              tx,
+              created.user.id,
+              proof.client,
+              "password",
+              null,
+            )
           : null;
       return {
         result: { outcome: "complete", user: created.user, session },

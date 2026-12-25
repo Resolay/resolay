@@ -27,6 +27,7 @@ import {
   createAgent,
   findAgent,
   lockAgentForChange,
+  managesCredentials,
   rotateAgentSecret,
   toAgent,
 } from "../../db/agents.ts";
@@ -56,6 +57,8 @@ import {
   toSubscription,
   urlAllowed,
 } from "./webhooks.ts";
+
+type Refusal = "not-found" | "workspace-owner-required";
 
 export function registerAgentRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -105,12 +108,19 @@ export function registerAgentRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { displayName, description, deactivated } = c.req.valid("json");
-    const { result } = await transactWithEvents<Agent | null>(
+    const { result } = await transactWithEvents<Agent | Refusal>(
       db,
       async (tx) => {
-        await holdScope(tx, auth.caller);
+        const caller = await holdScope(tx, auth.caller);
         const before = await lockAgentForChange(tx, id);
-        if (!before) return { result: null, events: [] };
+        if (!before) return { result: "not-found", events: [] };
+        if (
+          deactivated === false &&
+          before.deactivatedAt !== null &&
+          !(await managesCredentials(tx, caller, id, "lock"))
+        ) {
+          return { result: "workspace-owner-required", events: [] };
+        }
         if (displayName !== undefined) {
           await tx.update(actor).set({ displayName }).where(eq(actor.id, id));
         }
@@ -142,7 +152,7 @@ export function registerAgentRoutes(
         };
       },
     );
-    if (!result) return problem(c, "not-found");
+    if (typeof result === "string") return problem(c, result);
     return c.json(result, 200);
   });
 
@@ -165,11 +175,14 @@ export function registerAgentRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const rotated = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       const found = await lockAgentForChange(tx, c.req.valid("param").id);
-      return found ? rotateAgentSecret(tx, found.id) : null;
+      if (!found) return "not-found";
+      return (await managesCredentials(tx, caller, found.id, "lock"))
+        ? rotateAgentSecret(tx, found.id)
+        : "workspace-owner-required";
     });
-    if (!rotated) return problem(c, "not-found");
+    if (typeof rotated === "string") return problem(c, rotated);
     return c.json(rotated, 200);
   });
 
@@ -228,6 +241,9 @@ export function registerAgentRoutes(
     if ("denied" in auth) return auth.denied;
     const found = await findAgent(db, c.req.valid("param").id);
     if (!found) return problem(c, "not-found");
+    if (!(await managesCredentials(db, auth.caller, found.id, "read"))) {
+      return problem(c, "workspace-owner-required");
+    }
     const [row] = await db
       .select()
       .from(webhookSubscription)
@@ -244,9 +260,12 @@ export function registerAgentRoutes(
       return problem(c, "egress-blocked");
     }
     const set = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       const found = await lockAgentForChange(tx, c.req.valid("param").id);
-      if (!found) return null;
+      if (!found) return "not-found";
+      if (!(await managesCredentials(tx, caller, found.id, "lock"))) {
+        return "workspace-owner-required";
+      }
       const [changed] = await tx
         .update(webhookSubscription)
         .set({
@@ -266,7 +285,7 @@ export function registerAgentRoutes(
       });
       return { created };
     });
-    if (!set) return problem(c, "not-found");
+    if (typeof set === "string") return problem(c, set);
     return "created" in set
       ? c.json(set.created, 201)
       : c.json(set.changed, 200);
@@ -275,16 +294,20 @@ export function registerAgentRoutes(
   app.openapi(deleteAgentWebhookRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const found = await findAgent(db, c.req.valid("param").id);
-    if (!found) return problem(c, "not-found");
-    const deleted = await db.transaction(async (tx) => {
-      await holdScope(tx, auth.caller);
-      return tx
+    const refusal = await db.transaction(async (tx) => {
+      const caller = await holdScope(tx, auth.caller);
+      const found = await findAgent(tx, c.req.valid("param").id);
+      if (!found) return "not-found";
+      if (!(await managesCredentials(tx, caller, found.id, "lock"))) {
+        return "workspace-owner-required";
+      }
+      const deleted = await tx
         .delete(webhookSubscription)
         .where(eq(webhookSubscription.ownerId, found.id))
         .returning({ id: webhookSubscription.id });
+      return deleted.length === 0 ? "not-found" : null;
     });
-    if (deleted.length === 0) return problem(c, "not-found");
+    if (refusal) return problem(c, refusal);
     return c.body(null, 204);
   });
 }

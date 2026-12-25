@@ -641,8 +641,8 @@ const emailQueue: Queue<EmailPass> = {
   prevSeqColumn: sql.raw("NULL"),
   sendable: sql`true`,
   prunable: sql`${notificationEmail.state} <> 'pending'`,
-  retryDelays: chatRetryDelaysSeconds,
-  retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  retryDelays: retryDelaysSeconds,
+  retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
   prepare: async (deps) => (deps.email ? { ...deps, email: deps.email } : null),
   readBatch: async (pass, claimed) => {
     const digests = await digestsOf(
@@ -1418,8 +1418,10 @@ export async function pruneExpired(db: Database): Promise<void> {
   const workspace = await readWorkspace(db);
   if (!workspace) return;
   await db.delete(event).where(
-    sql`${event.seq} <= (SELECT max(${event.seq}) FROM ${event}
-          WHERE ${event.occurredAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays}))`,
+    sql`${event.seq} < coalesce(
+          (SELECT min(${event.seq}) FROM ${event}
+            WHERE ${event.occurredAt} >= now() - make_interval(days => ${workspace.settings.eventRetentionDays})),
+          (SELECT max(${event.seq}) + 1 FROM ${event}))`,
   );
   for (const queue of queues) {
     await db.delete(queue.deliveries).where(queue.prunable);

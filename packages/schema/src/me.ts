@@ -25,6 +25,14 @@ const callerFields = {
   projects: z.array(JoinedProject).openapi({
     description: "The projects the caller has joined.",
   }),
+  session: z
+    .object({ endsAt: z.iso.datetime() })
+    .nullable()
+    .default(null)
+    .openapi({
+      description:
+        "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token.",
+    }),
 };
 
 export const Me = z
