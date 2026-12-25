@@ -29,7 +29,7 @@ import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
 const commentNotSent =
-  "You're offline, so your comment was not sent. Your text is kept.";
+  "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.";
 
 function skipWhereTheWorkerCannotGoOffline(browserName: string) {
   test.skip(

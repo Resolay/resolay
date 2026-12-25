@@ -20,7 +20,7 @@ import {
   updateCommentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { isHiddenTask, isProblem } from "@resolay/sdk";
+import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useInfiniteQuery,
@@ -1574,7 +1574,7 @@ const lostTask =
 function commentProblem(error: Error | null): Error | null {
   if (error?.message === offlineMessage)
     return new Error(
-      "You're offline, so your comment was not sent. Your text is kept.",
+      "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.",
     );
   return isProblem(error, "not-found") ? new Error(lostTask) : error;
 }
@@ -1600,6 +1600,8 @@ function UnsentComment({ taskId }: { taskId: TaskId }) {
   );
 }
 
+const sendKeys = new Map<string, string>();
+
 function CommentForm({
   taskId,
   identifier,
@@ -1621,11 +1623,15 @@ function CommentForm({
     keepCommentDraft(me.id, taskId, markdown);
   };
   const comment = useMutation({
-    mutationFn: (text: string) =>
-      api.request(createCommentRoute, {
+    mutationFn: (text: string) => {
+      const key = sendKeys.get(taskId + text) ?? idempotencyKey();
+      sendKeys.set(taskId + text, key);
+      return api.request(createCommentRoute, {
         params: { ref: identifier },
         body: { body: text },
-      }),
+        headers: { "idempotency-key": key },
+      });
+    },
     onMutate: () => {
       keepCommentDraft(me.id, taskId, "");
     },
@@ -1633,6 +1639,9 @@ function CommentForm({
       restoreCommentDraft(me.id, taskId, sent);
     },
     onSuccess: async (_, sent) => {
+      sendKeys.delete(taskId + sent);
+      if (keptCommentDraft(me.id, taskId) === sent)
+        keepCommentDraft(me.id, taskId, "");
       if (typed.current === sent) {
         editor.current?.setMarkdown("");
         typed.current = "";
