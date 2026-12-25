@@ -36,6 +36,7 @@ import {
   unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
+import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
@@ -131,6 +132,7 @@ export function AppShell() {
           </header>
         )}
         <div className={wide ? "min-w-0 flex-1" : undefined}>
+          <SessionEndBanner />
           <TwoFactorBanner />
           <main>
             <Outlet />

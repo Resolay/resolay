@@ -2,11 +2,11 @@
 
 ## Authentication
 
-| Caller  | Credential                                                                                                                                                                                                                                              |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It expires 30 days after it was last renewed, and use renews it at most once a day. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`.                           |
-| Scripts | `Authorization: Bearer rsp_…`, a personal access token. From a signed-in session, create a token with `POST /api/v1/me/tokens` and revoke one with `DELETE /api/v1/me/tokens/{id}`. A token expires after 90 days unless set otherwise.                 |
-| Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md). A token from [OAuth sign-in](mcp.md#oauth-sign-in) that acts as an agent works only on its MCP endpoint. |
+| Caller  | Credential                                                                                                                                                                                                                                                              |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. The session ends 30 days after the sign-in, and use does not extend it. `GET /api/v1/me` answers the end as `session.endsAt`. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`. |
+| Scripts | `Authorization: Bearer rsp_…`, a personal access token. From a signed-in session, create a token with `POST /api/v1/me/tokens` and revoke one with `DELETE /api/v1/me/tokens/{id}`. A token expires after 90 days unless set otherwise.                                 |
+| Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md). A token from [OAuth sign-in](mcp.md#oauth-sign-in) that acts as an agent works only on its MCP endpoint.                 |
 
 A sign-in can set a second cookie, the [known browser cookie](sign-in/password.md#the-known-browser-cookie) `resolay_browser_<account ID>`. A script that signs in with a password keeps `resolay_session` by its name.
 
@@ -14,7 +14,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ### The person a page shows
 
-A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route or renewing the session. The header is optional, and it changes nothing for a request with a token or without a live session.
+A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route. The header is optional, and it changes nothing for a request with a token or without a live session.
 
 The web app sends the ID of the person its page shows, on every request once `GET /api/v1/me` has named that person. After this refusal it asks `GET /api/v1/me` without the header, and loads the page again if the answer names another person than the page shows. It sends no header with `POST /api/v1/auth/logout`, so signing out ends the session that the browser holds, whoever it belongs to.
 

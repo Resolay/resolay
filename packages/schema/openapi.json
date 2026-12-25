@@ -760,6 +760,23 @@
                     },
                     "description": "The projects the caller has joined."
                   },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
+                  },
                   "hasPassword": {
                     "type": "boolean",
                     "description": "Whether the person has a password. It signs them in only while the workspace allows password sign-in."
@@ -801,6 +818,23 @@
                       "$ref": "#/components/schemas/JoinedProject"
                     },
                     "description": "The projects the caller has joined."
+                  },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
                   },
                   "teams": {
                     "type": "array",
