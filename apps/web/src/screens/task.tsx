@@ -99,6 +99,7 @@ import {
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import {
   Markdown,
   type MarkdownEditorHandle,
@@ -983,18 +984,7 @@ function LabelPicker({
   const applied = labels.filter((label) => task.labelIds.includes(label.id));
   function toggle(label: Label) {
     write.mutate(({ labelIds }) => ({
-      labelIds: labelIds.includes(label.id)
-        ? labelIds.filter((id) => id !== label.id)
-        : [
-            ...labels
-              .filter(
-                (each) =>
-                  labelIds.includes(each.id) &&
-                  (label.groupId === null || each.groupId !== label.groupId),
-              )
-              .map((each) => each.id),
-            label.id,
-          ],
+      labelIds: toggledLabel(labelIds, label, labels),
     }));
   }
   const shown =
@@ -1015,24 +1005,11 @@ function LabelPicker({
         )}
       </MenuTrigger>
       <MenuContent align="start">
-        {labels.length === 0 ? (
-          <MenuItem disabled>No labels in this team</MenuItem>
-        ) : (
-          labels.map((label) => (
-            <MenuItem
-              key={label.id}
-              current={task.labelIds.includes(label.id)}
-              onSelect={() => toggle(label)}
-            >
-              <span
-                aria-hidden
-                className="size-2.5 rounded-full"
-                style={{ backgroundColor: label.color }}
-              />
-              <span className="flex-1">{label.name}</span>
-            </MenuItem>
-          ))
-        )}
+        <LabelChoices
+          labels={labels}
+          selected={task.labelIds}
+          onToggle={toggle}
+        />
       </MenuContent>
     </Menu>
   );

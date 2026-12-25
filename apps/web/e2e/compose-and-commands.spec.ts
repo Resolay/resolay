@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  createLabelRoute,
   createOutcomeRoute,
   createProjectRoute,
   createStatusRoute,
@@ -423,16 +424,24 @@ test.describe("while no service worker serves the editor's code from its cache",
   });
 });
 
-test("C opens New task in the project the page shows with the title focused, a board column starts it in that column's status, the project's default status applies otherwise, and the new task opens", async ({
+test("New task stays on the list or board, restores focus and offers a link to the created task", async ({
   page,
 }) => {
   const { api } = await workspace();
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
-  await newTask(api, garden, `Sow the beans ${suffix()}`, "Todo");
+  const previous = await newTask(
+    api,
+    garden,
+    `Sow the beans ${suffix()}`,
+    "Todo",
+  );
+  await page.clock.install();
   await signIn(page, reader.credentials);
 
   await visit(page, `/teams/${garden.key}`);
+  const previousRow = page.getByRole("link", { name: previous.identifier });
+  await previousRow.focus();
   await page.keyboard.press("c");
   const dialog = composer(page);
   await expect(dialog.getByRole("combobox", { name: "Team" })).toHaveValue(
@@ -476,6 +485,16 @@ test("C opens New task in the project the page shows with the title focused, a b
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await description.press("ControlOrMeta+Enter");
+  await expect(page).toHaveURL(`/teams/${garden.key}`);
+  await expect(previousRow).toBeFocused();
+  await expect(
+    page.getByText("Water the ferns", { exact: true }),
+  ).toBeVisible();
+  const notice = (title: RegExp) =>
+    page.getByRole("status").filter({ hasText: title });
+  const open = page.getByRole("link", { name: "Open", exact: true });
+  await expect(notice(new RegExp(`${garden.key}-\\d+ created`))).toBeVisible();
+  await open.click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${garden.key}-\\d+$`));
   await expect(
     page.getByRole("heading", { name: "Water the ferns" }),
@@ -488,7 +507,10 @@ test("C opens New task in the project the page shows with the title focused, a b
   ).toBeAttached();
 
   await visit(page, `/teams/${garden.key}?view=board`);
-  await page.getByRole("button", { name: "New task in In Progress" }).click();
+  const newInColumn = page.getByRole("button", {
+    name: "New task in In Progress",
+  });
+  await newInColumn.click();
   await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
     "Status: In Progress",
   );
@@ -497,12 +519,25 @@ test("C opens New task in the project the page shows with the title focused, a b
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await page.keyboard.press("Enter");
+  await expect(newInColumn).toBeFocused();
   await expect(
-    page.getByRole("heading", { name: "Prune the roses" }),
+    page.getByText("Prune the roses", { exact: true }),
   ).toBeVisible();
+  await open.hover();
+  await page.clock.fastForward(9000);
+  await expect(open).toBeVisible();
+  await open.focus();
+  await page.mouse.move(0, 0);
+  await page.clock.fastForward(9000);
+  await expect(open).toBeFocused();
+  await newInColumn.focus();
+  await page.clock.fastForward(9000);
+  await expect(open).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Status: In Progress" }),
-  ).toBeAttached();
+    page
+      .getByRole("region", { name: "In Progress" })
+      .getByText("Prune the roses", { exact: true }),
+  ).toBeVisible();
 
   await visit(page, "/inbox");
   await page.getByRole("button", { name: "Create new task" }).click();
@@ -527,9 +562,73 @@ test("C opens New task in the project the page shows with the title focused, a b
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(page).toHaveURL("/inbox");
+  await open.click();
   await expect(
     page.getByRole("heading", { name: "Mulch the beds" }),
   ).toBeVisible();
+});
+
+test.describe("choosing labels on a touch-capable device", () => {
+  test.use({ hasTouch: true });
+  test("New task keeps selected labels in the draft and clears them when the team changes", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const garden = await newProject(api, "Garden");
+    const orchard = await newProject(api, "Orchard");
+    const reader = await newReader(api, garden);
+    await join(api, orchard, reader);
+    const labels = await Promise.all(
+      ["Water", "Shade"].map((name) =>
+        api.request(createLabelRoute, {
+          body: { projectId: garden.id, name, color: "#82868e" },
+        }),
+      ),
+    );
+    await signIn(page, reader.credentials);
+    await visit(page, `/teams/${garden.key}`);
+    const dialog = composer(page);
+    const chip = dialog.getByRole("button", { name: /^Labels(?::|$)/ });
+    const title = dialog.getByRole("textbox", { name: "Title" });
+    const menu = page.getByRole("menu");
+    const team = dialog.getByRole("combobox", { name: "Team" });
+
+    async function chooseLabels(input: "click" | "tap") {
+      await chip[input]();
+      await menu.getByRole("menuitemcheckbox", { name: "Water" })[input]();
+      await expect(
+        menu.getByRole("menuitemcheckbox", { name: "Water", checked: true }),
+      ).toBeVisible();
+      await menu
+        .getByRole("menuitemcheckbox", { name: "Shade" })
+        .press("Enter");
+      await expect(
+        menu.getByRole("menuitemcheckbox", { name: "Shade", checked: true }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(chip).toBeFocused();
+    }
+
+    await page.keyboard.press("c");
+    await chooseLabels("click");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press("c");
+    await expect(chip).toHaveAccessibleName(/Labels: .+/);
+    await team.selectOption(orchard.id);
+    await team.selectOption(garden.id);
+    await expect(chip).toHaveAccessibleName("Labels");
+    await chooseLabels("tap");
+    await title.fill("Water the ferns");
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    expect((await response.json()).task.labelIds.sort()).toEqual(
+      labels.map(({ id }) => id).sort(),
+    );
+  });
 });
 
 test("a refused creation keeps everything typed and says why at the field, a second click or Enter while it is sent creates one task, closing keeps the draft until Discard, and signing out forgets it", async ({
@@ -605,9 +704,8 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
   releaseWrite();
-  await expect(
-    page.getByRole("heading", { name: "Fix the gate" }),
-  ).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Fix the gate", { exact: true })).toBeVisible();
   await page.unroute("**/api/v1/tasks");
   await Promise.all(writes);
   expect(writes).toHaveLength(1);

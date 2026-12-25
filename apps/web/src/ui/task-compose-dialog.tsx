@@ -31,6 +31,7 @@ import {
   captureSession,
   discardRefusedOutcome,
   invalidateOutcomeProgress,
+  labelsQuery,
   membersQuery,
   meQuery,
   outcomesQuery,
@@ -62,6 +63,7 @@ import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
+import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { useMentionSource } from "./markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
@@ -141,6 +143,11 @@ export function TaskComposeDialog({
   const [statuses] = useQueries({
     queries: selectedTeams.map(({ key }) => statusesQuery(key)),
   });
+  const [teamLabels] = useQueries({
+    queries: selectedTeams.map(({ key }) => labelsQuery(key)),
+  });
+  const labels = teamLabels?.data ?? [];
+  const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
@@ -262,6 +269,7 @@ export function TaskComposeDialog({
     setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
+    clearProblems(["labelIds"]);
   }
 
   const create = useMutation({
@@ -458,6 +466,30 @@ export function TaskComposeDialog({
                 if (actors.isError) void actors.refetch();
               }}
             />
+            <PropertyChip
+              field="labelIds"
+              label="Labels"
+              value={
+                chosenLabels.map(({ name }) => name).join(", ") || "Labels"
+              }
+              disabled={!teamLabels?.isSuccess}
+              problem={problems.labelIds}
+              retry={
+                teamLabels?.isError
+                  ? () => void teamLabels.refetch()
+                  : undefined
+              }
+            >
+              <LabelChoices
+                labels={labels}
+                selected={draft.labelIds}
+                onToggle={(label) =>
+                  edit({
+                    labelIds: toggledLabel(draft.labelIds, label, labels),
+                  })
+                }
+              />
+            </PropertyChip>
             <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
               Due date
               <input
@@ -716,7 +748,7 @@ function PropertyChip({
 }: {
   field: ComposeField;
   label: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   value: string;
   disabled?: boolean;
   problem: string | undefined;
@@ -733,7 +765,7 @@ function PropertyChip({
       <Menu>
         <MenuTrigger
           disabled={disabled}
-          aria-label={`${label}: ${value}`}
+          aria-label={label === value ? label : `${label}: ${value}`}
           title={value}
           aria-invalid={message === undefined ? undefined : true}
           aria-describedby={message === undefined ? undefined : messageId}

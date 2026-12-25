@@ -900,11 +900,17 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await expectShownAboveTheFooter(title);
       const projectField = dialog.getByLabel("Project", { exact: true });
       await expect(projectField).toBeEnabled();
+      const labels = dialog.getByRole("button", {
+        name: "Labels",
+        exact: true,
+      });
+      await expect(labels).toBeEnabled();
       for (const field of [
         description,
         propertyChip(dialog, "Status"),
         propertyChip(dialog, "Priority"),
         propertyChip(dialog, "Assignee"),
+        labels,
         ...Array<Locator>(dateFieldStops).fill(dialog.getByLabel("Due date")),
         projectField,
         ...footer,

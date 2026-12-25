@@ -180,6 +180,10 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
+  "label-writes": {
+    actions: ["chooseLabel", "saveLabel"],
+    invariants: ["savedLabelsFollowChoices"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -612,6 +616,10 @@ export const checks = {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
     singleWorker: true,
+  },
+  "formal/label-writes.tla.ts": {
+    inventory: inventory["label-writes"],
+    minimumStates: 10,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1210,6 +1218,12 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
+    "label-writes",
+    "savedLabelsFollowChoices",
+    "chooseLabel(*) chooseLabel(*) saveLabel saveLabel",
+    valueIs("version", 1),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

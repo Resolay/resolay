@@ -1,4 +1,5 @@
 import { DropdownMenu } from "radix-ui";
+import type { ReactNode } from "react";
 import {
   boardGrouping,
   displayViews,
@@ -61,7 +62,7 @@ export function CheckChoice({
   checked,
   onChange,
 }: {
-  label: string;
+  label: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {

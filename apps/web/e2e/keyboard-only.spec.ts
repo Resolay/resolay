@@ -585,7 +585,7 @@ test("Tab from the comment link popover to Comment closes it, and Escape keeps f
   await keys.expectFocusOn(submit);
 });
 
-test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Project, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
+test("C on a focused row opens New task, Tab reaches the properties, and creating the task returns focus to the row", async ({
   openByKeyboard,
 }) => {
   const { project, driller } = await drillProject();
@@ -596,7 +596,7 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
     as: driller.credentials,
     at: `/teams/${project.key}`,
   });
-  await keys.focusFirstRow();
+  const row = await keys.focusFirstRow();
   await keys.press("c");
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
   await keys.expectFocusOn(composer.getByRole("textbox", { name: "Title" }));
@@ -612,12 +612,15 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   ).toBeEnabled();
   await keys.type(title);
   const due = composer.getByLabel("Due date");
+  const labels = composer.getByRole("button", { name: "Labels", exact: true });
+  await expect(labels).toBeEnabled();
   const unfocusedDue = await due.screenshot();
   await keys.tabThrough([
     composer.getByRole("textbox", { name: "Description" }),
     propertyChip(composer, "Status"),
     propertyChip(composer, "Priority"),
     propertyChip(composer, "Assignee"),
+    labels,
     ...Array<Locator>(dateFieldStops).fill(due),
   ]);
   await keys.press("Shift+Tab");
@@ -634,10 +637,15 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   ]);
   await expect(projectField).toBeInViewport();
   await keys.press("Enter");
+  await keys.expectFocusOn(row);
+  await keys.expectAt(`/teams/${project.key}`);
+  const open = keys.screen.getByRole("link", { name: "Open", exact: true });
+  await keys.tabTo(open);
+  await keys.press("Enter");
   await keys.expectAt(`/tasks/${project.key}-2`);
-  await keys.expectFocusOn(
+  await expect(
     keys.screen.getByRole("heading", { level: 1, name: title, exact: true }),
-  );
+  ).toBeVisible();
 });
 
 test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it onto the row it was opened from, C brings back the typed title, and Discard by keyboard forgets it", async ({
@@ -707,13 +715,12 @@ test("Ctrl+K and Meta+K open the command menu with the search focused, Tab and S
   );
 });
 
-test("a command or New task that opens a page focuses that page's heading, whether it was opened from its shell button, which keeps focus when Escape dismisses it, or by Ctrl+K or C with nothing focused", async ({
+test("a command focuses the page it opens and New task returns focus to its opener", async ({
   openByKeyboard,
 }) => {
   const { project, driller } = await drillProject();
   const as = driller.credentials;
   const projectPage = `/teams/${project.key}`;
-  const taskPage = new RegExp(`/tasks/${project.key}-\\d+$`);
   const heading = (keys: KeyboardOnly, name: string) =>
     keys.screen.getByRole("heading", { level: 1, name, exact: true });
   const nothingFocused = (keys: KeyboardOnly) =>
@@ -758,8 +765,11 @@ test("a command or New task that opens a page focuses that page's heading, wheth
     composer.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await fromButtons.press("Enter");
-  await fromButtons.expectAt(taskPage);
-  await fromButtons.expectFocusOn(heading(fromButtons, fromButton));
+  await fromButtons.expectAt(projectPage);
+  await fromButtons.expectFocusOn(createButton);
+  await expect(
+    fromButtons.screen.getByText(fromButton, { exact: true }),
+  ).toBeVisible();
 
   const fromKeys = await openByKeyboard({ as, at: projectPage });
   await expect(heading(fromKeys, project.name)).toBeVisible();
@@ -792,8 +802,11 @@ test("a command or New task that opens a page focuses that page's heading, wheth
       .getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await fromC.press("Enter");
-  await fromC.expectAt(taskPage);
-  await fromC.expectFocusOn(heading(fromC, byShortcut));
+  await fromC.expectAt(projectPage);
+  await expect(
+    fromC.screen.getByText(byShortcut, { exact: true }),
+  ).toBeVisible();
+  await nothingFocused(fromC);
 });
 
 test("in the Inbox J reaches the newest notification, U marks it read and unread, H opens Snooze and Enter on 1 hour snoozes it onto the next one, and Backspace archives a notification and focuses its neighbor", async ({

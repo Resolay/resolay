@@ -452,24 +452,29 @@ test("while the server is slow, a description save, a status change and two labe
   const task = await newTask(api, project, `Tune the piano ${suffix()}`);
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
+  const save = Promise.withResolvers<void>();
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
     if (route.request().method() === "PATCH") {
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await save.promise;
     }
     await route.fallback();
   });
 
-  await page.getByRole("textbox", { name: "Description" }).click();
-  await page.keyboard.type("Check every string.");
-  await properties(page)
-    .getByRole("button", { name: "Status: Backlog" })
-    .click();
-  await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
-  for (const name of ["Lighting", "Sound"]) {
+  try {
+    await page.getByRole("textbox", { name: "Description" }).click();
+    await page.keyboard.type("Check every string.");
+    await properties(page)
+      .getByRole("button", { name: "Status: Backlog" })
+      .click();
+    await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
     await properties(page)
       .getByRole("button", { name: /^Labels:/ })
       .click();
-    await page.getByRole("menuitem", { name }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Lighting" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Sound" }).press("Space");
+    await expect(page.getByRole("menu")).toBeVisible();
+  } finally {
+    save.resolve();
   }
 
   await expect
@@ -489,6 +494,10 @@ test("while the server is slow, a description save, a status change and two labe
       labels: 2,
       status: false,
     });
+  await expect(
+    page.getByRole("menuitemcheckbox", { checked: true }),
+  ).toHaveCount(2);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(
     properties(page).getByRole("button", {
