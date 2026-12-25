@@ -71,4 +71,4 @@ The compose file's health check calls `/readyz`.
 
 ## Requests from open pages
 
-A visible tab of a signed-in person asks for changes with `GET /api/v1/events?changesOnly=true` every 5 seconds and for the unread count every 30 seconds. While nothing changes, that is 14 requests a minute for each visible tab, so 100 people with one visible tab each send about 23 requests a second. A change makes the tabs of the people who can read it load their open page again, and their notifications once more 5 seconds later. A settings page asks only for the unread count. Hidden and offline tabs send neither request.
+A visible tab of a signed-in person asks for changes with `GET /api/v1/events?changesOnly=true` every 5 seconds and for the unread count every 30 seconds. While nothing changes, that is 14 requests a minute for each visible tab, so 100 people with one visible tab each send about 23 requests a second. A change makes the tabs of the people who can read it load the lists and the task of their open page twice, about 5 seconds apart. A page also loads them once more about 5 seconds after it opened. Settings pages and hidden or offline tabs send neither request.

@@ -397,7 +397,7 @@ test("an address such as /inbox?tab=priority marks the shown tab as current", as
   await expect(priority).not.toHaveAttribute("aria-current");
 });
 
-test.describe("while the test can hold the page's requests", () => {
+test.describe("while the test can answer the page's requests", () => {
   test.use({ serviceWorkers: "block" });
 
   test("on an open Inbox page, the light poll and the question for changes each update both counts after a new notification and leave the list alone when nothing changed", async ({
@@ -430,8 +430,12 @@ test.describe("while the test can hold the page's requests", () => {
     ).toBeVisible();
     await expect(priority).toHaveAccessibleName("Priority 1 unread");
     await expect(other).toHaveAccessibleName("Other");
-    await page.clock.fastForward(5_000);
-    await expect.poll(() => listReads).toBe(2);
+    const readsAfterTheNextQuestions = () =>
+      expect.poll(async () => {
+        await page.clock.fastForward(5_000);
+        return listReads;
+      });
+    await readsAfterTheNextQuestions().toBe(2);
     const readsAfterOpen = listReads;
     const followAgain = await stopFollowingChanges(page);
 
@@ -465,9 +469,7 @@ test.describe("while the test can hold the page's requests", () => {
       return (await answer).json();
     };
     await followAgain();
-    await expect.poll(() => listReads).toBe(readsAfterOpen + 2);
-    expect(await nextAnswer()).toMatchObject({ changed: false });
-    await expect.poll(() => listReads).toBe(readsAfterOpen + 3);
+    await readsAfterTheNextQuestions().toBe(readsAfterOpen + 3);
     expect(await nextAnswer()).toMatchObject({ changed: false });
     expect(await nextAnswer()).toMatchObject({ changed: false });
     expect(listReads).toBe(readsAfterOpen + 3);

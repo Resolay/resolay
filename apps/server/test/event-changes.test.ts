@@ -1,5 +1,6 @@
 import { EventsPage } from "@resolay/schema";
-import { expect, test } from "vitest";
+import pg from "pg";
+import { expect, test, vi } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
   changeVisibility,
@@ -104,12 +105,24 @@ test("changesOnly tells no more than the list of events about a task that moves 
   ).toBe(true);
 });
 
-test("changesOnly reports pruned events as a change", async () => {
+test("changesOnly reports pruned events as a change without a search for one", async () => {
   const { workspace, bob } = await setUp();
   const { lastSeq } = await changesAfter(workspace, bob.credentials, end);
   await workspace.pool.query("DELETE FROM event");
-  expect(await changesAfter(workspace, bob.credentials, 0)).toMatchObject({
-    changed: true,
-    lastSeq,
+  const query = vi.spyOn(pg.Client.prototype, "query");
+  const searches = async (after: number) => {
+    query.mockClear();
+    const page = await changesAfter(workspace, bob.credentials, after);
+    const sent = query.mock.calls.map(([first]) => JSON.stringify(first));
+    const found = sent.filter((sql) => /from \\"event\\".* order by/.test(sql));
+    return { ...page, searches: found.length };
+  };
+  const answer = { data: [], lastSeq };
+  expect(await searches(0)).toEqual({ ...answer, changed: true, searches: 0 });
+  expect(await searches(lastSeq)).toEqual({
+    ...answer,
+    changed: false,
+    searches: 1,
   });
+  query.mockRestore();
 });

@@ -184,6 +184,31 @@ test("an open menu stays open while its task moves, and the list shows the move 
   ).toBeVisible();
 });
 
+test("the link field of the editor keeps its address while another person changes the description", async ({
+  page,
+}) => {
+  const { create, change } = await setUp(page);
+  const task = await create("Order the tiles", { description: "See the shop" });
+  await page.goto(`/tasks/${task.identifier}`);
+  const description = page.getByRole("textbox", { name: "Description" });
+  await description.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+k");
+  const address = page.getByLabel("Link", { exact: true });
+  await address.fill("https://example.com/ti");
+  await change(task.identifier, { description: "See the new shop" });
+  const asked = questionsOf(page);
+  await nextQuestion(page);
+  await nextQuestion(page);
+  await expect(address).toBeFocused();
+  await expect(address).toHaveValue("https://example.com/ti");
+  expect(asked).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(address).toHaveCount(0);
+  await nextQuestion(page);
+  await expect(description).toHaveText("See the new shop");
+});
+
 test("the team settings keep a name being typed while another person changes the team's key", async ({
   page,
 }) => {
