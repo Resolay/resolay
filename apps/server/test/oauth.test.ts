@@ -1,3 +1,6 @@
+import { ClientCredentialsProvider } from "@modelcontextprotocol/sdk/client/auth-extensions.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { AgentClientSecret, OAuthTokenResponse } from "@resolay/schema";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
@@ -7,7 +10,7 @@ import {
   accessTokenPrefix,
   liveTokensPerAgent,
 } from "../src/auth/tokens.ts";
-import { type Credentials, send, sendForm } from "./client.ts";
+import { type Credentials, publicUrl, send, sendForm } from "./client.ts";
 import { closePool } from "./database.ts";
 import {
   addAgent,
@@ -139,7 +142,7 @@ describe("POST /oauth/token", () => {
     expect(connect).toHaveBeenCalledTimes(4);
   });
 
-  test("HTTP Basic and the client_id and client_secret fields each get a 30-day rso_ token with no refresh token, and both at once get invalid_request", async () => {
+  test("HTTP Basic and the client_id and client_secret fields each get a 30-day rso_ token with no refresh token, as does HTTP Basic with the same client_id in the form", async () => {
     const workspace = await setUpWorkspace();
     const coder = await addAgent(workspace, "coder");
     const basic = await requestToken(workspace, coder, grant);
@@ -148,7 +151,13 @@ describe("POST /oauth/token", () => {
       client_id: coder.clientId,
       client_secret: coder.clientSecret,
     });
-    for (const sent of [basic, form]) {
+    const repeated = await sendForm(
+      workspace.app,
+      "/oauth/token",
+      { ...grant, client_id: coder.clientId },
+      { authorization: basicAuthorization(coder) },
+    );
+    for (const sent of [basic, form, repeated]) {
       expect(sent.status).toBe(200);
       const issued = OAuthTokenResponse.parse(sent.body);
       expect(issued).toMatchObject({
@@ -165,17 +174,94 @@ describe("POST /oauth/token", () => {
         }),
       ).toBe(200);
     }
-    oauthRefused(
-      await sendForm(
-        workspace.app,
-        "/oauth/token",
-        { ...grant, client_id: coder.clientId },
-        { authorization: basicAuthorization(coder) },
-      ),
-      400,
-      "invalid_request",
-    );
   });
+
+  test("beside HTTP Basic, another client_id or any client_secret in the form gets invalid_request from /oauth/token and /oauth/revoke, and the same client_id revokes", async () => {
+    const workspace = await setUpWorkspace();
+    const coder = await addAgent(workspace, "coder");
+    const reviewer = await addAgent(workspace, "reviewer");
+    const token = await agentToken(workspace, coder, ["read"]);
+    const headers = { authorization: basicAuthorization(coder) };
+    const revocation = { token: token.secret };
+    for (const [path, required] of [
+      ["/oauth/token", grant],
+      ["/oauth/revoke", revocation],
+    ] as const) {
+      for (const beside of [
+        { client_id: reviewer.clientId },
+        { client_secret: coder.clientSecret },
+        { client_id: coder.clientId, client_secret: coder.clientSecret },
+      ]) {
+        oauthRefused(
+          await sendForm(
+            workspace.app,
+            path,
+            { ...required, ...beside },
+            headers,
+          ),
+          400,
+          "invalid_request",
+        );
+      }
+    }
+    expect(await meStatus(workspace, token)).toBe(200);
+    const revoked = await sendForm(
+      workspace.app,
+      "/oauth/revoke",
+      { ...revocation, client_id: coder.clientId },
+      headers,
+    );
+    expect(revoked.status).toBe(200);
+    expect(await meStatus(workspace, token)).toBe(401);
+  });
+
+  test("a client_id with a NUL character gets invalid_request from /oauth/token and /oauth/revoke, in HTTP Basic and in the form", async () => {
+    const workspace = await setUpWorkspace();
+    const client = { clientId: "a\0b", clientSecret: "rss_none" };
+    for (const [path, required] of [
+      ["/oauth/token", grant],
+      ["/oauth/revoke", { token: "unused-token" }],
+    ] as const) {
+      for (const sent of [
+        await sendForm(workspace.app, path, required, {
+          authorization: basicAuthorization(client),
+        }),
+        await sendForm(workspace.app, path, {
+          ...required,
+          client_id: client.clientId,
+          client_secret: client.clientSecret,
+        }),
+      ]) {
+        oauthRefused(sent, 400, "invalid_request");
+      }
+    }
+  });
+
+  test.each([{}, { scope: "read write" }])(
+    "the client credentials provider of the MCP SDK with the options %j connects to /mcp as the agent with every scope an agent holds",
+    async (options) => {
+      const workspace = await setUpWorkspace();
+      const coder = await addAgent(workspace, "coder");
+      const provider = new ClientCredentialsProvider({
+        clientId: coder.clientId,
+        clientSecret: coder.clientSecret,
+        expectedIssuer: publicUrl.origin,
+        ...options,
+      });
+      const mcp = new Client({ name: "test client", version: "0.0.0" });
+      onTestFinished(() => mcp.close());
+      await mcp.connect(
+        new StreamableHTTPClientTransport(new URL("/mcp", publicUrl), {
+          authProvider: provider,
+          fetch: async (url, init) =>
+            workspace.app.request(url.toString(), init),
+        }),
+      );
+      const me = await mcp.callTool({ name: "whoami", arguments: {} });
+      expect(me.structuredContent).toMatchObject({ id: coder.id });
+      expect(provider.tokens()?.scope).toBe("read tasks:write comments:write");
+    },
+  );
 
   test("every answer of /oauth/token and /oauth/revoke carries Cache-Control no-store and Pragma no-cache", async () => {
     const workspace = await setUpWorkspace();
@@ -234,7 +320,7 @@ describe("POST /oauth/token", () => {
     }
   });
 
-  test("a grant type other than client_credentials gets unsupported_grant_type, and a missing grant_type, a missing scope, or a body that is not a form gets invalid_request", async () => {
+  test("a grant type other than client_credentials gets unsupported_grant_type, and a missing grant_type, a scope of separators alone, or a body that is not a form gets invalid_request", async () => {
     const workspace = await setUpWorkspace();
     const coder = await addAgent(workspace, "coder");
     oauthRefused(
@@ -245,16 +331,11 @@ describe("POST /oauth/token", () => {
       400,
       "unsupported_grant_type",
     );
-    for (const fields of [
-      { scope: "read" },
-      { grant_type: grant.grant_type },
-    ]) {
-      oauthRefused(
-        await requestToken(workspace, coder, fields),
-        400,
-        "invalid_request",
-      );
-    }
+    oauthRefused(
+      await requestToken(workspace, coder, { scope: "read" }),
+      400,
+      "invalid_request",
+    );
     oauthRefused(
       await requestToken(workspace, coder, { ...grant, scope: " , " }),
       400,
@@ -289,7 +370,7 @@ describe("POST /oauth/token", () => {
   test("an unknown scope, or one agents never hold, gets invalid_scope", async () => {
     const workspace = await setUpWorkspace();
     const coder = await addAgent(workspace, "coder");
-    for (const scope of ["write", "read admin", "webhooks:manage"]) {
+    for (const scope of ["write admin", "read admin", "webhooks:manage"]) {
       oauthRefused(
         await requestToken(workspace, coder, { ...grant, scope }),
         400,
@@ -297,6 +378,27 @@ describe("POST /oauth/token", () => {
       );
     }
   });
+
+  test.each([
+    ["write", "read tasks:write comments:write"],
+    ["tasks:write", "tasks:write"],
+    ["read write", "read tasks:write comments:write"],
+    ["read tasks:write write", "read tasks:write comments:write"],
+    ["", "read tasks:write comments:write"],
+  ])(
+    "the scope %j is granted, named in the answer, and held by the token as %j",
+    async (scope, granted) => {
+      const workspace = await setUpWorkspace();
+      const coder = await addAgent(workspace, "coder");
+      const sent = await requestToken(workspace, coder, { ...grant, scope });
+      expect(OAuthTokenResponse.parse(sent.body).scope).toBe(granted);
+      const { rows } = await workspace.pool.query(
+        "SELECT scopes FROM api_token WHERE actor_id = $1",
+        [coder.id],
+      );
+      expect(rows).toEqual([{ scopes: granted.split(" ") }]);
+    },
+  );
 
   test("scopes separated by commas, spaces, or both are granted once each, and the answer lists them space-separated in canonical order", async () => {
     const workspace = await setUpWorkspace();

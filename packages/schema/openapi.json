@@ -2231,7 +2231,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "The name the consent page shows.",
+            "description": "The name the consent page shows, without a NUL character.",
             "example": "Test client"
           },
           "redirectUris": {
@@ -13811,7 +13811,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "The name the consent page shows.",
+            "description": "The name the consent page shows, without a NUL character.",
             "example": "Test client"
           },
           "redirect_uris": {
@@ -17804,7 +17804,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "description": "The name the consent page shows.",
+                    "description": "The name the consent page shows, without a NUL character.",
                     "example": "Test client"
                   },
                   "redirectUris": {
@@ -30305,7 +30305,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
+          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Beside HTTP Basic, `client_id` may repeat the same client ID. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -30322,7 +30322,7 @@
                   "scope": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "Separated by spaces or commas, up to 32 entries of 128 characters each. With `client_credentials`, required: the scopes to grant. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read write` when the grant has `write`, or `read`, which narrows the grant itself, so the new pair and every later refresh of it hold `read`, and the grant's earlier access tokens that can write stop working; never wider than the grant.",
+                    "description": "Separated by spaces or commas, up to 32 entries of 128 characters each. With `client_credentials`, the scopes to grant, by default `write`. An agent holds at most `read`, `tasks:write`, and `comments:write`, and `write` stands for all three. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read write` when the grant has `write`, or `read`, which narrows the grant itself, so the new pair and every later refresh of it hold `read`, and the grant's earlier access tokens that can write stop working; never wider than the grant.",
                     "example": "read tasks:write comments:write"
                   },
                   "code": {
@@ -30353,7 +30353,7 @@
                   "client_id": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "The client ID, when the client skips HTTP Basic. A public MCP client sends only this."
+                    "description": "The client ID. Optional beside HTTP Basic. A public MCP client sends only this."
                   },
                   "client_secret": {
                     "type": "string",
@@ -30380,7 +30380,7 @@
             }
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`, which every client is refused while the public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, a `client_id` that differs from the one in HTTP Basic or holds a NUL character, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`, which every client is refused while the public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30435,7 +30435,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
+          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Beside HTTP Basic, `client_id` may repeat the same client ID. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -30454,7 +30454,7 @@
                   "client_id": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "The client ID, when the client skips HTTP Basic. A public MCP client sends only this."
+                    "description": "The client ID. Optional beside HTTP Basic. A public MCP client sends only this."
                   },
                   "client_secret": {
                     "type": "string",
@@ -30474,7 +30474,7 @@
             "description": "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh narrows the grant to `read`. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer."
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, a `client_id` that differs from the one in HTTP Basic or holds a NUL character, or a missing `token`.",
             "content": {
               "application/json": {
                 "schema": {
