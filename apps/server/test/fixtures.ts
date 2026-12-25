@@ -99,6 +99,7 @@ export async function linkOwner(
       handle: Handle.parse(handle),
       displayName: handle,
       role: "admin",
+      owner: true,
       passwordHash: "never checked",
       breakGlass: false,
     });

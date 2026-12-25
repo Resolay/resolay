@@ -196,7 +196,7 @@ async function worldStartedWith(
   const secondAdmin = await invited({ publicUrl, gate }, admin, "second");
   await admin.request(updateUserRoute, {
     params: { id: secondAdmin.id },
-    body: { role: "admin" },
+    body: { workspaceRole: "owner" },
   });
   const member = await invited({ publicUrl, gate }, admin, "member");
   accounts.set(

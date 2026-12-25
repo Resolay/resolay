@@ -8,6 +8,7 @@ import {
   listIdentityProvidersRoute,
   updateAuthPolicyRoute,
   updateIdentityProviderRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import {
   type FakeOidcProvider,
@@ -108,6 +109,15 @@ async function withLinkedOwner(
     await expect(
       owner.getByRole("heading", { name: "My tasks" }),
     ).toBeVisible();
+    await api.request(updateUserRoute, {
+      params: {
+        id: await owner.evaluate<string>(
+          async () => (await (await fetch("/api/v1/me")).json()).id,
+        ),
+      },
+      body: { workspaceRole: "owner" },
+    });
+    await owner.reload();
     await run({ owner, displayName });
   } finally {
     const restored = await sentFrom(
