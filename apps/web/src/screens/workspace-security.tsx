@@ -54,7 +54,7 @@ export async function loadWorkspaceSecurity(
   await Promise.all([
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
-    queryClient.ensureQueryData(authPolicyQuery),
+    queryClient.fetchQuery({ ...authPolicyQuery, staleTime: 0 }),
   ]);
 }
 
@@ -167,6 +167,7 @@ function LoginMethods() {
 const shownProviders = [
   identityProvidersQuery.queryKey,
   instanceQuery.queryKey,
+  authPolicyQuery.queryKey,
 ];
 
 const shownNewProvider = [

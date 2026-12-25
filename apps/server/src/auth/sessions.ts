@@ -37,9 +37,9 @@ const renewOncePerDayBelow = sql`make_interval(days => ${sessionLifetimeDays - 1
 
 export const liveSession = gt(webSession.expiresAt, sql`now()`);
 
-export const endedWithPasswordSignIn = and(
-  liveSession,
-  or(isNull(webSession.openedWith), eq(webSession.openedWith, "password")),
+export const endedWithPasswordSignIn = or(
+  isNull(webSession.openedWith),
+  eq(webSession.openedWith, "password"),
 );
 
 export type ClientInfo = { ip: string | null; userAgent: string | null };
@@ -90,21 +90,34 @@ export async function endSession(
   return ended.length > 0;
 }
 
-export function endSessions(db: Queryable, which: SQL | undefined) {
-  return db
-    .delete(webSession)
-    .where(
-      inArray(
-        webSession.idHash,
-        db
-          .select({ idHash: webSession.idHash })
-          .from(webSession)
-          .where(which)
-          .orderBy(asc(webSession.idHash))
-          .for("update"),
-      ),
-    )
-    .returning({ userId: webSession.userId });
+export async function endSessions(
+  db: Queryable,
+  which: SQL | undefined,
+): Promise<number> {
+  const ended = db.$with("ended").as(
+    db
+      .delete(webSession)
+      .where(
+        inArray(
+          webSession.idHash,
+          db
+            .select({ idHash: webSession.idHash })
+            .from(webSession)
+            .where(which)
+            .orderBy(asc(webSession.idHash))
+            .for("update"),
+        ),
+      )
+      .returning({ live: sql<boolean>`${liveSession}`.as("live") }),
+  );
+  const { live } = one(
+    await db
+      .with(ended)
+      .select({ live: count() })
+      .from(ended)
+      .where(eq(ended.live, true)),
+  );
+  return live;
 }
 
 export async function passwordSessionsOf(
@@ -120,7 +133,7 @@ export async function passwordSessionsOf(
         includesYours: sql<boolean>`coalesce(bool_or(${webSession.idHash} = ${yours}), false)`,
       })
       .from(webSession)
-      .where(endedWithPasswordSignIn),
+      .where(and(liveSession, endedWithPasswordSignIn)),
   );
 }
 

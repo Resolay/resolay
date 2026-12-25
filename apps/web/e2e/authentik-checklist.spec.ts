@@ -242,15 +242,13 @@ function authentikPasswordOf(world: World, email: string): string {
   return account.password;
 }
 
-async function enrollBreakGlassTotp(world: World, admin: Client) {
-  const { secret, enrollmentToken } = await admin.request(
+async function enrollTotp(api: Client, { password }: Credentials) {
+  const { secret, enrollmentToken } = await api.request(
     startTotpEnrollmentRoute,
-    {
-      body: { password: world.breakGlass.password },
-    },
+    { body: { password } },
   );
   const authenticator = authenticatorFor(secret);
-  await admin.request(enableTotpRoute, {
+  await api.request(enableTotpRoute, {
     body: { enrollmentToken, code: await authenticator.nextCode() },
   });
   return { secret, authenticator };
@@ -394,8 +392,10 @@ async function runChecklist(
     newPersons,
     breakGlassOutput,
   );
-  if (changed.BREAK_GLASS_TOTP_SECRET)
-    secrets.push(changed.BREAK_GLASS_TOTP_SECRET);
+  for (const name of ["BREAK_GLASS_TOTP_SECRET", "MEMBER_TOTP_SECRET"]) {
+    const secret = changed[name];
+    if (secret) secrets.push(secret);
+  }
   const finished = await runScript(
     {
       ...Object.fromEntries(
@@ -466,12 +466,13 @@ function expectNoSecretIn(run: Run): void {
 async function expectRestored(
   world: World,
   signedInAdmin?: Client,
+  people = [world.secondAdmin, world.member],
 ): Promise<void> {
   const admin = signedInAdmin ?? (await world.api());
   expect(await admin.request(getAuthPolicyRoute)).toMatchObject({
     passwordSignIn: true,
   });
-  for (const person of [world.secondAdmin, world.member]) {
+  for (const person of people) {
     const api = await world.api(person);
     expect(await api.requestAll(listIdentitiesRoute)).toEqual([]);
   }
@@ -526,7 +527,7 @@ test.describe("the Authentik checklist script", () => {
         },
       },
     });
-    const { secret, authenticator } = await enrollBreakGlassTotp(world, admin);
+    const { secret, authenticator } = await enrollTotp(admin, world.breakGlass);
     await authenticator.nextCode();
     const member = world.accounts.get(world.member.email);
     if (member) member.password = world.member.email;
@@ -627,7 +628,7 @@ test.describe("the Authentik checklist script", () => {
       passwordOnIdentification: false,
     });
     const admin = await world.api();
-    await enrollBreakGlassTotp(world, admin);
+    await enrollTotp(admin, world.breakGlass);
     const run = await runChecklist(world, {
       variables: { BREAK_GLASS_TOTP_SECRET: undefined },
     });
@@ -850,11 +851,13 @@ test.describe("the Authentik checklist script", () => {
     await expectRestored(world);
   });
 
-  test("an interruption after password sign-in went off stops the steps, turns password sign-in back on, unlinks what was linked, and exits non-zero", async () => {
+  test("an interruption after password sign-in went off stops the steps, turns password sign-in back on, unlinks what was linked, also for a member with two-factor authentication on, and exits non-zero", async () => {
     world = await startWorld({
       memberEmailVerified: true,
       passwordOnIdentification: false,
     });
+    const { member } = world;
+    const { secret } = await enrollTotp(await world.api(member), member);
     const childReady = Promise.withResolvers<ChildProcess>();
     let signalSent = false;
     world.gate.intercept.set(
@@ -871,6 +874,7 @@ test.describe("the Authentik checklist script", () => {
       },
     );
     const run = await runChecklist(world, {
+      variables: { MEMBER_TOTP_SECRET: secret },
       whileRunning: (child) => childReady.resolve(child),
     });
     expect(signalSent).toBe(true);
@@ -886,9 +890,14 @@ test.describe("the Authentik checklist script", () => {
       outcome: "turned back on",
       ok: true,
     });
+    expect(run.report().restored).toContainEqual({
+      what: expect.stringContaining(`Identity of ${member.email} at `),
+      outcome: "unlinked",
+      ok: true,
+    });
     expect(run.report().interruptedBy).toBe("SIGINT");
     expectNoSecretIn(run);
-    await expectRestored(world);
+    await expectRestored(world, undefined, [world.secondAdmin]);
   });
 
   test("when the policy cannot be read after password sign-in went off, the restoring write still turns it back on", async () => {

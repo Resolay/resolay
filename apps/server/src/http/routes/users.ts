@@ -29,7 +29,12 @@ import {
   ownerNotLinked,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
-import { one, type Queryable } from "../../db/client.ts";
+import {
+  one,
+  type Queryable,
+  readSnapshot,
+  type Transaction,
+} from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
 import {
@@ -365,10 +370,10 @@ export function registerUserRoutes(
     return c.json(result.user, 200);
   });
 
-  const authPolicy = (c: Context<AppEnv>) => {
+  const authPolicy = (tx: Transaction, c: Context<AppEnv>) => {
     const credential = c.get("caller")?.credential;
     return authPolicyOf(
-      db,
+      tx,
       credential?.kind === "session" ? credential.sessionId : null,
     );
   };
@@ -376,26 +381,31 @@ export function registerUserRoutes(
   app.openapi(getAuthPolicyRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
-    return c.json(await authPolicy(c), 200);
+    return c.json(
+      await db.transaction((tx) => authPolicy(tx, c), readSnapshot),
+      200,
+    );
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
     const { passwordSignIn } = c.req.valid("json");
-    const settings = await db.transaction((tx) =>
-      applyPasswordSignIn(tx, passwordSignIn, {
+    const settings = await db.transaction(async (tx) => {
+      const sessionsEnded = await applyPasswordSignIn(tx, passwordSignIn, {
         userId: auth.user.id,
         client: clientInfo(c),
-      }),
-    );
+      });
+      return typeof sessionsEnded === "string"
+        ? sessionsEnded
+        : { ...(await authPolicy(tx, c)), sessionsEnded };
+    });
     if (settings === "sign-in-lockout") {
       return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
     }
     if (settings === "owner-not-linked") {
       return problem(c, "sign-in-lockout", { detail: ownerNotLinked });
     }
-    const { sessionsEnded } = settings;
-    return c.json({ ...(await authPolicy(c)), sessionsEnded }, 200);
+    return c.json(settings, 200);
   });
 }

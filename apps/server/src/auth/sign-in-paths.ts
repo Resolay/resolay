@@ -1,7 +1,6 @@
 import type { SignInPaths } from "@resolay/schema";
 import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
-import { lockUserAccounts } from "../db/locks.ts";
 import {
   actor,
   appUser,
@@ -13,7 +12,6 @@ import {
   readWorkspace,
   updateWorkspaceSettings,
   type WorkspaceLock,
-  type WorkspaceSettings,
 } from "../db/workspace.ts";
 import { audit } from "./audit.ts";
 import {
@@ -59,16 +57,12 @@ export async function applyPasswordSignIn(
   tx: Transaction,
   passwordSignIn: boolean,
   by: { userId: string; client: ClientInfo },
-): Promise<
-  | (WorkspaceSettings & { sessionsEnded: number })
-  | "sign-in-lockout"
-  | "owner-not-linked"
-> {
+): Promise<number | "sign-in-lockout" | "owner-not-linked"> {
   const turnsOff = (await lockPasswordSignIn(tx)) && !passwordSignIn;
   if (!(await membersCanSignIn(tx, passwordSignIn))) return "sign-in-lockout";
-  if (turnsOff && !(await holdLinkedOwners(tx))) return "owner-not-linked";
+  if (turnsOff && !(await ownerIsLinked(tx))) return "owner-not-linked";
   const sessionsEnded = turnsOff
-    ? (await endSessions(tx, endedWithPasswordSignIn)).length
+    ? await endSessions(tx, endedWithPasswordSignIn)
     : 0;
   await audit(tx, {
     action: "setPolicy",
@@ -78,15 +72,13 @@ export async function applyPasswordSignIn(
     client: by.client,
     detail: { passwordSignIn, sessionsEnded },
   });
-  return {
-    ...(await updateWorkspaceSettings(tx, { passwordSignIn })),
-    sessionsEnded,
-  };
+  await updateWorkspaceSettings(tx, { passwordSignIn });
+  return sessionsEnded;
 }
 
-async function linkedOwners(db: Queryable): Promise<string[]> {
+async function ownerIsLinked(db: Queryable): Promise<boolean> {
   const owners = await db
-    .selectDistinct({ id: appUser.actorId })
+    .select({ id: appUser.actorId })
     .from(appUser)
     .innerJoin(actor, eq(actor.id, appUser.actorId))
     .innerJoin(userIdentity, eq(userIdentity.userId, appUser.actorId))
@@ -100,25 +92,16 @@ async function linkedOwners(db: Queryable): Promise<string[]> {
         isNull(actor.deactivatedAt),
         eq(identityProvider.enabled, true),
       ),
-    );
-  return owners.map((owner) => owner.id);
+    )
+    .limit(1);
+  return owners.length > 0;
 }
 
-async function holdLinkedOwners(tx: Transaction): Promise<boolean> {
-  await lockUserAccounts(tx, await linkedOwners(tx), "share");
-  return (await linkedOwners(tx)).length > 0;
-}
-
-export async function authPolicyOf(db: Queryable, sessionId: string | null) {
-  const [passwordSignIn, passwordSessions, owners] = await Promise.all([
-    passwordSignInOf(db),
-    passwordSessionsOf(db, sessionId),
-    linkedOwners(db),
-  ]);
+export async function authPolicyOf(tx: Transaction, sessionId: string | null) {
   return {
-    passwordSignIn,
-    passwordSessions,
-    canTurnOffPasswordSignIn: owners.length > 0,
+    passwordSignIn: await passwordSignInOf(tx),
+    passwordSessions: await passwordSessionsOf(tx, sessionId),
+    canTurnOffPasswordSignIn: await ownerIsLinked(tx),
   };
 }
 
