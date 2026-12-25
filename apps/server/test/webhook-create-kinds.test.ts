@@ -72,6 +72,7 @@ async function answersOn({ app }: Workspace, as: Credentials, id: string) {
   return statuses;
 }
 
+const teamRefusal = "The team is gone, or you may not manage its webhooks.";
 const managed = [200, 200, 200, 200, 202, 202];
 const unknown = routesOfOne.map(() => 404);
 
@@ -218,11 +219,12 @@ test("an admin's key without admin manages the webhooks of the teams where the a
       teamId: ops.id,
     }),
   ).toMatchObject({ resource: "team", teamId: ops.id });
-  expectProblem(
-    await create(workspace, withoutAdmin, { resource: "team", teamId: eng.id }),
-    403,
-    "forbidden",
-  );
+  const refused = await create(workspace, withoutAdmin, {
+    resource: "team",
+    teamId: eng.id,
+  });
+  expectProblem(refused, 403, "forbidden");
+  expect(refused.body).toMatchObject({ detail: teamRefusal });
   expectProblem(
     await create(workspace, withoutAdmin, { resource: "workspace" }),
     403,
@@ -373,6 +375,60 @@ test("a create names a team only together with resource team and takes no team f
     ).toMatchObject({ ...kept, filter: { ...kept.filter, types: ["task.*"] } });
     expect(await answered(workspace, owner, "GET", path)).toMatchObject(kept);
   }
+});
+
+test("an update that a team or workspace webhook refuses names the team filter by the field that was sent, a team webhook takes its own team in capital letters and goes on sending, and a create that the team refuses says so", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin: owner } = workspace;
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+  const eng = await createProject(workspace, owner, "ENG");
+  const ops = await createProject(workspace, owner, "OPS");
+  const receiver = await startReceiver();
+  const ofTeam = await created(workspace, owner, {
+    url: receiver.url,
+    resource: "team",
+    teamId: eng.id,
+  });
+  const ofWorkspace = await created(workspace, owner, {
+    url: receiver.url,
+    resource: "workspace",
+  });
+
+  for (const webhook of [ofTeam, ofWorkspace]) {
+    for (const field of ["teamIds", "projectIds"]) {
+      expectInvalid(
+        await send(workspace.app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+          as: owner,
+          body: { filter: { [field]: [ops.id] } },
+        }),
+        `/filter/${field}`,
+      );
+    }
+  }
+  expect(
+    await answered(workspace, owner, "PATCH", `/api/v1/webhooks/${ofTeam.id}`, {
+      filter: { types: ["task.created"], teamIds: [eng.id.toUpperCase()] },
+    }),
+  ).toMatchObject({
+    filter: { types: ["task.created"], projectIds: [eng.id] },
+  });
+  const from = await lastSeq(workspace);
+  await newTask(workspace, owner, { projectId: eng.id, title: "Sent" });
+  await dispatchOnce(dispatcherFor(workspace));
+  expect(
+    receiver.received
+      .map(({ body }) => JSON.parse(body))
+      .filter((event) => event.seq > from)
+      .map((event) => event.data.object.title),
+  ).toEqual(["Sent"]);
+
+  const refused = await create(workspace, ada.credentials, {
+    url: receiver.url,
+    resource: "team",
+    teamId: eng.id,
+  });
+  expectProblem(refused, 404, "not-found");
+  expect(refused.body).toMatchObject({ detail: teamRefusal });
 });
 
 test("team and workspace webhooks that an admin created through the API go on delivering after the admin left the team and was deactivated", async () => {

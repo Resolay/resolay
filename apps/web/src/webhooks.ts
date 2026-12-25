@@ -36,12 +36,20 @@ export const eventOptions: readonly EventOption[] = Object.entries(
   eventResourceLabels,
 ).map(([resource, label]) => ({ pattern: `${resource}.*`, label }));
 
+const neverSent: Partial<
+  Record<WebhookSubscription["resource"], readonly string[]>
+> = { team: ["actor.*", "agent.*"], workspace: ["agent.*"] };
+
 export function eventOptionsWith(
   chosen: readonly string[],
+  resource: WebhookSubscription["resource"],
 ): readonly EventOption[] {
-  const listed = new Set(eventOptions.map(({ pattern }) => pattern));
+  const offered = eventOptions.filter(
+    ({ pattern }) => !neverSent[resource]?.includes(pattern),
+  );
+  const listed = new Set(offered.map(({ pattern }) => pattern));
   return [
-    ...eventOptions,
+    ...offered,
     ...chosen
       .filter((pattern) => !listed.has(pattern))
       .map((pattern) => ({ pattern, label: pattern })),
@@ -59,7 +67,7 @@ export function projectOptionsWith(
     ...projects.map(({ id, name, key }) => ({ id, label: name, detail: key })),
     ...chosen
       .filter((id) => !listed.has(id))
-      .map((id) => ({ id, label: "A deleted team", detail: id })),
+      .map((id) => ({ id, label: "A team you cannot see", detail: id })),
   ];
 }
 

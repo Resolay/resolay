@@ -205,7 +205,7 @@ function WebhookRow({ webhook }: { webhook: WebhookSubscription }) {
             {webhook.url}
           </span>
         )}
-        <span className="break-words text-xs text-ink-muted">
+        <span className="min-w-0 break-words text-xs text-ink-muted">
           <Kind webhook={webhook} />
         </span>
       </div>
@@ -268,6 +268,10 @@ function NewWebhookForm({
   );
   const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
   const errors = fieldErrors(create.error);
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const [resource, setResource] = useState<NewKind>(
+    projects.length === 0 ? "workspace" : "team",
+  );
   return (
     <form
       aria-label="New webhook"
@@ -281,9 +285,9 @@ function NewWebhookForm({
       }}
     >
       <h3 className="text-[15px] font-semibold">New webhook</h3>
-      <KindFields errors={errors} />
+      <KindFields chosen={resource} onChoose={setResource} errors={errors} />
       <WebhookFields
-        defaults={{ description: "", url: "", types: [] }}
+        defaults={{ description: "", url: "", types: [], resource }}
         errors={errors}
       />
       <CustomHeadersField
@@ -319,11 +323,18 @@ const kinds = [
   },
 ] as const;
 
-function KindFields({ errors }: { errors: ReadonlyMap<string, string> }) {
+type NewKind = (typeof kinds)[number]["resource"];
+
+function KindFields({
+  chosen,
+  onChoose,
+  errors,
+}: {
+  chosen: NewKind;
+  onChoose: (resource: NewKind) => void;
+  errors: ReadonlyMap<string, string>;
+}) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const [chosen, setChosen] = useState<(typeof kinds)[number]["resource"]>(
-    projects.length === 0 ? "workspace" : "team",
-  );
   const id = useId();
   return (
     <fieldset className="grid gap-2">
@@ -338,7 +349,8 @@ function KindFields({ errors }: { errors: ReadonlyMap<string, string> }) {
               name="resource"
               value={resource}
               checked={chosen === resource}
-              onChange={() => setChosen(resource)}
+              onChange={() => onChoose(resource)}
+              disabled={resource === "team" && projects.length === 0}
               aria-describedby={`${id}-${resource}`}
               className="m-0 size-6 shrink-0"
             />
@@ -347,12 +359,13 @@ function KindFields({ errors }: { errors: ReadonlyMap<string, string> }) {
           <p id={`${id}-${resource}`} className="pl-8 text-xs text-ink-muted">
             {hint}
           </p>
-          {resource === "team" && chosen === "team" ? (
-            <div className="pt-1.5 pl-8">
+          {resource === "team" ? (
+            <div className="pt-1.5 pl-8" hidden={chosen !== "team"}>
               <SelectField
                 label="Team"
                 name="teamId"
                 required
+                disabled={chosen !== "team"}
                 error={errors.get("/teamId")}
               >
                 {projects.map(({ id, name, key }) => (
@@ -377,12 +390,13 @@ function WebhookFields({
     description: string;
     url: string;
     types: readonly string[];
+    resource: WebhookSubscription["resource"];
     projectIds?: readonly string[] | undefined;
   };
   errors: ReadonlyMap<string, string>;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const { projectIds } = defaults;
+  const { projectIds, types, resource: kind } = defaults;
   return (
     <>
       <TextField
@@ -408,7 +422,7 @@ function WebhookFields({
         legend="Events"
         hint="None checked sends every event."
         name="types"
-        options={eventOptionsWith(defaults.types).map(({ pattern, label }) => ({
+        options={eventOptionsWith(types, kind).map(({ pattern, label }) => ({
           value: pattern,
           label,
           detail: pattern,
@@ -504,7 +518,7 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
             <p className="break-all font-mono text-xs text-ink-muted">
               {webhook.url}
             </p>
-            <p className="break-words text-[13px] text-ink-muted">
+            <p className="min-w-0 break-words text-[13px] text-ink-muted">
               <Kind webhook={webhook} />
             </p>
             <p className="text-[13px] text-ink-muted">

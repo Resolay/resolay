@@ -86,9 +86,29 @@ describe("eventOptions", () => {
   });
 
   test("a pattern saved through the API that no option covers stays checkable", () => {
-    const options = eventOptionsWith(["task.*", "task.created"]);
+    const options = eventOptionsWith(["task.*", "task.created"], "legacy");
     expect(options.slice(eventOptions.length)).toEqual([
       { pattern: "task.created", label: "task.created" },
+    ]);
+  });
+
+  test("a kind is offered the events it can send, and an event that a webhook already has stays checkable", () => {
+    const all = eventOptions.map(({ pattern }) => pattern);
+    const offered = (
+      resource: WebhookSubscription["resource"],
+      chosen: readonly string[] = [],
+    ) => eventOptionsWith(chosen, resource).map(({ pattern }) => pattern);
+    expect(offered("legacy")).toEqual(all);
+    expect(offered("agent")).toEqual(all);
+    expect(offered("workspace")).toEqual(
+      all.filter((pattern) => pattern !== "agent.*"),
+    );
+    expect(offered("team")).toEqual(
+      all.filter((pattern) => pattern !== "agent.*" && pattern !== "actor.*"),
+    );
+    expect(offered("team", ["actor.*", "task.*"])).toEqual([
+      ...offered("team"),
+      "actor.*",
     ]);
   });
 });
@@ -208,7 +228,7 @@ describe("projectOptionsWith", () => {
     const gone = "0195f3a4-0000-7000-8000-000000000002";
     expect(projectOptionsWith([listed], [listed.id, gone])).toEqual([
       { id: listed.id, label: "Acme", detail: "ACME" },
-      { id: gone, label: "A deleted team", detail: gone },
+      { id: gone, label: "A team you cannot see", detail: gone },
     ]);
   });
 });

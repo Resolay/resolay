@@ -237,7 +237,11 @@ export function registerWebhookRoutes(
         ownerKind: caller.actor.kind,
       });
     });
-    if ("problem" in created) return problem(c, created.problem);
+    if ("problem" in created) {
+      return problem(c, created.problem, {
+        detail: "The team is gone, or you may not manage its webhooks.",
+      });
+    }
     return c.json(created, 201);
   });
 
@@ -266,21 +270,25 @@ export function registerWebhookRoutes(
     }
     const teams = settings.filter?.projectIds ?? [];
     const kept = teams.length > 0 && (await findOwned(db, auth.caller, id));
+    if (kept === null) return problem(c, "not-found");
     if (
       kept &&
       kept.resource !== "legacy" &&
-      teams.some((team) => team !== kept.teamId)
+      teams.some((team) => team.toLowerCase() !== kept.teamId)
     ) {
+      const sent: { filter: object } = await c.req.json();
       return problem(c, "validation", {
         errors: [
           {
             in: "body" as const,
-            pointer: "/filter/projectIds",
+            pointer: `/filter/${"teamIds" in sent.filter ? "teamIds" : "projectIds"}`,
             detail: "A team or workspace webhook takes no team filter.",
           },
         ],
       });
     }
+    if (kept && kept.resource !== "legacy" && settings.filter)
+      settings.filter.projectIds = [];
     const [row] =
       Object.keys(change).length === 0
         ? [await findOwned(db, auth.caller, id)].filter(
