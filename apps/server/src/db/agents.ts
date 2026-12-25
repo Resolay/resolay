@@ -4,6 +4,7 @@ import {
   type AgentClientSecret,
   type CreateAgent,
   OAuthConsentAgent,
+  type ProjectId,
 } from "@resolay/schema";
 import {
   and,
@@ -132,11 +133,12 @@ export async function lockAgentForChange(tx: Transaction, id: string) {
 export function credentialsOpenTo(
   reader: TeamReader,
   agentId: string | SQLWrapper,
+  held?: ProjectId[],
 ): SQL<boolean> {
   return sql<boolean>`not exists (select 1 from ${project} where ${and(
     eq(project.visibility, "private"),
     sql`${project.id} in (select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${agentId})`,
-    not(readsTeam(reader, project.id)),
+    not(readsTeam(reader, project.id, "read", held)),
   )})`;
 }
 
@@ -146,22 +148,22 @@ export async function managesCredentials<Mode extends "read" | "lock">(
   agentId: string,
   mode: Mode,
 ): Promise<boolean> {
+  let held: ProjectId[] | undefined;
   if (mode === "lock") {
+    await lockAccountForChange(db as Transaction, agentId, "agent");
     const teams = await db
-      .select({ id: project.id })
+      .select({ id: project.id, visibility: project.visibility })
       .from(project)
       .innerJoin(projectMember, eq(projectMember.projectId, project.id))
       .where(eq(projectMember.actorId, agentId))
       .orderBy(asc(project.id))
       .for("key share", { of: project });
-    await holdMembership(
-      db,
-      teams.map(({ id }) => id),
-      accountOf(reader),
-    );
+    const closed = teams.filter((team) => team.visibility === "private");
+    const ids = closed.map(({ id }) => id);
+    held = await holdMembership(db as Transaction, ids, accountOf(reader));
   }
   const { rows } = await db.execute<{ held: boolean }>(
-    sql`select ${credentialsOpenTo(reader, agentId)} as held`,
+    sql`select ${credentialsOpenTo(reader, agentId, held)} as held`,
   );
   return rows[0]?.held === true;
 }

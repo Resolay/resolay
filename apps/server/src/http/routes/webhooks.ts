@@ -158,8 +158,9 @@ function authorizeWebhooks(c: Context<AppEnv>) {
 type WebhookScope = { teamId: ProjectId | null } | { webhookId: string };
 
 async function targetOfWebhook(tx: Transaction, id: string) {
+  const { teamId, ownerId, ownerKind } = webhookSubscription;
   const [row] = await tx
-    .select()
+    .select({ teamId, ownerId, ownerKind })
     .from(webhookSubscription)
     .where(eq(webhookSubscription.id, id));
   return {
@@ -194,7 +195,8 @@ async function holdWebhookCaller(
         authority: "member",
       };
   if (agentId && actsAsWorkspaceAdmin(held) && !held.owner) {
-    await managesCredentials(tx, held, agentId, "lock");
+    const open = await managesCredentials(tx, held, agentId, "lock");
+    if (!open) return { ...held, authority: "member" };
   }
   return held;
 }

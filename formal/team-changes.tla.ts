@@ -1,29 +1,28 @@
 type Role = "admin" | "member" | "none";
-type Change = { foundRole: Role; decidedAs: Role | null };
+type Change = { holdsRow: boolean; decidedAs: Role | null };
 
 const mutation = {};
 const changeOptions = {
-  trustRoleBeforeWait: false,
+  decideByUnheldRow: false,
   ...mutation,
 };
 
-let role: Role = "admin";
+let role: Role = "none";
 let nextRole: Role | null = null;
 let change: Change | null = null;
 let writtenAs: Role | null = null;
 
-const changeHoldsMembership = () =>
-  change !== null && change.decidedAs !== null && role !== "none";
-
-export const beginChange = () => {
-  if (change) return;
-  change = { foundRole: role, decidedAs: null };
-};
+const rowIsHeld = () => change?.holdsRow === true;
 
 export const holdMembership = () => {
-  if (!change || change.decidedAs !== null || nextRole !== null) return;
-  const decidedAs = changeOptions.trustRoleBeforeWait ? change.foundRole : role;
-  change = { ...change, decidedAs };
+  if (change || nextRole !== null) return;
+  change = { holdsRow: role !== "none", decidedAs: null };
+};
+
+export const decide = () => {
+  if (!change || change.decidedAs !== null) return;
+  const usesRow = change.holdsRow || changeOptions.decideByUnheldRow;
+  change = { ...change, decidedAs: usesRow ? role : "none" };
 };
 
 export const commitChange = () => {
@@ -32,13 +31,17 @@ export const commitChange = () => {
   change = null;
 };
 
+export const joinAsAdmin = () => {
+  if (role === "none") role = "admin";
+};
+
 export const lockMembershipForRemoval = () => {
-  if (role === "none" || nextRole !== null || changeHoldsMembership()) return;
+  if (role === "none" || nextRole !== null || rowIsHeld()) return;
   nextRole = "none";
 };
 
 export const lockMembershipForDemotion = () => {
-  if (role !== "admin" || nextRole !== null || changeHoldsMembership()) return;
+  if (role !== "admin" || nextRole !== null || rowIsHeld()) return;
   nextRole = "member";
 };
 
@@ -46,10 +49,6 @@ export const commitMembership = () => {
   if (nextRole === null) return;
   role = nextRole;
   nextRole = null;
-};
-
-export const joinAsAdmin = () => {
-  if (role === "none") role = "admin";
 };
 
 export const changeWrittenByTeamAdmin = () =>

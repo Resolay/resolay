@@ -210,13 +210,13 @@ export const inventory = {
   },
   "team-changes": {
     actions: [
-      "beginChange",
       "holdMembership",
+      "decide",
       "commitChange",
+      "joinAsAdmin",
       "lockMembershipForRemoval",
       "lockMembershipForDemotion",
       "commitMembership",
-      "joinAsAdmin",
     ],
     invariants: ["changeWrittenByTeamAdmin"],
   },
@@ -601,7 +601,7 @@ export const checks = {
   },
   "formal/team-changes.tla.ts": {
     inventory: inventory["team-changes"],
-    minimumStates: 70,
+    minimumStates: 40,
     singleWorker: true,
   },
   "formal/content-read.tla.ts": {
@@ -1252,10 +1252,10 @@ export const checks = {
     valueIs("joined", false),
     valueIs("delegated", true),
   ),
-  "formal/mutants/team-changes-role-before-wait.tla.ts": mutant(
+  "formal/mutants/team-changes-unheld-row.tla.ts": mutant(
     "team-changes",
     "changeWrittenByTeamAdmin",
-    "beginChange lockMembershipForRemoval commitMembership holdMembership commitChange",
+    "holdMembership joinAsAdmin decide lockMembershipForRemoval commitMembership commitChange",
     valueIs("role", "none"),
     valueIs("writtenAs", "none"),
   ),

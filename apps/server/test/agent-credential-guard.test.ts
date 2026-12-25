@@ -9,6 +9,7 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { sql } from "drizzle-orm";
+import pg from "pg";
 import { expect, test } from "vitest";
 import { stubAccessDns, validBodies } from "./access-contract.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
@@ -25,6 +26,8 @@ import {
 } from "./fixtures.ts";
 import {
   heldTransaction,
+  holdQuery,
+  runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
@@ -488,4 +491,85 @@ test("a member and a workspace owner get their answer on an agent's webhook with
     }).then(() => ({ status: "waits for the teams" }));
     expect((await Promise.race([pending, waiting])).status).toBe(status);
   }
+}, 30_000);
+
+test.each([
+  ["a change to its webhook", 200],
+  ["the approval of an app connection as the agent", 302],
+  ["the deletion of its webhook", 204],
+])(
+  "adding an agent to a team waits for %s",
+  async (_name, status) => {
+    const { workspace, app, owner, ada, coder, webhook, onAgent, ...team } =
+      await agentInAPrivateAndAPublicTeam();
+    await team.join("ENG");
+    await createProject(workspace, owner, "LAB");
+    const client = await registered(app);
+    const { request } = await consentRequest(
+      app,
+      ada.credentials,
+      client.client_id,
+    );
+    const change = async (): Promise<{ status: number }> => {
+      if (status === 204) return onAgent(ada.credentials, "DELETE", "/webhook");
+      if (status === 200)
+        return send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+          as: ada.credentials,
+          body: { description: "Renamed" },
+        });
+      return decide(app, ada.credentials, {
+        request,
+        access: "full",
+        decision: "approve-as-agent",
+        agent: coder.id,
+      });
+    };
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM project WHERE key = 'ENG' FOR UPDATE");
+    const [changed, added] = await runInLockOrder(workspace, gate, change, () =>
+      send(app, "PUT", `/api/v1/teams/LAB/members/${coder.id}`, {
+        as: owner,
+        body: { role: "member" },
+      }),
+    );
+    expect([changed.status, added.status]).toEqual([status, 201]);
+  },
+  30_000,
+);
+
+test("an admin who joins a private team of the agent after their memberships were held gets not-found on its webhook", async () => {
+  const { workspace, app, ada, webhook, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  const decision = holdQuery(
+    workspace,
+    (text) => text.endsWith(" as held"),
+    pg.Client.prototype,
+  );
+  const pending = send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+    as: ada.credentials,
+    body: { description: "Renamed" },
+  });
+  settledBeforeTeardown(pending);
+  await decision.queried;
+  await team.join("ENG");
+  decision.resume();
+  expectProblem(await pending, 404, "not-found");
+}, 30_000);
+
+test("an admin's membership in a public team of the agent does not hold up their request on its webhook", async () => {
+  const { workspace, app, ada, webhook, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  await team.join("OPS");
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM project_member FOR UPDATE");
+  const pending = send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+    as: ada.credentials,
+    body: { description: "Renamed" },
+  });
+  settledBeforeTeardown(pending);
+  const waiting = untilWaitingOnALock(workspace, {
+    waiters: [pending],
+    blockedBy: gate.pid,
+  }).then(() => ({ status: "waits for the membership" }));
+  expect((await Promise.race([pending, waiting])).status).toBe(404);
 }, 30_000);

@@ -202,17 +202,16 @@ export function registerProjectRoutes(
       | { problem: "project-key-taken" | "status-not-in-project" }
       | Project
     >(db, async (tx) => {
-      const delegates =
+      const held =
         visibility === undefined
-          ? []
+          ? null
           : await holdTeamForVisibility(tx, auth.caller, team, visibility);
       if (visibility === undefined) await holdCallerRole(tx, auth.caller);
-      const lookup = await holdManagedTeam(
-        tx,
-        auth.caller,
-        team,
-        change.key === undefined ? "no key update" : "update",
-      );
+      const strength = change.key === undefined ? "no key update" : "update";
+      const lookup =
+        held?.lookup ??
+        (await holdManagedTeam(tx, auth.caller, team, strength));
+      const delegates = held?.delegates ?? [];
       if ("problem" in lookup) return { result: lookup, events: [] };
       const { row: before, myRole } = lookup.found;
       const own = await statusesOf(tx, before.id);

@@ -92,12 +92,13 @@ async function refusalFor(
   if (projectId === null) {
     return actsAsWorkspaceAdmin(caller) ? null : { problem: "forbidden" };
   }
-  await holdMembership(tx, [projectId], caller.actor.id);
+  const held = await holdMembership(tx, [projectId], caller.actor.id);
   const lookup = await projectFor(
     tx,
     caller,
     eq(project.id, projectId),
     "manage",
+    held,
   );
   return "problem" in lookup ? lookup : null;
 }

@@ -1,11 +1,13 @@
 import { ChatIntegration, Problem } from "@resolay/schema";
 import { sql } from "drizzle-orm";
+import pg from "pg";
 import { expect, test } from "vitest";
 import { type Sent, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   agentToken,
+  changeVisibility,
   createProject,
   setMember,
   setUpWorkspace,
@@ -13,6 +15,7 @@ import {
 } from "./fixtures.ts";
 import {
   heldTransaction,
+  holdQuery,
   runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
@@ -711,26 +714,89 @@ test.each(teamChanges)(
   30_000,
 );
 
-test("a Team key that is taken into use after the request looked for the Team to lock answers not-found", async () => {
+test.each([
+  [
+    "a status of a Team whose key is taken into use",
+    "teams/NEW/statuses",
+    sql`INSERT INTO project_key (key, project_id) SELECT 'NEW', id FROM project WHERE key = 'ENG'`,
+  ],
+  [
+    "a status of a Team that the caller joins as Team owner",
+    "teams/ENG/statuses",
+    sql`INSERT INTO project_member (project_id, actor_id, role) SELECT project.id, actor.id, 'admin' FROM project, actor WHERE key = 'ENG' AND handle = 'bob'`,
+  ],
+  [
+    "a label of a Team that the caller joins as Team owner",
+    "labels",
+    sql`INSERT INTO project_member (project_id, actor_id, role) SELECT project.id, actor.id, 'admin' FROM project, actor WHERE key = 'ENG' AND handle = 'bob'`,
+  ],
+])(
+  "creating %s after the request looked for the rows to hold answers not-found",
+  async (_name, path, change) => {
+    const workspace = await setUpWorkspace();
+    const alice = await person(workspace, "alice");
+    const bob = await person(workspace, "bob");
+    const eng = await createProject(workspace, alice.credentials, "ENG");
+    const before = await storedTeam(workspace);
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`LOCK TABLE team_pull_request_status IN ACCESS EXCLUSIVE MODE`,
+        ),
+      request: () =>
+        send(workspace.app, "POST", `/api/v1/${path}`, {
+          as: (path === "teams/NEW/statuses" ? alice : bob).credentials,
+          body: {
+            name: "Review",
+            color: "#f2994a",
+            ...(path === "labels" ? { teamId: eng.id } : { type: "started" }),
+          },
+        }),
+      beforeCommit: (tx) => tx.execute(change),
+    });
+    refused(sent, "not-found");
+    expect(await storedTeam(workspace)).toEqual(before);
+  },
+  30_000,
+);
+
+test("a change of visibility decides by the Team that it locked and leaves a Team that takes the key into use as it was", async () => {
   const workspace = await setUpWorkspace();
   const alice = await person(workspace, "alice");
+  const bob = await person(workspace, "bob");
   const eng = await createProject(workspace, alice.credentials, "ENG");
-  const before = await storedTeam(workspace);
-  const sent = await requestDuringChange(workspace, {
-    lock: (tx) =>
-      tx.execute(
-        sql`LOCK TABLE team_pull_request_status IN ACCESS EXCLUSIVE MODE`,
-      ),
-    request: () =>
-      send(workspace.app, "POST", "/api/v1/teams/NEW/statuses", {
-        as: alice.credentials,
-        body: { name: "Review", type: "started", color: "#f2994a" },
-      }),
-    beforeCommit: (tx) =>
-      tx.execute(
-        sql`INSERT INTO project_key (key, project_id) VALUES ('NEW', ${eng.id})`,
-      ),
+  await changeVisibility(workspace, alice.credentials, "ENG", "public");
+  const task = await newTask(workspace, alice.credentials, {
+    projectId: eng.id,
+    title: "Public work",
+    assigneeId: alice.id,
+    delegateId: bob.id,
   });
-  refused(sent, "not-found");
-  expect(await storedTeam(workspace)).toEqual(before);
+  const locked = holdQuery(
+    workspace,
+    (text) => text.startsWith("release savepoint"),
+    pg.Client.prototype,
+  );
+  const closing = changeVisibility(
+    workspace,
+    alice.credentials,
+    "NEW",
+    "private",
+  );
+  settledBeforeTeardown(closing);
+  await locked.queried;
+  const renamed = await send(workspace.app, "PATCH", "/api/v1/teams/ENG", {
+    as: alice.credentials,
+    body: { key: "NEW" },
+  });
+  expect(renamed.status, renamed.text).toBe(200);
+  locked.resume();
+  refused(await closing, "not-found");
+  const shown = await send(workspace.app, "GET", "/api/v1/teams/NEW", {
+    as: alice.credentials,
+  });
+  expect(shown.body).toMatchObject({ visibility: "public" });
+  expect(await readTask(workspace, alice.credentials, task.id)).toMatchObject({
+    delegateId: bob.id,
+  });
 }, 30_000);

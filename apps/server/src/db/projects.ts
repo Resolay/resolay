@@ -164,8 +164,9 @@ export function readsTeam(
   reader: TeamReader,
   teamId: SQLWrapper,
   mode: "read" | "joined" = "read",
+  held?: ProjectId[],
 ): SQL {
-  const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
+  const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${and(eq(projectMember.actorId, accountOf(reader)), held && inArray(projectMember.projectId, held))}`;
   if (mode === "joined") return sql`${teamId} in (${joined})`;
   const read = !reader.visits
     ? sql`${teamId} in (${joined})`
@@ -229,13 +230,14 @@ export async function projectFor(
   reader: Reader,
   where: SQL,
   need: "read" | "manage",
+  held?: ProjectId[],
 ): Promise<ProjectLookup> {
   const [visible] = await db
     .select({
       row: project,
       myRole: projectMember.role,
       pullRequestStatuses: pullRequestStatusesColumn,
-      reads: sql<boolean>`${readsTeam(reader, project.id)}`,
+      reads: sql<boolean>`${readsTeam(reader, project.id, "read", held)}`,
       reachesEvery: reachesEveryTeam(reader) ?? sql<boolean>`false`,
       isAdmin: actsAsWorkspaceAdmin(reader)
         ? holdsAdminRole(reader.actor.id)
