@@ -28,6 +28,8 @@ import {
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
+const commentNotSent =
+  "You're offline, so your comment was not sent. Your text is kept.";
 
 function skipWhereTheWorkerCannotGoOffline(browserName: string) {
   test.skip(
@@ -474,7 +476,7 @@ test("a comment written offline fails with the offline message, and nothing is s
   await page.getByLabel("Comment", { exact: true }).click();
   await page.keyboard.type("Written without a network");
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(page.getByRole("alert")).toHaveText(offlineMessage);
+  await expect(page.getByRole("alert")).toHaveText(commentNotSent);
 
   await context.setOffline(false);
   await expect(offlineBanner(page)).toBeHidden();
@@ -1034,7 +1036,7 @@ test.describe("when the worker's own requests fail", () => {
     await page.getByLabel("Comment", { exact: true }).click();
     await page.keyboard.type("Written through a dead network");
     await page.keyboard.press("ControlOrMeta+Enter");
-    await expect(page.getByRole("alert")).toHaveText(offlineMessage);
+    await expect(page.getByRole("alert")).toHaveText(commentNotSent);
     expect(writesThatLeftThePage).toEqual([]);
     await page.evaluate(
       `fetch(${JSON.stringify(createTaskRoute.path)}, { method: "POST" }).catch(() => {})`,
