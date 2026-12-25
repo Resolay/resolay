@@ -21,6 +21,7 @@ export const expectedText = {
   unusableSignInLinkHelp:
     "It is unknown, already used, or expired. Ask the server operator for a new one.",
   passwordSignInSwitch: "Password sign-in",
+  turnOffAndEndSessions: "Turn off and end sessions",
   loginMethods: "Login methods",
   signOut: "Sign out",
   membersTable: "Members",
