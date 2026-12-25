@@ -111,7 +111,7 @@ async function visibleTasksOf(
   reader: User,
   taskIds: readonly TaskId[],
 ): Promise<Set<TaskId>> {
-  const visible = visibleTo({ actor: reader, authority: "full" });
+  const visible = visibleTo({ account: reader.id });
   const rows = await db
     .select({ id: task.id })
     .from(task)

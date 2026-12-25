@@ -16,6 +16,7 @@ import {
   stubAccessDns,
   validBodies,
 } from "./access-contract.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { type Credentials, publicUrl, type Sent, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import { fakeSamlIdp } from "./fake-saml-idp.ts";
@@ -27,20 +28,6 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-
-async function adminWhoIsNotAnOwner(workspace: Workspace, handle: string) {
-  const admin = await addUser(workspace, handle, "admin");
-  for (const change of ["DROP EXPRESSION", "SET DEFAULT false"]) {
-    await workspace.pool.query(
-      `ALTER TABLE app_user ALTER COLUMN owner ${change}`,
-    );
-  }
-  await workspace.pool.query(
-    "UPDATE app_user SET owner = false WHERE actor_id = $1",
-    [admin.id],
-  );
-  return admin;
-}
 
 function expectOwnerRequired(sent: Sent, context?: string) {
   expect([sent.status, sent.body], context).toMatchObject([
@@ -90,6 +77,11 @@ const ownerOnly: OperationId[] = [
   "disableOAuthClientApproval",
   "listAuditEntries",
   "listAuditEntryTypes",
+  "createGitHubManifest",
+  "connectGitHub",
+  "getGitHubConnection",
+  "replaceGitHubPrivateKey",
+  "disconnectGitHub",
 ];
 
 const ownerAnswers: Partial<Record<OperationId, number>> = {
@@ -97,6 +89,9 @@ const ownerAnswers: Partial<Record<OperationId, number>> = {
   approveOAuthClientDocument: 400,
   getOAuthClientApproval: 404,
   disableOAuthClientApproval: 404,
+  connectGitHub: 400,
+  getGitHubConnection: 404,
+  replaceGitHubPrivateKey: 404,
 };
 
 const adminAnswers: Partial<Record<OperationId, number>> = {
@@ -207,6 +202,7 @@ test("an admin who is not an owner edits the workspace's agent guidance and no o
     { name: "Renamed" },
     { eventRetentionDays: 30 },
     { auditRetentionDays: 30 },
+    { teamCreation: "admins" },
     { agentGuidance: "Ask first.", name: "Renamed" },
   ]) {
     expectOwnerRequired(

@@ -6,6 +6,7 @@ import {
   TimelineItem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import { storeAsAdminNotOwner } from "./admin-not-owner.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addUser,
@@ -791,6 +792,72 @@ describe("converting project labels into a workspace-wide label", () => {
     expect(await labelIdsOf("ENG")).toEqual(sorted([small.id, engLarge.id]));
     expect(await labelIdsOf("OPS")).toEqual(sorted([small.id, opsLarge.id]));
     expect(await eventsAfter(workspace, from, "task.*,label.*")).toEqual([]);
+  });
+
+  test("labels-would-share-group names the tasks the caller can read and counts the others", async () => {
+    const { workspace, ada, eng, ops, task } = await twoProjects();
+    await storeAsAdminNotOwner(workspace, ada.id);
+    await setMember(workspace, "ENG", ada.id);
+    const size = await createGroup(workspace, workspace.admin, {
+      name: "Size",
+    });
+    const small = await createLabel(workspace, workspace.admin, {
+      name: "small",
+      groupId: size.id,
+    });
+    const large = await createLabel(workspace, workspace.admin, {
+      name: "large",
+    });
+    const crowded = [];
+    for (const projectId of [eng.id, ops.id, ops.id]) {
+      crowded.push(await task(projectId, "Crowded", [small.id, large.id]));
+    }
+    const move = (as: Credentials) =>
+      send(workspace.app, "PATCH", `/api/v1/labels/${large.id}`, {
+        as,
+        body: { groupId: size.id },
+      });
+    expect(
+      refused(await move(ada.credentials), "labels-would-share-group"),
+    ).toMatchObject({ tasks: ["ENG-1"], hiddenTaskCount: 2 });
+    expect(
+      refused(await move(workspace.admin), "labels-would-share-group"),
+    ).toMatchObject({
+      tasks: crowded.map(({ identifier }) => identifier),
+      hiddenTaskCount: 0,
+    });
+  });
+
+  test("replaceProjectLabels is refused until the caller can manage each team whose label it converts", async () => {
+    const { workspace, ada, eng, ops, projectLabel, createWide, labelIdsOf } =
+      await twoProjects();
+    await storeAsAdminNotOwner(workspace, ada.id);
+    await setMember(workspace, "ENG", ada.id);
+    const engBug = await projectLabel(eng.id, "bug");
+    const opsBug = await projectLabel(ops.id, "bug");
+    const defect = await createLabel(workspace, ada.credentials, {
+      name: "defect",
+    });
+    const from = await lastSeq(workspace);
+    const rename = () =>
+      send(workspace.app, "PATCH", `/api/v1/labels/${defect.id}`, {
+        as: ada.credentials,
+        body: { name: "bug", replaceProjectLabels: true },
+      });
+    refused(await createWide({ name: "bug" }), "name-taken");
+    refused(
+      await createWide({ name: "bug", replaceProjectLabels: true }),
+      "forbidden",
+    );
+    refused(await rename(), "forbidden");
+    expect(await eventsAfter(workspace, from, "task.*,label.*")).toEqual([]);
+    expect(await labelIdsOf("ENG")).toContain(engBug.id);
+    expect(await labelIdsOf("OPS")).toContain(opsBug.id);
+
+    await setMember(workspace, "OPS", ada.id);
+    expect((await rename()).status).toBe(200);
+    expect(await labelIdsOf("ENG")).toEqual([defect.id]);
+    expect(await labelIdsOf("OPS")).toEqual([defect.id]);
   });
 
   test("replaceProjectLabels leaves project labels of other names alone", async () => {
