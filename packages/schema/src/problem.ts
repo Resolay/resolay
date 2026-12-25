@@ -47,6 +47,10 @@ export const problemCatalog = {
     status: 403,
     title: "Only a workspace owner can do this",
   },
+  "team-creation-restricted": {
+    status: 403,
+    title: "Only workspace admins can create teams",
+  },
   "sso-denied": { status: 403, title: "Single sign-on refused" },
   "oauth-registration-changed": {
     status: 409,

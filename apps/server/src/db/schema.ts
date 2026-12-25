@@ -1326,6 +1326,7 @@ export const taskPullRequest = pgTable(
       "task_pull_request_title_length",
       sql`char_length(${table.title}) BETWEEN 1 AND 256`,
     ),
+    index("task_pull_request_pull_request").on(table.pullRequestId),
   ],
 );
 
