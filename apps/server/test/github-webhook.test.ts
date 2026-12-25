@@ -554,7 +554,7 @@ test("after 60 wrong signatures in an hour an address gets 429 before its body i
   expect(await statusOf()).toBe(202);
 });
 
-test("wrong signatures count for the address that a trusted proxy names, and leave its other requests alone", async () => {
+test("wrong signatures count for the address that a trusted proxy names, apart from its other requests", async () => {
   const { workspace } = await serverWithWebhook();
   const app = appFor(workspace, {
     trustedProxies: parseTrustedProxies("10.0.0.1"),
@@ -568,6 +568,7 @@ test("wrong signatures count for the address that a trusted proxy names, and lea
   });
   for (let sent = 0; sent < 60; sent += 1) {
     await send(app, "POST", webhookPath, { ...from("192.0.2.1"), body: {} });
+    await send(app, "GET", "/api/v1/instance", from("192.0.2.2"));
   }
 
   const statuses = await Promise.all([
