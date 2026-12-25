@@ -324,7 +324,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   const requests = myTasksRequests(view, display);
   const sort = sortOf[display.viewOrdering];
   return queryOptions({
-    queryKey: [...myTasksQueryKey, view, sort, display.showCompletedTasks],
+    queryKey: [...myTasksQueryKey, requests],
     queryFn: keepingNewerShownTasks(async ({ signal }) => {
       const lists = await Promise.all(
         requests.map((query) =>

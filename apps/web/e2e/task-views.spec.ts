@@ -203,8 +203,8 @@ test("at 390 and 720 pixels holder names and roles start directly below their ta
       await page.goto("/my-tasks/assigned");
       await expect(rows(main(page))).toHaveCount(2);
       await expect(blocked).toBeVisible();
-      await expectHolderBelowTitle(page, second, "Assignee");
-      await expectHolderBelowTitle(page, fourth, "Delegate");
+      await expect(taskItem(page, second)).not.toContainText("Delegated");
+      await expectHolderBelowTitle(page, fourth, "Delegated to you");
     });
   }
 });

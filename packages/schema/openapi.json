@@ -22849,10 +22849,10 @@
                   "$ref": "#/components/schemas/ActorId"
                 }
               ],
-              "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list."
+              "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now."
             },
             "required": false,
-            "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list.",
+            "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now.",
             "name": "holder",
             "in": "query"
           },
