@@ -28,7 +28,11 @@ import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
-import { holdTeamForVisibility, lockTeams } from "../../db/held-teams.ts";
+import {
+  holdMembership,
+  holdTeamForVisibility,
+  lockTeams,
+} from "../../db/held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
@@ -328,13 +332,15 @@ export function registerProjectRoutes(
         | { problem: "actor-not-eligible" }
         | { member: ProjectMember; added: boolean }
       >(db, async (tx) => {
-        await holdCallerRole(tx, auth.caller);
-        const lookup = await projectFor(
-          tx,
-          auth.caller,
-          projectKeyIs(key),
-          "manage",
-        );
+        const caller = await holdCallerRole(tx, auth.caller, [actorId]);
+        const find = () => projectFor(tx, caller, projectKeyIs(key), "manage");
+        const seen = await find();
+        if ("problem" in seen) return { result: seen, events: [] };
+        await lockTaskGraph(tx);
+        if (actorId !== me.id) {
+          await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+        }
+        const lookup = await find();
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
         const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
@@ -409,16 +415,18 @@ export function registerProjectRoutes(
       const { result } = await transactWithEvents<ProjectRefusal | null>(
         db,
         async (tx) => {
-          await holdCallerRole(tx, auth.caller, [actorId]);
-          const lookup = await projectFor(
-            tx,
-            auth.caller,
-            projectKeyIs(key),
-            actorId === me.id ? "read" : "manage",
-          );
+          const caller = await holdCallerRole(tx, auth.caller, [actorId]);
+          const need = actorId === me.id ? "read" : "manage";
+          const find = () => projectFor(tx, caller, projectKeyIs(key), need);
+          const seen = await find();
+          if ("problem" in seen) return { result: seen, events: [] };
+          await lockTaskGraph(tx);
+          if (actorId !== me.id) {
+            await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+          }
+          const lookup = await find();
           if ("problem" in lookup) return { result: lookup, events: [] };
           const projectId = lookup.found.row.id;
-          await lockTaskGraph(tx);
           const [removed] = await tx
             .delete(projectMember)
             .where(memberKey(projectId, actorId))

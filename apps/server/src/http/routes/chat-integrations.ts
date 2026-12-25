@@ -14,7 +14,8 @@ import {
   withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNotNull, or, type SQL, sql } from "drizzle-orm";
-import { one, type Queryable } from "../../db/client.ts";
+import { one, type Queryable, type Transaction } from "../../db/client.ts";
+import { holdMembership } from "../../db/held-teams.ts";
 import { holdCallerRole } from "../../db/locks.ts";
 import { projectFor, projectKeyIs } from "../../db/projects.ts";
 import {
@@ -112,6 +113,22 @@ async function managedBy(
   return "problem" in lookup ? null : row;
 }
 
+async function holdChatChannel(
+  tx: Transaction,
+  caller: Caller,
+  id: ChatIntegrationId,
+): Promise<IntegrationRow | null> {
+  const [row] = await tx
+    .select({ projectId: chatIntegration.projectId })
+    .from(chatIntegration)
+    .where(eq(chatIntegration.id, id));
+  if (!row) return null;
+  if (row.projectId !== null) {
+    await holdMembership(tx, [row.projectId], caller.actor.id);
+  }
+  return managedBy(tx, caller, id);
+}
+
 export function registerChatIntegrationRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, secretKey, egressAllow, now }: AppDependencies,
@@ -183,10 +200,11 @@ export function registerChatIntegrationRoutes(
       }
       const projectId = lookup.found.row.id;
       const created = await db.transaction(async (tx) => {
-        await holdCallerRole(tx, auth.caller);
+        const caller = await holdCallerRole(tx, auth.caller);
+        await holdMembership(tx, [projectId], caller.actor.id);
         const held = await projectFor(
           tx,
-          auth.caller,
+          caller,
           eq(project.id, projectId),
           "manage",
         );
@@ -267,8 +285,8 @@ export function registerChatIntegrationRoutes(
     }
     const { url, ...columns } = change;
     const updated = await db.transaction(async (tx) => {
-      await holdCallerRole(tx, auth.caller);
-      if (!(await managedBy(tx, auth.caller, id))) return null;
+      const caller = await holdCallerRole(tx, auth.caller);
+      if (!(await holdChatChannel(tx, caller, id))) return null;
       const [locked] = await tx
         .select({ disabledReason: chatIntegration.disabledReason })
         .from(chatIntegration)
@@ -329,8 +347,8 @@ export function registerChatIntegrationRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const deleted = await db.transaction(async (tx) => {
-      await holdCallerRole(tx, auth.caller);
-      if (!(await managedBy(tx, auth.caller, id))) return false;
+      const caller = await holdCallerRole(tx, auth.caller);
+      if (!(await holdChatChannel(tx, caller, id))) return false;
       await tx.delete(chatIntegration).where(eq(chatIntegration.id, id));
       return true;
     });
@@ -343,8 +361,8 @@ export function registerChatIntegrationRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const unsent = await db.transaction(async (tx) => {
-      await holdCallerRole(tx, auth.caller);
-      if (!(await managedBy(tx, auth.caller, id)))
+      const caller = await holdCallerRole(tx, auth.caller);
+      if (!(await holdChatChannel(tx, caller, id)))
         return problem(c, "not-found");
       const [locked] = await tx
         .select({ disabledReason: chatIntegration.disabledReason })

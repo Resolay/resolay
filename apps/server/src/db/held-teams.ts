@@ -21,6 +21,25 @@ export async function lockTeams(tx: Transaction, ...where: SQL[]) {
   return new Set(rows.map(({ id }) => id));
 }
 
+export async function holdMembership(
+  tx: Transaction,
+  teamIds: readonly ProjectId[],
+  actorId: string,
+): Promise<void> {
+  if (teamIds.length === 0) return;
+  await tx
+    .select({ role: projectMember.role })
+    .from(projectMember)
+    .where(
+      and(
+        inArray(projectMember.projectId, [...teamIds]),
+        eq(projectMember.actorId, actorId),
+      ),
+    )
+    .orderBy(asc(projectMember.projectId))
+    .for("share");
+}
+
 async function lockTeamForVisibility(
   tx: Transaction,
   caller: Reader,
@@ -32,17 +51,11 @@ async function lockTeamForVisibility(
     .from(project)
     .where(team)
     .for("update");
-  const ids = rows.map(({ id }) => id);
-  await tx
-    .select({ role: projectMember.role })
-    .from(projectMember)
-    .where(
-      and(
-        inArray(projectMember.projectId, ids),
-        eq(projectMember.actorId, caller.actor.id),
-      ),
-    )
-    .for("share");
+  await holdMembership(
+    tx,
+    rows.map(({ id }) => id),
+    caller.actor.id,
+  );
 }
 
 class DelegateAdded extends Error {}
@@ -143,7 +156,7 @@ export async function holdTask(
   tx: Transaction,
   reader: Reader,
   ref: TaskRef,
-  people: readonly string[] = [],
+  people: readonly ActorId[] = [],
 ) {
   for (;;) {
     const located = await locateTask(tx, reader, ref);
@@ -152,7 +165,17 @@ export async function holdTask(
     try {
       return await tx.transaction(async (attempt) => {
         const caller = await holdCallerRole(attempt, reader, people);
-        const held = await holdEachTeam(attempt, caller, [team]);
+        const named =
+          people.length > 0
+            ? {
+                actorIds: [...people],
+                memberships: and(
+                  eq(projectMember.projectId, team),
+                  inArray(projectMember.actorId, [...people]),
+                ),
+              }
+            : undefined;
+        const held = await holdEachTeam(attempt, caller, [team], named);
         if (!held) return null;
         await lockTaskRows(attempt, [id], "share");
         const task = await locateTask(attempt, caller, id);
