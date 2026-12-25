@@ -208,7 +208,7 @@ export const Task = z
       }),
     pullRequestDraft: z.boolean().optional().openapi({
       description:
-        "True when `pullRequestState` is `open` and every open linked pull request is a draft. Events leave it out.",
+        "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out.",
     }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
@@ -345,7 +345,7 @@ export const TaskChange = z
     changes: TaskChanges,
     byServer: z.boolean().optional().openapi({
       description:
-        "True in a task's history when the server made the change itself.",
+        "True in a task's history when the server made the change itself, and absent otherwise.",
     }),
     relay: z.boolean().openapi({
       description:

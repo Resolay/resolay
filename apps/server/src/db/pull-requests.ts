@@ -383,7 +383,7 @@ export function splitDraft(shown: string | null | undefined) {
   if (shown === undefined) return {};
   const draft = shown === "draft";
   const state = draft ? "open" : (shown as Task["pullRequestState"]);
-  return { pullRequestState: state, pullRequestDraft: draft };
+  return { pullRequestState: state, ...(draft && { pullRequestDraft: draft }) };
 }
 
 export function pullRequestStateOf(db: Queryable, taskId: TaskId | AnyColumn) {

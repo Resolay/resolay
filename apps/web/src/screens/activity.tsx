@@ -22,7 +22,7 @@ import {
   relativeActivityTime,
 } from "../activity.ts";
 import { activityQuery, actorsQuery, meQuery } from "../api.ts";
-import { serverName } from "../changes.ts";
+import { serverName } from "../inbox.ts";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";

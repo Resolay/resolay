@@ -58,18 +58,14 @@ import {
   timelineQuery,
   usersQuery,
 } from "../api.ts";
-import {
-  describeChange,
-  moveReason,
-  type Names,
-  serverName,
-} from "../changes.ts";
+import { describeChange, moveReason, type Names } from "../changes.ts";
 import {
   keepCommentDraft,
   keptCommentDraft,
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { textOf } from "../forms.ts";
+import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";

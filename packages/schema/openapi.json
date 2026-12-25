@@ -3994,7 +3994,7 @@
           },
           "pullRequestDraft": {
             "type": "boolean",
-            "description": "True when `pullRequestState` is `open` and every open linked pull request is a draft. Events leave it out."
+            "description": "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out."
           },
           "version": {
             "type": "integer",
@@ -4217,7 +4217,7 @@
           },
           "byServer": {
             "type": "boolean",
-            "description": "True in a task's history when the server made the change itself."
+            "description": "True in a task's history when the server made the change itself, and absent otherwise."
           },
           "relay": {
             "type": "boolean",

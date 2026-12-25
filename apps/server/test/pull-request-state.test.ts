@@ -230,10 +230,8 @@ test.each([
     await readTask(workspace, workspace.admin, task.id),
     data.find(({ id }) => id === task.id),
   ]) {
-    expect(answer).toMatchObject({
-      pullRequestState: "open",
-      pullRequestDraft: shown,
-    });
+    expect(answer?.pullRequestState).toBe("open");
+    expect(answer?.pullRequestDraft).toBe(shown || undefined);
   }
   expect((await found(workspace.admin)).open).toHaveLength(1);
 });

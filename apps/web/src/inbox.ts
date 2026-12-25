@@ -4,8 +4,9 @@ import type {
   NotificationId,
   NotificationType,
 } from "@resolay/schema";
-import { serverName } from "./changes.ts";
 import { insideKeyOwner } from "./shell-keys.ts";
+
+export const serverName = "Resolay";
 
 const inboxPhrases: Partial<Record<NotificationType, string>> = {
   taskAssignedToYou: "assigned you",

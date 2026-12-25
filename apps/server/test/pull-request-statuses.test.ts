@@ -191,7 +191,7 @@ test("by default an open pull request starts its task and the merge completes it
       change.changes.pullRequest?.stage,
     ]);
   expect(changes).toContainEqual([true, "merged"]);
-  expect(changes).toContainEqual([false, undefined]);
+  expect(changes).toContainEqual([undefined, undefined]);
 });
 
 test("each stage uses the status that the team chose, a stage without one uses the stage before it, and a merge without one changes nothing", async () => {

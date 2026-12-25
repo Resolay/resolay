@@ -59,7 +59,7 @@ export async function changeItemsOf(
     const stored = TaskChange.parse({
       ...change,
       createdAt: change.createdAt.toISOString(),
-      byServer: by === "system",
+      ...(by === "system" && { byServer: true }),
     });
     return {
       kind: "change",

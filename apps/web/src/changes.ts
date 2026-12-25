@@ -28,8 +28,6 @@ function listDifference<Id>(change: ListChange<Id>) {
   };
 }
 
-export const serverName = "Resolay";
-
 const stageReasons = {
   draft: "is a draft",
   opened: "is open",
