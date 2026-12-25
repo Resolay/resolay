@@ -233,19 +233,17 @@ export function MarkdownEditor({
     const positioned = frame.current;
     const scope = editorScope.current;
     if (element === null || positioned === null || scope === null) return;
-    const leave = (event: FocusEvent) => {
+    const dismissPopupsOnFocusOut = (event: FocusEvent) => {
       if (
-        sessionEnded() ||
-        scope.contains(event.relatedTarget as globalThis.Node | null)
-      )
-        return;
-      if (!scope.contains(document.activeElement)) {
+        !sessionEnded() &&
+        !scope.contains(event.relatedTarget as globalThis.Node | null) &&
+        !scope.contains(document.activeElement)
+      ) {
         setBar(null);
         setLink(null);
       }
-      latest.current.onBlur?.();
     };
-    scope.addEventListener("blur", leave, true);
+    scope.addEventListener("focusout", dismissPopupsOnFocusOut);
     const setMenu = (next: Menu | null) => {
       menuRef.current = next;
       setMenuState(next);
@@ -500,6 +498,7 @@ export function MarkdownEditor({
             if (!scope.contains(event.relatedTarget as globalThis.Node | null))
               setBar(null);
             setMenu(null);
+            latest.current.onBlur?.();
             return false;
           },
         },
@@ -532,7 +531,7 @@ export function MarkdownEditor({
       window.removeEventListener("resize", followCaret);
       window.visualViewport?.removeEventListener("resize", followCaret);
       window.visualViewport?.removeEventListener("scroll", followCaret);
-      scope.removeEventListener("blur", leave, true);
+      scope.removeEventListener("focusout", dismissPopupsOnFocusOut);
       editor.destroy();
     };
   }, []);
@@ -770,6 +769,7 @@ export function MarkdownEditor({
             className="rounded px-2 py-1 hover:bg-hover"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
+              view.current?.focus();
               if (view.current) openLinkRef.current(view.current);
             }}
           >

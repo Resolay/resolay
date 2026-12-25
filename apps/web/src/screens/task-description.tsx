@@ -16,6 +16,7 @@ import {
   startDraft,
 } from "../description-draft.ts";
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
+import { sessionEnded } from "../session-tabs.ts";
 import { inTurn } from "../task-writes.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -53,6 +54,15 @@ window.addEventListener("beforeunload", (event) => {
   if (unsaved.length > 0) event.preventDefault();
 });
 
+let pressed = false;
+for (const type of ["mousedown", "mouseup", "dragend", "contextmenu"]) {
+  const track = () => {
+    pressed = type === "mousedown";
+    if (!pressed) for (const sync of syncByTask.values()) sync.left();
+  };
+  window.addEventListener(type, track, true);
+}
+
 function descriptionSync({
   taskId,
   identifier,
@@ -89,7 +99,7 @@ function descriptionSync({
     if (saving) return;
     const outcome = receiveSnapshot(draft, snapshot, text, normalize);
     if (outcome.kind === "replace-editor") {
-      if (screen?.editor.current?.hasFocus()) return;
+      if (pressed || screen?.editor.current?.hasFocus()) return;
       replaceEditor(outcome.markdown);
     }
     settle(outcome.draft);
@@ -155,10 +165,7 @@ function descriptionSync({
       settle(draft);
       void flush();
     },
-    blurred: () => {
-      receive(latest);
-      void flush();
-    },
+    left: () => void setTimeout(() => sessionEnded() || receive(latest)),
     edited: (markdown: string) => {
       text = markdown;
       clearTimeout(timer);
@@ -208,7 +215,7 @@ export function TaskDescription({
   }, [sync, version, description]);
 
   return (
-    <section aria-label="Description">
+    <section aria-label="Description" onBlur={sync.left}>
       <MarkdownEditor
         taskEnter
         ref={editor}
@@ -218,7 +225,7 @@ export function TaskDescription({
         placeholder="Add description…"
         mentions={mentions}
         onChange={sync.edited}
-        onBlur={sync.blurred}
+        onBlur={() => void sync.flush()}
       />
       {shown.conflict === null ? null : (
         <div

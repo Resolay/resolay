@@ -3,6 +3,7 @@ import {
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  getOutcomeRoute,
   meRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
@@ -464,4 +465,26 @@ test("status changes refresh progress on the project, its board, its list and af
   ).toBeVisible();
   await page.goBack();
   await expect(progress).toHaveAttribute("value", "0");
+});
+
+test("a project description is saved when the focus moves to the formatting toolbar", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const { id } = await api.request(createOutcomeRoute, {
+    body: { name: "Lay the path", leadTeamId: project.id },
+  });
+  await signIn(page, admin);
+  await page.goto(`/project/${id}`);
+  const description = page.getByRole("textbox", { name: "Description" });
+  await description.fill("Sand and gravel");
+  await description.press("ControlOrMeta+A");
+  await expect(page.getByRole("button", { name: "Bold" })).toBeVisible();
+  await description.press("Alt+F10");
+  await expect
+    .poll(
+      async () =>
+        (await api.request(getOutcomeRoute, { params: { id } })).description,
+    )
+    .toBe("Sand and gravel");
 });

@@ -366,3 +366,28 @@ test("the team settings keep a name being typed while another person changes the
   await expect(name).toHaveValue("Half a name");
   expect(asked).toEqual([]);
 });
+
+test("a click below the description works while another person's longer text waits", async ({
+  page,
+}) => {
+  const { editor, changeElsewhere, arrived } = await openDescription(
+    page,
+    "Sand gravel",
+  );
+  await changeElsewhere(
+    Array.from({ length: 8 }, (_, line) => `Step ${line}`).join("\n\n"),
+  );
+  await nextQuestion(page);
+  await arrived();
+  await expect(editor).toHaveText("Sand gravel");
+  await page.getByRole("button", { name: "Add sub-task" }).hover();
+  await page.mouse.down();
+  await expect(editor).not.toBeFocused();
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
+  await expect(editor).toHaveText("Sand gravel");
+  await page.mouse.up();
+  await expect(
+    page.getByRole("textbox", { name: "Sub-task title" }),
+  ).toBeFocused();
+  await expect(editor).toContainText("Step 7");
+});
