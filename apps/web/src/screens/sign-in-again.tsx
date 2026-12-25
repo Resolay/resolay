@@ -18,7 +18,11 @@ export function SignInAgain() {
 }
 
 function SignInAgainDialog() {
-  const { data: instance, isFetched, refetch } = useQuery(instanceQuery);
+  const {
+    data: instance,
+    isFetched,
+    refetch,
+  } = useQuery({ ...instanceQuery, refetchOnMount: "always" });
   const hasProvider =
     instance !== undefined && instance.ssoProviders.length > 0;
   const email = useQueryClient().getQueryData(meQuery.queryKey)?.email;

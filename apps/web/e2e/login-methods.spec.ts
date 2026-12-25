@@ -23,6 +23,7 @@ import {
   type Browser,
   expect,
   fromItsOwnAddress,
+  type Locator,
   type Page,
   test,
 } from "./test.ts";
@@ -141,7 +142,7 @@ async function turnOffIn(page: Page) {
   return { passwordSignIn, response };
 }
 
-test("the break-glass admin turns password sign-in off after a dialog names the sessions that end, is asked to sign in again while a single sign-on session stays, and invites and the sign-in page then ask for single sign-on", async ({
+test("the break-glass admin turns password sign-in off after a dialog names the sessions that end, a single sign-on session stays, and that page, another open tab, the sign-in page and invites then ask for single sign-on", async ({
   page,
   browser,
 }) => {
@@ -169,6 +170,9 @@ test("the break-glass admin turns password sign-in off after a dialog names the 
       await owner.keyboard.press("Escape");
       await expect(asOwner.passwordSignIn).toBeChecked();
 
+      const otherTab = await page.context().newPage();
+      await otherTab.goto("/");
+      await openSecurity(otherTab);
       const saved = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
       await asAdmin.passwordSignIn.click();
       await asAdmin.confirmation
@@ -182,22 +186,29 @@ test("the break-glass admin turns password sign-in off after a dialog names the 
         passwordSessions: { sessions: 0, people: 0, includesYours: false },
       });
       expect(answer.sessionsEnded).toBeGreaterThan(0);
-      await expect(
-        page
-          .getByRole("dialog", { name: "Sign in again" })
-          .getByRole("link", { name: `Continue with ${displayName}` }),
-      ).toBeVisible();
+      const asksOnlyForSingleSignOn = async (asked: Locator) => {
+        await expect(
+          asked.getByRole("link", { name: `Continue with ${displayName}` }),
+        ).toBeVisible();
+        await expect(asked.getByLabel("Password")).toHaveCount(0);
+        await expect(
+          asked.getByRole("button", { name: "Sign in" }),
+        ).toHaveCount(0);
+      };
+      await asksOnlyForSingleSignOn(
+        page.getByRole("dialog", { name: "Sign in again" }),
+      );
+      await otherTab
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("link", { name: "Webhooks", exact: true })
+        .click();
+      await asksOnlyForSingleSignOn(
+        otherTab.getByRole("dialog", { name: "Sign in again" }),
+      );
+      await page.reload();
+      await asksOnlyForSingleSignOn(page.getByRole("main"));
       await owner.reload();
       await expect(asOwner.passwordSignIn).not.toBeChecked();
-
-      await page.reload();
-      await expect(
-        page.getByRole("link", { name: `Continue with ${displayName}` }),
-      ).toBeVisible();
-      await expect(page.getByLabel("Password")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(
-        0,
-      );
 
       const suffix = randomBytes(4).toString("hex");
       const visitor = await browser.newPage();
