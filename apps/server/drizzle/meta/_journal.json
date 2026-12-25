@@ -351,6 +351,13 @@
       "when": 1798158739680,
       "tag": "0050_github_connection",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798161092936,
+      "tag": "0051_github_reader",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@ const eventResourceLabels: Record<EventResource, string> = {
   task: "Tasks",
   comment: "Comments",
   dependency: "Dependencies",
+  pull_request: "Pull requests",
   project: "Teams",
   status: "Statuses",
   label: "Labels",

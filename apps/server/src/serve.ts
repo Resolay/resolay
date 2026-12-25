@@ -12,8 +12,10 @@ import {
 } from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
 import { githubLink } from "./github/client.ts";
+import { startReader } from "./github/reader.ts";
 import { createApp } from "./http/app.ts";
 import { startPruningIdleBuckets } from "./http/rate-limit.ts";
+import { repositoryLister } from "./http/routes/github.ts";
 import { builtWebAppIndex, loadWebApp } from "./http/web-app.ts";
 import { preparePushKeys } from "./push/vapid.ts";
 
@@ -52,6 +54,10 @@ export async function serve(config: Config): Promise<void> {
     await prepareEmailAtStart(db, config.email !== null);
   }
   const now = () => new Date();
+  const github = githubLink(egressAllow);
+  const listRepositories = repositoryLister({ db, secretKey, github, now });
+  const reader = { db, secretKey, github, listRepositories };
+  const stopReader = config.role === "api" ? null : startReader(reader);
   const stopDispatcher =
     config.role === "api"
       ? async () => {}
@@ -77,7 +83,8 @@ export async function serve(config: Config): Promise<void> {
             trustedProxies,
             secretKey,
             egressAllow,
-            github: githubLink(egressAllow),
+            github,
+            listRepositories,
             webApp,
             emailConfigured: config.email !== null,
             oauthSignIn: config.oauthSignIn,
@@ -96,6 +103,7 @@ export async function serve(config: Config): Promise<void> {
     await new Promise((resolve) =>
       server ? server.close(resolve) : resolve(null),
     );
+    await stopReader?.();
     await stopDispatcher();
     await pool.end();
   };

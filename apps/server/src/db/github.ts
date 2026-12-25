@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database, Queryable } from "./client.ts";
-import { githubApp, githubRepository } from "./schema.ts";
+import { bindPullRequests, cleared } from "./pull-requests.ts";
+import { githubApp, githubRepository, pullRequest } from "./schema.ts";
 
 export type StoredGitHubApp = typeof githubApp.$inferSelect;
 
@@ -83,6 +84,13 @@ export async function saveRepositoryList(
     if (repositories.length > 0) {
       await tx.insert(githubRepository).values(repositories);
     }
+    await bindPullRequests(tx);
+    await tx
+      .update(pullRequest)
+      .set(cleared)
+      .where(
+        sql`${pullRequest.state} IS NOT NULL AND ${pullRequest.githubRepositoryId} NOT IN (SELECT ${githubRepository.githubId} FROM ${githubRepository})`,
+      );
   });
 }
 

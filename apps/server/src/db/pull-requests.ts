@@ -7,8 +7,167 @@ import {
   urlOf,
 } from "../domain/pull-requests.ts";
 import type { TaskWrite } from "../domain/tasks.ts";
-import type { Queryable, Transaction } from "./client.ts";
-import { pullRequest, taskChange, taskPullRequest } from "./schema.ts";
+import {
+  type EventActor,
+  newEvent,
+  previousValues,
+  transactWithEvents,
+} from "../events/log.ts";
+import type { Database, Queryable, Transaction } from "./client.ts";
+import {
+  githubApp,
+  githubRepository,
+  pullRequest,
+  task,
+  taskChange,
+  taskPullRequest,
+} from "./schema.ts";
+
+type PullRequestRow = typeof pullRequest.$inferSelect;
+
+const eventsPerTeam = 50;
+const listed = sql<boolean>`EXISTS (SELECT 1 FROM ${githubRepository} JOIN ${githubApp} ON ${githubApp.id} = ${githubRepository.app} WHERE ${githubRepository.githubId} = ${pullRequest.githubRepositoryId} AND ${githubApp.listedAt} > now() - interval '10 minutes')`;
+const linked = sql`EXISTS (SELECT 1 FROM ${taskPullRequest} WHERE ${taskPullRequest.pullRequestId} = ${pullRequest.id})`;
+
+export const noDetails = {
+  title: null,
+  headSha: null,
+  state: null,
+  draft: null,
+  reviewRequested: null,
+  reviewDecision: null,
+  checkRuns: null,
+  commitStatus: null,
+  closedAt: null,
+  etags: {},
+};
+export type ReadValues = Partial<
+  Pick<PullRequestRow, keyof typeof noDetails | "githubRepositoryId">
+>;
+
+export const cleared = {
+  ...noDetails,
+  claimedUntil: null,
+  nextReadAt: sql`greatest(now(), ${pullRequest.readAt} + interval '10 seconds')`,
+  readsWanted: sql`${pullRequest.readsWanted} + 1`,
+};
+
+function valuesOf({ state, draft, reviewRequested, ...row }: PullRequestRow) {
+  if (state === null) return null;
+  const decided = row.reviewDecision !== "none" && row.reviewDecision;
+  const review = decided || (reviewRequested ? "requested" : "none");
+  const runs = [row.checkRuns, row.commitStatus];
+  const known = (["failing", "pending", "passing"] as const).find(
+    (value) => !runs.includes("unknown") && runs.includes(value),
+  );
+  const checks = known ?? "none";
+  return { state, draft: draft === true, review, checks } as const;
+}
+
+function detailsOf(row: PullRequestRow) {
+  const values = valuesOf(row);
+  const readAt = row.readAt?.toISOString();
+  return values && readAt
+    ? { title: row.title ?? "", ...values, readAt }
+    : null;
+}
+
+export async function bindPullRequests(tx: Queryable): Promise<void> {
+  const { githubId, owner, name } = githubRepository;
+  await tx
+    .update(pullRequest)
+    .set({ ...cleared, githubRepositoryId: sql`${githubId}` })
+    .from(githubRepository)
+    .where(
+      sql`${owner} = ${pullRequest.owner} AND ${name} = ${pullRequest.name} AND ${githubId} IS DISTINCT FROM ${pullRequest.githubRepositoryId}`,
+    );
+}
+
+export async function claimPullRequest(db: Database) {
+  return db.transaction(async (tx) => {
+    const [app] = await tx.select().from(githubApp).for("share");
+    if (!app?.installationId) return null;
+    await bindPullRequests(tx);
+    const { id, nextReadAt, claimedUntil, readsWanted, readsDone } =
+      pullRequest;
+    const due = tx
+      .select({ id })
+      .from(pullRequest)
+      .where(
+        sql`${listed} AND ${linked} AND ${nextReadAt} <= now() AND coalesce(${claimedUntil} < now(), true)`,
+      )
+      .orderBy(sql`${readsWanted} > ${readsDone} DESC, ${nextReadAt}`)
+      .limit(1)
+      .for("update", { skipLocked: true });
+    const [claimed] = await tx
+      .update(pullRequest)
+      .set({
+        claimedUntil: sql`date_trunc('milliseconds', now()) + interval '60 seconds'`,
+      })
+      .from(githubRepository)
+      .where(
+        sql`${id} = (${due}) AND ${githubRepository.githubId} = ${pullRequest.githubRepositoryId}`,
+      )
+      .returning({ row: pullRequest, repository: githubRepository });
+    const { clientId, privateKey, installationId } = app;
+    return claimed && { ...claimed, clientId, privateKey, installationId };
+  });
+}
+
+export async function storeRead(
+  db: Database,
+  row: PullRequestRow,
+  read: ReadValues,
+  wait: string | null,
+  by: EventActor,
+): Promise<boolean> {
+  const { id, claimedUntil, readsWanted } = pullRequest;
+  const claim = eq(claimedUntil, row.claimedUntil ?? sql`NULL`);
+  const written = await transactWithEvents(db, async (tx) => {
+    const [before] = await tx
+      .select()
+      .from(pullRequest)
+      .where(and(eq(id, row.id), claim, listed))
+      .for("update");
+    if (!before) return { result: false, events: [] };
+    const [after = before] = await tx
+      .update(pullRequest)
+      .set({
+        ...read,
+        readAt: sql`now()`,
+        claimedUntil: null,
+        readsDone: row.readsWanted,
+        nextReadAt: sql`now() + CASE WHEN ${readsWanted} > ${row.readsWanted} THEN interval '10 seconds' ELSE ${wait}::interval END`,
+      })
+      .where(eq(id, row.id))
+      .returning();
+    const [was, is] = [valuesOf(before), valuesOf(after)];
+    const previous = was && is ? previousValues(was, is) : {};
+    if (!is || Object.keys(previous).length === 0) {
+      return { result: true, events: [] };
+    }
+    const { taskId, pullRequestId, createdAt } = taskPullRequest;
+    await tx.execute(
+      sql`SELECT FROM ${task} WHERE ${task.id} IN (SELECT ${taskId} FROM ${taskPullRequest} WHERE ${pullRequestId} = ${row.id}) ORDER BY ${task.id} FOR KEY SHARE`,
+    );
+    const links = await tx
+      .select({ id: task.id, teamId: task.projectId })
+      .from(taskPullRequest)
+      .innerJoin(task, eq(task.id, taskId))
+      .where(eq(pullRequestId, row.id))
+      .orderBy(asc(createdAt), asc(task.id));
+    const data = { object: { url: urlOf(after), ...is }, previous };
+    const sent = new Map<string, number>();
+    const events = links.flatMap(({ id, teamId }) => {
+      sent.set(teamId, (sent.get(teamId) ?? 0) + 1);
+      if ((sent.get(teamId) ?? 0) > eventsPerTeam) return [];
+      const subject = { type: "task" as const, id };
+      return newEvent("pull_request.updated", by, subject, data, teamId, id);
+    });
+    return { result: true, events };
+  });
+  return written.result;
+}
 
 export async function lockPullRequests(
   tx: Transaction,
@@ -39,16 +198,17 @@ export async function linksOf(
   taskId: TaskId,
 ): Promise<(StoredLink & { id: string })[]> {
   const rows = await db
-    .select({ at: pullRequest, link: taskPullRequest })
+    .select({ at: pullRequest, link: taskPullRequest, shown: listed })
     .from(taskPullRequest)
     .innerJoin(pullRequest, eq(pullRequest.id, taskPullRequest.pullRequestId))
     .where(eq(taskPullRequest.taskId, taskId));
-  return rows.map(({ at, link }) => ({
+  return rows.map(({ at, link, shown }) => ({
     id: at.id,
     url: urlOf(at),
     title: link.title,
     createdBy: link.createdBy,
     createdAt: link.createdAt.toISOString(),
+    details: shown ? detailsOf(at) : null,
   }));
 }
 
@@ -61,6 +221,10 @@ export async function saveLinks(
   if (!links) return;
   const idOf = (url: string) => ids.get(url) as string;
   const changed = [...links.removed, ...links.saved.map(({ url }) => url)];
+  await tx
+    .update(pullRequest)
+    .set(cleared)
+    .where(and(inArray(pullRequest.id, changed.map(idOf)), sql`NOT ${linked}`));
   await tx
     .delete(taskPullRequest)
     .where(

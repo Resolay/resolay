@@ -12,6 +12,7 @@ import {
   savedAnswerHeader,
   savedAnswerInTheSameSession,
   savedAnswerReasonOf,
+  withoutPullRequestDetails,
   withoutSavedAnswerHeader,
 } from "./offline.ts";
 
@@ -241,6 +242,39 @@ describe("the saved answer header", () => {
       expect(savedAnswerReasonOf(new Response(null))).toBeNull();
     },
   );
+});
+
+describe("pull request details in an answer that is saved", () => {
+  test("every link of a task loses its details, and the task keeps its other fields, its status and its headers", async () => {
+    const link = { url: "https://github.com/acme/web/pull/7", title: "Typed" };
+    const details = { title: "Add export", state: "open" };
+    const answer = Response.json(
+      { title: "Pack the tent", pullRequests: [{ ...link, details }, link] },
+      { status: 200, headers: { etag: '"7"' } },
+    );
+
+    const saved = await withoutPullRequestDetails(answer);
+
+    expect(saved.status).toBe(200);
+    expect(saved.headers.get("etag")).toBe('"7"');
+    expect(await saved.json()).toEqual({
+      title: "Pack the tent",
+      pullRequests: [
+        { ...link, details: null },
+        { ...link, details: null },
+      ],
+    });
+    expect(await answer.json()).toMatchObject({
+      pullRequests: [{ details }, link],
+    });
+  });
+
+  test.each([
+    ["without links", Response.json({ title: "Pack the tent" })],
+    ["that is not JSON", new Response("<p>Pack the tent</p>")],
+  ])("an answer %s is saved as it is", async (_name, answer) => {
+    expect(await withoutPullRequestDetails(answer)).toBe(answer);
+  });
 });
 
 describe("a saved answer as a fallback", () => {

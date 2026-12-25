@@ -114,6 +114,18 @@ export function savedAnswerReasonOf(
   return reason === "network" || reason === "server" ? reason : null;
 }
 
+const withoutDetails = (link: object) => ({ ...link, details: null });
+
+export async function withoutPullRequestDetails(response: Response) {
+  const answer = await response
+    .clone()
+    .json()
+    .catch(() => null);
+  if (!Array.isArray(answer?.pullRequests)) return response;
+  const pullRequests = answer.pullRequests.map(withoutDetails);
+  return new Response(JSON.stringify({ ...answer, pullRequests }), response);
+}
+
 export async function savedAnswerInTheSameSession({
   lookUp,
   sessionChanged,
