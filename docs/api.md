@@ -38,7 +38,7 @@ These administrative actions require a signed-in browser session and answer `403
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, creating or testing a push subscription, and listing the teams you can join or joining one. Every key gets `403 session-required`.
 
-Every workspace admin is a workspace owner. A route that needs an owner answers `403 workspace-owner-required` to an admin who is not one: the routes under `/api/v1/admin`, the audit log, a change to the workspace other than its agent guidance, and a change to another owner's account. A role change, a suspension, a restore and a two-factor reset of another person answer `403 forbidden` when the caller stopped being an active workspace admin while the request waited. Of two owners who demote each other at the same time, one change is stored and the other gets `403 forbidden`. An owner manages every webhook under `/api/v1/webhooks`. An admin who is not an owner manages only the webhooks they created, and any other webhook answers `404 not-found`.
+Every workspace admin is a workspace owner. A route that needs an owner answers `403 workspace-owner-required` to an admin who is not one: the routes under `/api/v1/admin`, the audit log, a change to the workspace other than its agent guidance, and a change to another owner's account. While an agent is in a private Team that the admin has not joined, these answer it too: `POST /api/v1/agents/{id}/rotate-secret`, `GET`, `PUT` and `DELETE /api/v1/agents/{id}/webhook`, and a `PATCH /api/v1/agents/{id}` that restores the suspended agent. A role change, a suspension, a restore and a two-factor reset of another person answer `403 forbidden` when the caller stopped being an active workspace admin while the request waited. Of two owners who demote each other at the same time, one change is stored and the other gets `403 forbidden`. An owner manages every webhook under `/api/v1/webhooks`. An admin who is not an owner manages the webhooks they created and the webhook of each agent whose private Teams they have all joined, and any other webhook answers `404 not-found`.
 
 ## Teams
 
@@ -180,7 +180,7 @@ Two lists page by sequence number instead:
 - `GET /api/v1/events` takes `after` and `limit`, from 1 to 500 and 100 by default, and answers `{ "data": […], "lastSeq": … }`. See [Events and webhooks](webhooks.md).
 - `GET /api/v1/webhooks/{id}/deliveries` takes `beforeSeq` and `limit`, from 1 to 200 and 50 by default, and answers `{ "data": […] }`, newest first.
 
-Workspace admins can list the events written through an app connection at `GET /api/v1/connection-events`, which takes `cursor`, `limit`, and an optional `taskId`. See [Changes made through an app connection](operating/audit-log.md#changes-made-through-an-app-connection).
+Workspace admins can list the events written through an app connection at `GET /api/v1/connection-events`, which takes `cursor`, `limit`, and an optional `taskId`. An admin who is not an owner gets only the events about tasks they can read. See [Changes made through an app connection](operating/audit-log.md#changes-made-through-an-app-connection).
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
