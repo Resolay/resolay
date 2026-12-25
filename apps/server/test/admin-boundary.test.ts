@@ -34,9 +34,14 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { storeGitHubApp } from "./github-fixtures.ts";
 
 const adminSessionOperations = new Set([
+  "connectGitHub",
+  "createGitHubManifest",
+  "disconnectGitHub",
   "listAgentOAuthGrants",
+  "replaceGitHubPrivateKey",
   "resetUserTotp",
   "revokeAgentOAuthGrant",
   "revokeAgentToken",
@@ -151,6 +156,7 @@ test("REST enforces each admin and webhook route's scope, and session-only route
   stubLookup("services.example.test", () => [
     { address: "203.0.113.10", family: 4 },
   ]);
+  await storeGitHubApp(workspace, "a key that cannot be read");
 
   const webhook = await send(app, "POST", "/api/v1/webhooks", {
     as: admin,

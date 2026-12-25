@@ -331,8 +331,7 @@ describe("REST operations", () => {
     }`;
     test(name, async () => {
       stubAccessDns();
-      if (route.operationId === "previewOAuthClientApproval")
-        workspace.preparePreview();
+      await workspace.prepare[route.operationId]?.();
       const violations: string[] = [];
       for (const caller of callers(route.operationId, workspace)) {
         const observed = await observe(

@@ -30,6 +30,7 @@ type Answering = (
 
 export type FakeGitHub = {
   url: string;
+  keys: KeyObject[];
   requests: FakeGitHubRequest[];
   answer: Answering;
   tokenAnswer: Answering;
@@ -40,21 +41,24 @@ export type FakeGitHub = {
 const appTokenLifetimeAtMostSeconds = 600;
 const installationTokenLifetimeMs = 60 * 60_000;
 const tokenPath = /^\/app\/installations\/\d+\/access_tokens$/;
+const conversionPath = /^\/app-manifests\/[^/]+\/conversions$/;
 
 export async function startFakeGitHub({
   clientId,
   publicKey,
   now,
+  finish = onTestFinished,
 }: {
   clientId: string;
   publicKey: KeyObject;
   now: () => number;
+  finish?: (close: () => void) => void;
 }): Promise<FakeGitHub> {
   const tokens = new Map<string, { grant: unknown; endsAt: number }>();
 
-  async function signedByTheApp(credential: string): Promise<boolean> {
+  async function signedWith(credential: string, key: KeyObject) {
     try {
-      const { payload } = await jwtVerify(credential, publicKey, {
+      const { payload } = await jwtVerify(credential, key, {
         algorithms: ["RS256"],
         issuer: clientId,
         currentDate: new Date(now()),
@@ -69,8 +73,14 @@ export async function startFakeGitHub({
     }
   }
 
+  async function signedByTheApp(credential: string): Promise<boolean> {
+    const checked = github.keys.map((key) => signedWith(credential, key));
+    return (await Promise.all(checked)).includes(true);
+  }
+
   const github: FakeGitHub = {
     url: "",
+    keys: [publicKey],
     requests: [],
     answer: () => ({ status: 200, body: {} }),
     tokenAnswer: ({ body }) => {
@@ -94,6 +104,7 @@ export async function startFakeGitHub({
   ): Promise<FakeGitHubAnswer> {
     if (!request.headers["user-agent"]) return { status: 403 };
     const refused = { status: 401, body: { message: "Bad credentials" } };
+    if (conversionPath.test(request.path)) return github.answer(request);
     if (request.path.startsWith("/app")) {
       if (!(await signedByTheApp(request.credential))) return refused;
       request.grant = "app";
@@ -138,7 +149,7 @@ export async function startFakeGitHub({
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  onTestFinished(() => {
+  finish(() => {
     server.closeAllConnections();
     server.close();
   });

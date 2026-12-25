@@ -1723,6 +1723,43 @@ export const pushTestRequest = pgTable(
   ],
 );
 
+export const githubApp = pgTable(
+  "github_app",
+  {
+    id: smallint().primaryKey().default(1),
+    appId: bigint({ mode: "number" }).notNull(),
+    clientId: text().notNull(),
+    slug: text().notNull(),
+    accountId: bigint({ mode: "number" }).notNull(),
+    account: text().notNull(),
+    installationId: bigint({ mode: "number" }),
+    privateKey: bytea().notNull(),
+    webhookSecrets: bytea().notNull(),
+    listedAt: instant(),
+  },
+  (table) => [check("github_app_singleton", sql`${table.id} = 1`)],
+);
+
+export const githubRepository = pgTable(
+  "github_repository",
+  {
+    githubId: bigint({ mode: "number" }).primaryKey(),
+    app: smallint()
+      .notNull()
+      .default(1)
+      .references(() => githubApp.id, { onDelete: "cascade" }),
+    owner: text().notNull(),
+    name: text().notNull(),
+    private: boolean().notNull(),
+  },
+  (table) => [
+    check(
+      "github_repository_lower_case",
+      sql`${table.owner} = lower(${table.owner}) AND ${table.name} = lower(${table.name})`,
+    ),
+  ],
+);
+
 export const rateLimitBucket = pgTable(
   "rate_limit_bucket",
   {
