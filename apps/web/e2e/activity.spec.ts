@@ -14,7 +14,7 @@ import {
 import { agentApi, answered } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, type Response, test } from "./test.ts";
+import { expect, type Page, test } from "./test.ts";
 
 const activityPath = /^\/api\/v1\/activity$/;
 
@@ -25,9 +25,14 @@ function goToActivity(page: Page) {
   });
 }
 
-function joinedOnly(response: Response) {
-  expect(response.status()).toBe(200);
-  return new URL(response.url()).searchParams.get("joined");
+function answeredFor(page: Page, joined: "true" | "false") {
+  return page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      activityPath.test(url.pathname) &&
+      url.searchParams.get("joined") === joined
+    );
+  });
 }
 
 function entries(page: Page) {
@@ -124,9 +129,9 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await signIn(page, reader.credentials);
   const nav = goToActivity(page);
   await expect(nav).toBeVisible();
-  const firstPage = answered(page, "GET", activityPath);
+  const firstPage = answeredFor(page, "true");
   await nav.click();
-  expect(joinedOnly(await firstPage)).toBe("true");
+  expect((await firstPage).status()).toBe(200);
   await expect(nav).toHaveAttribute("aria-current", "page");
   await expect(
     page.getByRole("heading", { name: "Activity", level: 1 }),
@@ -178,10 +183,10 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page).toHaveURL("/activity");
 
-  const everyTeam = answered(page, "GET", activityPath);
+  const everyTeam = answeredFor(page, "false");
   await page.getByRole("button", { name: "Teams: Joined" }).click();
   await page.getByRole("menuitemcheckbox", { name: "All" }).click();
-  expect(joinedOnly(await everyTeam)).toBe("false");
+  expect((await everyTeam).status()).toBe(200);
   await expect(page).toHaveURL("/activity?teams=all");
   await expect(page.getByRole("button", { name: "Teams: All" })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters" }).click();
@@ -308,6 +313,8 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await actor.focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /^Kind/ })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: /^Teams/ })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Refresh" })).toBeFocused();
   const links = await rows.getByRole("link").all();
