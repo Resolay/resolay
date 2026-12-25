@@ -3,6 +3,7 @@ import {
   ConnectionEvent,
   listConnectionEventsRoute,
   listEventsRoute,
+  type TaskId,
 } from "@resolay/schema";
 import {
   and,
@@ -11,6 +12,7 @@ import {
   eq,
   gt,
   gte,
+  inArray,
   isNotNull,
   lt,
   min,
@@ -82,10 +84,19 @@ export function registerEventRoutes(
           ...auth.caller,
           visits: viewer.publicProjectIds.size > 0,
         });
+        const shown = (reads: Parameters<typeof shownTo>[3]) =>
+          rows.map((row) =>
+            shownTo(viewer, toEvent(row), visibleOutcome, reads),
+          );
+        const neighbours = new Set<TaskId>();
+        shown((id) => !neighbours.add(id));
+        const located = await tx
+          .select({ id: task.id, teamId: task.projectId })
+          .from(task)
+          .where(inArray(task.id, [...neighbours]));
+        const teamNow = new Map(located.map((row) => [row.id, row.teamId]));
         return {
-          data: rows.map((row) =>
-            shownTo(viewer, toEvent(row), visibleOutcome),
-          ),
+          data: shown((id, teamId) => teamNow.get(id) === teamId),
           lastRow: rows.at(-1),
           headSeq: head?.lastSeq ?? 0,
           oldestSeq: oldest?.seq ?? null,

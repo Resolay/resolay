@@ -28,7 +28,7 @@ import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
-import { lockTeamForVisibility, lockTeams } from "../../db/held-teams.ts";
+import { holdTeamForVisibility, lockTeams } from "../../db/held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
@@ -47,7 +47,7 @@ import {
   toProjectSnapshot,
 } from "../../db/projects.ts";
 import { actor, project, projectMember } from "../../db/schema.ts";
-import { delegatesNotJoined, returnDelegatedTasks } from "../../db/tasks.ts";
+import { returnDelegatedTasks } from "../../db/tasks.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
 import {
@@ -187,15 +187,10 @@ export function registerProjectRoutes(
       ProjectRefusal | { problem: "project-key-taken" } | Project
     >(db, async (tx) => {
       const delegates =
-        visibility === "private" ? await delegatesNotJoined(tx, team) : [];
-      await holdCallerRole(
-        tx,
-        auth.caller,
-        delegates.map(({ id }) => id),
-      );
-      if (visibility !== undefined) {
-        await lockTeamForVisibility(tx, auth.caller, team);
-      }
+        visibility === undefined
+          ? []
+          : await holdTeamForVisibility(tx, auth.caller, team, visibility);
+      if (visibility === undefined) await holdCallerRole(tx, auth.caller);
       const lookup = await projectFor(tx, auth.caller, team, "manage", {
         lock: change.key === undefined ? "no key update" : "update",
       });
@@ -235,12 +230,7 @@ export function registerProjectRoutes(
       }
       const returned =
         previous.visibility === "public"
-          ? await returnDelegatedTasks(
-              tx,
-              await delegatesNotJoined(tx, team),
-              "left",
-              row.id,
-            )
+          ? await returnDelegatedTasks(tx, delegates, "closed", row.id)
           : [];
       return {
         result: toProject({ row, myRole }),

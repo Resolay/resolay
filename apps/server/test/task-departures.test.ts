@@ -298,7 +298,7 @@ describe("making a team private", () => {
       data: {
         object: {
           type: "handoff",
-          body: "@vera left the team, so the task returns to its assignee.",
+          body: "@vera has not joined the team, which is now private, so the task returns to its assignee.",
         },
       },
     });
@@ -316,6 +316,55 @@ describe("making a team private", () => {
       ...Array(4).fill(returnedEvents).flat(),
     ]);
   });
+
+  test("returns more tasks than one insert of their events can hold, in one run of the log", async () => {
+    const { workspace, alice, vera, eng, task, change } = await openTeam();
+    const { pool } = workspace;
+    const count = 1681;
+    const { id } = await task(eng.id, {
+      assigneeId: alice.id,
+      delegateId: vera.id,
+    });
+    await pool.query(
+      `WITH alias AS (
+         INSERT INTO task_alias (project_id, number, task_id)
+         SELECT project_id, number + n, uuidv7()
+         FROM task, generate_series(2, $2::int) n WHERE id = $1
+         RETURNING *
+       )
+       INSERT INTO task (id, project_id, number, creator_id, title, status_id, assignee_id, delegate_id)
+       SELECT alias.task_id, alias.project_id, alias.number, creator_id, title, status_id, assignee_id, delegate_id
+       FROM task, alias WHERE id = $1`,
+      [id, count],
+    );
+    const seq = await lastSeq(workspace);
+
+    await change("private");
+
+    const { rows: left } = await pool.query(
+      "SELECT id FROM task WHERE delegate_id = $1",
+      [vera.id],
+    );
+    expect(left).toEqual([]);
+    const { rows } = await pool.query<{ type: string; task_id: string }>(
+      "SELECT seq::int, type, task_id FROM event WHERE seq > $1 ORDER BY seq",
+      [seq],
+    );
+    const returned = rows.slice(1).filter((_, index) => index % 3 === 0);
+    expect(new Set(returned.map((row) => row.task_id)).size).toBe(count);
+    expect(rows).toEqual(
+      [
+        { type: "project.updated", task_id: null },
+        ...returned.flatMap(({ task_id }) =>
+          ["task.updated", "task.delegated", "comment.created"].map((type) => ({
+            type,
+            task_id,
+          })),
+        ),
+      ].map((row, index) => ({ seq: seq + 1 + index, ...row })),
+    );
+    expect(await lastSeq(workspace)).toBe(seq + 1 + 3 * count);
+  }, 240_000);
 
   test("a change that fails while it returns a task leaves the team public and every task, event and audit entry as they were", async () => {
     const { workspace, alice, vera, eng, task } = await openTeam();

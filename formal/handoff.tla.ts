@@ -197,12 +197,17 @@ export const commitDeparture = () => {
     membership !== "closing"
   )
     return;
-  const departure = membership === "deactivating" ? "deactivated" : "left";
+  const departure =
+    membership === "deactivating"
+      ? "deactivated"
+      : membership === "closing"
+        ? "closed"
+        : "left";
   if (delegate === 2) {
     if (taskLock !== null) return;
     if (!handoffOptions.skipDeparture) apply(departure, 0);
   }
-  membership = membership === "closing" ? "closed" : departure;
+  membership = departure;
 };
 
 export const holderMatchesAssignment = () => holder === (delegate || assignee);

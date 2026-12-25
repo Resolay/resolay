@@ -76,6 +76,7 @@ export function shownTo(
   viewer: Pick<Viewer, "isOwner" | "projectIds">,
   event: Event,
   visibleOutcome: OutcomeVisibility,
+  readsNeighbour: (id: TaskId, teamId: string) => boolean = () => false,
 ): Event {
   const showObject = <Carrier extends { data: { object: Task } }>(
     carrier: Carrier,
@@ -117,7 +118,10 @@ export function shownTo(
   ): Listed | HiddenTask =>
     "hidden" in task
       ? task
-      : viewer.isOwner || viewer.projectIds.has(task.projectId)
+      : viewer.isOwner ||
+          viewer.projectIds.has(task.projectId) ||
+          (task.projectId === event.projectId &&
+            readsNeighbour(task.id, task.projectId))
         ? showTaskOutcome(task, visibleOutcome)
         : { id: task.id, hidden: true };
   const hideGraph = <

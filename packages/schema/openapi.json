@@ -19801,7 +19801,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29272,7 +29272,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
             "content": {
               "application/json": {
                 "schema": {

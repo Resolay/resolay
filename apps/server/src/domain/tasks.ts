@@ -693,13 +693,15 @@ export function archiveTask(
   };
 }
 
-export type Departure = "left" | "deactivated";
+export type Departure = "left" | "deactivated" | "closed";
 
 const departureNotes: Record<Departure, (handle: string) => string> = {
   left: (handle) =>
     `@${handle} left the team, so the task returns to its assignee.`,
   deactivated: (handle) =>
     `@${handle} was deactivated, so the task returns to its assignee.`,
+  closed: (handle) =>
+    `@${handle} has not joined the team, which is now private, so the task returns to its assignee.`,
 };
 
 export function departurePatch(
