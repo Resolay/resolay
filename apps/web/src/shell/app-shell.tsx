@@ -45,6 +45,7 @@ import {
   InboxIcon,
   MenuIcon,
   MyTasksIcon,
+  PrivateTeamIcon,
   TeamTile,
 } from "../ui/icons.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
@@ -358,6 +359,15 @@ function InboxLink() {
 
 function ProjectNav() {
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const openKey = useMatch({
+    from: "/app/teams/$key",
+    shouldThrow: false,
+    select: (match) => match.params.key,
+  });
+  const joined = projects.filter((project) => project.myRole !== null);
+  const exploring = projects.filter(
+    (project) => project.myRole === null && project.key === openKey,
+  );
   const [expanded, setExpanded] = useState(true);
   const groupId = useId();
   const host = useCommandHost();
@@ -388,26 +398,50 @@ function ProjectNav() {
         ) : null}
       </div>
       <div id={groupId} hidden={!expanded}>
-        {projects.length === 0 ? (
+        {joined.length === 0 ? (
           <p className="px-2 py-1 text-xs text-ink-muted">No teams yet</p>
         ) : (
-          <ul className="grid grid-cols-1 gap-px">
-            {projects.map((project) => (
-              <li key={project.id}>
-                <Link
-                  to="/teams/$key"
-                  params={{ key: project.key }}
-                  className={sidebarItem}
-                >
-                  <ProjectName project={project} />
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <TeamLinks teams={joined} />
         )}
+        <Link
+          to="/teams"
+          activeOptions={{ exact: true }}
+          className={sidebarItem}
+        >
+          Browse teams
+        </Link>
       </div>
+      {exploring.length === 0 ? null : (
+        <>
+          <h2 className={sidebarHeading}>Exploring</h2>
+          <TeamLinks teams={exploring} />
+        </>
+      )}
     </>
   );
+}
+
+function TeamLinks({ teams }: { teams: Project[] }) {
+  return (
+    <ul className="grid grid-cols-1 gap-px">
+      {teams.map((project) => (
+        <li key={project.id}>
+          <Link
+            to="/teams/$key"
+            params={{ key: project.key }}
+            title={privateTeamTitle(project)}
+            className={sidebarItem}
+          >
+            <ProjectName project={project} />
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function privateTeamTitle(project: Project): string | undefined {
+  return project.visibility === "private" ? "Private team" : undefined;
 }
 
 function ProjectName({ project }: { project: Project }) {
@@ -415,6 +449,7 @@ function ProjectName({ project }: { project: Project }) {
     <>
       <TeamTile name={project.name} />
       <span className="truncate">{project.name}</span>
+      {project.visibility === "private" ? <PrivateTeamIcon /> : null}
     </>
   );
 }
@@ -507,6 +542,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
                 <Link
                   to="/teams/$key/settings"
                   params={{ key: project.key }}
+                  title={privateTeamTitle(project)}
                   className={sidebarItem}
                 >
                   <ProjectName project={project} />

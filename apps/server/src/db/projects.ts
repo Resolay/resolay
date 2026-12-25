@@ -164,6 +164,13 @@ export function readsTeam(
   ) as SQL;
 }
 
+export function joinsTeam(reader: Reader): SQL<boolean> {
+  const asAdmin = actsAsWorkspaceAdmin(reader)
+    ? holdsAdminRole(reader.actor.id)
+    : undefined;
+  return sql<boolean>`${or(eq(project.visibility, "public"), asAdmin)}`;
+}
+
 export type VisibleProject = {
   row: ProjectRow;
   myRole: ProjectRole | null;
