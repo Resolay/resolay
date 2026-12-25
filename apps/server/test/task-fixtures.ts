@@ -143,6 +143,48 @@ export async function commentOn(
   return Comment.parse(sent.body);
 }
 
+export const textChanges = [
+  ["a deleted assignment note", "assigneeId", null],
+  ["an edited assignment note", "assigneeId", "Now this"],
+  ["a deleted delegation note", "delegateId", null],
+  ["an edited delegation note", "delegateId", "Now this"],
+  ["a deleted comment", "comment", null],
+  ["an edited comment", "comment", "Now this"],
+] as const;
+
+export async function writeText(
+  workspace: Workspace,
+  as: Credentials,
+  task: Task,
+  readerId: string,
+  on: (typeof textChanges)[number][1],
+  text: string,
+): Promise<(changed: string | null) => Promise<void>> {
+  const { id } =
+    on === "comment"
+      ? await commentOn(workspace, as, task.id, text)
+      : await noteOf(workspace, as, task.id, {
+          [on]: readerId,
+          handoffNote: text,
+        });
+  const path = `/api/v1/comments/${id}`;
+  return (changed) =>
+    changed === null
+      ? act(workspace, as, "DELETE", path)
+      : act(workspace, as, "PATCH", path, { body: changed });
+}
+
+async function noteOf(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+  handOff: Record<string, string>,
+): Promise<Comment> {
+  const { change } = written(await patchTask(workspace, as, ref, handOff));
+  if (!change?.handoff) throw new Error("The write has no hand-off note");
+  return change.handoff;
+}
+
 export async function inboxOf(
   workspace: Workspace,
   as: Credentials,

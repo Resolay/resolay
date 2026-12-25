@@ -551,6 +551,12 @@ export const hasPasswordQuery = queryOptions({
   },
 });
 
+export const sessionEndQuery = queryOptions({
+  queryKey: ["me", "session-end"],
+  queryFn: async ({ signal }) => (await readMe(signal)).session?.endsAt ?? null,
+  refetchInterval: 60 * 60 * 1000,
+});
+
 export const totpQuery = queryOptions({
   queryKey: ["me", "totp"],
   queryFn: ({ signal }): Promise<ShownTotpStatus> =>

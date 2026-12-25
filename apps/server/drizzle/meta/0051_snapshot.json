@@ -1,5 +1,5 @@
 {
-  "id": "cba3ec17-0f77-44d1-860d-b2befeab66c5",
+  "id": "58602d98-8905-4d26-bd08-d55886ccb431",
   "prevId": "c1779dda-7eb5-44ff-ba05-5357a52cc948",
   "version": "7",
   "dialect": "postgresql",
@@ -4074,106 +4074,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "github_repository_id": {
-          "name": "github_repository_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "head_sha": {
-          "name": "head_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "draft": {
-          "name": "draft",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "review_requested": {
-          "name": "review_requested",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "review_decision": {
-          "name": "review_decision",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "check_runs": {
-          "name": "check_runs",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "commit_status": {
-          "name": "commit_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "etags": {
-          "name": "etags",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "closed_at": {
-          "name": "closed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "read_at": {
-          "name": "read_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "next_read_at": {
-          "name": "next_read_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false,
-          "default": "now()"
-        },
-        "claimed_until": {
-          "name": "claimed_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reads_wanted": {
-          "name": "reads_wanted",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "reads_done": {
-          "name": "reads_done",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         }
       },
       "indexes": {},
@@ -6477,6 +6377,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now() + interval '30 days'"
         },
         "ip": {
           "name": "ip",

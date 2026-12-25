@@ -61,6 +61,23 @@ function browserPush() {
   };
 }
 
+const waysIn = [
+  { how: "a password", method: "POST", path: "/api/v1/auth/login" },
+  { how: "a sign-in link", method: "POST", path: "/api/v1/auth/sign-in-link" },
+  {
+    how: "the deprecated operation of a sign-in link",
+    method: "POST",
+    path: "/api/v1/sign-in-links/token",
+  },
+  { how: "an invite", method: "POST", path: "/api/v1/auth/invite/accept" },
+  {
+    how: "OpenID Connect",
+    method: "GET",
+    path: "/api/v1/auth/sso/acme/callback",
+  },
+  { how: "SAML", method: "POST", path: "/api/v1/auth/saml/acme/acs" },
+];
+
 const held: (() => void)[] = [];
 
 function holdNext<Args extends unknown[], T>(
@@ -164,22 +181,56 @@ async function browser(
     signedIn: string | null;
     vapidPublicKey: string;
     registered: Map<string | null, string>;
+    otherDevices: number;
+    subscriptions: "listed" | "unreachable" | "failing";
+    shownOffline: string | null;
   } = {
     signedIn: "ada",
     vapidPublicKey: firstKey,
     registered: new Map(),
+    otherDevices: 0,
+    subscriptions: "listed",
+    shownOffline: null,
   };
   const answer = vi.fn(async (request: Request): Promise<Response> => {
-    const { pathname } = new URL(request.url);
+    const { pathname, search, searchParams } = new URL(request.url);
+    if (pathname + search === server.shownOffline) {
+      server.shownOffline = null;
+      throw offline;
+    }
     if (request.method === "DELETE") return new Response(null, { status: 204 });
     if (
-      pathname === "/api/v1/auth/login" ||
-      pathname === "/api/v1/auth/sign-in-link" ||
-      (pathname.startsWith("/api/v1/sign-in-links/") &&
-        request.method === "POST")
+      waysIn.some((way) => way.path === pathname) &&
+      (request.method === "POST" || searchParams.has("person"))
     ) {
-      server.signedIn = (await request.json()).person;
+      const { person, refusedAs } = searchParams.has("person")
+        ? { person: searchParams.get("person") }
+        : await request.json();
+      if (refusedAs !== undefined) {
+        return Response.json({ type: refusedAs }, { status: 401 });
+      }
+      server.signedIn = person;
       return Response.json({});
+    }
+    if (
+      pathname === "/api/v1/me/push-subscriptions" &&
+      request.method === "GET"
+    ) {
+      if (server.subscriptions === "unreachable") throw offline;
+      if (server.subscriptions === "failing" || server.signedIn === null) {
+        return new Response(null, {
+          status: server.signedIn === null ? 401 : 503,
+        });
+      }
+      const others = Array(server.otherDevices).fill({ current: false });
+      const own = server.registered.has(server.signedIn)
+        ? [{ current: true }]
+        : [];
+      return Response.json(
+        searchParams.has("cursor") || others.length === 0
+          ? { data: own, nextCursor: null }
+          : { data: others, nextCursor: "next" },
+      );
     }
     if (
       pathname.startsWith("/api/v1/sign-in-links/") ||
@@ -267,7 +318,7 @@ async function browser(
   const { pushManagerOn, removeDevice, renewPushAtStart, turnOnPush } =
     await import("./browser-push.ts");
   const shownOffline = async (path: string) => {
-    answer.mockRejectedValueOnce(offline);
+    server.shownOffline = path;
     try {
       return await (await send(path)).json();
     } catch (error) {
@@ -289,10 +340,14 @@ async function browser(
         method: "POST",
         body: JSON.stringify({ person }),
       }),
-    signInByLink: (person: string, path: string) =>
-      send(path, {
+    signInBy: ({ method, path }: (typeof waysIn)[number], person: string) =>
+      method === "GET"
+        ? send(`${path}?person=${person}`)
+        : send(path, { method, body: JSON.stringify({ person }) }),
+    signInRefusedAs: (refusedAs: string) =>
+      send("/api/v1/auth/login", {
         method: "POST",
-        body: JSON.stringify({ person }),
+        body: JSON.stringify({ person: "ada", refusedAs }),
       }),
     signOut: () => send("/api/v1/auth/logout", { method: "POST" }),
     previewTheSignInLink: (method: string, path: string) =>
@@ -361,25 +416,13 @@ async function expectPushToReach(device: Device, person: string) {
 }
 
 describe("push when one person's session replaces another's", () => {
-  test.each([
-    { how: "signs in", signIn: (device: Device) => device.signIn("grace") },
-    {
-      how: "opens a sign-in link",
-      signIn: (device: Device) =>
-        device.signInByLink("grace", "/api/v1/auth/sign-in-link"),
-    },
-    {
-      how: "uses the deprecated operation of a sign-in link",
-      signIn: (device: Device) =>
-        device.signInByLink("grace", "/api/v1/sign-in-links/token"),
-    },
-  ])(
-    "the outgoing person's subscription ends before the next person, who $how, can turn push on",
-    async ({ signIn }) => {
+  test.each(waysIn)(
+    "the outgoing person's subscription ends before the next person, who signs in with $how, can turn push on",
+    async (way) => {
       const device = await adaWithPush();
       const lookup = holdNext(device.push.pushManager.getSubscription);
 
-      await signIn(device);
+      await device.signInBy(way, "grace");
       await lookup.reached;
       const turnedOn = device.turnOnPush();
       await pushOrderHas(1);
@@ -508,6 +551,100 @@ describe("push when one person's session replaces another's", () => {
 
     expect(device.push.endpoint()).toBe("https://push.example.test/1");
     await expectPushToReach(device, "grace");
+  });
+});
+
+describe("push after an answer that may have changed the session", () => {
+  test.each(waysIn)(
+    "the person keeps push after signing in again with $how",
+    async (way) => {
+      const device = await adaWithPush();
+
+      await device.signInBy(way, "ada");
+
+      await expectPushToReach(device, "ada");
+      expect(device.push.unsubscribe).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(waysIn)(
+    "the outgoing person's push ends when the next person signs in with $how",
+    async (way) => {
+      const device = await adaWithPush();
+
+      await device.signInBy(way, "grace");
+
+      expect(await device.failures()).toEqual([]);
+      expect(device.push.endpoint()).toBeNull();
+    },
+  );
+
+  test.each(["invalid-credentials", "totp-required"])(
+    "the person keeps push after a sign-in that is refused as %s",
+    async (refusedAs) => {
+      const device = await adaWithPush();
+
+      expect((await device.signInRefusedAs(refusedAs)).status).toBe(401);
+
+      await expectPushToReach(device, "ada");
+      expect(device.push.unsubscribe).not.toHaveBeenCalled();
+    },
+  );
+
+  test("the person's push ends when they sign out", async () => {
+    const device = await adaWithPush();
+
+    await device.signOut();
+
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBeNull();
+  });
+
+  test.each(["unreachable", "failing"] as const)(
+    "the person's push ends after signing in again when the server is %s for the question about the subscription",
+    async (subscriptions) => {
+      const device = await adaWithPush();
+      device.server.subscriptions = subscriptions;
+
+      await device.signIn("ada");
+
+      expect(await device.failures()).toEqual([]);
+      expect(device.push.endpoint()).toBeNull();
+    },
+  );
+
+  test("the person keeps push when their other devices fill the first page of subscriptions", async () => {
+    const device = await adaWithPush();
+    device.server.otherDevices = 2;
+
+    await device.signIn("ada");
+
+    await expectPushToReach(device, "ada");
+    expect(device.push.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  test("the outgoing person's push ends when the next person has push only on other devices", async () => {
+    const device = await adaWithPush();
+    device.server.otherDevices = 2;
+
+    await device.signIn("grace");
+
+    expect(await device.failures()).toEqual([]);
+    expect(device.push.endpoint()).toBeNull();
+  });
+
+  test("the person keeps the subscription that is registered while they sign in again", async () => {
+    const device = await adaSignedIn();
+    const lookup = holdNext(device.push.pushManager.getSubscription);
+    const turnedOn = device.turnOnPush();
+    await lookup.reached;
+
+    await device.signIn("ada");
+    await pushOrderHas(1);
+    lookup.release();
+    await turnedOn;
+
+    await expectPushToReach(device, "ada");
   });
 });
 

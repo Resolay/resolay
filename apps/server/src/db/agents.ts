@@ -5,7 +5,16 @@ import {
   type CreateAgent,
   OAuthConsentAgent,
 } from "@resolay/schema";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  isNull,
+  not,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import {
   type ClientSecret,
   newClientSecret,
@@ -18,6 +27,7 @@ import {
   type Transaction,
 } from "./client.ts";
 import { lockAccountForChange } from "./locks.ts";
+import { readsTeam, type TeamReader } from "./projects.ts";
 import {
   actor,
   agent,
@@ -94,7 +104,13 @@ export async function connectableAgents(
     .innerJoin(actor, eq(actor.id, agent.actorId))
     .leftJoin(projectMember, eq(projectMember.actorId, agent.actorId))
     .leftJoin(project, eq(project.id, projectMember.projectId))
-    .rightJoin(appUser, isNull(actor.deactivatedAt))
+    .rightJoin(
+      appUser,
+      and(
+        isNull(actor.deactivatedAt),
+        credentialsOpenTo({ account: approverId }, actor.id),
+      ),
+    )
     .where(and(eq(appUser.actorId, approverId), eq(appUser.role, "admin")))
     .orderBy(asc(actor.handle), asc(project.key));
   if (rows.length === 0) return undefined;
@@ -110,6 +126,38 @@ export async function connectableAgents(
 export async function lockAgentForChange(tx: Transaction, id: string) {
   await lockAccountForChange(tx, id, "agent");
   return findAgent(tx, id);
+}
+
+export function credentialsOpenTo(
+  reader: TeamReader,
+  agentId: string | SQLWrapper,
+): SQL<boolean> {
+  return sql<boolean>`not exists (select 1 from ${project} where ${and(
+    eq(project.visibility, "private"),
+    sql`${project.id} in (select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${agentId})`,
+    not(readsTeam(reader, project.id)),
+  )})`;
+}
+
+export async function managesCredentials<Mode extends "read" | "lock">(
+  db: Mode extends "lock" ? Transaction : Queryable,
+  reader: TeamReader,
+  agentId: string,
+  mode: Mode,
+): Promise<boolean> {
+  if (mode === "lock") {
+    await db
+      .select({ id: project.id })
+      .from(project)
+      .innerJoin(projectMember, eq(projectMember.projectId, project.id))
+      .where(eq(projectMember.actorId, agentId))
+      .orderBy(asc(project.id))
+      .for("key share", { of: project });
+  }
+  const { rows } = await db.execute<{ held: boolean }>(
+    sql`select ${credentialsOpenTo(reader, agentId)} as held`,
+  );
+  return rows[0]?.held === true;
 }
 
 export async function createAgent(
