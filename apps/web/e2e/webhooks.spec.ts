@@ -10,13 +10,14 @@ import {
   getWebhookRoute,
   problemType,
   setAgentWebhookRoute,
+  setProjectMemberRoute,
   updateWebhookRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { workspace } from "./people.ts";
+import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -698,4 +699,119 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
   await expect(
     page.getByRole("region", { name: "Webhook" }).getByLabel("Webhook URL"),
   ).toHaveValue(url);
+});
+
+test("a team owner who is a member creates, sees the creator of, edits, pings, rotates, replays, and deletes their team's webhook from Team settings, and cannot open another team's webhook", async ({
+  page,
+}) => {
+  const receiver = await startReceiver();
+  try {
+    const suffix = randomBytes(3).toString("hex");
+    const { api } = await workspace();
+    const owned = await api.request(createProjectRoute, {
+      body: { key: `T${suffix.toUpperCase()}`, name: `Owned ${suffix}` },
+    });
+    const other = await api.request(createProjectRoute, {
+      body: { key: `O${suffix.toUpperCase()}`, name: `Other ${suffix}` },
+    });
+    const teamOwner = await newReader(api, owned);
+    await api.request(setProjectMemberRoute, {
+      params: { key: owned.key, actorId: teamOwner.user.id },
+      body: { role: "admin" },
+    });
+    const adminHook = await pausedWebhook(api, {
+      url: `http://127.0.0.1:9/admin-owned/${suffix}`,
+      description: `Admin hook ${suffix}`,
+      resource: "team",
+      teamId: owned.id,
+    });
+    const otherHook = await pausedWebhook(api, {
+      url: `http://127.0.0.1:9/other/${suffix}`,
+      description: `Other hook ${suffix}`,
+      resource: "team",
+      teamId: other.id,
+    });
+
+    const label = `Team deploys ${suffix}`;
+    const url = `${receiver.origin}/team/${suffix}`;
+    await signIn(page, teamOwner.credentials);
+    await page.goto(`/teams/${owned.key}/settings`);
+    const section = page.getByRole("region", { name: "Webhooks" });
+    await expect(section).toBeVisible();
+    const existingRow = section
+      .getByRole("list", { name: "Webhooks" })
+      .getByRole("listitem")
+      .filter({ hasText: adminHook.description });
+    await expect(existingRow).toContainText(`Created by ${admin.displayName}`);
+    await expect(
+      section.getByRole("listitem").filter({ hasText: otherHook.description }),
+    ).toHaveCount(0);
+
+    await section.getByRole("button", { name: "New webhook" }).click();
+    const form = section.getByRole("form", { name: "New webhook" });
+    await expect(form.getByRole("radio")).toHaveCount(0);
+    await expect(form.getByRole("combobox", { name: "Team" })).toHaveCount(0);
+    await form.getByRole("textbox", { name: "Label" }).fill(label);
+    await form.getByRole("textbox", { name: "URL" }).fill(url);
+    await form.getByRole("checkbox", { name: /^Tasks / }).check();
+    await form.getByRole("button", { name: "Create webhook" }).click();
+    const firstSecret = await copiedSecret(page);
+
+    const listed = section
+      .getByRole("list", { name: "Webhooks" })
+      .getByRole("listitem")
+      .filter({ hasText: label });
+    await expect(listed).toContainText(url);
+    await expect(listed).toContainText(
+      `Created by ${teamOwner.user.displayName}`,
+    );
+    await expect(listed).toContainText("Enabled");
+
+    await section.getByRole("link", { name: `Open ${label}` }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/teams/${owned.key}/settings/webhooks/[0-9a-f-]{36}$`),
+    );
+    await expect(
+      page.getByRole("heading", { name: label, level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByText(/^Created by: /)).toContainText(
+      teamOwner.user.displayName,
+    );
+    await expect(page.getByText(firstSecret)).toHaveCount(0);
+
+    const deliveries = page.getByRole("region", { name: "Deliveries" });
+    await deliveries.getByRole("button", { name: "Send ping" }).click();
+    const queued = deliveries.getByRole("status");
+    await expect(queued).toHaveText(/^Ping queued as event \d+\.$/);
+    const seq = (await queued.textContent())?.match(/\d+/)?.[0] ?? "";
+    const pinged = deliveries
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: seq, exact: true }) });
+    await expect(pinged).toContainText("Succeeded", { timeout: 20_000 });
+    expect(receiver.received.map(({ path }) => path)).toContain(
+      `/team/${suffix}`,
+    );
+
+    const edit = page.getByRole("form", { name: "Edit webhook" });
+    await edit.getByRole("textbox", { name: "Label" }).fill(`${label} v2`);
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(edit.getByRole("status")).toHaveText("Saved.");
+
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Delete webhook" })
+      .getByRole("button", { name: "Delete" })
+      .click();
+    await expect(page).toHaveURL(`/teams/${owned.key}/settings#webhooks`);
+    await expect(
+      section.getByRole("listitem").filter({ hasText: label }),
+    ).toHaveCount(0);
+
+    await page.goto(`/teams/${owned.key}/settings/webhooks/${otherHook.id}`);
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
+  } finally {
+    receiver.close();
+  }
 });

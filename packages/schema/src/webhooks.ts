@@ -312,7 +312,7 @@ export const listWebhooksRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      `${deprecationPrefix} this answer to a member. A later release answers \`200\` with the webhooks of the Teams the member owns, or an empty list. The \`403\` stays for a key that lacks a scope this needs, for an agent, and for an MCP client.`,
+      "The credentials lack the `webhooks:manage` scope, or belong to an agent or an MCP client.",
     ),
   },
 });

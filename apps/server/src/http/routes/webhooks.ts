@@ -16,10 +16,12 @@ import {
   type WebhookWithSecret,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, or, sql } from "drizzle-orm";
-import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
+import { HTTPException } from "hono/http-exception";
+import { actsAsWorkspaceAdmin, isWorkspaceAdmin } from "../../auth/scopes.ts";
 import { credentialsOpenTo } from "../../db/agents.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
+import { lockUserAccount } from "../../db/locks.ts";
 import { projectFor, reachesEveryTeam } from "../../db/projects.ts";
 import {
   event,
@@ -28,7 +30,12 @@ import {
   webhookDelivery,
   webhookSubscription,
 } from "../../db/schema.ts";
-import { holdsAdminRole, holdsOwnerFlag } from "../../db/users.ts";
+import {
+  findUserRow,
+  holdsAdminRole,
+  holdsOwnerFlag,
+  toUser,
+} from "../../db/users.ts";
 import {
   type EgressAllowList,
   hostOf,
@@ -136,6 +143,27 @@ export async function urlAllowed(
   return schemeAllowed(allow, parsed) && resolveAllowed(allow, hostOf(parsed));
 }
 
+async function holdWebhookCaller(
+  tx: Transaction,
+  caller: Caller,
+): Promise<Caller> {
+  await lockUserAccount(tx, caller.actor.id, "share");
+  const row = await findUserRow(tx, caller.actor.id);
+  if (!row || row.deactivatedAt !== null) {
+    throw new HTTPException(403);
+  }
+  const stillAdmin = isWorkspaceAdmin(caller.actor) && row.role === "admin";
+  const user = toUser(row);
+  return stillAdmin
+    ? { ...caller, actor: user, owner: row.owner }
+    : {
+        ...caller,
+        actor: { ...user, role: "member", workspaceRole: "member" },
+        owner: false,
+        authority: "member",
+      };
+}
+
 function ownedBy(caller: Caller) {
   const { id } = caller.actor;
   const { resource, teamId, ownerId, ownerKind } = webhookSubscription;
@@ -147,28 +175,35 @@ function ownedBy(caller: Caller) {
     eq(projectMember.actorId, id),
     or(eq(projectMember.role, "admin"), asAdmin),
   )})`;
-  return or(
-    and(
-      eq(resource, "legacy"),
-      caller.owner
-        ? holdsOwnerFlag(id)
-        : and(
-            holdsAdminRole(id),
-            or(
-              eq(ownerId, id),
-              and(eq(ownerKind, "agent"), credentialsOpenTo(caller, ownerId)),
+  return (
+    or(
+      isWorkspaceAdmin(caller.actor)
+        ? and(
+            eq(resource, "legacy"),
+            caller.owner
+              ? holdsOwnerFlag(id)
+              : and(
+                  holdsAdminRole(id),
+                  or(
+                    eq(ownerId, id),
+                    and(
+                      eq(ownerKind, "agent"),
+                      credentialsOpenTo(caller, ownerId),
+                    ),
+                  ),
+                ),
+          )
+        : undefined,
+      caller.scopes.has("read")
+        ? or(
+            and(eq(resource, "workspace"), asAdmin),
+            and(
+              eq(resource, "team"),
+              or(reachesEveryTeam(caller), asTeamManager),
             ),
-          ),
-    ),
-    caller.scopes.has("read")
-      ? or(
-          and(eq(resource, "workspace"), asAdmin),
-          and(
-            eq(resource, "team"),
-            or(reachesEveryTeam(caller), asTeamManager),
-          ),
-        )
-      : undefined,
+          )
+        : undefined,
+    ) ?? sql<boolean>`false`
   );
 }
 
@@ -220,11 +255,12 @@ export function registerWebhookRoutes(
       ...request
     } = c.req.valid("json");
     if (
-      resource !== "legacy" &&
-      !(
-        caller.scopes.has("read") &&
-        (resource === "team" || actsAsWorkspaceAdmin(caller))
-      )
+      resource === "legacy"
+        ? !isWorkspaceAdmin(caller.actor)
+        : !(
+            caller.scopes.has("read") &&
+            (resource === "team" || actsAsWorkspaceAdmin(caller))
+          )
     ) {
       return problem(c, "forbidden");
     }
@@ -232,7 +268,10 @@ export function registerWebhookRoutes(
       return problem(c, "egress-blocked");
     }
     const created = await db.transaction(async (tx) => {
-      const held = await holdScope(tx, caller);
+      const held =
+        resource === "team"
+          ? await holdWebhookCaller(tx, caller)
+          : await holdScope(tx, caller);
       const team =
         teamId &&
         (await projectFor(tx, held, eq(project.id, teamId), "manage"));
@@ -278,7 +317,7 @@ export function registerWebhookRoutes(
     }
     const teams = settings.filter?.projectIds ?? [];
     const row = await db.transaction(async (tx) => {
-      const caller = await holdScope(tx, auth.caller);
+      const caller = await holdWebhookCaller(tx, auth.caller);
       if (Object.keys(change).length === 0) {
         return findOwned(tx, caller, id);
       }
@@ -320,7 +359,7 @@ export function registerWebhookRoutes(
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
     const deleted = await db.transaction(async (tx) => {
-      const caller = await holdScope(tx, auth.caller);
+      const caller = await holdWebhookCaller(tx, auth.caller);
       return tx
         .delete(webhookSubscription)
         .where(
@@ -340,7 +379,7 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const secret = newSecret();
     const row = await db.transaction(async (tx) => {
-      const caller = await holdScope(tx, auth.caller);
+      const caller = await holdWebhookCaller(tx, auth.caller);
       const [current] = await tx
         .select({
           id: webhookSubscription.id,
@@ -408,7 +447,7 @@ export function registerWebhookRoutes(
     const { id } = c.req.valid("param");
     const { fromSeq, toSeq } = c.req.valid("json");
     const subscription = await db.transaction(async (tx) =>
-      findOwned(tx, await holdScope(tx, auth.caller), id),
+      findOwned(tx, await holdWebhookCaller(tx, auth.caller), id),
     );
     if (!subscription) return problem(c, "not-found");
     const [oldest] = await db.select({ seq: min(event.seq) }).from(event);
@@ -437,13 +476,14 @@ export function registerWebhookRoutes(
         subscriptionMatches(matchable, row),
       );
       if (matching.length === 0) continue;
-      await db.transaction(async (tx) => {
-        await holdScope(tx, auth.caller);
-        await tx
+      const replayed = await db.transaction(async (tx) => {
+        const held = await holdWebhookCaller(tx, auth.caller);
+        const [kept] = await tx
           .select({ id: webhookSubscription.id })
           .from(webhookSubscription)
-          .where(eq(webhookSubscription.id, id))
+          .where(and(eq(webhookSubscription.id, id), ownedBy(held)))
           .for("key share");
+        if (!kept) return false;
         await tx
           .insert(webhookDelivery)
           .values(
@@ -463,7 +503,12 @@ export function registerWebhookRoutes(
               lastError: null,
             },
           });
+        return true;
       });
+      if (!replayed) {
+        if (queued > 0) await notifyEvents(db);
+        return problem(c, "not-found");
+      }
       queued += matching.length;
     }
     if (queued > 0) await notifyEvents(db);
@@ -475,7 +520,7 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { result, seqs } = await transactWithEvents(db, async (tx) => {
-      const caller = await holdScope(tx, auth.caller);
+      const caller = await holdWebhookCaller(tx, auth.caller);
       const subscription = await findOwned(tx, caller, id);
       if (!subscription) return { result: false, events: [] };
       return {

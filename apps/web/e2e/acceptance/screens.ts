@@ -711,6 +711,18 @@ export const screens: readonly Screen[] = [
     },
   },
   {
+    id: "settings-project-webhooks",
+    title: "Team settings scrolled to Webhooks",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page, world) {
+      await visit(page, `/teams/${world.project.key}/settings`, "Settings");
+      const webhooks = page.getByRole("region", { name: "Webhooks" });
+      await expect(webhooks.getByRole("listitem").first()).toBeVisible();
+      await scrollToTop(webhooks);
+    },
+  },
+  {
     id: "settings-member",
     title: "Settings > Notifications as a member, without Administration",
     areas: ["settings"],

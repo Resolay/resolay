@@ -302,15 +302,17 @@ test("a member is offered only the permissions a member holds, and a full access
   const keys = await openApiKeys(page);
 
   const permissions = keys.getByRole("group", { name: "Permissions" });
-  await expect(permissions.getByRole("checkbox")).toHaveCount(3);
-  for (const name of ["Read", "Create and update tasks", "Create comments"]) {
+  await expect(permissions.getByRole("checkbox")).toHaveCount(4);
+  for (const name of [
+    "Read",
+    "Create and update tasks",
+    "Create comments",
+    "Manage webhooks",
+  ]) {
     await expect(
       permissions.getByRole("checkbox", { name, exact: true }),
     ).toBeVisible();
   }
-  await expect(
-    permissions.getByRole("checkbox", { name: "Manage webhooks" }),
-  ).toHaveCount(0);
   await expect(
     permissions.getByRole("checkbox", { name: "Admin", exact: true }),
   ).toHaveCount(0);
@@ -323,6 +325,6 @@ test("a member is offered only the permissions a member holds, and a full access
   const secret = await copied(page, keys.getByRole("status"), "Copy API key");
   const { scopes } = await keyClient(secret).request(meRoute);
   expect(new Set(scopes)).toEqual(
-    new Set(["read", "tasks:write", "comments:write"]),
+    new Set(["read", "tasks:write", "comments:write", "webhooks:manage"]),
   );
 });

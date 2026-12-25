@@ -52,6 +52,8 @@ const writtenTables = [
   "comment",
   "task_subscriber",
   "view_preferences",
+  "webhook_subscription",
+  "webhook_delivery",
   "event",
 ];
 
@@ -99,6 +101,13 @@ async function setup() {
         target: "discord",
         url: "http://127.0.0.1/hook",
       }),
+    ).id,
+    teamWebhook: (
+      (await created("/api/v1/webhooks", {
+        ...hook,
+        resource: "team",
+        teamId: team.id,
+      })) as { id: string }
     ).id,
     view: (
       (await created("/api/v1/view-preferences", {
@@ -235,6 +244,38 @@ const writes: Write[] = [
     404,
     "DELETE",
     ({ channel }) => `chat-integrations/${channel}`,
+  ],
+  [
+    "adding a Team webhook",
+    404,
+    "POST",
+    () => "webhooks",
+    ({ team }) => ({ ...hook, resource: "team", teamId: team }),
+  ],
+  [
+    "changing a Team webhook and repeating its team",
+    404,
+    "PATCH",
+    ({ teamWebhook }) => `webhooks/${teamWebhook}`,
+    ({ team }) => ({ description: "Build", filter: { teamIds: [team] } }),
+  ],
+  [
+    "rotating a Team webhook secret",
+    404,
+    "POST",
+    ({ teamWebhook }) => `webhooks/${teamWebhook}/rotate-secret`,
+  ],
+  [
+    "pinging a Team webhook",
+    404,
+    "POST",
+    ({ teamWebhook }) => `webhooks/${teamWebhook}/ping`,
+  ],
+  [
+    "deleting a Team webhook",
+    404,
+    "DELETE",
+    ({ teamWebhook }) => `webhooks/${teamWebhook}`,
   ],
   [
     "creating a task",
@@ -525,17 +566,14 @@ async function previewOf(administrator: Administrator): Promise<string> {
   return shown.preview;
 }
 
-async function teamWebhook(administrator: Administrator) {
-  const team = await made(administrator, "POST", "teams", {
-    key: "ENG",
-    name: "Engineering",
+async function teamWebhook({ workspace }: Administrator) {
+  const team = await createProject(workspace, workspace.admin, "ENG");
+  const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
+    as: workspace.admin,
+    body: { ...hook, resource: "team", teamId: team.id },
   });
-  const added = await made(administrator, "POST", "webhooks", {
-    ...hook,
-    resource: "team",
-    teamId: team.id,
-  });
-  return { team, added };
+  expect(sent.status, sent.text).toBe(201);
+  return { team, added: sent.body as { id: string } };
 }
 
 const administrativeWrites: AdministrativeWrite[] = [
@@ -784,20 +822,6 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
-    "adding a team webhook",
-    async (administrator) => {
-      const team = await made(administrator, "POST", "teams", {
-        key: "OPS",
-        name: "Operations",
-      });
-      return {
-        method: "POST",
-        path: "webhooks",
-        body: { ...hook, resource: "team", teamId: team.id },
-      };
-    },
-  ],
-  [
     "adding a workspace webhook",
     () => ({
       method: "POST",
@@ -813,17 +837,6 @@ const administrativeWrites: AdministrativeWrite[] = [
         method: "PATCH",
         path: `webhooks/${added.id}`,
         body: { description: "Build" },
-      };
-    },
-  ],
-  [
-    "changing a team webhook and repeating its team",
-    async (administrator) => {
-      const { team, added } = await teamWebhook(administrator);
-      return {
-        method: "PATCH",
-        path: `webhooks/${added.id}`,
-        body: { description: "Build", filter: { teamIds: [team.id] } },
       };
     },
   ],
@@ -979,7 +992,7 @@ test.each(administrativeWrites)(
 );
 
 test.each(administrativeWrites)(
-  "%s waits for a role change of its caller and then answers 403 and stores nothing",
+  "%s waits for a role change of its caller and then refuses it and stores nothing",
   async (_name, prepare) => {
     const context = await administrator();
     const { workspace, eve } = context;
@@ -992,9 +1005,10 @@ test.each(administrativeWrites)(
         ),
       request: () => sending(context, prepared),
     });
-    expect(sent.status, sent.text).toBe(403);
+    const missingWebhook = prepared.path.startsWith("webhooks/");
+    expect(sent.status, sent.text).toBe(missingWebhook ? 404 : 403);
     expect(sent.body).toMatchObject({
-      type: expect.stringMatching(/forbidden$/),
+      type: expect.stringMatching(missingWebhook ? /not-found$/ : /forbidden$/),
     });
     expect(await storedIn(workspace, administrativeTables)).toEqual(before);
   },
@@ -1099,11 +1113,8 @@ const heldFirst: [
   ],
   [
     "adding a team webhook",
-    async (administrator) => {
-      const team = await made(administrator, "POST", "teams", {
-        key: "OPS",
-        name: "Operations",
-      });
+    async ({ workspace }) => {
+      const team = await createProject(workspace, workspace.admin, "OPS");
       return {
         sent: {
           method: "POST",
@@ -1349,7 +1360,7 @@ test("a replay checks the role of its caller again for each batch", async () => 
     blockedBy: change.pid,
   });
   await change.end("COMMIT");
-  expect((await replay).status).toBe(403);
+  expect((await replay).status).toBe(404);
   const { rows } = await workspace.pool.query(
     "SELECT count(*)::int AS queued FROM webhook_delivery",
   );

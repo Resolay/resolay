@@ -38,6 +38,7 @@ import {
   projectChatIntegrationsQuery,
   projectsQuery,
   statusesQuery,
+  webhooksQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
@@ -49,6 +50,7 @@ import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
 import { NotFound } from "./not-found.tsx";
+import { TeamWebhooks } from "./webhooks.tsx";
 
 export async function loadProjectSettings(
   queryClient: QueryClient,
@@ -63,6 +65,9 @@ export async function loadProjectSettings(
     queryClient.ensureQueryData(actorsQuery),
     managesProject(project, me)
       ? queryClient.ensureQueryData(projectChatIntegrationsQuery(project.key))
+      : null,
+    managesProject(project, me)
+      ? queryClient.ensureQueryData(webhooksQuery)
       : null,
   ]);
 }
@@ -113,6 +118,7 @@ const sections = [
   { id: "statuses", title: "Statuses", Content: Statuses },
   { id: "labels", title: "Labels", Content: Labels },
   { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },
+  { id: "webhooks", title: "Webhooks", Content: TeamWebhooksSection },
 ];
 
 function focusHeading(sectionId: string) {
@@ -171,6 +177,10 @@ function TeamChatChannels({ project }: { project: Project }) {
       }
     />
   );
+}
+
+function TeamWebhooksSection({ project }: { project: Project }) {
+  return <TeamWebhooks key={project.id} project={project} />;
 }
 
 function useSettingsWrite<Input>(

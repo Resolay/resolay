@@ -12,7 +12,7 @@ const heldBy: Record<Scope, Record<ScopeHolder, boolean>> = {
   read: { admin: true, member: true, agent: true },
   "tasks:write": { admin: true, member: true, agent: true },
   "comments:write": { admin: true, member: true, agent: true },
-  "webhooks:manage": { admin: true, member: false, agent: false },
+  "webhooks:manage": { admin: true, member: true, agent: false },
   admin: { admin: true, member: false, agent: false },
 };
 

@@ -379,6 +379,13 @@
       "when": 1798189502579,
       "tag": "0053_workspace_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798192067937,
+      "tag": "0054_remove_member_webhook_scope",
+      "breakpoints": true
     }
   ]
 }

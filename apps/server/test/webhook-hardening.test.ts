@@ -1006,7 +1006,7 @@ describe("webhook hardening", () => {
         as: mia.credentials,
         body,
       });
-      expect(sent.status).toBe(403);
+      expect(sent.status).toBe(404);
     }
   });
 

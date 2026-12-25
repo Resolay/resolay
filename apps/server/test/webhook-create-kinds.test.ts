@@ -14,8 +14,11 @@ import {
   addAgent,
   addUser,
   adminId,
+  agentToken,
   createProject,
+  oauthRefused,
   personalToken,
+  requestToken,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -475,4 +478,231 @@ test("team and workspace webhooks that an admin created through the API go on de
       .map((event) => event.data.object.title);
   expect(titles(receivers.team)).toEqual(["Private"]);
   expect(titles(receivers.workspace)).toEqual(["Public"]);
+});
+
+test("a team owner manages their own team's webhooks on every route by session and key, sees no other kind or team, and a member who owns no team gets an empty list", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin: owner } = workspace;
+  const mia = await addUser(workspace, "mia");
+  const leo = await addUser(workspace, "leo");
+  const noah = await addUser(workspace, "noah");
+  const eng = await createProject(workspace, mia.credentials, "ENG");
+  const ops = await createProject(workspace, leo.credentials, "OPS");
+  await setMember(workspace, "OPS", mia.id, "member", leo.credentials);
+  await setMember(workspace, "ENG", noah.id, "member", mia.credentials);
+  const coder = await addAgent(workspace, "coder");
+  await setMember(workspace, "ENG", coder.id, "admin", mia.credentials);
+  stubAccessDns();
+
+  const ofEngByOwner = await created(workspace, owner, {
+    resource: "team",
+    teamId: eng.id,
+  });
+  const ofOps = await created(workspace, leo.credentials, {
+    resource: "team",
+    teamId: ops.id,
+  });
+  const ofWorkspace = await created(workspace, owner, {
+    resource: "workspace",
+  });
+  const older = await created(workspace, owner, {});
+  const agentHookRes = await send(
+    app,
+    "PUT",
+    `/api/v1/agents/${coder.id}/webhook`,
+    { as: owner, body: validBodies.setAgentWebhook },
+  );
+  expect(agentHookRes.status).toBe(201);
+  const agentHook = WebhookWithSecret.parse(agentHookRes.body);
+
+  const miaKey = await personalToken(workspace, mia.credentials, [
+    "read",
+    "webhooks:manage",
+  ]);
+  for (const as of [mia.credentials, miaKey]) {
+    const byMia = await created(workspace, as, {
+      resource: "team",
+      teamId: eng.id,
+      filter: { types: ["task.*"] },
+    });
+    expect(byMia).toMatchObject({
+      resource: "team",
+      teamId: eng.id,
+      ownerId: mia.id,
+      filter: { types: ["task.*"], projectIds: [eng.id], involvesOwner: false },
+    });
+    expect(await listed(workspace, as)).toEqual(
+      [ofEngByOwner.id, byMia.id].sort(),
+    );
+    expect(await answersOn(workspace, as, ofEngByOwner.id)).toEqual(managed);
+    expect(await answersOn(workspace, as, byMia.id)).toEqual(managed);
+    for (const other of [ofOps, ofWorkspace, older, agentHook]) {
+      expect(await answersOn(workspace, as, other.id)).toEqual(unknown);
+      expect(await remove(workspace, as, other.id)).toBe(404);
+    }
+    expectProblem(
+      await create(workspace, as, { resource: "workspace" }),
+      403,
+      "forbidden",
+    );
+    expectProblem(await create(workspace, as, {}), 403, "forbidden");
+    expectProblem(
+      await create(workspace, as, { resource: "team", teamId: ops.id }),
+      403,
+      "forbidden",
+    );
+    expect(await remove(workspace, as, byMia.id)).toBe(204);
+  }
+
+  const miaOnlyManage = await personalToken(workspace, mia.credentials, [
+    "webhooks:manage",
+  ]);
+  expect(await listed(workspace, miaOnlyManage)).toEqual([]);
+  expect(await answersOn(workspace, miaOnlyManage, ofEngByOwner.id)).toEqual(
+    unknown,
+  );
+  expect(await remove(workspace, miaOnlyManage, ofEngByOwner.id)).toBe(404);
+  for (const body of [
+    { resource: "team", teamId: eng.id },
+    { resource: "workspace" },
+    {},
+  ]) {
+    expectProblem(
+      await create(workspace, miaOnlyManage, body),
+      403,
+      "forbidden",
+    );
+  }
+
+  const noahKey = await personalToken(workspace, noah.credentials, [
+    "read",
+    "webhooks:manage",
+  ]);
+  for (const as of [noah.credentials, noahKey]) {
+    expect(await listed(workspace, as)).toEqual([]);
+    for (const hook of [ofEngByOwner, ofOps, ofWorkspace, older, agentHook]) {
+      expect(await answersOn(workspace, as, hook.id)).toEqual(unknown);
+      expect(await remove(workspace, as, hook.id)).toBe(404);
+    }
+    expectProblem(
+      await create(workspace, as, { resource: "team", teamId: eng.id }),
+      403,
+      "forbidden",
+    );
+    expectProblem(
+      await create(workspace, as, { resource: "team", teamId: ops.id }),
+      404,
+      "not-found",
+    );
+    expectProblem(
+      await create(workspace, as, { resource: "workspace" }),
+      403,
+      "forbidden",
+    );
+    expectProblem(await create(workspace, as, {}), 403, "forbidden");
+  }
+
+  expect(await listed(workspace, leo.credentials)).toEqual([ofOps.id]);
+  expect(await answersOn(workspace, leo.credentials, ofEngByOwner.id)).toEqual(
+    unknown,
+  );
+  expect(await remove(workspace, leo.credentials, ofEngByOwner.id)).toBe(404);
+  expectProblem(
+    await create(workspace, leo.credentials, {
+      resource: "team",
+      teamId: eng.id,
+    }),
+    404,
+    "not-found",
+  );
+
+  oauthRefused(
+    await requestToken(workspace, coder, {
+      grant_type: "client_credentials",
+      scope: "read webhooks:manage",
+    }),
+    400,
+    "invalid_scope",
+  );
+  const coderToken = await agentToken(workspace, coder);
+  expectProblem(
+    await send(app, "GET", "/api/v1/webhooks", { as: coderToken }),
+    403,
+    "forbidden",
+  );
+  expectProblem(
+    await create(workspace, coderToken, { resource: "team", teamId: eng.id }),
+    403,
+    "forbidden",
+  );
+  expect(await answersOn(workspace, coderToken, ofEngByOwner.id)).toEqual(
+    routesOfOne.map(() => 403),
+  );
+  expect(await remove(workspace, coderToken, ofEngByOwner.id)).toBe(403);
+
+  const mcpHeaders = { "Resolay-Client": "mcp" };
+  expectProblem(
+    await send(app, "GET", "/api/v1/webhooks", {
+      as: miaKey,
+      headers: mcpHeaders,
+    }),
+    403,
+    "forbidden",
+  );
+  expectProblem(
+    await send(app, "POST", "/api/v1/webhooks", {
+      as: miaKey,
+      headers: mcpHeaders,
+      body: { url, resource: "team", teamId: eng.id },
+    }),
+    403,
+    "forbidden",
+  );
+  expectProblem(
+    await send(app, "GET", `/api/v1/webhooks/${ofEngByOwner.id}`, {
+      as: miaKey,
+      headers: mcpHeaders,
+    }),
+    403,
+    "forbidden",
+  );
+});
+
+test("a demoted admin's older webhook is hidden from them as a member, while their team webhook stays manageable if they own the team", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin: owner } = workspace;
+  const ada = await addUser(workspace, "ada", "admin");
+  const eng = await createProject(workspace, ada.credentials, "ENG");
+  stubAccessDns();
+  const older = await created(workspace, ada.credentials, {});
+  const ofTeam = await created(workspace, ada.credentials, {
+    resource: "team",
+    teamId: eng.id,
+  });
+  const ofWorkspace = await created(workspace, ada.credentials, {
+    resource: "workspace",
+  });
+  const adaKey = await personalToken(workspace, ada.credentials, [
+    "read",
+    "webhooks:manage",
+    "admin",
+  ]);
+  await act(workspace, owner, "PATCH", `/api/v1/users/${ada.id}`, {
+    workspaceRole: "member",
+  });
+
+  for (const as of [ada.credentials, adaKey]) {
+    expect(await listed(workspace, as)).toEqual([ofTeam.id]);
+    expect(await answersOn(workspace, as, ofTeam.id)).toEqual(managed);
+    for (const hidden of [older, ofWorkspace]) {
+      expect(await answersOn(workspace, as, hidden.id)).toEqual(unknown);
+      expect(await remove(workspace, as, hidden.id)).toBe(404);
+    }
+    expectProblem(await create(workspace, as, {}), 403, "forbidden");
+    expectProblem(
+      await create(workspace, as, { resource: "workspace" }),
+      403,
+      "forbidden",
+    );
+  }
 });
