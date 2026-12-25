@@ -47,7 +47,7 @@ export async function startSession(
     .where(and(eq(actor.id, userId), isNull(actor.deactivatedAt)));
   if (!active) throw new Error("A session requires an active account");
   const browserToken = active.passwordHash
-    ? await issueKnownBrowser(tx, userId, passwordSignIn)
+    ? await issueKnownBrowser(tx, userId, active.passwordHash, passwordSignIn)
     : null;
   const sessionId = randomUrlToken();
   await tx.insert(webSession).values({
