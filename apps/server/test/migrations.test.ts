@@ -72,7 +72,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
   );
   await previous.pool.query(
-    "ALTER TABLE web_session ADD COLUMN opened_with text",
+    "ALTER TABLE web_session ADD COLUMN opened_with text, ADD COLUMN ends_at timestamptz NOT NULL DEFAULT now() + interval '30 days'",
   );
   await previous.pool.query(
     "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private'",
@@ -97,7 +97,9 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
-  await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
+  await pool.query(
+    "ALTER TABLE web_session DROP COLUMN opened_with, DROP COLUMN ends_at",
+  );
   await pool.query("ALTER TABLE project DROP COLUMN visibility");
   await pool.query("ALTER TABLE event DROP COLUMN team_public");
   await pool.query(
@@ -1408,7 +1410,8 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
     task: `'{"outcome_id":null}'::jsonb`,
-    web_session: `'{"opened_with":null}'::jsonb`,
+    web_session:
+      "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
     project: `'{"visibility":"private"}'::jsonb`,
     event: `'{"team_public":false}'::jsonb`,
     webhook_subscription:
@@ -1755,7 +1758,7 @@ test("the session origin migration keeps every existing session with no stored o
 
   await startSession("by the previous release");
   expect(await stored()).toEqual([
-    { ...before, opened_with: null },
+    { ...before, opened_with: null, ends_at: before.expires_at },
     expect.objectContaining({ opened_with: null }),
   ]);
   await expect(
@@ -1801,6 +1804,95 @@ test("the known browser migration adds an empty table, and with a known browser 
     userId,
   ]);
   expect(await stored()).toEqual(before);
+});
+
+test("the session end migration ends each existing session 30 days after it was opened and no sooner than 7 days after the migration, keeps an expiry that comes sooner, and gives a session that the previous release starts or renews an end 30 days after it was opened", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0050_github_connection"),
+  });
+  const { rows } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  const userId = one(rows).id;
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [userId],
+  );
+  const openSession = (name: string, daysAgo: number, expiresInDays: number) =>
+    pool.query(
+      "INSERT INTO web_session (id_hash, user_id, user_agent, created_at, expires_at) VALUES ($1, $2, $3, now() - make_interval(days => $4), now() + make_interval(days => $5))",
+      [sha256(name), userId, name, daysAgo, expiresInDays],
+    );
+  await openSession("opened today", 0, 30);
+  await openSession("opened 22 days ago", 22, 30);
+  await openSession("opened 24 days ago", 24, 30);
+  await openSession("opened 90 days ago", 90, 30);
+  await openSession("expires in 2 days", 90, 2);
+  const now = async () =>
+    one((await pool.query<{ now: Date }>("SELECT now()")).rows).now.getTime();
+
+  const before = await now();
+  await migrate(db, { migrationsFolder });
+  const after = await now();
+
+  await openSession("opened by the previous release", 0, 30);
+  await pool.query(
+    "UPDATE web_session SET expires_at = now() + interval '30 days' WHERE user_agent = 'opened 22 days ago'",
+  );
+  const stored = await pool.query<{
+    name: string;
+    after_30_days: boolean;
+    ends_at: Date;
+    expires_sooner: boolean;
+  }>(
+    "SELECT user_agent AS name, ends_at = created_at + interval '30 days' AS after_30_days, ends_at, expires_at < ends_at AS expires_sooner FROM web_session",
+  );
+  const sevenDays = 7 * 24 * 60 * 60 * 1000;
+  const sevenDaysAfterTheMigration = (endsAt: Date) =>
+    before + sevenDays <= endsAt.getTime() &&
+    endsAt.getTime() <= after + sevenDays;
+  expect(
+    Object.fromEntries(
+      stored.rows.map((session) => [
+        session.name,
+        {
+          end: session.after_30_days
+            ? "30 days after it was opened"
+            : sevenDaysAfterTheMigration(session.ends_at)
+              ? "7 days after the migration"
+              : session.ends_at,
+          expiresSooner: session.expires_sooner,
+        },
+      ]),
+    ),
+  ).toEqual({
+    "opened today": {
+      end: "30 days after it was opened",
+      expiresSooner: false,
+    },
+    "opened 22 days ago": {
+      end: "30 days after it was opened",
+      expiresSooner: false,
+    },
+    "opened 24 days ago": {
+      end: "7 days after the migration",
+      expiresSooner: false,
+    },
+    "opened 90 days ago": {
+      end: "7 days after the migration",
+      expiresSooner: false,
+    },
+    "expires in 2 days": {
+      end: "7 days after the migration",
+      expiresSooner: true,
+    },
+    "opened by the previous release": {
+      end: "30 days after it was opened",
+      expiresSooner: false,
+    },
+  });
 });
 
 async function databaseWithATeamBeforeItsVisibility() {

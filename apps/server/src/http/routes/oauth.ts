@@ -439,6 +439,8 @@ const pageTexts = {
   "access-exceeded": "The app did not ask for full access.",
   "agent-not-available":
     "Only a workspace admin can connect an app as an agent, and only as an active one. Nothing was connected. Start connecting again from the app.",
+  "agent-in-private-team":
+    "This agent has joined a private team that you have not joined, so only a workspace owner can connect an app as it. Nothing was connected. Start connecting again from the app.",
   "client-not-allowed":
     "A workspace admin decides which apps may connect to Resolay. Ask an admin to allow this one.",
 } as const;
@@ -812,7 +814,8 @@ function registerSignInRoutes(
       case "signed-out":
         return refusalPage(c, "signed-out", 401);
       case "agent-not-available":
-        return refusalPage(c, "agent-not-available", 403);
+      case "agent-in-private-team":
+        return refusalPage(c, issuance.outcome, 403);
       case "client-not-allowed":
         return refusalPage(c, "client-not-allowed");
     }
