@@ -234,6 +234,7 @@ export const webSession = pgTable(
       .references(() => appUser.actorId),
     createdAt: instant().notNull().defaultNow(),
     expiresAt: instant().notNull(),
+    endsAt: instant().notNull().default(sql`now() + interval '30 days'`),
     ip: inet(),
     userAgent: text(),
     openedWith: text({ enum: sessionOrigins }),

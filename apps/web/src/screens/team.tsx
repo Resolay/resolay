@@ -51,6 +51,7 @@ import {
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
 import { NotFound } from "./not-found.tsx";
+import { JoinTeam } from "./teams.tsx";
 
 type TeamView = { project: Project; viewType: TeamViewType };
 
@@ -209,6 +210,7 @@ function ProjectTaskHeader({
         newTask={newTask}
         controls={
           <>
+            {project.myRole === null ? <JoinTeam team={project} /> : null}
             <LayoutSwitch options={options} />
             <DisplayMenu options={options} />
           </>

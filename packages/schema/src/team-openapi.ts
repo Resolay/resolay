@@ -1,4 +1,5 @@
 import type { OpenApiGeneratorV31 } from "@asteasolutions/zod-to-openapi";
+import { teamFilterDeprecation } from "./webhooks.ts";
 
 type Document = ReturnType<OpenApiGeneratorV31["generateDocument"]>;
 type Schema = NonNullable<
@@ -88,16 +89,24 @@ export function documentTeamAliases(document: Document): Document {
       false,
     );
   }
+  const teamIds = {
+    type: "array",
+    items: teamId,
+    maxItems: 100,
+    description: "Alias for projectIds. Use one name per request.",
+  } satisfies Schema;
   addProperty(
     schemas.WebhookFilterInput,
     "projectIds",
     "teamIds",
-    {
-      type: "array",
-      items: teamId,
-      maxItems: 100,
-      description: "Alias for projectIds. Use one name per request.",
-    },
+    teamIds,
+    false,
+  );
+  addProperty(
+    schemas.CreateWebhookFilter,
+    "projectIds",
+    "teamIds",
+    { ...teamIds, deprecated: true, description: teamFilterDeprecation },
     false,
   );
 

@@ -729,16 +729,15 @@ test("the worker removes the saved answer header from a precached answer", async
   });
 });
 
-test("the answers that an earlier version of the app saved are gone once the worker is active", async ({
+test("the worker deletes the saved answers of an earlier version when it takes over", async ({
   page,
 }) => {
-  await page.goto("/icon-192.png");
-  await page.evaluate(`(async () => {
-    const saved = await caches.open("resolay-api");
-    await saved.put("/api/v1/tasks/ENG-1", Response.json({}));
-  })()`);
+  await page.goto("/favicon.svg");
+  await page.evaluate(`caches.open("resolay-api").then(() => null)`);
+
   await page.goto("/sign-in");
   await untilControlled(page);
+
   expect(await page.evaluate("caches.keys()")).not.toContain("resolay-api");
 });
 

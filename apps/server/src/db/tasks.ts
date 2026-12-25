@@ -1528,7 +1528,7 @@ async function taskPage(
   }
   let inOutcome: SQL | undefined;
   if (query.outcome === "none") {
-    inOutcome = isNull(shownTaskOutcome(db, caller));
+    inOutcome = isNull(task.outcomeId);
   } else if (query.outcome !== undefined) {
     const teams = await participatingTeams(db, caller, query.outcome, "read");
     if (!teams.size) return { problem: "not-found" };

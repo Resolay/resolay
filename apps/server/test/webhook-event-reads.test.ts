@@ -271,3 +271,50 @@ test("a delivery whose event was pruned before it was sent ends dead with event-
     ),
   ).toEqual([kept?.seq]);
 });
+
+test("an old event between newer ones is kept with them, and all of their deliveries are sent", async () => {
+  const workspace = await setUpWorkspace();
+  const receiver = await startReceiver();
+  await subscribe(workspace, receiver.url, ["actor.created"]);
+  const from = await lastSeq(workspace);
+  for (const name of ["mia", "noa", "zoe"]) await addUser(workspace, name);
+  const created = async () =>
+    (await eventsAfter(workspace, from, "actor.created")).map(({ seq }) => seq);
+  const seqs = await created();
+  const deps = dispatcherFor(workspace);
+  expect(await fanOut(deps.db)).toMatchObject({ queued: 3 });
+  await workspace.pool.query(
+    "UPDATE event SET occurred_at = now() - interval '91 days' WHERE seq <= $1 OR seq = $2",
+    [from, seqs[1]],
+  );
+  await pruneExpired(deps.db);
+
+  expect(await created()).toEqual(seqs);
+  const pulled = await send(workspace.app, "GET", "/api/v1/events?after=0", {
+    as: workspace.admin,
+  });
+  expect(pulled.status).toBe(410);
+  expect(pulled.body).toMatchObject({ oldestSeq: from + 1 });
+  expect(await sendDue(deps)).toBe(3);
+  expect(
+    (await receiver.waitFor(3))
+      .map((delivery) => Event.parse(JSON.parse(delivery.body)).seq)
+      .sort((a, b) => a - b),
+  ).toEqual(seqs);
+});
+
+test("when every event is old, pruning deletes all of them, and pulling from the start answers 410 without an oldest event", async () => {
+  const workspace = await setUpWorkspace();
+  await workspace.pool.query(
+    "UPDATE event SET occurred_at = now() - interval '91 days'",
+  );
+  await pruneExpired(dispatcherFor(workspace).db);
+
+  const { rows } = await workspace.pool.query("SELECT seq FROM event");
+  expect(rows).toEqual([]);
+  const pulled = await send(workspace.app, "GET", "/api/v1/events?after=0", {
+    as: workspace.admin,
+  });
+  expect(pulled.status).toBe(410);
+  expect(pulled.body).toMatchObject({ oldestSeq: null });
+});

@@ -1,5 +1,13 @@
 import type { ActorId, CreateTask, TaskId } from "@resolay/schema";
-import { type AnyColumn, and, asc, eq, inArray, sql } from "drizzle-orm";
+import {
+  type AnyColumn,
+  and,
+  asc,
+  eq,
+  inArray,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import {
   addressOf,
   canonical,
@@ -13,6 +21,7 @@ import {
   previousValues,
   transactWithEvents,
 } from "../events/log.ts";
+import type { GitHubLink } from "../github/client.ts";
 import type { Database, Queryable, Transaction } from "./client.ts";
 import {
   githubApp,
@@ -72,22 +81,28 @@ function detailsOf(row: PullRequestRow) {
     : null;
 }
 
-export async function bindPullRequests(tx: Queryable): Promise<void> {
-  const { githubId, owner, name } = githubRepository;
-  await tx
-    .update(pullRequest)
-    .set({ ...cleared, githubRepositoryId: sql`${githubId}` })
-    .from(githubRepository)
-    .where(
-      sql`${owner} = ${pullRequest.owner} AND ${name} = ${pullRequest.name} AND ${githubId} IS DISTINCT FROM ${pullRequest.githubRepositoryId}`,
-    );
+function inOrder(tx: Queryable, where: SQL | undefined) {
+  const { id } = pullRequest;
+  const held = tx.select({ id }).from(pullRequest).where(where).orderBy(id);
+  return inArray(id, held.for("no key update"));
 }
 
-export async function claimPullRequest(db: Database) {
+const named = ({ owner, name }: { owner: unknown; name: unknown }) =>
+  sql<number>`(SELECT min(${githubRepository.githubId}) FROM ${githubRepository} WHERE ${githubRepository.owner} = ${owner} AND ${githubRepository.name} = ${name})`;
+
+export async function bindPullRequests(tx: Queryable): Promise<void> {
+  const bound = pullRequest.githubRepositoryId;
+  const home = sql<number>`coalesce(${named(pullRequest)}, (SELECT ${githubRepository.githubId} FROM ${githubRepository} WHERE ${githubRepository.githubId} = ${bound}))`;
+  await tx
+    .update(pullRequest)
+    .set({ ...cleared, githubRepositoryId: home })
+    .where(inOrder(tx, sql`${home} IS DISTINCT FROM ${bound}`));
+}
+
+export async function claimPullRequest(db: Database, { paused }: GitHubLink) {
   return db.transaction(async (tx) => {
     const [app] = await tx.select().from(githubApp).for("share");
-    if (!app?.installationId) return null;
-    await bindPullRequests(tx);
+    if (!app?.installationId || paused(app.installationId)) return null;
     const { id, nextReadAt, claimedUntil, readsWanted, readsDone } =
       pullRequest;
     const due = tx
@@ -117,26 +132,30 @@ export async function claimPullRequest(db: Database) {
 export async function storeRead(
   db: Database,
   row: PullRequestRow,
-  read: ReadValues,
+  read: ReadValues | null,
   wait: string | null,
   by: EventActor,
 ): Promise<boolean> {
   const { id, claimedUntil, readsWanted } = pullRequest;
   const claim = eq(claimedUntil, row.claimedUntil ?? sql`NULL`);
+  const held = and(claim, sql`${claimedUntil} > now()`, listed);
   const written = await transactWithEvents(db, async (tx) => {
+    await tx.select().from(githubApp).for("share");
     const [before] = await tx
       .select()
       .from(pullRequest)
-      .where(and(eq(id, row.id), claim, listed))
+      .where(and(eq(id, row.id), held))
       .for("update");
     if (!before) return { result: false, events: [] };
     const [after = before] = await tx
       .update(pullRequest)
       .set({
-        ...read,
-        readAt: sql`now()`,
+        ...(read && {
+          ...read,
+          readAt: sql`now()`,
+          readsDone: row.readsWanted,
+        }),
         claimedUntil: null,
-        readsDone: row.readsWanted,
         nextReadAt: sql`now() + CASE WHEN ${readsWanted} > ${row.readsWanted} THEN interval '10 seconds' ELSE ${wait}::interval END`,
       })
       .where(eq(id, row.id))
@@ -177,7 +196,8 @@ export async function lockPullRequests(
     .sort()
     .map(addressOf);
   if (added.length === 0) return new Map();
-  await tx.insert(pullRequest).values(added).onConflictDoNothing();
+  const bound = added.map((at) => ({ ...at, githubRepositoryId: named(at) }));
+  await tx.insert(pullRequest).values(bound).onConflictDoNothing();
   const { owner, name, number } = pullRequest;
   const rows = await tx
     .select()
@@ -232,10 +252,11 @@ export async function saveLinks(
   if (!links) return;
   const idOf = (url: string) => ids.get(url) as string;
   const changed = [...links.removed, ...links.saved.map(({ url }) => url)];
-  await tx
-    .update(pullRequest)
-    .set(cleared)
-    .where(and(inArray(pullRequest.id, changed.map(idOf)), sql`NOT ${linked}`));
+  const unlinked = and(
+    inArray(pullRequest.id, changed.map(idOf)),
+    sql`NOT ${linked}`,
+  );
+  await tx.update(pullRequest).set(cleared).where(inOrder(tx, unlinked));
   await tx
     .delete(taskPullRequest)
     .where(

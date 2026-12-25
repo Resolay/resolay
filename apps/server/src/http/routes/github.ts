@@ -108,15 +108,15 @@ export function repositoryLister({
   github,
   now,
 }: Pick<AppDependencies, "db" | "secretKey" | "github" | "now">) {
-  let listing: Promise<void> | null = null;
-  async function list(): Promise<void> {
+  let listing: Promise<boolean> | null = null;
+  async function list(): Promise<boolean> {
     const begun = await beginRepositoryList(db);
     const age = begun?.app.listedAt
       ? begun.startedAt.getTime() - begun.app.listedAt.getTime()
       : listFreshMs;
     const privateKey =
       begun && rsaKeyOf(openedOrNull(secretKey, begun.app.privateKey));
-    if (!begun || !privateKey || age < listFreshMs) return;
+    if (!begun || !privateKey || age < listFreshMs) return true;
     const { appId, clientId, accountId } = begun.app;
     const end = now().getTime() + listBudgetMs;
     const read = await readRepositoryList(
@@ -126,6 +126,7 @@ export function repositoryLister({
     );
     if ("failure" in read) failed("list", read.failure);
     else await saveRepositoryList(db, appId, begun.startedAt, read);
+    return !("failure" in read);
   }
 
   return () => {

@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import { HTTPException } from "hono/http-exception";
 import type pg from "pg";
-import type { Database } from "../db/client.ts";
+import { type Database, isUnstorableText } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
 import { queryFailure } from "../db/query-failure.ts";
 import { type EgressAllowList, NameTimeoutError } from "../events/egress.ts";
@@ -18,7 +18,6 @@ import {
   originCheck,
   refuseAnotherPerson,
   refuseUnknownCredentials,
-  renewSession,
   resolveCaller,
   resolveClient,
 } from "./caller.ts";
@@ -68,7 +67,7 @@ export type AppDependencies = {
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
   github: GitHubLink;
-  listRepositories: () => Promise<void>;
+  listRepositories: () => Promise<boolean>;
   webApp: WebApp | null;
   emailConfigured: boolean;
   oauthSignIn: boolean;
@@ -91,6 +90,13 @@ export function createApp(dependencies: AppDependencies) {
     if (error instanceof NameTimeoutError) {
       return problem(c, "egress-blocked", {
         detail: "The name in the URL did not resolve in time.",
+      });
+    }
+    if (isUnstorableText(error)) {
+      const part = c.req.url.includes("%00") ? "query" : "body";
+      const detail = "Text cannot hold a NUL character.";
+      return problem(c, "validation", {
+        errors: [{ in: part, pointer: "", detail }],
       });
     }
     process.stderr.write(`${queryFailure(error) ?? error.stack ?? error}\n`);
@@ -130,7 +136,6 @@ export function createApp(dependencies: AppDependencies) {
     originCheck(publicUrl),
     refuseUnknownCredentials,
     refuseAnotherPerson,
-    renewSession(db, publicUrl),
   );
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));

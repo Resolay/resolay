@@ -18,8 +18,8 @@ import {
 import { holderOf, type WorkspaceAuthority } from "../auth/scopes.ts";
 import {
   type ClientInfo,
-  renewSessionOnceADay,
   type StartedSession,
+  sessionHashOf,
   sessionLifetimeDays,
   userOfSession,
 } from "../auth/sessions.ts";
@@ -32,8 +32,10 @@ import {
 import { findAgent } from "../db/agents.ts";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
 import { lockUserAccount } from "../db/locks.ts";
+import { visitsPublicTeams } from "../db/projects.ts";
 import type { EventConnection } from "../db/schema.ts";
 import { findUserRow, toUser } from "../db/users.ts";
+import { personAsking } from "../events/egress.ts";
 import { requestConnection } from "../events/log.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
@@ -51,7 +53,7 @@ export type Caller = {
   authority: WorkspaceAuthority;
   scopes: ReadonlySet<Scope>;
   credential:
-    | { kind: "session"; sessionId: string }
+    | { kind: "session"; sessionId: string; endsAt: Date }
     | { kind: "token" }
     | { kind: "oauth"; connection: EventConnection; endpoint: McpEndpoint };
 };
@@ -172,9 +174,11 @@ export function resolveCaller(
     c.set("caller", caller);
     c.set("credentialsRefused", presented === "refused");
     const credential = caller?.credential;
+    const person =
+      caller?.actor.kind === "agent" ? caller.actor.ownerId : caller?.actor.id;
     return requestConnection.run(
       credential?.kind === "oauth" ? credential.connection : null,
-      next,
+      () => personAsking.run(person, next),
     );
   };
 }
@@ -196,22 +200,6 @@ export const refuseAnotherPerson: MiddlewareHandler<AppEnv> = async (
     ? problem(c, "session-user-changed")
     : next();
 };
-
-export function renewSession(
-  db: Database,
-  publicUrl: URL,
-): MiddlewareHandler<AppEnv> {
-  return async (c, next) => {
-    const credential = c.get("caller")?.credential;
-    if (
-      credential?.kind === "session" &&
-      (await renewSessionOnceADay(db, credential.sessionId))
-    ) {
-      setSessionCookie(c, credential.sessionId, publicUrl);
-    }
-    return next();
-  };
-}
 
 async function identityOf(
   db: Queryable,
@@ -276,7 +264,7 @@ async function callerOfSession(
       scopesHeldBy(holderOf(identity.actor)),
       authority,
     ),
-    credential: { kind: "session", sessionId },
+    credential: { kind: "session", sessionId, endsAt: session.endsAt },
   };
 }
 
@@ -286,6 +274,13 @@ export function authorize(c: Context<AppEnv>, scope: Scope) {
   if (!caller.scopes.has(scope))
     return { denied: problem(c, "forbidden") } as const;
   return { caller } as const;
+}
+
+export async function authorizeVisit(c: Context<AppEnv>, db: Database) {
+  const auth = authorize(c, "read");
+  if (!auth.caller) return auth;
+  const visits = await visitsPublicTeams(db, auth.caller);
+  return { caller: { ...auth.caller, visits } };
 }
 
 export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
@@ -333,9 +328,16 @@ export function authorizeSession(c: Context<AppEnv>, scope: Scope) {
   return { ...auth, sessionId: caller.credential.sessionId } as const;
 }
 
-export function setSessionCookie(
+export function sessionHashOfCaller(c: Context<AppEnv>): string | null {
+  const credential = c.get("caller")?.credential;
+  return credential?.kind === "session"
+    ? sessionHashOf(credential.sessionId)
+    : null;
+}
+
+export function setSignInCookies(
   c: Context<AppEnv>,
-  sessionId: string,
+  { sessionId, userId, browserToken }: StartedSession,
   publicUrl: URL,
 ): void {
   setCookie(c, sessionCookieName, sessionId, {
@@ -345,14 +347,6 @@ export function setSessionCookie(
     path: "/",
     maxAge: sessionLifetimeDays * 24 * 60 * 60,
   });
-}
-
-export function setSignInCookies(
-  c: Context<AppEnv>,
-  { sessionId, userId, browserToken }: StartedSession,
-  publicUrl: URL,
-): void {
-  setSessionCookie(c, sessionId, publicUrl);
   if (browserToken === null) return;
   setCookie(c, knownBrowserCookieName(userId), browserToken, {
     httpOnly: true,

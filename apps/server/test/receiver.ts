@@ -36,7 +36,10 @@ afterAll(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-export async function startReceiver(tls?: ServerOptions): Promise<Receiver> {
+export async function startReceiver(
+  tls?: ServerOptions,
+  answer: (request: Received) => Reply = () => accepted,
+): Promise<Receiver> {
   const received: Received[] = [];
   let requestsStarted = 0;
   let replies: Reply[] = [];
@@ -47,14 +50,15 @@ export async function startReceiver(tls?: ServerOptions): Promise<Receiver> {
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", async () => {
       const bytes = Buffer.concat(chunks);
-      received.push({
+      const taken: Received = {
         path: request.url ?? "",
         headers: request.headers,
         rawHeaders: request.rawHeaders,
         body: bytes.toString("utf8"),
         bytes,
-      });
-      const reply = replies.shift() ?? accepted;
+      };
+      received.push(taken);
+      const reply = replies.shift() ?? answer(taken);
       await reply.beforeReplying?.();
       response.writeHead(reply.status, reply.headers ?? {});
       response.end(reply.body ?? "");

@@ -24,7 +24,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   actorsQuery,
@@ -46,6 +46,7 @@ import {
   DialogContent,
   DialogTrigger,
 } from "../ui/dialog.tsx";
+import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { ShownOnce } from "../ui/shown-once.tsx";
@@ -62,6 +63,7 @@ import {
   type WebhookStatus,
   webhookBodyOf,
   webhookChangeOf,
+  webhookKindOf,
   webhookStatusOf,
 } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
@@ -72,6 +74,7 @@ export async function loadWebhooks(queryClient: QueryClient): Promise<void> {
   await Promise.all([
     queryClient.ensureQueryData(webhooksQuery),
     queryClient.ensureQueryData(actorsQuery),
+    queryClient.ensureQueryData(projectsQuery),
   ]);
 }
 
@@ -202,6 +205,9 @@ function WebhookRow({ webhook }: { webhook: WebhookSubscription }) {
             {webhook.url}
           </span>
         )}
+        <span className="min-w-0 break-words text-xs text-ink-muted">
+          <Kind webhook={webhook} />
+        </span>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-ink-muted">
@@ -211,6 +217,11 @@ function WebhookRow({ webhook }: { webhook: WebhookSubscription }) {
       </div>
     </li>
   );
+}
+
+function Kind({ webhook }: { webhook: WebhookSubscription }) {
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  return webhookKindOf(webhook, projects);
 }
 
 function Owner({
@@ -257,6 +268,10 @@ function NewWebhookForm({
   );
   const [replacement, setReplacement] = useState<WebhookCustomHeadersInput>();
   const errors = fieldErrors(create.error);
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const [resource, setResource] = useState<NewKind>(
+    projects.length === 0 ? "workspace" : "team",
+  );
   return (
     <form
       aria-label="New webhook"
@@ -270,8 +285,9 @@ function NewWebhookForm({
       }}
     >
       <h3 className="text-[15px] font-semibold">New webhook</h3>
+      <KindFields chosen={resource} onChoose={setResource} errors={errors} />
       <WebhookFields
-        defaults={{ description: "", url: "", types: [], projectIds: [] }}
+        defaults={{ description: "", url: "", types: [], resource }}
         errors={errors}
       />
       <CustomHeadersField
@@ -294,6 +310,78 @@ function NewWebhookForm({
   );
 }
 
+const kinds = [
+  {
+    resource: "team",
+    label: "A team",
+    hint: "Every event of the team, while it is public and while it is private.",
+  },
+  {
+    resource: "workspace",
+    label: "The workspace",
+    hint: "The events of public teams, and events outside teams, such as labels and people.",
+  },
+] as const;
+
+type NewKind = (typeof kinds)[number]["resource"];
+
+function KindFields({
+  chosen,
+  onChoose,
+  errors,
+}: {
+  chosen: NewKind;
+  onChoose: (resource: NewKind) => void;
+  errors: ReadonlyMap<string, string>;
+}) {
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const id = useId();
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-1.5 text-[13px] font-medium">
+        Sends events of
+      </legend>
+      {kinds.map(({ resource, label, hint }) => (
+        <div key={resource} className="grid gap-0.5">
+          <label className="flex min-h-6 items-center gap-2 text-[13px]">
+            <input
+              type="radio"
+              name="resource"
+              value={resource}
+              checked={chosen === resource}
+              onChange={() => onChoose(resource)}
+              disabled={resource === "team" && projects.length === 0}
+              aria-describedby={`${id}-${resource}`}
+              className="m-0 size-6 shrink-0"
+            />
+            {label}
+          </label>
+          <p id={`${id}-${resource}`} className="pl-8 text-xs text-ink-muted">
+            {hint}
+          </p>
+          {resource === "team" ? (
+            <div className="pt-1.5 pl-8" hidden={chosen !== "team"}>
+              <SelectField
+                label="Team"
+                name="teamId"
+                required
+                disabled={chosen !== "team"}
+                error={errors.get("/teamId")}
+              >
+                {projects.map(({ id, name, key }) => (
+                  <option key={id} value={id}>
+                    {name} ({key})
+                  </option>
+                ))}
+              </SelectField>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </fieldset>
+  );
+}
+
 function WebhookFields({
   defaults,
   errors,
@@ -302,11 +390,13 @@ function WebhookFields({
     description: string;
     url: string;
     types: readonly string[];
-    projectIds: readonly string[];
+    resource: WebhookSubscription["resource"];
+    projectIds?: readonly string[] | undefined;
   };
   errors: ReadonlyMap<string, string>;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { projectIds, types, resource: kind } = defaults;
   return (
     <>
       <TextField
@@ -332,7 +422,7 @@ function WebhookFields({
         legend="Events"
         hint="None checked sends every event."
         name="types"
-        options={eventOptionsWith(defaults.types).map(({ pattern, label }) => ({
+        options={eventOptionsWith(types, kind).map(({ pattern, label }) => ({
           value: pattern,
           label,
           detail: pattern,
@@ -340,16 +430,18 @@ function WebhookFields({
         checked={defaults.types}
         error={errorAt(errors, "/filter/types")}
       />
-      <CheckboxGroup
-        legend="Teams"
-        hint="None checked sends the events of every team, and events outside teams."
-        name="projectIds"
-        options={projectOptionsWith(projects, defaults.projectIds).map(
-          ({ id, label, detail }) => ({ value: id, label, detail }),
-        )}
-        checked={defaults.projectIds}
-        error={errorAt(errors, "/filter/projectIds")}
-      />
+      {projectIds === undefined ? null : (
+        <CheckboxGroup
+          legend="Teams"
+          hint="None checked sends the events of every team, and events outside teams."
+          name="projectIds"
+          options={projectOptionsWith(projects, projectIds).map(
+            ({ id, label, detail }) => ({ value: id, label, detail }),
+          )}
+          checked={projectIds}
+          error={errorAt(errors, "/filter/projectIds")}
+        />
+      )}
     </>
   );
 }
@@ -426,8 +518,14 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
             <p className="break-all font-mono text-xs text-ink-muted">
               {webhook.url}
             </p>
+            <p className="min-w-0 break-words text-[13px] text-ink-muted">
+              <Kind webhook={webhook} />
+            </p>
             <p className="text-[13px] text-ink-muted">
-              Owner: <Owner webhook={webhook} />
+              {webhook.resource === "legacy" || webhook.resource === "agent"
+                ? "Owner"
+                : "Created by"}
+              : <Owner webhook={webhook} />
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -588,7 +686,14 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
     >
       <fieldset disabled={update.isPending} className="grid min-w-0 gap-4">
         <WebhookFields
-          defaults={{ ...opened, ...opened.filter }}
+          defaults={{
+            ...opened,
+            types: opened.filter.types,
+            projectIds:
+              opened.resource === "legacy"
+                ? opened.filter.projectIds
+                : undefined,
+          }}
           errors={errors}
         />
         <CustomHeadersField

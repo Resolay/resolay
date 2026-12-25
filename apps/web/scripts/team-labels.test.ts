@@ -17,6 +17,7 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Added to project",
     "Added to a project",
   ],
+  "/oauth-consent.ts": ["create and update tasks, projects, and task labels"],
   "/screens/team.tsx": ["Projects"],
   "/screens/task.tsx": ["Project", "Project:", "No project"],
   "/ui/task-compose-dialog.tsx": ["Project", "No project"],

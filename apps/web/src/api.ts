@@ -33,6 +33,7 @@ import {
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   listInvitesRoute,
+  listJoinableTeamsRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
   listMyChatIntegrationsRoute,
@@ -292,6 +293,12 @@ export const projectsQuery = queryOptions({
   },
 });
 
+export const joinableTeamsQuery = queryOptions({
+  queryKey: ["joinable-teams"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listJoinableTeamsRoute, { query: { limit: 200 }, signal }),
+});
+
 export function statusesQuery(key: ProjectKey) {
   return queryOptions({
     queryKey: ["projects", key, "statuses"],
@@ -417,14 +424,18 @@ export function taskTitleQuery(identifier: string) {
 
 export function activityQuery(
   userId: ActorId,
-  filters: Pick<ActivityQuery, "actorId" | "kind">,
+  filters: Pick<ActivityQuery, "actorId" | "kind" | "joined">,
 ) {
   return infiniteQueryOptions({
     queryKey: ["activity", userId, filters],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       api.request(listActivityRoute, {
-        query: { ...filters, cursor: pageParam ?? undefined },
+        query: {
+          ...filters,
+          joined: filters.joined ? "true" : "false",
+          cursor: pageParam ?? undefined,
+        },
         signal,
       }),
     getNextPageParam: (page) => page.nextCursor,
@@ -542,6 +553,12 @@ export const hasPasswordQuery = queryOptions({
     const me = await readMe(signal);
     return me.kind === "human" && me.hasPassword;
   },
+});
+
+export const sessionEndQuery = queryOptions({
+  queryKey: ["me", "session-end"],
+  queryFn: async ({ signal }) => (await readMe(signal)).session?.endsAt ?? null,
+  refetchInterval: 60 * 60 * 1000,
 });
 
 export const totpQuery = queryOptions({

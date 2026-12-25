@@ -6,6 +6,7 @@ import {
   type ReadValues,
   storeRead,
 } from "../db/pull-requests.ts";
+import { queryFailure } from "../db/query-failure.ts";
 import { systemActor } from "../events/log.ts";
 import type { AppDependencies } from "../http/app.ts";
 import { openedOrNull } from "../secret-box.ts";
@@ -16,8 +17,9 @@ const pageSize = 100;
 const titleMaxLength = 256;
 const closedReadMs = 30 * 24 * 60 * 60_000;
 const listEveryMs = 5 * 60_000;
+const listAgainMs = 60_000;
 const pollMs = 2_000;
-const decides = /^(APPROVED|CHANGES_REQUESTED)$/;
+const decides = /^(APPROVED|CHANGES_REQUESTED|DISMISSED)$/;
 const counted = /^(OWNER|MEMBER|COLLABORATOR)$/;
 const failed =
   /^(failure|timed_out|cancelled|action_required|startup_failure)$/;
@@ -94,7 +96,7 @@ export async function readDuePullRequest(
   dependencies: ReaderDependencies,
 ): Promise<boolean> {
   const { db, secretKey, listRepositories } = dependencies;
-  const claimed = await claimPullRequest(db);
+  const claimed = await claimPullRequest(db, dependencies.github);
   if (!claimed) return false;
   const { clientId, installationId, repository, row } = claimed;
   const privateKey = rsaKeyOf(openedOrNull(secretKey, claimed.privateKey));
@@ -117,41 +119,44 @@ export async function readDuePullRequest(
     return parsed.success ? parsed.data : null;
   };
   const pulls = `/pulls/${row.number}`;
-  const pull = await ask(pulls, Pull);
+  const here = Pull.refine((at) => at.githubRepositoryId === repositoryId);
+  const pull = await ask(pulls, here);
   const [first] = refused;
-  const missing =
-    first?.kind === "answered" && [403, 404].includes(first.status);
-  const moved = pull && pull.githubRepositoryId !== repositoryId;
-  if (first?.kind === "redirected" || moved) await listRepositories();
-  if (moved) return false;
+  const code = first?.kind === "answered" ? first.status : 0;
+  const missing = code === 403 || code === 404;
+  if (first?.kind === "redirected" || code === 200) await listRepositories();
   const commit = `/commits/${pull?.headSha ?? row.headSha}`;
   const pages = `?per_page=${pageSize}`;
   const reviews = await ask(`${pulls}/reviews${pages}`, Reviews);
   const runs = await ask(`${commit}/check-runs${pages}`, CheckRuns);
   const status = await ask(`${commit}/status`, Status);
-  if (refused.length > 0 && !missing) return false;
+  const failed = refused.length > 0 && !missing;
   const read = missing
     ? noDetails
     : { ...pull, ...reviews, ...runs, ...status, etags };
   const { state = row.state, closedAt = row.closedAt } = read;
   const closed = closedAt?.getTime() ?? Date.now();
   const over = state === "merged" || closed < Date.now() - closedReadMs;
-  const wait = state === "open" ? "5 minutes" : over ? null : "1 day";
-  return storeRead(db, row, read, wait, await systemActor(db));
+  const usual = failed || state === "open";
+  const wait = usual ? "5 minutes" : over ? null : "1 day";
+  const by = await systemActor(db);
+  return storeRead(db, row, failed ? null : read, wait, by);
 }
 
 export function startReader(dependencies: ReaderDependencies) {
   const stopped = new AbortController();
   const loop = (async () => {
-    for (let listedAt = 0; !stopped.signal.aborted; ) {
+    for (let listAt = 0; !stopped.signal.aborted; ) {
       try {
-        if (Date.now() - listedAt >= listEveryMs) {
-          listedAt = Date.now();
-          await dependencies.listRepositories();
+        if (Date.now() >= listAt) {
+          listAt = Date.now() + listAgainMs;
+          const listed = await dependencies.listRepositories();
+          if (listed) listAt += listEveryMs - listAgainMs;
         }
         if (await readDuePullRequest(dependencies)) continue;
       } catch (error) {
-        process.stderr.write(`github reader: ${String(error)}\n`);
+        const failure = queryFailure(error) ?? error;
+        process.stderr.write(`github reader: ${failure}\n`);
       }
       await sleep(pollMs, null, { signal: stopped.signal }).catch(() => {});
     }

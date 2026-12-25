@@ -43,6 +43,7 @@ import {
   capAccess,
   parseScope,
   scopeAnswerOf,
+  tokenScopesOf,
   within,
 } from "../../auth/oauth/access.ts";
 import {
@@ -227,15 +228,24 @@ function presentationOf(
 ): ClientPresentation | Refusal {
   const clientId = form.get("client_id");
   const clientSecret = form.get("client_secret");
+  const basic = authorization === undefined ? null : basicClient(authorization);
+  if ([clientId, basic?.clientId].some((id) => id?.includes("\0"))) {
+    return {
+      error: "invalid_request",
+      description: "Send a client_id without a NUL character.",
+    };
+  }
   if (authorization !== undefined) {
-    if (clientId !== undefined || clientSecret !== undefined) {
+    if (
+      clientSecret !== undefined ||
+      (clientId !== undefined && clientId !== basic?.clientId)
+    ) {
       return {
         error: "invalid_request",
         description:
-          "Authenticate with HTTP Basic or with client_id and client_secret, not both.",
+          "Authenticate with HTTP Basic or with client_id and client_secret, not both. With HTTP Basic, client_id must repeat the same client ID.",
       };
     }
-    const basic = basicClient(authorization);
     return basic ? { ...basic, via: "basic" } : { error: "invalid_client" };
   }
   return clientId === undefined
@@ -360,9 +370,13 @@ function requestedScopes(form: Form, entries: string[]): Scope[] | Refusal {
     return { error: "invalid_request", description: "grant_type is missing." };
   }
   if (grantType !== "client_credentials") return onlyClientCredentials;
-  const names = new Set(entries);
+  const names = new Set<string>(
+    (form.has("scope") ? entries : ["write"]).flatMap((name) =>
+      name === "write" ? tokenScopesOf.full : name,
+    ),
+  );
   if (names.size === 0) {
-    return { error: "invalid_request", description: "scope is missing." };
+    return { error: "invalid_request", description: "scope has no entry." };
   }
   const held = scopesHeldBy("agent");
   const known = Scope.options.filter((scope) => names.has(scope));
@@ -439,6 +453,8 @@ const pageTexts = {
   "access-exceeded": "The app did not ask for full access.",
   "agent-not-available":
     "Only a workspace admin can connect an app as an agent, and only as an active one. Nothing was connected. Start connecting again from the app.",
+  "agent-in-private-team":
+    "This agent has joined a private team that you have not joined, so only a workspace owner can connect an app as it. Nothing was connected. Start connecting again from the app.",
   "client-not-allowed":
     "A workspace admin decides which apps may connect to Resolay. Ask an admin to allow this one.",
 } as const;
@@ -812,7 +828,8 @@ function registerSignInRoutes(
       case "signed-out":
         return refusalPage(c, "signed-out", 401);
       case "agent-not-available":
-        return refusalPage(c, "agent-not-available", 403);
+      case "agent-in-private-team":
+        return refusalPage(c, issuance.outcome, 403);
       case "client-not-allowed":
         return refusalPage(c, "client-not-allowed");
     }

@@ -11,12 +11,15 @@ import {
   agentToken,
   createProject,
   personalToken,
+  setMember,
   setUpWorkspace,
   type Workspace,
+  withSessionsThatStay,
 } from "./fixtures.ts";
 import { storeGitHubApp } from "./github-fixtures.ts";
 import {
   heldTransaction,
+  holdQuery,
   runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
@@ -313,6 +316,7 @@ const writes: Write[] = [
     ({ eve }) => `teams/LEAD/members/${eve}`,
     () => ({ role: "member" }),
   ],
+  ["joining a Team", 404, "POST", () => "teams/LEAD/join"],
 ];
 
 function requestOf(
@@ -493,6 +497,19 @@ async function previewOf(administrator: Administrator): Promise<string> {
   return shown.preview;
 }
 
+async function teamWebhook(administrator: Administrator) {
+  const team = await made(administrator, "POST", "teams", {
+    key: "ENG",
+    name: "Engineering",
+  });
+  const added = await made(administrator, "POST", "webhooks", {
+    ...hook,
+    resource: "team",
+    teamId: team.id,
+  });
+  return { team, added };
+}
+
 const administrativeWrites: AdministrativeWrite[] = [
   [
     "changing the workspace",
@@ -540,6 +557,15 @@ const administrativeWrites: AdministrativeWrite[] = [
         path: `agents/${agent.id}`,
         body: { displayName: "Robot" },
       };
+    },
+  ],
+  [
+    "restoring a suspended agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return { method: "PATCH", path, body: { deactivated: false } };
     },
   ],
   [
@@ -730,9 +756,56 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
+    "adding a team webhook",
+    async (administrator) => {
+      const team = await made(administrator, "POST", "teams", {
+        key: "OPS",
+        name: "Operations",
+      });
+      return {
+        method: "POST",
+        path: "webhooks",
+        body: { ...hook, resource: "team", teamId: team.id },
+      };
+    },
+  ],
+  [
+    "adding a workspace webhook",
+    () => ({
+      method: "POST",
+      path: "webhooks",
+      body: { ...hook, resource: "workspace" },
+    }),
+  ],
+  [
     "changing a webhook",
     async (administrator) => {
       const added = await made(administrator, "POST", "webhooks", hook);
+      return {
+        method: "PATCH",
+        path: `webhooks/${added.id}`,
+        body: { description: "Build" },
+      };
+    },
+  ],
+  [
+    "changing a team webhook and repeating its team",
+    async (administrator) => {
+      const { team, added } = await teamWebhook(administrator);
+      return {
+        method: "PATCH",
+        path: `webhooks/${added.id}`,
+        body: { description: "Build", filter: { teamIds: [team.id] } },
+      };
+    },
+  ],
+  [
+    "changing a workspace webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", {
+        ...hook,
+        resource: "workspace",
+      });
       return {
         method: "PATCH",
         path: `webhooks/${added.id}`,
@@ -954,6 +1027,55 @@ const heldFirst: [
     },
   ],
   [
+    "adding a team webhook",
+    async (administrator) => {
+      const team = await made(administrator, "POST", "teams", {
+        key: "OPS",
+        name: "Operations",
+      });
+      return {
+        sent: {
+          method: "POST",
+          path: "webhooks",
+          body: { ...hook, resource: "team", teamId: team.id },
+        },
+        gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
+        row: team.id,
+      };
+    },
+  ],
+  [
+    "restoring a suspended agent in a Team",
+    async (administrator) => {
+      const { workspace } = administrator;
+      const agent = await made(administrator, "POST", "agents", bot);
+      const team = await createProject(workspace, workspace.admin, "ENG");
+      await setMember(workspace, "ENG", agent.id);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return {
+        sent: { method: "PATCH", path, body: { deactivated: false } },
+        gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
+        row: team.id,
+      };
+    },
+  ],
+  [
+    "changing a team webhook and repeating its team",
+    async (administrator) => {
+      const { team, added } = await teamWebhook(administrator);
+      return {
+        sent: {
+          method: "PATCH",
+          path: `webhooks/${added.id}`,
+          body: { description: "Build", filter: { teamIds: [team.id] } },
+        },
+        gate: "SELECT 1 FROM webhook_subscription WHERE id = $1 FOR UPDATE",
+        row: added.id,
+      };
+    },
+  ],
+  [
     "changing the role of a person",
     async ({ workspace }) => {
       const mia = await addUser(workspace, "mia");
@@ -1089,10 +1211,9 @@ test("deleting an identity provider and a change of its caller by a linked perso
 
 test("deleting an identity provider does not count a caller who is not linked to it", async () => {
   const context = await administrator();
-  await made(context, "POST", providers, {
-    ...provider,
-    passwordSignIn: false,
-  });
+  await made(context, "POST", providers, provider);
+  await withSessionsThatStay(context.workspace);
+  await made(context, "PATCH", "admin/auth-policy", { passwordSignIn: false });
   const unused = await made(context, "POST", providers, {
     ...provider,
     slug: "unused",
@@ -1135,6 +1256,9 @@ test("a replay checks the role of its caller again for each batch", async () => 
     waiters: [replay],
     blockedBy: gate.pid,
   });
+  const secondBatch = holdQuery(workspace, (text) =>
+    text.includes('from "event"'),
+  );
   const change = await heldTransaction(workspace);
   const demoted = change.query(
     "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
@@ -1146,7 +1270,8 @@ test("a replay checks the role of its caller again for each batch", async () => 
     atLeast: 2,
   });
   await gate.end("ROLLBACK");
-  await demoted;
+  await Promise.all([demoted, secondBatch.queried]);
+  secondBatch.resume();
   await untilWaitingOnALock(workspace, {
     waiters: [replay],
     blockedBy: change.pid,

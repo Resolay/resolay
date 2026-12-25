@@ -21,8 +21,10 @@ import {
   listUsersRoute,
   loginRoute,
   logoutRoute,
+  meRoute,
   type OidcIdentityProvider,
   sessionCookieName,
+  signInWithLinkTokenRoute,
   type User,
   unlinkIdentityRoute,
   updateAuthPolicyRoute,
@@ -913,6 +915,16 @@ async function passwordSignInOff(
 ): Promise<void> {
   const { config, prepared } = checklist;
   await check(
+    "The checklist's API session of the break-glass admin is opened with a sign-in link, so it stays",
+    async () => {
+      const { token } = await printedSignInLink(checklist);
+      await prepared.breakGlass.api.request(signInWithLinkTokenRoute, {
+        body: { token },
+      });
+      return "Signed in through the link";
+    },
+  );
+  await check(
     "An admin turns Password sign-in off under Settings > Administration > Security",
     () =>
       inWindow(checklist, async (page) => {
@@ -944,7 +956,13 @@ async function passwordSignInOff(
         ]);
         checklist.ledger.offRequestConfirmed = offRequestConfirmed;
         try {
-          await passwordSignIn.uncheck();
+          await passwordSignIn.click();
+          await page
+            .getByRole("button", {
+              name: expectedText.turnOffAndEndSessions,
+              exact: true,
+            })
+            .click();
           await passwordSignInIs(checklist, false);
         } finally {
           await offRequestConfirmed;
@@ -987,6 +1005,20 @@ async function openSignInLink(page: Page, link: string): Promise<void> {
   });
 }
 
+async function printedSignInLink(checklist: Checklist) {
+  const { config, prepared } = checklist;
+  const { email } = prepared.breakGlass.account;
+  const output = await runCommand(
+    variable("BREAK_GLASS_COMMAND"),
+    config.commands.breakGlass,
+    ["--email", email],
+  );
+  const parsed = breakGlassOutputOf(output, email, config.resolayUrl);
+  if (!parsed.ok) throw new Error(parsed.problem);
+  checklist.redact.alsoHide(parsed.token);
+  return parsed;
+}
+
 async function breakGlassSignInLink(
   checklist: Checklist,
   { check, notRun }: Recorder,
@@ -1011,15 +1043,7 @@ async function breakGlassSignInLink(
   }
   let link = "";
   await check("The break-glass command prints a sign-in link", async () => {
-    const output = await runCommand(
-      variable("BREAK_GLASS_COMMAND"),
-      config.commands.breakGlass,
-      ["--email", email],
-    );
-    const parsed = breakGlassOutputOf(output, email, config.resolayUrl);
-    if (!parsed.ok) throw new Error(parsed.problem);
-    checklist.redact.alsoHide(parsed.token);
-    link = parsed.link;
+    link = (await printedSignInLink(checklist)).link;
     return expectedText.breakGlassLinkIntro(email);
   });
   await inWindow(checklist, async (page) => {
@@ -1113,6 +1137,16 @@ async function providerChecks(
     await providerRun.secondAdminWindow?.context().close();
   }
   return checks;
+}
+
+async function signedInAgain(
+  { api, account }: SignedIn,
+  codes: TotpCodes,
+  signal: AbortSignal,
+): Promise<void> {
+  await api
+    .request(meRoute)
+    .catch(() => signInWithResolayApi(api, account, { codes, signal }));
 }
 
 async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
@@ -1252,8 +1286,14 @@ async function runSteps(checklist: Checklist): Promise<StepResult[]> {
     await eight.check(
       "Password sign-in is as it was before the run",
       async () => {
-        await restorePasswordSignIn(checklist.ledger);
-        return checklist.ledger.passwordSignInBefore ? "On" : "Off";
+        const { ledger } = checklist;
+        await restorePasswordSignIn(ledger);
+        await Promise.all(
+          ledger.sessions.map((session) =>
+            signedInAgain(session, ledger.totpCodes, interruption.signal),
+          ),
+        );
+        return ledger.passwordSignInBefore ? "On" : "Off";
       },
     );
     const people = [checklist.prepared.member, checklist.prepared.secondAdmin];
@@ -1329,6 +1369,19 @@ async function restore(
       restorePasswordSignIn(ledger),
     );
   }
+  const deadline = AbortSignal.timeout(60_000);
+  await Promise.all(
+    ledger.sessions.map((session) =>
+      signedInAgain(session, ledger.totpCodes, deadline).catch(
+        (error: unknown) =>
+          restored.push({
+            what: `The checklist's API session of ${session.user.email}`,
+            outcome: `not signed in again: ${redactedBrief(error, redact)}`,
+            ok: false,
+          }),
+      ),
+    ),
+  );
   if (ledger.stepsStarted) {
     for (const session of ledger.sessions) {
       if (session.user.breakGlass) continue;

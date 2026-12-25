@@ -13,7 +13,7 @@ import {
   updateChatIntegrationRoute,
   withTeamId,
 } from "@resolay/schema";
-import { and, asc, eq, gt, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, or, type SQL, sql } from "drizzle-orm";
 import { one, type Queryable } from "../../db/client.ts";
 import { holdCallerRole } from "../../db/locks.ts";
 import { projectFor, projectKeyIs } from "../../db/projects.ts";
@@ -291,6 +291,23 @@ export function registerChatIntegrationRoutes(
           .where(
             and(eq(chatPing.integrationId, id), eq(chatPing.state, "pending")),
           );
+      }
+      if (url !== undefined) {
+        for (const messages of [chatDelivery, chatPing]) {
+          await tx
+            .update(messages)
+            .set({ nextAttemptAt: sql`now()` })
+            .where(
+              and(
+                eq(messages.integrationId, id),
+                eq(messages.state, "pending"),
+                or(
+                  isNotNull(messages.lastStatus),
+                  isNotNull(messages.lastError),
+                ),
+              ),
+            );
+        }
       }
       const [row] = await tx
         .update(chatIntegration)
