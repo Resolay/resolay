@@ -46,6 +46,14 @@ function isTrusted(proxies: TrustedProxies, address: string): boolean {
   return proxies.check(address, isIP(address) === 4 ? "ipv4" : "ipv6");
 }
 
+export function sameNetwork(one: string, other: string): boolean {
+  const address = one.replace(/^::ffff:(?=\d+\.)/i, "");
+  const network = new BlockList();
+  if (isIP(address) === 6) network.addSubnet(address, 64, "ipv6");
+  else network.addAddress(address, "ipv4");
+  return isTrusted(network, other);
+}
+
 export function clientAddress(
   proxies: TrustedProxies,
   peer: string | null,

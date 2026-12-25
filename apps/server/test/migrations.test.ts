@@ -2251,7 +2251,7 @@ test("the pull request notifications migration adds pullRequests on by default t
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0053_workspace_roles"),
+    migrationsFolder: migrationsUpTo("0054_github_webhook"),
   });
   const {
     rows: [person],

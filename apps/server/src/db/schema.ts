@@ -1768,6 +1768,7 @@ export const githubApp = pgTable(
     installationId: bigint({ mode: "number" }),
     privateKey: bytea().notNull(),
     webhookSecrets: bytea().notNull(),
+    webhookSeenAt: instant(),
     listedAt: instant(),
   },
   (table) => [check("github_app_singleton", sql`${table.id} = 1`)],

@@ -1,5 +1,5 @@
 {
-  "id": "b272d439-44ca-44d2-996d-d540ec080f89",
+  "id": "067f2986-a231-47c2-b98f-96eee2462c3b",
   "prevId": "2d21807c-214d-4211-b728-7e3696233e7c",
   "version": "7",
   "dialect": "postgresql",
@@ -1922,6 +1922,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "webhook_seen_at": {
+          "name": "webhook_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "listed_at": {
           "name": "listed_at",
           "type": "timestamp with time zone",
@@ -2584,18 +2590,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pull_request_url": {
-          "name": "pull_request_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pull_request_head_sha": {
-          "name": "pull_request_head_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2683,34 +2677,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "notification_pr_checks_failed": {
-          "name": "notification_pr_checks_failed",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "pull_request_url",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"notification\".\"type\" = 'pullRequestChecksFailed'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -2782,7 +2748,7 @@
       "checkConstraints": {
         "notification_type": {
           "name": "notification_type",
-          "value": "\"notification\".\"type\" IN ('taskAssignedToYou', 'taskDelegatedToYou', 'taskReturnedToYou', 'taskUnassignedFromYou', 'taskMention', 'taskCommentMention', 'taskNewComment', 'taskStatusChanged', 'taskPriorityUrgent', 'taskUnblocked', 'pullRequestMerged', 'pullRequestClosed', 'pullRequestChecksFailed', 'pullRequestChangesRequested', 'pullRequestApproved')"
+          "value": "\"notification\".\"type\" IN ('taskAssignedToYou', 'taskDelegatedToYou', 'taskReturnedToYou', 'taskUnassignedFromYou', 'taskMention', 'taskCommentMention', 'taskNewComment', 'taskStatusChanged', 'taskPriorityUrgent', 'taskUnblocked')"
         }
       },
       "isRLSEnabled": false

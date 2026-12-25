@@ -66,7 +66,7 @@ export const auditEntryTypes = {
   githubDisconnect:
     "A workspace owner disconnected the server from its GitHub App, which deleted its key, secrets, and repositories.",
   githubSecretChange:
-    "A workspace owner replaced the GitHub App's private key.",
+    "A workspace owner replaced the GitHub App's private key or webhook secret.",
 } as const;
 
 export type AuditEntryType = keyof typeof auditEntryTypes;

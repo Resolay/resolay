@@ -20,12 +20,20 @@ const secondsPerHour = 3600;
 
 const roundingTolerance = 1e-6;
 
-export function addressBucket(ip: string | null): Bucket {
+function addressKey(kind: string, ip: string | null): SQL {
   const address = failureLimitAddress(sql`${ip}::inet`);
+  return sql`${kind}::text || ':' || coalesce(${address}::text, '')`;
+}
+
+export function addressBucket(ip: string | null): Bucket {
   return {
-    key: sql`'ip:' || coalesce(${address}::text, '')`,
+    key: addressKey("ip", ip),
     requestsPerHour: requestsPerHour.unauthenticated,
   };
+}
+
+export function refusedDeliveryBucket(ip: string | null): Bucket {
+  return { key: addressKey("github-webhook", ip), requestsPerHour: 60 };
 }
 
 export function bucketOf(
@@ -59,11 +67,7 @@ export type Spend = {
   resetAt: number;
 } & ({ allowed: true } | { allowed: false; retryAfterSeconds: number });
 
-export async function spendRequest(
-  db: Queryable,
-  bucket: Bucket & { burst?: number },
-  now: Date,
-): Promise<Spend> {
+function levelsOf(bucket: Bucket & { burst?: number }, now: Date) {
   const limit = bucket.burst ?? bucket.requestsPerHour;
   const at = sql`${now.toISOString()}::timestamptz`;
   const drained = (row: "b" | "old") => {
@@ -72,6 +76,27 @@ export async function spendRequest(
   };
   const fits = (row: "b" | "old") =>
     sql`${drained(row)} + 1 <= ${limit}::int + ${roundingTolerance}::double precision`;
+  return { limit, at, drained, fits };
+}
+
+export async function isSpent(
+  db: Queryable,
+  bucket: Bucket,
+  now: Date,
+): Promise<boolean> {
+  const { fits } = levelsOf(bucket, now);
+  const { rows } = await db.execute(
+    sql`SELECT FROM ${rateLimitBucket} AS b WHERE b.key = ${bucket.key} AND NOT ${fits("b")}`,
+  );
+  return rows.length > 0;
+}
+
+export async function spendRequest(
+  db: Queryable,
+  bucket: Bucket & { burst?: number },
+  now: Date,
+): Promise<Spend> {
+  const { limit, at, drained, fits } = levelsOf(bucket, now);
   const { rows } = await db.execute<{
     level: number;
     levelAt: number;
