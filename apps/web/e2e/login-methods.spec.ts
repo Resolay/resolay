@@ -141,7 +141,7 @@ async function turnOffIn(page: Page) {
   return { passwordSignIn, response };
 }
 
-test("an owner turns password sign-in off after a dialog names the sessions that end, keeps a single sign-on session while a password session ends, and invites and the sign-in page then ask for single sign-on", async ({
+test("the break-glass admin turns password sign-in off after a dialog names the sessions that end, is asked to sign in again while a single sign-on session stays, and invites and the sign-in page then ask for single sign-on", async ({
   page,
   browser,
 }) => {
@@ -169,7 +169,12 @@ test("an owner turns password sign-in off after a dialog names the sessions that
       await owner.keyboard.press("Escape");
       await expect(asOwner.passwordSignIn).toBeChecked();
 
-      const { passwordSignIn, response } = await turnOffIn(owner);
+      const saved = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
+      await asAdmin.passwordSignIn.click();
+      await asAdmin.confirmation
+        .getByRole("button", { name: "Turn off and end sessions" })
+        .click();
+      const response = await saved;
       expect(response.status()).toBe(200);
       const answer = await response.json();
       expect(answer).toMatchObject({
@@ -177,8 +182,13 @@ test("an owner turns password sign-in off after a dialog names the sessions that
         passwordSessions: { sessions: 0, people: 0, includesYours: false },
       });
       expect(answer.sessionsEnded).toBeGreaterThan(0);
+      await expect(
+        page
+          .getByRole("dialog", { name: "Sign in again" })
+          .getByRole("link", { name: `Continue with ${displayName}` }),
+      ).toBeVisible();
       await owner.reload();
-      await expect(passwordSignIn).not.toBeChecked();
+      await expect(asOwner.passwordSignIn).not.toBeChecked();
 
       await page.reload();
       await expect(
