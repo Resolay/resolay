@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { AuditEntry, page, problemType } from "@resolay/schema";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { githubLink } from "../src/github/client.ts";
 import { readDuePullRequest } from "../src/github/reader.ts";
@@ -602,6 +602,60 @@ test("a fifth delivery beside four in work answers 503 while other requests are 
   await gate.end("COMMIT");
 
   expect(await Promise.all(four)).toEqual([202, 202, 202, 202]);
+  expect(await statusOf()).toBe(202);
+});
+
+test("a delivery whose body is not complete after 10 seconds answers 408 and leaves its place to another one", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { app, statusOf } = await serverWithWebhook();
+  let answered = 0;
+  const slow = (length: Record<string, string>) => {
+    const waiting = Promise.withResolvers<void>();
+    let sent = false;
+    const body = new ReadableStream({
+      pull: (controller) => {
+        if (sent) {
+          waiting.resolve();
+          return new Promise(() => {});
+        }
+        sent = true;
+        controller.enqueue(new Uint8Array(8));
+      },
+    });
+    const headers = { ...length, "x-hub-signature-256": signatureOf("") };
+    const status = Promise.resolve(
+      app.request(
+        new Request(`https://resolay.test${webhookPath}`, {
+          method: "POST",
+          headers,
+          body,
+          duplex: "half",
+        } as RequestInit),
+      ),
+    ).then((response) => {
+      answered += 1;
+      return response.status;
+    });
+    return { status, waiting: waiting.promise };
+  };
+  const four = [
+    { "content-length": "16" },
+    { "content-length": "16" },
+    { "transfer-encoding": "chunked" },
+    { "transfer-encoding": "chunked" },
+  ].map(slow);
+  await Promise.all(four.map(({ waiting }) => waiting));
+
+  expect(await statusOf()).toBe(503);
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect([answered, await statusOf()]).toEqual([0, 503]);
+  await vi.advanceTimersByTimeAsync(1);
+
+  const statuses = await Promise.all(four.map(({ status }) => status));
+  expect(statuses).toEqual([408, 408, 408, 408]);
   expect(await statusOf()).toBe(202);
 });
 

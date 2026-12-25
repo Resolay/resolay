@@ -61,6 +61,7 @@ GitHub shows the answer to each delivery under **Advanced** in the app's setting
 | `400`  | The delivery is not JSON. Choose **New secret**, which also sets the format.                                              |
 | `401`  | The signature does not match. Choose **New secret**.                                                                      |
 | `404`  | The server is not connected to GitHub.                                                                                    |
+| `408`  | The delivery did not arrive completely within 10 seconds.                                                                 |
 | `413`  | The delivery is larger than 2 MiB.                                                                                        |
 | `429`  | The address sent 60 wrong signatures within an hour. Choose **New secret**. The address can deliver again after a minute. |
 | `503`  | The server is working on four other deliveries.                                                                           |

@@ -18,6 +18,7 @@ import { withinDefaultLimit } from "../request-body-limit.ts";
 export const githubWebhookPath = "/integrations/github/webhook";
 
 const deliveriesAtOnce = 4;
+const bodyDeadlineMs = 10_000;
 const signaturePattern = /^sha256=([0-9a-f]{64})$/;
 const changesList = /^(repository|installation|installation_repositories)$/;
 const changesPullRequest = /^(pull_request|pull_request_review|check_suite)$/;
@@ -42,10 +43,17 @@ export function registerGitHubWebhook(
     const refusals = refusedDeliveryBucket(clientInfo(c).ip);
     if (await isSpent(db, refusals, now())) return problem(c, "rate-limited");
     let body = Buffer.alloc(0);
-    const tooLarge = await withinDefaultLimit(c, async () => {
-      body = Buffer.from(await c.req.arrayBuffer());
-    });
-    if (tooLarge) return tooLarge;
+    const late = Promise.withResolvers<Response>();
+    const deadline = setTimeout(() => {
+      late.resolve(c.body(null, 408, { connection: "close" }));
+    }, bodyDeadlineMs);
+    const refused = await Promise.race([
+      late.promise,
+      withinDefaultLimit(c, async () => {
+        body = Buffer.from(await c.req.arrayBuffer());
+      }),
+    ]).finally(() => clearTimeout(deadline));
+    if (refused) return refused;
     const at = now();
     if (!isSigned(secretKey, webhookSecrets, body, signature, at.getTime())) {
       await spendRequest(db, refusals, at);
