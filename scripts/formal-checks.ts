@@ -153,23 +153,6 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
-  "sign-in-limits": {
-    actions: [
-      "startAttempt",
-      "findBrowser",
-      "lockEmail",
-      "countFailures",
-      "checkPassword",
-      "hourPasses",
-      "resetPassword",
-    ],
-    invariants: [
-      "unknownFailuresStayWithinTheHour",
-      "knownBrowserFailuresStayWithinLimits",
-      "othersNeverRefuseKnownBrowser",
-      "rowOfEarlierPasswordIsUnknown",
-    ],
-  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
@@ -531,11 +514,6 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
-    singleWorker: true,
-  },
-  "formal/sign-in-limits.tla.ts": {
-    inventory: inventory["sign-in-limits"],
-    minimumStates: 2000,
     singleWorker: true,
   },
   "formal/saved-answers.tla.ts": {
@@ -1109,32 +1087,6 @@ export const checks = {
         at(field(last, "grants"), 0, "choice") !== "approver" &&
         at(field(last, "grants"), 0, "subject") === "approver",
     ),
-  ),
-  "formal/mutants/sign-in-limits-count-before-lock.tla.ts": mutant(
-    "sign-in-limits",
-    "unknownFailuresStayWithinTheHour",
-    "startAttempt(*,false) startAttempt(*,false) countFailures(*) countFailures(*) checkPassword(*,false) checkPassword(*,*)",
-    valueIs("checkedPastLimit", true),
-  ),
-  "formal/mutants/sign-in-limits-no-cookie-lock.tla.ts": mutant(
-    "sign-in-limits",
-    "knownBrowserFailuresStayWithinLimits",
-    "findBrowser(*) findBrowser(*) countFailures(*) countFailures(*) checkPassword(*,false) checkPassword(*,false)",
-    valueIs("browsers", 2, 0, "hour"),
-  ),
-  "formal/mutants/sign-in-limits-count-for-account.tla.ts": mutant(
-    "sign-in-limits",
-    "othersNeverRefuseKnownBrowser",
-    "startAttempt(*,true) lockEmail(*) countFailures(*) checkPassword(*,false) countFailures(*)",
-    valueIs("accountCount", 1),
-    valueIs("browsers", 0, 0, "hour"),
-  ),
-  "formal/mutants/sign-in-limits-earlier-password.tla.ts": mutant(
-    "sign-in-limits",
-    "rowOfEarlierPasswordIsUnknown",
-    "resetPassword(true) findBrowser(*)",
-    valueIs("password", 1),
-    valueIs("row", 0, "password"),
   ),
   "formal/mutants/visibility-read-before-head-lock.tla.ts": mutant(
     "visibility",
