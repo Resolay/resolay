@@ -41,7 +41,7 @@ import {
   turnOffTotp,
 } from "../../auth/totp.ts";
 import type { Transaction } from "../../db/client.ts";
-import { lockUserAccount, lockUserAccounts } from "../../db/locks.ts";
+import { lockUserAccount } from "../../db/locks.ts";
 import { actor, appUser, userRecoveryCode, userTotp } from "../../db/schema.ts";
 import { usersQuery } from "../../db/users.ts";
 import type { AppDependencies } from "../app.ts";
@@ -384,7 +384,9 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
-      await lockUserAccounts(tx, [id, auth.user.id], "change");
+      if (id.toLowerCase() <= auth.user.id) {
+        await lockUserAccount(tx, id, "change");
+      }
       await holdScope(tx, auth.caller);
       const [target] = await usersQuery(tx)
         .where(eq(actor.id, id))

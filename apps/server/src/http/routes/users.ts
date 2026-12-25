@@ -34,7 +34,7 @@ import { inviteUnexpiredNow } from "../../db/invites.ts";
 import {
   lockAccountForChange,
   lockNotificationFanOut,
-  lockUserAccounts,
+  lockUserAccount,
 } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import {
@@ -308,7 +308,9 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      await lockUserAccounts(tx, [id, auth.user.id], "change");
+      if (id.toLowerCase() <= auth.user.id) {
+        await lockUserAccount(tx, id, "change");
+      }
       await holdScope(tx, auth.caller);
       await lockAccountForChange(tx, id, "human");
       const row = await findUserRow(tx, id);
