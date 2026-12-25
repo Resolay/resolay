@@ -1090,7 +1090,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
 function HandoffNote({ item }: { item: ChangeTimelineItem }) {
   if (item.handoff === null) return null;
   return item.handoff.deletedAt === null ? (
-    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px] max-lg:[&_.markdown]:wrap-anywhere">
+    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
       <Markdown source={item.handoff.body} />
     </div>
   ) : (
@@ -1203,7 +1203,7 @@ function Activity({
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
-      <ol className="mt-3 grid gap-3">
+      <ol className="mt-3 grid gap-3 wrap-anywhere">
         {rowsOf(items).map((row) => (
           <li
             key={keyOf(row)}
@@ -1647,8 +1647,8 @@ export function CommentForm({
   };
   const comment = useMutation({
     mutationFn: (text: string) => {
-      const key = sendKeys.get(slot + text) ?? idempotencyKey();
-      sendKeys.set(slot + text, key);
+      const key = sendKeys.get(`${slot} ${text}`) ?? idempotencyKey();
+      sendKeys.set(`${slot} ${text}`, key);
       return api.request(createCommentRoute, {
         params: { ref: identifier },
         body: { body: text, parentId: reply?.to ?? null },
@@ -1662,7 +1662,7 @@ export function CommentForm({
       restoreCommentDraft(me.id, slot, sent);
     },
     onSuccess: async (_, sent) => {
-      sendKeys.delete(slot + sent);
+      sendKeys.delete(`${slot} ${sent}`);
       if (keptCommentDraft(me.id, slot) === sent)
         keepCommentDraft(me.id, slot, "");
       if (typed.current === sent) {

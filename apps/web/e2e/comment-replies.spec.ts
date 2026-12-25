@@ -19,7 +19,14 @@ const offline =
 const lost =
   "This task cannot be found, or you no longer have access to it. Your comment was not sent.";
 
-async function newDiscussion() {
+const wide = [
+  "x".repeat(200),
+  `\`\`\`\n${"code ".repeat(60)}\n\`\`\``,
+  `| ${"heading | ".repeat(12)}\n|${"---|".repeat(12)}\n| ${"cell | ".repeat(12)}`,
+  `- [ ] Sow\n\n  \`\`\`\n  ${"seed ".repeat(60)}\n  \`\`\``,
+].join("\n\n");
+
+async function newDiscussion(writerName?: string) {
   const { api } = await workspace();
   const suffix = randomBytes(3).toString("hex").toUpperCase();
   const team = await api.request(createProjectRoute, {
@@ -30,7 +37,7 @@ async function newDiscussion() {
     },
   });
   const reader = await newReader(api, team);
-  const writer = await newReader(api, team);
+  const writer = await newReader(api, team, writerName);
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: team.id, title: `Plan the garden ${suffix}` },
   });
@@ -311,3 +318,36 @@ test("a link to a reply marks it in its thread, and a reply to a hand-off note s
   await expect(threads(page).last()).toContainText("Reply to an earlier entry");
   await expect(threads(page).last()).toContainText("Thanks for taking over.");
 });
+
+for (const place of ["comment", "reply", "description"] as const) {
+  test(`wide content in a ${place} stays inside the page at 390 px, and code and tables scroll by keyboard`, async ({
+    page,
+  }) => {
+    const discussion = await newDiscussion(
+      place === "description" ? undefined : "W".repeat(60),
+    );
+    const { api, writer, task, say, first } = discussion;
+    if (place === "description")
+      await api.request(updateTaskRoute, {
+        params: { ref: task.identifier },
+        body: { description: wide },
+      });
+    else await say(writer, wide, place === "reply" ? first.id : null);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, discussion);
+    const table = page.getByRole("table");
+    await expect(table).toBeVisible();
+    await replyButton(page).click();
+    await expect(replyBox(page)).toBeFocused();
+    await expectNoHorizontalScroll(page);
+    if (place === "description") return;
+    for (const area of [page.locator("pre").first(), table]) {
+      await area.focus();
+      await expect(area).toBeFocused();
+      await page.keyboard.press("ArrowRight");
+      await expect
+        .poll(() => area.evaluate((element) => element.scrollLeft))
+        .toBeGreaterThan(0);
+    }
+  });
+}
