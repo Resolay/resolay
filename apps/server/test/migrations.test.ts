@@ -60,6 +60,15 @@ const pullRequestTables = readFileSync(
   "utf8",
 );
 
+const [githubAppTable = "", githubRepositoryTable = ""] = readFileSync(
+  join(migrationsFolder, "0050_github_connection.sql"),
+  "utf8",
+).split("--> statement-breakpoint");
+const pullRequestDetailColumns = readFileSync(
+  join(migrationsFolder, "0051_github_reader.sql"),
+  "utf8",
+);
+
 async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   const previous = await createDatabase("empty");
   await migrate(drizzle({ client: previous.pool }), {
@@ -67,6 +76,9 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   });
   await previous.pool.query(rateLimitBucketTable);
   await previous.pool.query(pullRequestTables);
+  await previous.pool.query(githubAppTable);
+  await previous.pool.query(githubRepositoryTable);
+  await previous.pool.query(pullRequestDetailColumns);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
@@ -93,6 +105,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
 async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("DROP TABLE task_pull_request, pull_request");
+  await pool.query("DROP TABLE github_repository, github_app");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
