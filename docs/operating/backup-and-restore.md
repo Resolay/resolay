@@ -3,7 +3,7 @@
 A backup of Resolay has two parts, and a restore needs both:
 
 - **A dump of the database.** Everything Resolay stores is in Postgres.
-- **`RESOLAY_SECRET_KEY`.** The key encrypts identity provider client secrets, webhook signing secrets and custom header values, chat integration URLs, the Web Push private key, and each push subscription's endpoint and keys. Email unsubscribe links are derived from it.
+- **`RESOLAY_SECRET_KEY`.** The key encrypts identity provider client secrets, webhook signing secrets and custom header values, the GitHub App's private key and webhook secrets, chat integration URLs, the Web Push private key, and each push subscription's endpoint and keys. Email unsubscribe links are derived from it.
 
 Keep the key apart from the dumps, in your secret store. A dump without the key exposes none of the encrypted values. The Web Push key pair is in the database, so it needs no separate backup.
 
@@ -198,7 +198,7 @@ Resolay has no restore mode. It keeps no list of what changed after the backup, 
 
 One rule makes this safe. Until you have finished, Resolay stays closed and sends nothing: the server runs in the `api` role of step 7, and the reverse proxy is stopped or limited. Do not start the normal role or a separate worker earlier. Some changes only the person concerned can make, such as their personal chat channel. Let that person in through the limited proxy while the server is still in the `api` role.
 
-While Resolay is closed, use the `resolay-server admin` [commands](server-commands.md) through `docker compose exec resolay`, and the API on the host at `http://127.0.0.1:3000` with an admin's personal access token that has full access.
+While Resolay is closed, use the `resolay-server admin` [commands](server-commands.md) through `docker compose exec resolay`, and the API on the host at `http://127.0.0.1:3000` with a workspace owner's personal access token that has full access.
 
 The table lists the kinds of change that are known to matter. It is not complete.
 
@@ -238,21 +238,22 @@ Keep `RESOLAY_PUBLIC_URL` the same. Another public URL changes the single sign-o
 
 With a new `RESOLAY_SECRET_KEY`, Resolay starts, but it cannot read any value that the lost key encrypted. Replace each one:
 
-1. Sign in as an admin. Single sign-on fails until step 2, because the server cannot read the client secret of any identity provider. While password sign-in is off, print a [break-glass](../sign-in/break-glass.md) sign-in link and sign in with it.
+1. Sign in as a workspace owner. Single sign-on fails until step 2, because the server cannot read the client secret of any identity provider. While password sign-in is off, print a [break-glass](../sign-in/break-glass.md) sign-in link for a workspace owner and sign in with it.
 2. Set the client secret of each identity provider again, with **Replace secret** under **Settings > Administration > Security**.
-3. Set the URL of each chat integration again, with `PATCH /api/v1/chat-integrations/{id}` and `{ "url": "…" }`. Send only the URL. The request changes nothing else, so an integration that someone paused stays paused. Only its owner can change a personal channel, so each person sends the same request for their own.
-4. Resume the chat integrations that the lost key stopped, one at a time. Each failed send counted against the integration, and after the fourth one Resolay disabled it with the `disabledReason` `failing`. `GET /api/v1/projects/{key}/chat-integrations` and `GET /api/v1/me/chat-integrations` show the reason of each one.
+3. If the server is connected to a GitHub App, replace its [private key](../integrations/github.md#replace-the-private-key) first and then choose **New secret** to replace its [webhook secret](../integrations/github.md#replace-the-webhook-secret), under **Settings > Administration > GitHub**.
+4. Set the URL of each chat integration again, with `PATCH /api/v1/chat-integrations/{id}` and `{ "url": "…" }`. Send only the URL. The request changes nothing else, so an integration that someone paused stays paused. Only its owner can change a personal channel, so each person sends the same request for their own.
+5. Resume the chat integrations that the lost key stopped, one at a time. Each failed send counted against the integration, and after the fourth one Resolay disabled it with the `disabledReason` `failing`. `GET /api/v1/projects/{key}/chat-integrations` and `GET /api/v1/me/chat-integrations` show the reason of each one.
    - Leave an integration alone when its reason is `paused`. A person paused it on purpose.
    - Resume an integration whose reason is `failing` with `PATCH /api/v1/chat-integrations/{id}` and `{ "disabledReason": null }`, after you checked that it failed because of the key. Resuming drops the messages that queued up, and the integration posts again from the events that follow.
-5. Enter again the [custom headers](../webhooks.md#custom-headers) of each webhook that has them. Until then its deliveries fail. Rotate the signing secret of each webhook once with **Rotate secret** on the webhook's page under **Settings > Administration > Webhooks**, and give the new secret to its receiver. The rotation discards the secret that the lost key encrypted, so deliveries use only the new secret. A rotation does not turn a webhook on or off.
-6. Turn on again the webhooks that the lost key stopped, one at a time. The webhook's page says why a webhook is off. Use **Enabled** only when the page says that Resolay disabled the webhook after failures, and leave a webhook that an admin turned off as it is.
-7. Replace the Web Push key pair. The command also deletes every push subscription:
+6. Enter again the [custom headers](../webhooks.md#custom-headers) of each webhook that has them. Until then its deliveries fail. Rotate the signing secret of each webhook once with **Rotate secret** on the webhook's page under **Settings > Administration > Webhooks**, and give the new secret to its receiver. The rotation discards the secret that the lost key encrypted, so deliveries use only the new secret. A rotation does not turn a webhook on or off.
+7. Turn on again the webhooks that the lost key stopped, one at a time. The webhook's page says why a webhook is off. Use **Enabled** only when the page says that Resolay disabled the webhook after failures, and leave a webhook that an admin turned off as it is.
+8. Replace the Web Push key pair. The command also deletes every push subscription:
 
    ```sh
    docker compose exec resolay resolay-server admin rotate-vapid-key
    ```
 
-8. Ask each person to open Resolay again, so that their browser registers for push again.
+9. Ask each person to open Resolay again, so that their browser registers for push again.
 
 Unsubscribe links in emails that were sent before the restore stop working. People turn notification emails off under **Settings > Notifications** instead.
 
