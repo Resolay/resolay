@@ -5837,7 +5837,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The project of an `allTasks` view. Null for the other view types."
+            "description": "The project of an `allTasks`, `activeTasks` or `backlog` view. Null for the other view types."
           },
           "preferences": {
             "$ref": "#/components/schemas/ViewPreferencesValues"
@@ -5887,12 +5887,14 @@
         "type": "string",
         "enum": [
           "allTasks",
+          "activeTasks",
+          "backlog",
           "myTasks",
           "myTasksCreatedByMe",
           "myTasksSubscribedTo",
           "myTasksActivity"
         ],
-        "description": "`allTasks` is a project's task view. The others are the tabs of My tasks."
+        "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks."
       },
       "ViewPreferencesValues": {
         "type": "object",
@@ -5964,6 +5966,164 @@
                 "type": "string",
                 "enum": [
                   "allTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
+                  },
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "project": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  {
+                    "description": "A project key, or a key the project used before."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences",
+              "project"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "activeTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
+                  },
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "project": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  {
+                    "description": "A project key, or a key the project used before."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences",
+              "project"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "backlog"
                 ]
               },
               "preferences": {
@@ -6284,7 +6444,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Each view type takes only its own keys and values. `allTasks` needs `project`, and the other view types take none."
+        "description": "Each view type takes only its own keys and values. `allTasks`, `activeTasks` and `backlog` need `project`, and the other view types take none."
       },
       "UpdateViewPreferences": {
         "type": "object",
@@ -24754,7 +24914,7 @@
               "$ref": "#/components/schemas/ViewType"
             },
             "required": true,
-            "description": "`allTasks` is a project's task view. The others are the tabs of My tasks.",
+            "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks.",
             "name": "viewType",
             "in": "query"
           },
@@ -24765,12 +24925,12 @@
                   "$ref": "#/components/schemas/ProjectKey"
                 },
                 {
-                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, `activeTasks` and `backlog`, and refused for the other view types."
                 }
               ]
             },
             "required": false,
-            "description": "For allTasks, provide either project or team. Other views take neither.",
+            "description": "For allTasks, activeTasks and backlog, provide either project or team. Other views take neither.",
             "name": "project",
             "in": "query"
           },
@@ -24781,12 +24941,12 @@
                   "$ref": "#/components/schemas/ProjectKey"
                 },
                 {
-                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, `activeTasks` and `backlog`, and refused for the other view types."
                 }
               ]
             },
             "required": false,
-            "description": "Alias for project. For allTasks, provide either project or team. Other views take neither.",
+            "description": "Alias for project. For allTasks, activeTasks and backlog, provide either project or team. Other views take neither.",
             "name": "team",
             "in": "query"
           }

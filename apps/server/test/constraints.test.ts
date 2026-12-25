@@ -484,7 +484,7 @@ describe("view preferences constraints", () => {
     return { insert, projectId, userId: rows[0].actor_id as string };
   }
 
-  test("a user record has its owner and a workspace record has none, a project's task view has its project and no other view has one, and types and view types are known", async () => {
+  test("a user record has its owner and a workspace record has none, each task view of a project has its project and no other view has one, and types and view types are known", async () => {
     const { insert, projectId, userId } = await viewPreferencesSetup();
     await expect(insert("user", "myTasks", {})).rejects.toThrow(
       /view_preferences_owner/,
@@ -492,9 +492,14 @@ describe("view preferences constraints", () => {
     await expect(insert("workspace", "myTasks", { userId })).rejects.toThrow(
       /view_preferences_owner/,
     );
-    await expect(insert("workspace", "allTasks", {})).rejects.toThrow(
-      /view_preferences_project/,
-    );
+    for (const viewType of ["allTasks", "activeTasks", "backlog"]) {
+      await expect(insert("workspace", viewType, {})).rejects.toThrow(
+        /view_preferences_project/,
+      );
+      await expect(
+        insert("workspace", viewType, { projectId }),
+      ).resolves.toMatchObject({ rowCount: 1 });
+    }
     await expect(insert("workspace", "myTasks", { projectId })).rejects.toThrow(
       /view_preferences_project/,
     );
