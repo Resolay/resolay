@@ -164,7 +164,7 @@ export function createMcpServer(
     "get_task",
     {
       description:
-        "Get a task by its identifier or ID, with `include` naming any of relay, graph, and comments.",
+        "Get a task by its identifier or ID, with `include` naming any of relay, graph, comments, and pullRequests.",
       inputSchema: z.object({
         id: getTaskRoute.request.params.shape.ref,
         ...getTaskRoute.request.query.shape,
@@ -206,7 +206,8 @@ export function createMcpServer(
   register(
     "save_task",
     {
-      description: "Create a task, or update the task named by `id`.",
+      description:
+        "Create a task, or update the task named by `id`. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
