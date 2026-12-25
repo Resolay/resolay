@@ -1071,6 +1071,56 @@ test.each([
   expect(await device.projectsShownOffline()).toEqual({ data: now });
 });
 
+test("an answer that was on its way when a team left the list is not saved", async () => {
+  const device = await adaSignedIn();
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data: [{ id: "orchard" }, { id: "garden" }] }),
+  );
+  await device.openProjects();
+  await device.failures();
+  const task = holdNext(device.answer, async () => Response.json({}));
+  const opened = device.open("/api/v1/tasks/GAR-1");
+  await task.reached;
+  const now = { data: [{ id: "orchard" }] };
+  device.answer.mockResolvedValueOnce(Response.json(now));
+  await device.openProjects();
+  await device.failures();
+
+  task.release();
+  await opened;
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson().sort()).toEqual([
+    "/api/v1/me",
+    "/api/v1/projects",
+  ]);
+  expect(await device.projectsShownOffline()).toEqual(now);
+});
+
+test("a team list that no longer has a next page deletes the other saved answers", async () => {
+  const device = await adaSignedIn();
+  const data = [{ id: "orchard" }];
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data, nextCursor: "next" }),
+  );
+  await device.openProjects();
+  device.answer.mockResolvedValueOnce(Response.json({}));
+  await device.open("/api/v1/tasks/GAR-1");
+  await device.failures();
+  expect(device.cache.savedOfThePerson()).toContain("/api/v1/tasks/GAR-1");
+
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data, nextCursor: null }),
+  );
+  await device.openProjects();
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson().sort()).toEqual([
+    "/api/v1/me",
+    "/api/v1/projects",
+  ]);
+});
+
 describe.each([
   {
     failure: "the cache cannot be opened",

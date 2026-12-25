@@ -1,5 +1,6 @@
 import {
   type ActorId,
+  type DisabledReason,
   type Project,
   setProjectMemberRoute,
   type TeamVisibility,
@@ -210,6 +211,10 @@ function OpenTeam({ project, change }: DialogProps) {
   );
 }
 
+function stateOf(reason: DisabledReason | null): string | null {
+  return reason === null ? null : webhookStatusOf(reason).label;
+}
+
 function CloseTeam({ project, change }: DialogProps) {
   const { key } = project;
   const reads = useQueries({
@@ -241,20 +246,18 @@ function CloseTeam({ project, change }: DialogProps) {
   );
   const readers = [
     ...(members.data ?? [])
-      .filter(
-        ({ actor }) => actor.kind === "agent" && actor.deactivatedAt === null,
-      )
+      .filter(({ actor }) => actor.kind === "agent")
       .map(({ actor }) => ({
         id: actor.id,
         name: `Agent ${actor.displayName}`,
         setUpBy: actor.ownerId,
-        disabledReason: null,
+        state: actor.deactivatedAt === null ? null : "Suspended",
       })),
     ...(channels.data ?? []).map((channel) => ({
       id: channel.id,
       name: `${targetNames[channel.target]} channel ${channel.url}`,
       setUpBy: channel.createdById,
-      disabledReason: channel.disabledReason,
+      state: stateOf(channel.disabledReason),
     })),
     ...(webhooks.data ?? [])
       .filter(
@@ -264,7 +267,7 @@ function CloseTeam({ project, change }: DialogProps) {
         id: webhook.id,
         name: `Webhook ${webhook.description || webhook.url}`,
         setUpBy: webhook.ownerId,
-        disabledReason: webhook.disabledReason,
+        state: stateOf(webhook.disabledReason),
       })),
   ];
   return (
@@ -310,16 +313,14 @@ function CloseTeam({ project, change }: DialogProps) {
           title="Agents, chat channels and webhooks that keep reading"
           empty="No agent, chat channel or webhook reads this team."
         >
-          {readers.map(({ id, name, setUpBy, disabledReason }) => (
+          {readers.map(({ id, name, setUpBy, state }) => (
             <li key={id} className={row}>
               <span className="min-w-0 wrap-anywhere">
                 {name}
                 <span className="block text-xs text-ink-muted">
                   Set up by{" "}
                   {setUpBy === null ? "a former member" : nameOf(setUpBy)}
-                  {disabledReason === null
-                    ? null
-                    : ` · ${webhookStatusOf(disabledReason).label}`}
+                  {state === null ? null : ` · ${state}`}
                 </span>
               </span>
             </li>
