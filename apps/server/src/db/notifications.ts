@@ -210,11 +210,12 @@ async function pullRequestMoves(
   );
   if (ids.length === 0) return new Map<NotificationId, never>();
   const { changes, createdAt } = taskChange;
+  const { id, name, type, color } = status;
   const moves = await db
     .select({
       id: notification.id,
       url: sql<string>`${changes} -> 'pullRequest' ->> 'to'`,
-      status,
+      status: { id, name, type, color },
     })
     .from(notification)
     .innerJoin(task, eq(task.id, notification.taskId))
