@@ -351,6 +351,13 @@
       "when": 1798158485070,
       "tag": "0049_pull_request_search",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798159682146,
+      "tag": "0050_github_connection",
+      "breakpoints": true
     }
   ]
 }
