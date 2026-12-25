@@ -215,7 +215,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   ).toBeVisible();
   await expect(page.locator(`#comment-${target.id}`)).toHaveCount(0);
 
-  await page.route(
+  await page.context().route(
     (url) => activityPath.test(url.pathname),
     (route) => route.fulfill({ status: 500, body: "Unavailable" }),
     { times: 1 },
@@ -228,7 +228,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   expect((await retried).status()).toBe(200);
   await expect(rows).toHaveCount(50);
 
-  await page.route(
+  await page.context().route(
     (url) => activityPath.test(url.pathname) && url.searchParams.has("cursor"),
     (route) => route.fulfill({ status: 500, body: "Unavailable" }),
     { times: 1 },
@@ -244,11 +244,13 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   const refresh = page.getByRole("button", { name: "Refresh" });
   const isFirstPage = (url: URL) =>
     activityPath.test(url.pathname) && !url.searchParams.has("cursor");
-  await page.route(
-    isFirstPage,
-    (route) => route.fulfill({ status: 500, body: "Unavailable" }),
-    { times: 1 },
-  );
+  await page
+    .context()
+    .route(
+      isFirstPage,
+      (route) => route.fulfill({ status: 500, body: "Unavailable" }),
+      { times: 1 },
+    );
   await refresh.click();
   await expect(page.getByRole("alert")).toContainText(
     "Activity could not refresh.",
@@ -333,7 +335,7 @@ test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", a
   await expect(rows).toHaveCount(1);
   const loaded = await rows.allTextContents();
   const rejected = answered(page, "GET", activityPath);
-  await page.route(
+  await page.context().route(
     (url) => activityPath.test(url.pathname) && url.searchParams.has("cursor"),
     (route) =>
       route.fulfill({
