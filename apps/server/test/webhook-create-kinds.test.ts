@@ -570,6 +570,11 @@ test("a team owner manages their own team's webhooks on every route by session a
   const miaOnlyManage = await personalToken(workspace, mia.credentials, [
     "webhooks:manage",
   ]);
+  expectProblem(
+    await send(app, "GET", "/api/v1/webhooks", { as: miaOnlyManage }),
+    403,
+    "forbidden",
+  );
   expect(await answersOn(workspace, miaOnlyManage, ofEngByOwner.id)).toEqual(
     refused,
   );

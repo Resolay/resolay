@@ -45,10 +45,11 @@ The scopes of an existing key cannot be changed, so create a new one. An existin
 
 ## Custom headers
 
-A webhook can send up to 20 secret headers with every delivery, such as the `Authorization` header that a gateway in front of the receiver asks for. Set them on the webhook's page, or with `customHeaders` when you create or update a webhook or set an [agent's webhook](agents.md):
+A webhook can send up to 20 secret headers with every delivery, such as the `Authorization` header that a gateway in front of the receiver asks for. Set them on the webhook's page, or with `customHeaders` when you create or update a webhook or set an [agent's webhook](agents.md). As the body of `POST /api/v1/webhooks`, this creates a workspace webhook:
 
 ```json
 {
+  "resource": "workspace",
   "url": "https://hooks.example.test/resolay",
   "customHeaders": [
     { "name": "Authorization", "value": "Bearer <gateway token>" }
