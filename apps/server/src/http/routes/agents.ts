@@ -57,6 +57,8 @@ import {
   urlAllowed,
 } from "./webhooks.ts";
 
+type Refusal = "not-found" | "workspace-owner-required";
+
 export function registerAgentRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, secretKey, egressAllow }: AppDependencies,
@@ -104,11 +106,18 @@ export function registerAgentRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { displayName, description, deactivated } = c.req.valid("json");
-    const { result } = await transactWithEvents<Agent | null>(
+    const { result } = await transactWithEvents<Agent | Refusal>(
       db,
       async (tx) => {
         const before = await lockAgentForChange(tx, id);
-        if (!before) return { result: null, events: [] };
+        if (!before) return { result: "not-found", events: [] };
+        if (
+          deactivated === false &&
+          before.deactivatedAt !== null &&
+          !(await managesCredentials(tx, auth.caller, id, "lock"))
+        ) {
+          return { result: "workspace-owner-required", events: [] };
+        }
         if (displayName !== undefined) {
           await tx.update(actor).set({ displayName }).where(eq(actor.id, id));
         }
@@ -140,7 +149,7 @@ export function registerAgentRoutes(
         };
       },
     );
-    if (!result) return problem(c, "not-found");
+    if (typeof result === "string") return problem(c, result);
     return c.json(result, 200);
   });
 

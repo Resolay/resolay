@@ -149,7 +149,9 @@ export const updateAgentRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: problemResponse(
+      `The caller is not a workspace admin, lacks the \`admin\` scope, or the origin does not match. When the request restores a suspended agent:${privateTeamOfAgent}`,
+    ),
     404: noAgentResponse,
   },
 });

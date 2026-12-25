@@ -16,7 +16,6 @@ import {
   type WebhookWithSecret,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, or, sql } from "drizzle-orm";
-import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { credentialsOpenTo } from "../../db/agents.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
@@ -132,12 +131,10 @@ function ownedBy(caller: Caller) {
         holdsAdminRole(id),
         or(
           eq(webhookSubscription.ownerId, id),
-          actsAsWorkspaceAdmin(caller)
-            ? and(
-                eq(webhookSubscription.ownerKind, "agent"),
-                credentialsOpenTo(caller, webhookSubscription.ownerId),
-              )
-            : undefined,
+          and(
+            eq(webhookSubscription.ownerKind, "agent"),
+            credentialsOpenTo(caller, webhookSubscription.ownerId),
+          ),
         ),
       );
 }

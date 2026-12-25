@@ -139,11 +139,11 @@ export function credentialsOpenTo(
   )})`;
 }
 
-export async function managesCredentials(
-  db: Queryable,
+export async function managesCredentials<Mode extends "read" | "lock">(
+  db: Mode extends "lock" ? Transaction : Queryable,
   reader: TeamReader,
   agentId: string,
-  mode: "read" | "lock",
+  mode: Mode,
 ): Promise<boolean> {
   if (mode === "lock") {
     await db

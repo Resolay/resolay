@@ -18171,7 +18171,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. When the request restores a suspended agent: `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {

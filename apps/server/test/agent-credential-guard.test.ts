@@ -89,7 +89,7 @@ async function agentInAPrivateAndAPublicTeam() {
   };
 }
 
-test("an admin who is not an owner reads and changes no secret and no webhook of an agent on /agents/{id} while the agent is in a private team they have not joined, and still renames it, suspends it and ends its access", async () => {
+test("an admin who is not an owner reads and changes no secret and no webhook of an agent on /agents/{id} and restores no suspended agent while the agent is in a private team they have not joined, and still renames it, suspends it and ends its access", async () => {
   const { workspace, app, owner, olga, ada, coder, onAgent, ...team } =
     await agentInAPrivateAndAPublicTeam();
   const adaKey = await personalToken(workspace, ada.credentials, ["admin"]);
@@ -129,15 +129,35 @@ test("an admin who is not an owner reads and changes no secret and no webhook of
   for (const [method, suffix, body, status] of [
     ["DELETE", `/tokens/${token?.id}`, undefined, 204],
     ["DELETE", `/oauth-grants/${grant?.id}`, undefined, 204],
-    ["PATCH", "", { displayName: "Coder" }, 200],
+    ["PATCH", "", { displayName: "Coder", deactivated: false }, 200],
     ["PATCH", "", { deactivated: true }, 200],
-    ["PATCH", "", { deactivated: false }, 200],
   ] as const) {
     const sent = await onAgent(ada.credentials, method, suffix, body);
     expect(sent.status, `${method} ${suffix}`).toBe(status);
   }
 
+  const setSuspended = (as: Credentials, deactivated: boolean) =>
+    onAgent(as, "PATCH", "", { deactivated });
+  const suspended = async () =>
+    Agent.parse((await onAgent(owner, "GET", "")).body).deactivatedAt !== null;
+  const restoresNothing = async () => {
+    for (const as of [ada.credentials, adaKey]) {
+      expectProblem(
+        await setSuspended(as, false),
+        403,
+        "workspace-owner-required",
+      );
+    }
+    expect(await suspended()).toBe(true);
+  };
+  await restoresNothing();
+  expect((await setSuspended(olga, false)).status).toBe(200);
+  expect((await setSuspended(owner, true)).status).toBe(200);
+  await restoresNothing();
+
   await team.join("ENG");
+  expect((await setSuspended(ada.credentials, false)).status).toBe(200);
+  expect(await suspended()).toBe(false);
   for (const [as, method, suffix, body, status] of [
     [ada.credentials, "GET", "/webhook", undefined, 200],
     [adaKey, "PUT", "/webhook", moved, 200],
@@ -159,6 +179,8 @@ test("an admin who is not an owner reads and changes no secret and no webhook of
   ]) {
     expectProblem(refused, 403, "workspace-owner-required");
   }
+  expect((await setSuspended(ada.credentials, true)).status).toBe(200);
+  await restoresNothing();
   expect((await onAgent(olga, "POST", "/rotate-secret")).status).toBe(200);
 }, 30_000);
 
@@ -197,6 +219,9 @@ test("an admin who is not an owner is offered no agent that is in a private team
   const refused = await answer();
   expect(refused.status).toBe(403);
   expect(refused.headers.get("location")).toBeNull();
+  const reason = await refused.text();
+  expect(reason).toContain("a private team that you have not joined");
+  expect(reason).not.toContain("ENG");
   expect(await grants()).toBe(0);
 
   await approvedCode(app, olga, client.client_id, {}, "full", coder.id);
@@ -213,7 +238,7 @@ test("an admin who is not an owner is offered no agent that is in a private team
   expect(await grants()).toBe(2);
 }, 30_000);
 
-test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} and sees it in the list only after joining every private team of the agent, and only with the admin scope", async () => {
+test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} and sees it in the list only after joining every private team of the agent, also with a key that holds webhooks:manage alone", async () => {
   const { workspace, app, owner, ada, webhook, ...team } =
     await agentInAPrivateAndAPublicTeam();
   const manageOnly = await personalToken(workspace, ada.credentials, [
@@ -260,13 +285,13 @@ test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} 
     });
   };
 
-  await hiddenFrom(ada.credentials);
-  await hiddenFrom(withAdmin);
+  for (const as of [ada.credentials, withAdmin, manageOnly]) {
+    await hiddenFrom(as);
+  }
   expect(await listed(ownerManageOnly)).toEqual([webhook.id]);
 
   await team.join("ENG");
-  await hiddenFrom(manageOnly);
-  for (const as of [ada.credentials, withAdmin]) {
+  for (const as of [ada.credentials, withAdmin, manageOnly]) {
     expect(await listed(as)).toEqual([webhook.id]);
     for (const [method, suffix, body, status] of [
       ["GET", "", undefined, 200],
@@ -281,8 +306,9 @@ test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} 
   }
 
   await team.setVisibility("OPS", "private");
-  await hiddenFrom(ada.credentials);
-  await hiddenFrom(withAdmin);
+  for (const as of [ada.credentials, withAdmin, manageOnly]) {
+    await hiddenFrom(as);
+  }
 
   await team.join("OPS");
   for (const [method, suffix, body, status] of [
@@ -290,12 +316,12 @@ test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} 
     ["POST", "/rotate-secret", undefined, 200],
     ["DELETE", "", undefined, 204],
   ] as const) {
-    const sent = await onWebhook(ada.credentials, method, suffix, body);
+    const sent = await onWebhook(manageOnly, method, suffix, body);
     expect(sent.status, `${method} ${suffix}`).toBe(status);
   }
 }, 30_000);
 
-test("a change to an agent's secret, webhook or app connections waits for a team of the agent that is becoming private, and is then refused", async () => {
+test("a change to an agent's secret, webhook or app connections and the restoring of the agent wait for a team of the agent that is becoming private, and are then refused", async () => {
   const { workspace, app, owner, ada, coder, webhook, onAgent, ...team } =
     await agentInAPrivateAndAPublicTeam();
   await team.join("ENG");
@@ -336,6 +362,18 @@ test("a change to an agent's secret, webhook or app connections waits for a team
   );
   expect(answer.status).toBe(403);
   expect(await team.grants()).toBe(0);
+  const suspend = await onAgent(owner, "PATCH", "", { deactivated: true });
+  const restore = await whileBecomingPrivate(() =>
+    onAgent(ada.credentials, "PATCH", "", { deactivated: false }),
+  );
+  expect([suspend.status, restore.status, restore.body]).toMatchObject([
+    200,
+    403,
+    { type: problemType("workspace-owner-required") },
+  ]);
+  expect((await onAgent(owner, "GET", "")).body).toMatchObject({
+    deactivatedAt: expect.any(String),
+  });
   expect((await onAgent(owner, "GET", "/webhook")).body).toMatchObject({
     id: webhook.id,
     url: webhook.url,
