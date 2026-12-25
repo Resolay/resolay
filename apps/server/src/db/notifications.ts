@@ -30,6 +30,7 @@ import {
 import type { AnyPgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { Reader } from "../auth/scopes.ts";
+import { lineExcerpt } from "../domain/excerpt.ts";
 import {
   asksForEmail,
   categoriesGainingEmail,
@@ -190,6 +191,8 @@ export async function inboxGroups(
   );
 }
 
+const noExcerpt = { excerpt: "", text: "" };
+
 export async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
@@ -221,9 +224,14 @@ export async function shownNotifications(
           .where(and(inArray(comment.id, commentIds), visibleTo(reader))),
   ]);
   const excerpts = new Map(
-    comments.map((each) => [
-      each.id,
-      each.deletedAt ? "" : each.body.slice(0, commentExcerptLength),
+    comments.map(({ id, body, deletedAt }) => [
+      id,
+      deletedAt
+        ? noExcerpt
+        : {
+            excerpt: body.slice(0, commentExcerptLength),
+            text: lineExcerpt(body),
+          },
     ]),
   );
   return rows.map((row) => {
@@ -242,7 +250,10 @@ export async function shownNotifications(
       actor: (row.actor_id && actors.get(row.actor_id)) ?? null,
       task,
       comment: row.comment_id
-        ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
+        ? {
+            id: row.comment_id,
+            ...(excerpts.get(row.comment_id) ?? noExcerpt),
+          }
         : null,
       pullRequest: row.pull_request_url
         ? (({ owner, name, number }) => ({

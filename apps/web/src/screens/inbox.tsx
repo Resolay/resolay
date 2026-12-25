@@ -315,6 +315,7 @@ function InboxRow({
   onOpen: (click: MouseEvent) => void;
 }) {
   const unread = item.readAt === null;
+  const commentText = item.comment?.text ?? item.comment?.excerpt;
   return (
     <li className="border-line border-b last:border-b-0">
       <Link
@@ -342,9 +343,9 @@ function InboxRow({
           </span>
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
             <span>{inboxSentence(item)}</span>
-            {item.comment?.excerpt ? (
+            {commentText ? (
               <span className="min-w-0 grow basis-32 truncate">
-                {item.comment.excerpt}
+                {commentText}
               </span>
             ) : null}
             {item.snoozedUntilAt === null ? null : (
