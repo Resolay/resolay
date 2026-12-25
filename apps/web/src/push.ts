@@ -3,6 +3,7 @@ import type {
   Problem,
   ProblemType,
   PushChannel,
+  PushSubscription,
 } from "@resolay/schema";
 
 export type Device = {
@@ -111,6 +112,24 @@ export async function unsubscribe(
 ): Promise<void> {
   const subscription = await pushManager?.getSubscription();
   await subscription?.unsubscribe();
+}
+
+export async function noSubscriptionOfTheSession(
+  send: (url: string, init: RequestInit) => Promise<Response>,
+): Promise<boolean> {
+  const query = new URLSearchParams({ limit: "200" });
+  for (;;) {
+    const response = await send(`/api/v1/me/push-subscriptions?${query}`, {
+      cache: "no-store",
+      signal: pushRequestDeadline(),
+    });
+    if (!response.ok) return true;
+    const page: { data: PushSubscription[]; nextCursor: string | null } =
+      await response.json();
+    if (page.data.some(({ current }) => current)) return false;
+    if (page.nextCursor === null) return true;
+    query.set("cursor", page.nextCursor);
+  }
 }
 
 type RegisterAnswer = "registered" | "vapid-key-changed";

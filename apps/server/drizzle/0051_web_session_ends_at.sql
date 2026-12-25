@@ -1,0 +1,2 @@
+ALTER TABLE "web_session" ADD COLUMN "ends_at" timestamp with time zone DEFAULT now() + interval '30 days' NOT NULL;--> statement-breakpoint
+UPDATE "web_session" SET "ends_at" = greatest("created_at" + interval '30 days', now() + interval '7 days');

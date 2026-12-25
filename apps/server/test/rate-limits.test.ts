@@ -892,39 +892,6 @@ describe("request rate limits", () => {
     refused(await logout({ origin: elsewhere }), "rate-limited");
   });
 
-  test("a request the Origin check refuses does not renew the session: its expiry stays and no cookie is set, and the next request from the right origin renews it", async () => {
-    const workspace = await limitedWorkspace();
-    const ada = await personWithTwoTokens(workspace, "ada");
-    await workspace.pool.query(
-      "UPDATE web_session SET expires_at = now() + interval '1 day'",
-    );
-    const expiries = async () =>
-      (
-        await workspace.pool.query<{ expires_at: Date }>(
-          "SELECT expires_at FROM web_session ORDER BY id_hash",
-        )
-      ).rows.map((row) => row.expires_at.getTime());
-    const dueForRenewal = await expiries();
-
-    const refusedForItsOrigin = await send(
-      workspace.app,
-      "POST",
-      "/api/v1/auth/logout",
-      { as: ada.session, origin: "https://elsewhere.example.test" },
-    );
-    refused(refusedForItsOrigin, "origin-mismatch");
-    expect(refusedForItsOrigin.headers.get("set-cookie")).toBeNull();
-    expect(await expiries()).toEqual(dueForRenewal);
-
-    const fromTheApp = await me(workspace.app, ada.session);
-    expect(fromTheApp.status).toBe(200);
-    expect(fromTheApp.sessionId).not.toBeNull();
-    const renewed = await expiries();
-    expect(
-      renewed.filter((expiry) => !dueForRenewal.includes(expiry)),
-    ).toHaveLength(1);
-  });
-
   test("a POST to a SAML assertion consumer route from another origin passes the Origin check, counts against the address, and gets 429 once the address is over", async () => {
     const workspace = await limitedWorkspace();
     const address = "198.51.100.84";

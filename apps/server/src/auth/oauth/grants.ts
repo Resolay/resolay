@@ -12,7 +12,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import { findAgent } from "../../db/agents.ts";
+import { findAgent, managesCredentials } from "../../db/agents.ts";
 import {
   type Database,
   one,
@@ -147,7 +147,7 @@ async function lockAgentForApproval(
   tx: Transaction,
   approverId: string,
   agentId: string,
-): Promise<Agent | null> {
+): Promise<Agent | "agent-in-private-team" | null> {
   const [approver] = await tx
     .select({ role: appUser.role })
     .from(appUser)
@@ -155,12 +155,17 @@ async function lockAgentForApproval(
   if (approver?.role !== "admin") return null;
   await lockActor(tx, agentId, "share");
   const agent = await findAgent(tx, agentId);
-  return agent?.deactivatedAt === null ? agent : null;
+  if (agent?.deactivatedAt !== null) return null;
+  const reader = { account: approverId };
+  return (await managesCredentials(tx, reader, agentId, "lock"))
+    ? agent
+    : "agent-in-private-team";
 }
 
 type Issuance =
   | { outcome: "issued"; code: string }
-  | { outcome: "signed-out" | "agent-not-available" | "client-not-allowed" };
+  | { outcome: "signed-out" | "agent-not-available" | "client-not-allowed" }
+  | { outcome: "agent-in-private-team" };
 
 export async function issueCode(
   tx: Transaction,
@@ -177,6 +182,7 @@ export async function issueCode(
     agentId === null
       ? null
       : await lockAgentForApproval(tx, pending.userId, agentId);
+  if (typeof agent === "string") return { outcome: agent };
   if (agentId !== null && agent === null) {
     return { outcome: "agent-not-available" };
   }
