@@ -710,3 +710,27 @@ test.each(teamChanges)(
   },
   30_000,
 );
+
+test("a Team key that is taken into use after the request looked for the Team to lock answers not-found", async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const eng = await createProject(workspace, alice.credentials, "ENG");
+  const before = await storedTeam(workspace);
+  const sent = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(
+        sql`LOCK TABLE team_pull_request_status IN ACCESS EXCLUSIVE MODE`,
+      ),
+    request: () =>
+      send(workspace.app, "POST", "/api/v1/teams/NEW/statuses", {
+        as: alice.credentials,
+        body: { name: "Review", type: "started", color: "#f2994a" },
+      }),
+    beforeCommit: (tx) =>
+      tx.execute(
+        sql`INSERT INTO project_key (key, project_id) VALUES ('NEW', ${eng.id})`,
+      ),
+  });
+  refused(sent, "not-found");
+  expect(await storedTeam(workspace)).toEqual(before);
+}, 30_000);

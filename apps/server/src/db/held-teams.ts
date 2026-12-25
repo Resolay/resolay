@@ -52,11 +52,9 @@ async function lockTeam(
     .from(project)
     .where(team)
     .for(strength);
-  await holdMembership(
-    tx,
-    rows.map(({ id }) => id),
-    caller.actor.id,
-  );
+  const ids = rows.map(({ id }) => id);
+  await holdMembership(tx, ids, caller.actor.id);
+  return ids;
 }
 
 export async function holdManagedTeam(
@@ -65,8 +63,8 @@ export async function holdManagedTeam(
   team: SQL,
   strength: "no key update" | "update",
 ): Promise<ProjectLookup> {
-  await lockTeam(tx, caller, team, strength);
-  return projectFor(tx, caller, team, "manage");
+  const ids = await lockTeam(tx, caller, team, strength);
+  return projectFor(tx, caller, inArray(project.id, ids), "manage");
 }
 
 class DelegateAdded extends Error {}

@@ -24,6 +24,11 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
+import {
   approvedCode,
   consentRequest,
   decide,
@@ -460,4 +465,27 @@ test("a change that waits while its caller becomes a workspace owner is decided 
     200,
     { deactivatedAt: null },
   ]);
+}, 30_000);
+
+test("a member and a workspace owner get their answer on an agent's webhook without waiting for the agent's teams", async () => {
+  const { workspace, app, owner, webhook } =
+    await agentInAPrivateAndAPublicTeam();
+  const mia = await addUser(workspace, "mia", "member");
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM project FOR UPDATE");
+  for (const [as, status] of [
+    [mia.credentials, 404],
+    [owner, 200],
+  ] as const) {
+    const pending = send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+      as,
+      body: { description: "Renamed" },
+    });
+    settledBeforeTeardown(pending);
+    const waiting = untilWaitingOnALock(workspace, {
+      waiters: [pending],
+      blockedBy: gate.pid,
+    }).then(() => ({ status: "waits for the teams" }));
+    expect((await Promise.race([pending, waiting])).status).toBe(status);
+  }
 }, 30_000);

@@ -183,10 +183,9 @@ async function holdWebhookCaller(
       ? { ...scope, agentId: null }
       : await targetOfWebhook(tx, scope.webhookId);
   if (teamId) await holdMembership(tx, [teamId], caller.actor.id);
-  if (agentId) await managesCredentials(tx, caller, agentId, "lock");
   const stillAdmin = isWorkspaceAdmin(caller.actor) && row.role === "admin";
   const user = toUser(row);
-  return stillAdmin
+  const held: Caller = stillAdmin
     ? { ...caller, actor: user, owner: row.owner }
     : {
         ...caller,
@@ -194,6 +193,10 @@ async function holdWebhookCaller(
         owner: false,
         authority: "member",
       };
+  if (agentId && actsAsWorkspaceAdmin(held) && !held.owner) {
+    await managesCredentials(tx, held, agentId, "lock");
+  }
+  return held;
 }
 
 function ownedBy(caller: Caller) {
