@@ -14,6 +14,7 @@ import {
 } from "../src/events/dispatcher.ts";
 import { seal } from "../src/secret-box.ts";
 import { type Credentials, dispatcherFor, secretKey, send } from "./client.ts";
+import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import {
   heldTransaction,
@@ -88,9 +89,8 @@ async function letPass(workspace: Workspace, seconds: number): Promise<void> {
 
 async function messagesOf(workspace: Workspace, id: string, table: string) {
   const { rows } = await workspace.pool.query(
-    `SELECT state, attempt, last_status, last_error,
-       extract(epoch FROM next_attempt_at - now())::float AS waits
-     FROM ${table} WHERE integration_id = $1 ORDER BY 1, ctid`,
+    `SELECT state, attempt, last_status, last_error
+     FROM ${table} WHERE integration_id = $1`,
     [id],
   );
   return rows;
@@ -153,7 +153,7 @@ describe("a chat service that answers 429", () => {
     const other = await startReceiver();
     const id = await channel(slow.url);
     await channel(other.url);
-    slow.respondWith([slowDown(20)]);
+    slow.respondWith([slowDown(600)]);
     await create("Task 1");
     await create("Task 2");
     const deps = dispatcherFor(workspace);
@@ -161,12 +161,12 @@ describe("a chat service that answers 429", () => {
     await create("Task 3");
     await ping(id);
     await dispatchOnce(deps);
-    await letPass(workspace, 18);
+    await letPass(workspace, 500);
     await dispatchOnce(deps);
     expect(lines(slow)).toEqual(["Task 1"]);
     expect(lines(other)).toEqual(["Task 1", "Task 2", "Task 3"]);
 
-    await letPass(workspace, 2);
+    await letPass(workspace, 100);
     await dispatchOnce(deps);
     expect(
       lines(slow)
@@ -180,13 +180,13 @@ describe("a chat service that answers 429", () => {
     const { workspace, channel, create, ping } = await team();
     const receiver = await startReceiver();
     await ping(await channel(receiver.url));
-    receiver.respondWith([slowDown(20)]);
+    receiver.respondWith([slowDown(600)]);
     const deps = dispatcherFor(workspace);
     await dispatchOnce(deps);
     await create("Task 1");
     await dispatchOnce(deps);
     expect(lines(receiver)).toEqual(["connected"]);
-    await letPass(workspace, 20);
+    await letPass(workspace, 600);
     await dispatchOnce(deps);
     expect(lines(receiver).toSorted()).toEqual([
       "Task 1",
@@ -229,15 +229,19 @@ describe("a chat service that answers 429", () => {
       const deps = dispatcherFor(workspace);
       await fanOut(deps.db);
       for (let answered = 0; answered < answers; answered += 1) {
+        const before = await databaseTime(workspace);
         expect(await sendDue(deps)).toBe(1);
-        const [message] = await messagesOf(workspace, id, "chat_delivery");
-        expect(message).toMatchObject({
-          state: "pending",
-          attempt: 0,
-          last_status: 429,
-        });
-        expect(message.waits).toBeLessThanOrEqual(waits);
-        expect(message.waits).toBeGreaterThan(waits - 1);
+        const after = await databaseTime(workspace);
+        await expectRetryScheduled(
+          workspace,
+          "chat_delivery",
+          before,
+          after,
+          waits,
+        );
+        expect(await messagesOf(workspace, id, "chat_delivery")).toMatchObject([
+          { state: "pending", attempt: 0, last_status: 429 },
+        ]);
         await letPass(workspace, waits);
       }
       expect(await sendDue(deps)).toBe(1);
@@ -305,7 +309,7 @@ describe("a chat service that answers 429", () => {
       if (!first || !second) throw new Error("Two workers");
       const answer = Promise.withResolvers<void>();
       receiver.respondWith([
-        { ...slowDown(5), beforeReplying: () => answer.promise },
+        { ...slowDown(600), beforeReplying: () => answer.promise },
       ]);
       const before = receiver.received.length;
       const sending = sendDue(first);
@@ -318,12 +322,21 @@ describe("a chat service that answers 429", () => {
       }
       expect(await sending).toBe(1);
       expect(await sendDue(second)).toBe(0);
-      await letPass(workspace, 5);
+      await letPass(workspace, 600);
     }
-    const together = await Promise.all(
-      workers.map((worker) => sendDue(worker)),
-    );
-    expect(together.toSorted()).toEqual([0, 1]);
+    const answer = Promise.withResolvers<void>();
+    receiver.respondWith([
+      { status: 204, beforeReplying: () => answer.promise },
+    ]);
+    const together = workers.map((worker) => sendDue(worker));
+    for (const sending of together) settledBeforeTeardown(sending);
+    try {
+      await receiver.waitFor(3);
+      expect(await Promise.race(together)).toBe(0);
+    } finally {
+      answer.resolve();
+    }
+    expect((await Promise.all(together)).toSorted()).toEqual([0, 1]);
     for (const worker of workers) await sendDue(worker);
     expect(lines(receiver)).toEqual(["Task 1", "Task 1", "Task 1", "Task 2"]);
   });
