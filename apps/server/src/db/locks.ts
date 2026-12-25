@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
 import type { Connection, Transaction } from "./client.ts";
 import {
@@ -123,6 +123,26 @@ export async function holdCallerRole<Caller extends Reader>(
     .where(eq(appUser.actorId, caller.actor.id))
     .for("share");
   return held?.role === "admin" ? caller : { ...caller, authority: "member" };
+}
+
+export async function lockCallerAndTarget(
+  tx: Transaction,
+  callerId: string,
+  targetId: string,
+): Promise<{ owner: boolean } | undefined> {
+  await lockUserAccounts(tx, [callerId, targetId], "change");
+  const [activeAdmin] = await tx
+    .select({ owner: appUser.owner })
+    .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId))
+    .where(
+      and(
+        eq(appUser.actorId, callerId),
+        eq(appUser.role, "admin"),
+        isNull(actor.deactivatedAt),
+      ),
+    );
+  return activeAdmin;
 }
 
 export async function lockAccountForChange(

@@ -163,6 +163,7 @@ test("linked task creation, member deactivation, and a project lead edit all fin
     "owner@example.test",
   );
   await setMember(workspace, team.key, member.id);
+  const ops = await addUser(workspace, "ops", "admin");
   const api = outcomes(workspace, admin);
   const item = result(
     await api.create({ name: "Delivery", leadTeamId: team.id }),
@@ -194,7 +195,7 @@ test("linked task creation, member deactivation, and a project lead edit all fin
     "PATCH",
     `/api/v1/users/${member.id}`,
     {
-      as: admin,
+      as: ops.credentials,
       body: { deactivated: true },
     },
   );

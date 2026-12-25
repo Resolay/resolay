@@ -32,7 +32,8 @@ import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
 import {
-  lockAccountForChange,
+  lockActor,
+  lockCallerAndTarget,
   lockNotificationFanOut,
 } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
@@ -307,10 +308,12 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      await lockAccountForChange(tx, id, "human");
+      const caller = await lockCallerAndTarget(tx, auth.user.id, id);
+      if (!caller) return { result: { outcome: "forbidden" }, events: [] };
+      await lockActor(tx, id, "change");
       const row = await findUserRow(tx, id);
       if (!row) return { result: { outcome: "not-found" }, events: [] };
-      if (row.owner && !auth.caller.owner) {
+      if (row.owner && !caller.owner) {
         return { result: { outcome: "workspace-owner-required" }, events: [] };
       }
       const target = toUser(row);

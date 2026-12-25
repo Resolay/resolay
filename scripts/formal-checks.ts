@@ -131,6 +131,17 @@ export const inventory = {
       "snoozedGroupsFollowAwakeRows",
     ],
   },
+  "last-owner": {
+    actions: [
+      "changeRole",
+      "acceptDemotion",
+      "startDeactivation",
+      "lockRow",
+      "readAgain",
+      "commitChange",
+    ],
+    invariants: ["activeOwnerRemains"],
+  },
   "oauth-grant": {
     actions: [
       "checkApproval",
@@ -229,6 +240,11 @@ const eventLogWitnessSearch: Record<
   notReplayAfterSuccessReached: "first",
   deliveredOnlyWithRetry: "first-replay",
 };
+
+const noOwner = [
+  valueIs("owner", false, "ada"),
+  valueIs("owner", false, "noa"),
+];
 
 function witness(
   kind: Kind,
@@ -505,6 +521,11 @@ export const checks = {
     inventory: inventory.inbox,
     minimumStates: 2000,
     search: { model: "inbox", branch: "beta-beta" },
+    singleWorker: true,
+  },
+  "formal/last-owner.tla.ts": {
+    inventory: inventory["last-owner"],
+    minimumStates: 4000,
     singleWorker: true,
   },
   "formal/oauth-grant.tla.ts": {
@@ -1091,6 +1112,32 @@ export const checks = {
     valueIs("role", "member"),
     valueIs("stored", "member", 0, "roleAtCommit"),
   ),
+  "formal/mutants/last-owner-stale-caller.tla.ts": mutant(
+    "last-owner",
+    "activeOwnerRemains",
+    'changeRole("ada",true) acceptDemotion(*,"ada") changeRole("noa",false) readAgain(*) commitChange(*)',
+    ...noOwner,
+  ),
+  "formal/mutants/last-owner-target-row-only.tla.ts": mutant(
+    "last-owner",
+    "activeOwnerRemains",
+    'changeRole("ada",true) acceptDemotion(*,"ada") acceptDemotion(*,"noa") readAgain(*) readAgain(*) commitChange(*) commitChange(*)',
+    ...noOwner,
+  ),
+  "formal/mutants/last-owner-stale-owners.tla.ts": mutant(
+    "last-owner",
+    "activeOwnerRemains",
+    'changeRole("ada",true) startDeactivation(*,"ada") changeRole("ada",false) readAgain(*) commitChange(*)',
+    valueIs("active", false, "ada"),
+    valueIs("owner", false, "noa"),
+  ),
+  "formal/mutants/last-owner-unlocked-witness.tla.ts": mutant(
+    "last-owner",
+    "activeOwnerRemains",
+    'startDeactivation(*,"ada") changeRole("ada",true) changeRole("noa",false) startDeactivation(*,"noa") changeRole("noa",true) readAgain(*) readAgain(*) commitChange(*) commitChange(*)',
+    valueIs("active", false, "ada"),
+    valueIs("active", false, "noa"),
+  ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(
     "event-log",
@@ -1408,6 +1455,20 @@ export const checks = {
     "holdRole(*) checkAccess(*) commitWrite(*) commitDemotion holdRole(*) checkAccess(*) commitWrite(*)",
     valueIs("role", "member"),
     valueIs("stored", "admin", 0, "roleAtCommit"),
+  ),
+  "formal/coverage/last-owner-two-deactivations.tla.ts": cover(
+    "last-owner",
+    "TwoDeactivations",
+    'changeRole("ada",true) startDeactivation(*,*) startDeactivation(*,*) commitChange(*) readAgain(*) commitChange(*)',
+    describes(
+      "one of two owners is deactivated and the other deactivation was refused",
+      (last) =>
+        ["ada", "noa"].filter((person) => at(field(last, "active"), person))
+          .length === 1 &&
+        ["first", "second"].filter((client) =>
+          at(field(last, "changes"), client, "allowed"),
+        ).length === 1,
+    ),
   ),
   "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
     ...witness(

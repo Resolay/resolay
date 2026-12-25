@@ -1,0 +1,1 @@
+export default { readOwnersAgain: false };

@@ -304,6 +304,37 @@ test("an admin who is not an owner changes, suspends, restores and resets a memb
   expect((await reset(ada.credentials, mia.id)).status).toBe(204);
 });
 
+test("an owner who stops being one while a change or a reset of another owner waits gets 403 workspace-owner-required", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, pool } = workspace;
+  const olga = await addUser(workspace, "olga", "admin");
+  const noa = await adminWhoIsNotAnOwner(workspace, "noa");
+  const olgaStored = () =>
+    pool.query(
+      "SELECT role, deactivated_at FROM app_user JOIN actor ON actor.id = actor_id WHERE actor_id = $1",
+      [olga.id],
+    );
+  const before = (await olgaStored()).rows;
+  for (const [method, path, body] of [
+    ["PATCH", `/api/v1/users/${olga.id}`, { role: "member" }],
+    ["PATCH", `/api/v1/users/${olga.id}`, { deactivated: true }],
+    ["DELETE", `/api/v1/users/${olga.id}/totp`, undefined],
+  ] as const) {
+    await pool.query("UPDATE app_user SET owner = true WHERE actor_id = $1", [
+      noa.id,
+    ]);
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = false WHERE actor_id = ${noa.id}`,
+        ),
+      request: () => send(app, method, path, { as: noa.credentials, body }),
+    });
+    expectOwnerRequired(sent, `${method} ${JSON.stringify(body)}`);
+  }
+  expect((await olgaStored()).rows).toEqual(before);
+}, 30_000);
+
 test("an admin who is not an owner manages the webhooks they created, and an owner manages every webhook", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin: owner } = workspace;

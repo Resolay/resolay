@@ -41,7 +41,7 @@ import {
   turnOffTotp,
 } from "../../auth/totp.ts";
 import type { Transaction } from "../../db/client.ts";
-import { lockUserAccount } from "../../db/locks.ts";
+import { lockCallerAndTarget, lockUserAccount } from "../../db/locks.ts";
 import { actor, appUser, userRecoveryCode, userTotp } from "../../db/schema.ts";
 import { usersQuery } from "../../db/users.ts";
 import type { AppDependencies } from "../app.ts";
@@ -383,11 +383,11 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
-      const [target] = await usersQuery(tx)
-        .where(eq(actor.id, id))
-        .for("no key update", { of: appUser });
+      const caller = await lockCallerAndTarget(tx, auth.user.id, id);
+      if (!caller) return "forbidden" as const;
+      const [target] = await usersQuery(tx).where(eq(actor.id, id));
       if (!target) return "not-found" as const;
-      if (target.owner && !auth.caller.owner) {
+      if (target.owner && !caller.owner) {
         return "workspace-owner-required" as const;
       }
       if (target.breakGlass) return "break-glass-protected" as const;

@@ -7,7 +7,7 @@ import {
   Password,
   WorkspaceName,
 } from "@resolay/schema";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import pg from "pg";
 import { z } from "zod";
 import { audit } from "../auth/audit.ts";
@@ -25,7 +25,7 @@ import type { Config } from "../config.ts";
 import { type Database, database, type Transaction } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
 import { lockUserAccount, lockUserAccounts } from "../db/locks.ts";
-import { appUser, userIdentity } from "../db/schema.ts";
+import { actor, appUser, userIdentity } from "../db/schema.ts";
 import {
   type CreateUserResult,
   createUser,
@@ -393,11 +393,40 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
   report([`${email} is now the break-glass admin.`]);
 }
 
+async function lockDeactivation(tx: Transaction, email: Email) {
+  const [target] = await tx
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .where(eq(appUser.email, email));
+  if (!target) return { account: undefined, lastOwner: false };
+  const activeOwners = async () => {
+    const owners = await tx
+      .select({ id: appUser.actorId })
+      .from(appUser)
+      .innerJoin(actor, eq(actor.id, appUser.actorId))
+      .where(and(appUser.owner, isNull(actor.deactivatedAt)));
+    return owners.map(({ id }) => id);
+  };
+  const locked = [target.id, ...(await activeOwners())];
+  await lockUserAccounts(tx, locked, "change");
+  const [account] = await usersQuery(tx).where(
+    and(eq(appUser.actorId, target.id), eq(appUser.email, email)),
+  );
+  const held = (await activeOwners()).filter((id) => locked.includes(id));
+  const lastOwner = held.length === 1 && held[0] === target.id;
+  return { account, lastOwner };
+}
+
 async function deactivate(db: Database, values: Values): Promise<void> {
   const email = parseOption(Email, "email", values.email);
   const { result: found } = await transactWithEvents(db, async (tx) => {
-    const row = await lockAccountByEmail(tx, email);
+    const { account: row, lastOwner } = await lockDeactivation(tx, email);
     if (!row) return { result: false, events: [] };
+    if (lastOwner) {
+      throw new UsageError(
+        `${email} is the last active owner. Run \`admin transfer-break-glass --to <email>\` first.`,
+      );
+    }
     const before = toUser(row);
     const returned = await deactivateActor(tx, before, { by: null });
     await audit(tx, {

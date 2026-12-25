@@ -6,10 +6,12 @@ import {
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { send } from "./client.ts";
 import { closePool } from "./database.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addUser,
   invite,
@@ -18,6 +20,7 @@ import {
   setUpWorkspace,
   turnPasswordSignInOff,
 } from "./fixtures.ts";
+import { heldTransaction, runInLockOrder } from "./held-locks.ts";
 
 const account = (handle: string) => ({
   body: { handle, displayName: handle, password: memberPassword },
@@ -391,6 +394,89 @@ describe("user administration", () => {
     expect(deactivated.status).toBe(200);
     expect(User.parse(deactivated.body).deactivatedAt).not.toBeNull();
   });
+
+  test("of two owners who demote each other at once, the first change is stored and the second gets 403", async () => {
+    const workspace = await setUpWorkspace();
+    const ada = await addUser(workspace, "ada", "admin");
+    const noa = await addUser(workspace, "noa", "admin");
+    const gate = await heldTransaction(workspace);
+    await gate.query(
+      "SELECT actor_id FROM app_user WHERE actor_id = ANY($1) FOR UPDATE",
+      [[ada.id, noa.id]],
+    );
+    const demote = (by: typeof ada, target: typeof ada) => () =>
+      send(workspace.app, "PATCH", `/api/v1/users/${target.id}`, {
+        as: by.credentials,
+        body: { role: "member" },
+      });
+    const [first, second] = await runInLockOrder(
+      workspace,
+      gate,
+      demote(ada, noa),
+      demote(noa, ada),
+    );
+    expect(first.status).toBe(200);
+    expect([second.status, second.body]).toMatchObject([
+      403,
+      { type: "urn:resolay:problem:forbidden" },
+    ]);
+    const { rows } = await workspace.pool.query(
+      "SELECT email, role FROM app_user WHERE actor_id = ANY($1) ORDER BY email",
+      [[ada.id, noa.id]],
+    );
+    expect(rows).toEqual([
+      { email: "ada@example.com", role: "admin" },
+      { email: "noa@example.com", role: "member" },
+    ]);
+  }, 30_000);
+
+  test("a role change, a suspension and a restore by a person who loses the admin role while the request waits get 403, and nothing changes", async () => {
+    const workspace = await setUpWorkspace();
+    const ada = await addUser(workspace, "ada", "admin");
+    const mia = await addUser(workspace, "mia");
+    const zoe = await addUser(workspace, "zoe");
+    const suspended = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${zoe.id}`,
+      { as: workspace.admin, body: { deactivated: true } },
+    );
+    expect(suspended.status).toBe(200);
+    const stored = async () => {
+      const { rows } = await workspace.pool.query(
+        "SELECT (SELECT json_agg(u ORDER BY u.actor_id) FROM app_user u) AS users, (SELECT json_agg(a ORDER BY a.id) FROM actor a) AS actors, (SELECT count(*)::int FROM auth_audit) AS audited, (SELECT count(*)::int FROM event) AS events",
+      );
+      return rows;
+    };
+    const before = await stored();
+    for (const [id, body] of [
+      [mia.id, { role: "admin" }],
+      [mia.id, { deactivated: true }],
+      [zoe.id, { deactivated: false }],
+    ] as const) {
+      const sent = await requestDuringChange(workspace, {
+        lock: (tx) =>
+          tx.execute(
+            sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${ada.id}`,
+          ),
+        request: () =>
+          send(workspace.app, "PATCH", `/api/v1/users/${id}`, {
+            as: ada.credentials,
+            body,
+          }),
+      });
+      expect([body, sent.status, sent.body]).toMatchObject([
+        body,
+        403,
+        { type: "urn:resolay:problem:forbidden" },
+      ]);
+      await workspace.pool.query(
+        "UPDATE app_user SET role = 'admin' WHERE actor_id = $1",
+        [ada.id],
+      );
+    }
+    expect(await stored()).toEqual(before);
+  }, 30_000);
 
   test("deactivating a user ends their sessions and personal access tokens", async () => {
     const workspace = await setUpWorkspace();
