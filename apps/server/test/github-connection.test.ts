@@ -11,6 +11,10 @@ import { saveRepositoryList } from "../src/db/github.ts";
 import { githubApp, githubRepository } from "../src/db/schema.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
+import {
+  adminWhoIsNotAnOwner,
+  storeAsAdminNotOwner,
+} from "./admin-not-owner.ts";
 import { appFor, type Credentials, type Sent, send } from "./client.ts";
 import type { FakeGitHubRequest } from "./fake-github.ts";
 import {
@@ -671,41 +675,52 @@ test("no key in either form, secret or token is in an answer, an error, an audit
   ]);
 });
 
-test("an owner who is demoted, or whose session ends, while GitHub answers stores no connection and no key", async () => {
+test("an owner who becomes a member or an admin who is not an owner, or whose session ends, while GitHub answers stores no connection and no key", async () => {
   const { workspace, app, owner, hosted, stored } = await serverWithGitHub();
   const olga = await addUser(workspace, "olga", "admin");
-  const demote = (role: string) =>
-    workspace.pool.query("UPDATE app_user SET role = $1 WHERE actor_id = $2", [
-      role,
-      olga.id,
-    ]);
+  const change = (column: string, to: unknown) =>
+    workspace.pool.query(
+      `UPDATE app_user SET ${column} = $1 WHERE actor_id = $2`,
+      [to, olga.id],
+    );
+  const refusedWhen = async (
+    path: string,
+    request: () => Promise<Sent>,
+    leave: () => Promise<unknown>,
+  ) => {
+    const answer = holdFirstAnswer(hosted, path);
+    const sending = request();
+    await answer.arrived;
+    await leave();
+    answer.release();
+    expectProblem(await sending, 403, "workspace-owner-required");
+  };
+  const notOwner = () => storeAsAdminNotOwner(workspace, olga.id);
+  const connecting = (code: string) => () =>
+    connect(app, olga.credentials, code);
+  hosted.codes.add("second-code").add("third-code");
+
+  await refusedWhen("/app-manifests/", connecting("first-code"), () =>
+    change("role", "member"),
+  );
+  await change("role", "admin");
+  await refusedWhen("/app-manifests/", connecting("second-code"), notOwner);
+
+  expect((await stored()).apps).toEqual([]);
+  expect((await connect(app, owner, "third-code")).status).toBe(201);
+  const before = await stored();
   const signOut = () =>
     workspace.pool.query("DELETE FROM web_session WHERE user_id = $1", [
       olga.id,
     ]);
-  const conversion = holdFirstAnswer(hosted, "/app-manifests/");
-  const connecting = connect(app, olga.credentials);
-  await conversion.arrived;
-  await demote("member");
-  conversion.release();
-
-  expectProblem(await connecting, 403, "workspace-owner-required");
-  expect((await stored()).apps).toEqual([]);
-  hosted.codes.add("second-code");
-  expect((await connect(app, owner, "second-code")).status).toBe(201);
-  const before = await stored();
-  hosted.github.keys.push(rsaKeys().publicKey);
-  for (const leave of [() => demote("member"), signOut]) {
-    await demote("admin");
-    const check = holdFirstAnswer(hosted, "/app");
-    const replacing = send(app, "PUT", keyPath, {
+  const replacing = () =>
+    send(app, "PUT", keyPath, {
       as: olga.credentials,
       body: { privateKey: hosted.pem },
     });
-    await check.arrived;
-    await leave();
-    check.release();
-    expectProblem(await replacing, 403, "workspace-owner-required");
+  for (const leave of [notOwner, signOut]) {
+    await change("owner", true);
+    await refusedWhen("/app", replacing, leave);
   }
   expect(await stored()).toEqual(before);
   expect((await auditOf(app, owner, "githubSecretChange")).entries).toEqual([]);
@@ -751,16 +766,7 @@ test("each failure of GitHub writes one line that names the route and the kind o
 
 test("a member, an admin who is not an owner, an agent and every token are refused, except that an owner's key with admin reads the connection", async () => {
   const { workspace, app, owner, hosted, stored } = await serverWithGitHub();
-  const ada = await addUser(workspace, "ada", "admin");
-  for (const change of ["DROP EXPRESSION", "SET DEFAULT false"]) {
-    await workspace.pool.query(
-      `ALTER TABLE app_user ALTER COLUMN owner ${change}`,
-    );
-  }
-  await workspace.pool.query(
-    "UPDATE app_user SET owner = false WHERE actor_id = $1",
-    [ada.id],
-  );
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");
   const { state } = await manifestFor(app, owner);

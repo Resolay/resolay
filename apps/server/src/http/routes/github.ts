@@ -9,6 +9,7 @@ import {
   getGitHubConnectionRoute,
   replaceGitHubPrivateKeyRoute,
 } from "@resolay/schema";
+import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
@@ -24,7 +25,7 @@ import {
   type StoredGitHubApp,
   saveRepositoryList,
 } from "../../db/github.ts";
-import { holdCallerRole } from "../../db/locks.ts";
+import { appUser } from "../../db/schema.ts";
 import { failureOf } from "../../github/client.ts";
 import { readRepositoryList } from "../../github/repositories.ts";
 import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
@@ -66,10 +67,14 @@ type OwnerSession = Exclude<
 
 async function stillOwner(
   tx: Transaction,
-  { caller, user, sessionId }: OwnerSession,
+  { user, sessionId }: OwnerSession,
 ): Promise<boolean> {
-  const held = await holdCallerRole(tx, { ...caller, authority: "full" });
-  if (held.authority !== "full") return false;
+  const [held] = await tx
+    .select({ owner: appUser.owner })
+    .from(appUser)
+    .where(eq(appUser.actorId, user.id))
+    .for("share");
+  if (!held?.owner) return false;
   return holdSessionAndAccount(tx, user.id, sessionId, "share");
 }
 
