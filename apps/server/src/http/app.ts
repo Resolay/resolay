@@ -79,6 +79,9 @@ export function createApp(dependencies: AppDependencies) {
   const { pool, db, publicUrl, trustedProxies, now } = dependencies;
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
   app.onError((error, c) => {
+    if (error instanceof HTTPException && error.status === 403) {
+      return problem(c, "forbidden");
+    }
     if (error instanceof HTTPException && error.status < 500) {
       return problem(c, "validation", {
         errors: [{ in: "body", pointer: "", detail: error.message }],
