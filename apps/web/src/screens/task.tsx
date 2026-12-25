@@ -20,7 +20,7 @@ import {
   updateCommentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { isHiddenTask, isProblem } from "@resolay/sdk";
+import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useInfiniteQuery,
@@ -53,6 +53,7 @@ import {
   labelsQuery,
   membersQuery,
   meQuery,
+  offlineMessage,
   outcomeQuery,
   outcomesQuery,
   projectById,
@@ -85,6 +86,7 @@ import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
+import { CopyButton } from "../ui/copy-button.tsx";
 import {
   DetailDisclosure,
   Property,
@@ -92,7 +94,7 @@ import {
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import {
   Markdown,
   type MarkdownEditorHandle,
@@ -103,6 +105,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
+import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 import { TaskTitle } from "./task-title.tsx";
@@ -138,7 +141,13 @@ export function TaskScreen({ identifier }: { identifier: string }) {
   const { data: task } = useSuspenseQuery(taskQuery(identifier));
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project = projectById(projects, task.projectId);
-  if (!project) return <NotFound />;
+  if (!project)
+    return (
+      <>
+        <NotFound />
+        <UnsentComment taskId={task.id} />
+      </>
+    );
   return <TaskDetailView key={task.id} task={task} project={project} />;
 }
 
@@ -1623,6 +1632,40 @@ function keyOf(row: TimelineRow): string {
   return `progress-${row.comments[0].id}`;
 }
 
+const lostTask =
+  "This task cannot be found, or you no longer have access to it. Your comment was not sent.";
+
+function commentProblem(error: Error | null): Error | null {
+  if (error?.message === offlineMessage)
+    return new Error(
+      "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.",
+    );
+  return isProblem(error, "not-found") ? new Error(lostTask) : error;
+}
+
+function UnsentComment({ taskId }: { taskId: TaskId }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const text = keptCommentDraft(me.id, taskId);
+  if (text === "") return null;
+  return (
+    <div className="mx-auto -mt-16 mb-8 grid max-w-xl gap-2 px-6">
+      <FormAlert>{lostTask}</FormAlert>
+      <textarea
+        readOnly
+        aria-label="Unsent comment"
+        rows={6}
+        value={text}
+        className="min-w-0 rounded-md border border-field-boundary bg-surface p-2.5 text-sm"
+      />
+      <div className="justify-self-end">
+        <CopyButton label="Copy unsent comment" value={text} />
+      </div>
+    </div>
+  );
+}
+
+const sendKeys = new Map<string, string>();
+
 function CommentForm({
   taskId,
   identifier,
@@ -1644,11 +1687,15 @@ function CommentForm({
     keepCommentDraft(me.id, taskId, markdown);
   };
   const comment = useMutation({
-    mutationFn: (text: string) =>
-      api.request(createCommentRoute, {
+    mutationFn: (text: string) => {
+      const key = sendKeys.get(taskId + text) ?? idempotencyKey();
+      sendKeys.set(taskId + text, key);
+      return api.request(createCommentRoute, {
         params: { ref: identifier },
         body: { body: text },
-      }),
+        headers: { "idempotency-key": key },
+      });
+    },
     onMutate: () => {
       keepCommentDraft(me.id, taskId, "");
     },
@@ -1656,6 +1703,9 @@ function CommentForm({
       restoreCommentDraft(me.id, taskId, sent);
     },
     onSuccess: async (_, sent) => {
+      sendKeys.delete(taskId + sent);
+      if (keptCommentDraft(me.id, taskId) === sent)
+        keepCommentDraft(me.id, taskId, "");
       if (typed.current === sent) {
         editor.current?.setMarkdown("");
         typed.current = "";
@@ -1664,6 +1714,13 @@ function CommentForm({
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
     },
   });
+  const online = useOnline();
+  const forgetOfflineFailure = useEffectEvent(() => {
+    if (comment.error?.message === offlineMessage) comment.reset();
+  });
+  useEffect(() => {
+    if (online) forgetOfflineFailure();
+  }, [online]);
   const send = () => {
     const text = typed.current;
     if (!comment.isPending && text.trim() !== "") comment.mutate(text);
@@ -1696,7 +1753,7 @@ function CommentForm({
           </div>
         }
       />
-      <ErrorAlert error={comment.error} />
+      <ErrorAlert error={commentProblem(comment.error)} />
     </form>
   );
 }
