@@ -336,14 +336,16 @@ export function registerProjectRoutes(
         | { member: ProjectMember; added: boolean }
       >(db, async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller, [actorId]);
-        const find = () => projectFor(tx, caller, projectKeyIs(key), "manage");
+        const find = (held?: ProjectId[]) =>
+          projectFor(tx, caller, projectKeyIs(key), "manage", held);
         const seen = await find();
         if ("problem" in seen) return { result: seen, events: [] };
         await lockTaskGraph(tx);
-        if (actorId !== me.id) {
-          await holdMembership(tx, [seen.found.row.id], caller.actor.id);
-        }
-        const lookup = await find();
+        const held =
+          actorId === me.id
+            ? undefined
+            : await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+        const lookup = await find(held);
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
         const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
@@ -420,14 +422,16 @@ export function registerProjectRoutes(
         async (tx) => {
           const caller = await holdCallerRole(tx, auth.caller, [actorId]);
           const need = actorId === me.id ? "read" : "manage";
-          const find = () => projectFor(tx, caller, projectKeyIs(key), need);
+          const find = (held?: ProjectId[]) =>
+            projectFor(tx, caller, projectKeyIs(key), need, held);
           const seen = await find();
           if ("problem" in seen) return { result: seen, events: [] };
           await lockTaskGraph(tx);
-          if (actorId !== me.id) {
-            await holdMembership(tx, [seen.found.row.id], caller.actor.id);
-          }
-          const lookup = await find();
+          const held =
+            actorId === me.id
+              ? undefined
+              : await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+          const lookup = await find(held);
           if ("problem" in lookup) return { result: lookup, events: [] };
           const projectId = lookup.found.row.id;
           const [removed] = await tx
