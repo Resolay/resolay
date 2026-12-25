@@ -13,6 +13,7 @@ import {
   updateNotificationRoute,
 } from "@resolay/schema";
 import { controlHits, smallestHitArea } from "./acceptance/hit-area.ts";
+import { dateFieldStops } from "./acceptance/keyboard.ts";
 import {
   appliesTo,
   openPageAs,
@@ -897,6 +898,7 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
         propertyChip(dialog, "Status"),
         propertyChip(dialog, "Priority"),
         propertyChip(dialog, "Assignee"),
+        ...Array<Locator>(dateFieldStops).fill(dialog.getByLabel("Due date")),
         projectField,
         ...footer,
       ]) {

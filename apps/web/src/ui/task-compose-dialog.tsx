@@ -116,6 +116,7 @@ export function TaskComposeDialog({
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const [partDate, setPartDate] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -297,6 +298,10 @@ export function TaskComposeDialog({
       showProblems(missing);
       return;
     }
+    const date =
+      formRef.current?.querySelector<HTMLInputElement>("[type=date]");
+    setPartDate(date?.validity.badInput === true);
+    if (date?.validity.badInput) return date.focus();
     setProblems({});
     create.mutate(
       createBody(
@@ -432,6 +437,11 @@ export function TaskComposeDialog({
                 }
               />
             </label>
+            {partDate && draft.dueOn === null && (
+              <p role="alert" className="basis-full text-xs text-danger">
+                The due date is not complete.
+              </p>
+            )}
             <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
               <SelectField
                 label="Project"
