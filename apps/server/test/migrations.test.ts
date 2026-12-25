@@ -1757,7 +1757,7 @@ test("the workspace roles migration keeps the owner flag of every account, and t
   await dropTheColumnsOfLaterReleases(previous);
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0051_web_session_ends_at"),
+    migrationsFolder: migrationsUpTo("0052_github_reader"),
   });
   const flags = async () =>
     (

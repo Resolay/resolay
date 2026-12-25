@@ -24,6 +24,7 @@ import {
   GraphNode,
   HandoffComment,
   latestCommentsShown,
+  PullRequestDetails,
   PullRequestLink,
   ResolvedOrHiddenTask,
   Task,
@@ -294,6 +295,25 @@ export const TaskUpdatedEvent = z
   })
   .openapi("TaskUpdatedEvent");
 
+const pullRequestValues = PullRequestDetails.omit({
+  title: true,
+  readAt: true,
+});
+
+export const PullRequestUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("pull_request.updated"),
+    data: z.object({
+      object: pullRequestValues.extend({ url: z.string() }),
+      previous: pullRequestValues.partial(),
+    }),
+  })
+  .openapi("PullRequestUpdatedEvent", {
+    description:
+      "GitHub reports another state, draft, review or checks value for a pull request that the task links. The subject is the task. `previous` holds the values that changed.",
+  });
+
 export const TaskArchivedEvent = z
   .object({
     ...envelopeFields,
@@ -505,6 +525,7 @@ export const Event = z
     LabelDeletedEvent,
     TaskCreatedEvent,
     TaskUpdatedEvent,
+    PullRequestUpdatedEvent,
     TaskArchivedEvent,
     TaskRestoredEvent,
     TaskUnblockedEvent,

@@ -68,6 +68,7 @@ export type AppDependencies = {
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
   github: GitHubLink;
+  listRepositories: () => Promise<boolean>;
   webApp: WebApp | null;
   emailConfigured: boolean;
   oauthSignIn: boolean;

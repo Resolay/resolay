@@ -72,6 +72,10 @@ A webhook can send up to 20 secret headers with every delivery, such as the `Aut
 
 `task.created` and `task.updated` include `data.object.pullRequestCount`, the number of pull requests linked to the task. A write that links or unlinks a pull request or replaces a link's title raises the task's version and sends one `task.created` or `task.updated`, also when it changes fields. That event carries `data.pullRequests`, the task's links after the write, each as `{ url, title }`. `data.previous.pullRequestCount` is present only when the number changed. An event stored before the count existed answers `pullRequestCount: 0` in `data.object`, and the task in its `data.context` answers without the field.
 
+## Pull request updates
+
+`pull_request.updated` is sent when the server reads another `state`, `draft`, `review` or `checks` value for a [linked pull request](guide/tasks.md) than it had stored. Its subject is the task, and it reaches whoever reads that task's `task.updated`. `data.object` is `{ url, state, draft, review, checks }` and `data.previous` holds the old value of each one that changed. The event never carries the pull request's title, and a change of the title alone sends no event. A pull request that several tasks link sends one event for each task, in each Team for the 50 links that were added first. The first read of a pull request, and the first after its details were gone, sends no event. A receiver or poller built on an SDK that does not know the type reads it as the [SDK guide](sdk.md) describes.
+
 ## Outbound address rule
 
 Webhook, chat integration, and push subscription URLs and identity provider issuers follow this rule. They must use `https`, subject to the exceptions below. The server refuses to connect to loopback, private, link-local, shared, reserved, and multicast addresses:

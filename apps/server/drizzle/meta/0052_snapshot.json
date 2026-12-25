@@ -1,5 +1,5 @@
 {
-  "id": "2eb622cc-99c3-4d5b-9c64-3a076b553be0",
+  "id": "dc5afa77-ebb6-4116-a249-c647e0f7f5bd",
   "prevId": "58602d98-8905-4d26-bd08-d55886ccb431",
   "version": "7",
   "dialect": "postgresql",
@@ -467,7 +467,10 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "generated": {
+            "as": "role = 'admin'",
+            "type": "stored"
+          }
         }
       },
       "indexes": {
@@ -540,14 +543,6 @@
         "app_user_break_glass_is_password_admin": {
           "name": "app_user_break_glass_is_password_admin",
           "value": "NOT \"app_user\".\"break_glass\" OR (\"app_user\".\"role\" = 'admin' AND \"app_user\".\"password_hash\" IS NOT NULL)"
-        },
-        "app_user_owner_is_admin": {
-          "name": "app_user_owner_is_admin",
-          "value": "NOT \"app_user\".\"owner\" OR \"app_user\".\"role\" = 'admin'"
-        },
-        "app_user_break_glass_is_owner": {
-          "name": "app_user_break_glass_is_owner",
-          "value": "NOT \"app_user\".\"break_glass\" OR \"app_user\".\"owner\""
         }
       },
       "isRLSEnabled": false
@@ -4079,6 +4074,106 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "github_repository_id": {
+          "name": "github_repository_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "head_sha": {
+          "name": "head_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "draft": {
+          "name": "draft",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_requested": {
+          "name": "review_requested",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_decision": {
+          "name": "review_decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "check_runs": {
+          "name": "check_runs",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "commit_status": {
+          "name": "commit_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "etags": {
+          "name": "etags",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "next_read_at": {
+          "name": "next_read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        },
+        "claimed_until": {
+          "name": "claimed_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reads_wanted": {
+          "name": "reads_wanted",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "reads_done": {
+          "name": "reads_done",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {},

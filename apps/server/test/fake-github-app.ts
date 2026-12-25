@@ -7,6 +7,7 @@ import { parseEgressAllow } from "../src/events/egress.ts";
 import { githubLink } from "../src/github/client.ts";
 import { createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
+import { repositoryLister } from "../src/http/routes/github.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { type FakeGitHubRequest, startFakeGitHub } from "./fake-github.ts";
 
@@ -119,19 +120,23 @@ export async function startServerWithGitHub({
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
   const db = database(pool);
   const egressAllow = parseEgressAllow("127.0.0.1");
+  const access = {
+    db,
+    secretKey: parseSecretKey(secretKey) as SecretKey,
+    github: githubLink(egressAllow, { apiUrl: github.url }),
+    now: () => new Date(),
+  };
   const app = createApp({
     pool,
-    db,
+    ...access,
+    listRepositories: repositoryLister(access),
     publicUrl,
     trustedProxies: parseTrustedProxies(undefined),
-    secretKey: parseSecretKey(secretKey) as SecretKey,
     egressAllow,
-    github: githubLink(egressAllow, { apiUrl: github.url }),
     webApp: null,
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(publicUrl),
     oauthClientRegistration: false,
-    now: () => new Date(),
   });
   return Object.assign(server, {
     app,

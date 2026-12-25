@@ -5145,6 +5145,59 @@
           "addedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "details": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed",
+                  "merged"
+                ]
+              },
+              "draft": {
+                "type": "boolean"
+              },
+              "review": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "requested",
+                  "approved",
+                  "changesRequested"
+                ]
+              },
+              "checks": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "pending",
+                  "passing",
+                  "failing"
+                ]
+              },
+              "readAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "title",
+              "state",
+              "draft",
+              "review",
+              "checks",
+              "readAt"
+            ],
+            "description": "`null` unless the connected GitHub App is installed on the repository and listed it in the last 10 minutes."
           }
         },
         "required": [
@@ -5155,7 +5208,7 @@
           "addedById",
           "addedAt"
         ],
-        "description": "A pull request linked to the task. The server does not ask GitHub whether it exists."
+        "description": "A pull request linked to the task. `title` is the one typed for this link."
       },
       "UpdateTask": {
         "type": "object",
@@ -6880,6 +6933,9 @@
             "$ref": "#/components/schemas/TaskUpdatedEvent"
           },
           {
+            "$ref": "#/components/schemas/PullRequestUpdatedEvent"
+          },
+          {
             "$ref": "#/components/schemas/TaskArchivedEvent"
           },
           {
@@ -6937,6 +6993,7 @@
             "label.deleted": "#/components/schemas/LabelDeletedEvent",
             "task.created": "#/components/schemas/TaskCreatedEvent",
             "task.updated": "#/components/schemas/TaskUpdatedEvent",
+            "pull_request.updated": "#/components/schemas/PullRequestUpdatedEvent",
             "task.archived": "#/components/schemas/TaskArchivedEvent",
             "task.restored": "#/components/schemas/TaskRestoredEvent",
             "task.unblocked": "#/components/schemas/TaskUnblockedEvent",
@@ -9947,6 +10004,200 @@
           "type",
           "data"
         ]
+      },
+      "PullRequestUpdatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "pull_request.updated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "closed",
+                      "merged"
+                    ]
+                  },
+                  "draft": {
+                    "type": "boolean"
+                  },
+                  "review": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "requested",
+                      "approved",
+                      "changesRequested"
+                    ]
+                  },
+                  "checks": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "pending",
+                      "passing",
+                      "failing"
+                    ]
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "draft",
+                  "review",
+                  "checks",
+                  "url"
+                ]
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "closed",
+                      "merged"
+                    ]
+                  },
+                  "draft": {
+                    "type": "boolean"
+                  },
+                  "review": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "requested",
+                      "approved",
+                      "changesRequested"
+                    ]
+                  },
+                  "checks": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "pending",
+                      "passing",
+                      "failing"
+                    ]
+                  }
+                }
+              }
+            },
+            "required": [
+              "object",
+              "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ],
+        "description": "GitHub reports another state, draft, review or checks value for a pull request that the task links. The subject is the task. `previous` holds the values that changed."
       },
       "TaskArchivedEvent": {
         "type": "object",
