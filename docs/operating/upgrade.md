@@ -78,6 +78,7 @@ The backup goes back together with the image. Version 0.5.0 starts on a database
 - **Connections that act as an agent.** It reads one as a connection of the admin who approved it, and can then connect the same client as that admin without showing the consent page.
 - **Audit log.** A page of audit entries that holds a change of the audit log retention fails with `500`.
 - **Audit log retention.** It deletes audit entries, and the records of changes made through an app connection, after 90 days, whatever is set.
+- **Webhooks and notifications.** Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
 
 If only the image went back, stop the server and restore the backup. If you must start it before that, delete the connections that act as an agent first. Their clients have to sign in again. This does not help with the audit log:
 

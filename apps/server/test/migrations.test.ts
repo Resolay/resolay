@@ -76,6 +76,12 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(
     "ALTER TABLE event ADD COLUMN team_public boolean NOT NULL DEFAULT false",
   );
+  await previous.pool.query(
+    "ALTER TABLE webhook_subscription RENAME COLUMN filter TO event_filter",
+  );
+  await previous.pool.query(
+    "ALTER TABLE webhook_subscription ADD COLUMN resource text NOT NULL DEFAULT 'legacy', ADD COLUMN team_id uuid",
+  );
   return previous;
 }
 
@@ -89,6 +95,12 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
   await pool.query("ALTER TABLE project DROP COLUMN visibility");
   await pool.query("ALTER TABLE event DROP COLUMN team_public");
+  await pool.query(
+    "ALTER TABLE webhook_subscription DROP COLUMN resource, DROP COLUMN team_id",
+  );
+  await pool.query(
+    "ALTER TABLE webhook_subscription RENAME COLUMN event_filter TO filter",
+  );
 }
 
 async function migrateToThisRelease(previous: TestDatabase): Promise<void> {
@@ -1364,6 +1376,11 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     projectId: team.id,
   });
   await dropTheColumnsOfLaterReleases(workspace);
+  await pool.query(
+    `INSERT INTO webhook_subscription (owner_id, owner_kind, url, filter, signing_secret, fanout_seq)
+     VALUES ($1, 'human', 'https://hooks.example.test/', '{"types": ["task.*"], "projectIds": []}', '\\x00', 0)`,
+    [member.id],
+  );
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
@@ -1378,6 +1395,8 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     web_session: `'{"opened_with":null}'::jsonb`,
     project: `'{"visibility":"private"}'::jsonb`,
     event: `'{"team_public":false}'::jsonb`,
+    webhook_subscription:
+      "jsonb_build_object('event_filter', t.filter, 'resource', 'legacy', 'team_id', null, 'custom_headers', '[]'::jsonb) #- '{filter}'",
   };
   async function snapshot(before: boolean) {
     const result = new Map<string, string[]>();
@@ -1396,6 +1415,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const expected = await snapshot(true);
   expect(expected.get("task")).toHaveLength(2);
   expect(expected.get("task_change")?.length).toBeGreaterThan(0);
+  expect(expected.get("webhook_subscription")).toHaveLength(1);
   await migrate(db, { migrationsFolder });
   expect(await snapshot(false)).toEqual(expected);
   expect((await pool.query("SELECT * FROM outcome")).rows).toEqual([]);
@@ -1845,11 +1865,90 @@ test("after the team visibility migration, statements written for the schema bef
   });
 });
 
+test("the webhook kinds migration keeps every stored webhook with its filter as an older webhook without a team, and then accepts a team and a workspace webhook and refuses a kind that does not fit its team, an unknown kind, an unknown team, and a new kind for an agent's webhook", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0044_team_visibility"),
+  });
+  const { rows: owners } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada'), ('agent', 'coder', 'Coder') RETURNING id",
+  );
+  const [person, agent] = owners.map((owner) => owner.id);
+  const { rows: teams } = await pool.query<{ id: string }>(
+    "SELECT uuidv7() AS id",
+  );
+  const teamId = one(teams).id;
+  await pool.query(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', $1)",
+    [teamId],
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name) VALUES ($1, 'ENG', 'ENG')",
+    [teamId],
+  );
+  await pool.query(
+    `INSERT INTO webhook_subscription (owner_id, owner_kind, url, filter, signing_secret, fanout_seq)
+     VALUES ($1, 'human', 'https://hooks.example.test/person', '{"types": ["task.*"], "projectIds": []}', '\\x00', 3),
+            ($2, 'agent', 'https://hooks.example.test/agent', $3, '\\x01', 5)`,
+    [person, agent, { types: [], projectIds: [teamId] }],
+  );
+  const stored = async (filter: string, kind: string) =>
+    (
+      await pool.query(
+        `SELECT to_jsonb(t) - '{filter,event_filter,resource,team_id}'::text[] AS unchanged, ${filter} AS filter, ${kind} AS kind FROM webhook_subscription t ORDER BY url`,
+      )
+    ).rows;
+  const before = await stored("filter", "'[\"legacy\", null]'::jsonb");
+  expect(before.map((row) => row.filter)).toEqual([
+    { types: [], projectIds: [teamId] },
+    { types: ["task.*"], projectIds: [] },
+  ]);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(
+    await stored("event_filter", "jsonb_build_array(resource, team_id)"),
+  ).toEqual(before);
+  const setKind = (ownerId: unknown, resource: string, team: string | null) =>
+    pool.query(
+      "UPDATE webhook_subscription SET resource = $2, team_id = $3 WHERE owner_id = $1",
+      [ownerId, resource, team],
+    );
+  await setKind(person, "team", teamId);
+  await setKind(person, "workspace", null);
+  const refused = (constraint: string) => ({ code: "23514", constraint });
+  for (const [resource, team] of [
+    ["team", null],
+    ["workspace", teamId],
+    ["legacy", teamId],
+  ] as const) {
+    await expect(setKind(person, resource, team)).rejects.toMatchObject(
+      refused("webhook_subscription_team_resource_has_team"),
+    );
+  }
+  await expect(setKind(person, "agent", null)).rejects.toMatchObject(
+    refused("webhook_subscription_resource"),
+  );
+  await expect(setKind(person, "team", randomUUID())).rejects.toMatchObject({
+    code: "23503",
+    constraint: "webhook_subscription_team_id_project_id_fk",
+  });
+  for (const [resource, team] of [
+    ["team", teamId],
+    ["workspace", null],
+  ] as const) {
+    await expect(setKind(agent, resource, team)).rejects.toMatchObject(
+      refused("webhook_subscription_agent_is_legacy"),
+    );
+  }
+});
+
 test("the team views migration keeps every stored record as it was, takes a record of each new view, and still takes what the previous release writes", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0045_pull_request_links"),
+    migrationsFolder: migrationsUpTo("0046_webhook_resource_kinds"),
   });
   const { rows: projects } = await pool.query<{ id: string }>(
     "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
