@@ -124,35 +124,24 @@ function blockText(token: Token): string {
   }
 }
 
-const cutMarker =
-  /!?\[|(?<![\p{L}\p{N}])_+(?=\S|$)|\*+(?=\S|$)|~~+(?=\S|$)|`+/gu;
-const join = (list: readonly Token[]) => list.map(inlineText).join("");
-const clean = (s: string) => s.replace(/\s+/gu, " ").trim();
-
-function cutInline(list: readonly Token[]): [string, string] | null {
-  for (const [i, { type, level, content }] of list.entries()) {
-    if (type !== "text" || level > 0) continue;
-    for (const { 0: mark, index: at } of content.matchAll(cutMarker)) {
-      const rest = content.slice(at + mark.length) + join(list.slice(i + 1));
-      const close = mark.endsWith("[") ? rest.indexOf("]") : -1;
-      if (close !== -1 && !/^[([]?$/.test(rest[close + 1] ?? "")) continue;
-      const kept = join(list.slice(0, i)) + content.slice(0, at);
-      return [kept, close === -1 ? rest : rest.slice(0, close)];
-    }
-  }
-  return null;
-}
+const cutLink = /!?\[([^[\]]*)(?:\](?:\([^)]*|\[[^\]]*)?)?$/u;
+const cutMark =
+  /(?<![\p{L}\p{N}*_~`])(\*+|_+|~~+|`+)(?=[\p{L}\p{N}])(?!.*\1)/gu;
 
 export function excerpt(body: string): string {
   const start = [...body.slice(0, 2 * parsedLength)]
     .slice(0, parsedLength)
     .join("");
-  const tokens = markdown.parse(start, {});
-  const last =
-    start.length < body.length ? tokens.findLast((t) => t.nesting >= 0) : null;
-  const cut = last?.children ? cutInline(last.children) : null;
-  const parts = tokens.map((t) => (t === last && cut ? cut[0] : blockText(t)));
-  const text = clean(parts.join(" ")) || clean(cut?.[1] ?? "");
+  const raw = markdown
+    .parse(start, {})
+    .map(blockText)
+    .join(" ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  const text =
+    start.length < body.length
+      ? raw.replace(cutLink, "$1").replace(cutMark, "").trim()
+      : raw;
   const points = [...text];
   return start.length === body.length && points.length <= activityExcerptLength
     ? text
