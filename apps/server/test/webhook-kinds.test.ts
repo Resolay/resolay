@@ -1,4 +1,3 @@
-import { WebhookWithSecret } from "@resolay/schema";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { dispatchOnce } from "../src/events/dispatcher.ts";
@@ -11,6 +10,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import { type Receiver, startReceiver } from "./receiver.ts";
 import {
@@ -58,12 +58,7 @@ async function hookOf(
   as: Credentials = workspace.admin,
 ): Promise<Hook> {
   const receiver = await startReceiver();
-  const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-    as,
-    body: { url: receiver.url },
-  });
-  expect(sent.status).toBe(201);
-  const { id } = WebhookWithSecret.parse(sent.body);
+  const { id } = await addOlderWebhook(workspace, as, { url: receiver.url });
   await workspace.pool.query(
     "UPDATE webhook_subscription SET resource = $2, team_id = $3 WHERE id = $1",
     scope === "workspace"

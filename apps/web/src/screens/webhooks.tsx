@@ -64,9 +64,11 @@ import {
   eventOptionsWith,
   projectOptionsWith,
   prunedReplayOf,
+  type WebhookBody,
   type WebhookStatus,
   webhookBodyOf,
   webhookChangeOf,
+  webhookKindFrom,
   webhookKindOf,
   webhookStatusOf,
 } from "../webhooks.ts";
@@ -411,14 +413,13 @@ function NewWebhookForm({
       className="grid gap-4 rounded-xl border border-line p-5"
       onSubmit={(event) => {
         event.preventDefault();
-        const body = webhookBodyOf(
-          new FormData(event.currentTarget),
-          replacement,
-        );
-        create.mutate(
+        const form = new FormData(event.currentTarget);
+        const kind =
           team === undefined
-            ? body
-            : { ...body, resource: "team", teamId: team.id },
+            ? webhookKindFrom(form)
+            : { resource: "team" as const, teamId: team.id };
+        create.mutate(
+          { ...webhookBodyOf(form, replacement), ...kind },
           { onSuccess: onCreated },
         );
       }}
@@ -465,7 +466,7 @@ const kinds = [
   {
     resource: "workspace",
     label: "The workspace",
-    hint: "The events of public teams, and events outside teams, such as labels and people.",
+    hint: "The events of public teams, and events outside teams, such as labels and people. Private teams send nothing.",
   },
 ] as const;
 
@@ -826,7 +827,7 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
   const [opened, setOpened] = useState(webhook);
   const update = useInvalidatingWrite(
     shownBy(webhook),
-    async (entered: CreateWebhook) => {
+    async (entered: WebhookBody) => {
       const params = { id: webhook.id };
       const current = await api.request(getWebhookRoute, { params });
       const body = webhookChangeOf(opened, current, entered);

@@ -3,6 +3,7 @@ import {
   ProjectKey,
   ProjectName,
   suggestTeamKey,
+  type TeamVisibility,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -12,6 +13,7 @@ import { errorAt, fieldErrors } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
 import { DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { VisibilityChoices } from "../ui/team-visibility.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { showCreatedTeam, teamCreateSession } from "./team-create-cache.ts";
 
@@ -29,6 +31,7 @@ export function TeamCreateDialog({
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
+  const [visibility, setVisibility] = useState<TeamVisibility>("public");
   const [keyEdited, setKeyEdited] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -38,7 +41,7 @@ export function TeamCreateDialog({
     mutationFn: ({
       body,
     }: {
-      body: { name: string; key: ProjectKey };
+      body: { name: string; key: ProjectKey; visibility: TeamVisibility };
       sessionIsCurrent: () => boolean;
     }) => api.request(createProjectRoute, { body }),
     onSuccess: (team, { sessionIsCurrent }) => {
@@ -90,7 +93,7 @@ export function TeamCreateDialog({
     }
     submitting.current = true;
     create.mutate({
-      body: { name: parsedName.data, key: parsedKey.data },
+      body: { name: parsedName.data, key: parsedKey.data, visibility },
       sessionIsCurrent: teamCreateSession(queryClient),
     });
   }
@@ -140,6 +143,11 @@ export function TeamCreateDialog({
             setKey(event.target.value);
             create.reset();
           }}
+        />
+        <VisibilityChoices
+          value={visibility}
+          onChange={setVisibility}
+          disabled={create.isPending}
         />
         <ErrorAlert
           error={

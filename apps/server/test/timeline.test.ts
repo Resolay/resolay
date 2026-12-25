@@ -1,6 +1,8 @@
 import { type Task, TaskDetail, Timeline } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   setMember,
@@ -339,4 +341,65 @@ describe("reading a task with include", () => {
       "validation",
     );
   });
+
+  test.each([
+    [
+      "the timeline",
+      "task_change",
+      (id: string) => `/api/v1/tasks/${id}/timeline`,
+    ],
+    [
+      "the relay timeline",
+      "task_change",
+      (id: string) => `/api/v1/tasks/${id}/timeline?relay=true`,
+    ],
+    [
+      "include=relay",
+      "task_change",
+      (id: string) => `/api/v1/tasks/${id}?include=relay`,
+    ],
+    [
+      "include=comments",
+      "comment",
+      (id: string) => `/api/v1/tasks/${id}?include=comments`,
+    ],
+    [
+      "the list of comments",
+      "comment",
+      (id: string) => `/api/v1/tasks/${id}/comments`,
+    ],
+  ])(
+    "the query that reads %s checks the reader and answers as not-found when access is gone",
+    async (_, table, pathOf) => {
+      const { id } = await team();
+      const task = await newTask(workspace, alice.credentials, {
+        projectId: id,
+        title: "Restricted",
+      });
+      await handOff(alice.credentials, task, { delegateId: bob.id }, "Note.");
+      await comment(task.id, "Discussion.");
+      const path = pathOf(task.id);
+      const response = await requestDuringChange(workspace, {
+        lock: (tx) =>
+          tx.execute(
+            sql`LOCK TABLE ${sql.identifier(table)} IN ACCESS EXCLUSIVE MODE`,
+          ),
+        request: () =>
+          send(workspace.app, "GET", path, { as: bob.credentials }),
+        beforeCommit: (tx) =>
+          tx.execute(
+            sql`DELETE FROM project_member WHERE project_id = ${id} AND actor_id = ${bob.id}`,
+          ),
+      });
+      const denied = await send(workspace.app, "GET", path, {
+        as: bob.credentials,
+      });
+      refused(response, "not-found");
+      expect({ status: response.status, body: response.body }).toEqual({
+        status: denied.status,
+        body: denied.body,
+      });
+    },
+    30000,
+  );
 });

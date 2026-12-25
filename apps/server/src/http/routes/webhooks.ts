@@ -16,6 +16,7 @@ import {
   type WebhookWithSecret,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, or, sql } from "drizzle-orm";
+import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { actsAsWorkspaceAdmin, isWorkspaceAdmin } from "../../auth/scopes.ts";
 import { credentialsOpenTo } from "../../db/agents.ts";
@@ -147,6 +148,11 @@ export async function urlAllowed(
   return schemeAllowed(allow, parsed) && resolveAllowed(allow, hostOf(parsed));
 }
 
+function authorizeWebhooks(c: Context<AppEnv>) {
+  const auth = authorize(c, "webhooks:manage");
+  return auth.caller ? authorize(c, "read") : auth;
+}
+
 async function holdWebhookCaller(
   tx: Transaction,
   caller: Caller,
@@ -171,9 +177,8 @@ async function holdWebhookCaller(
 function ownedBy(caller: Caller) {
   const { id } = caller.actor;
   const { resource, teamId, ownerId, ownerKind } = webhookSubscription;
-  const asAdmin = actsAsWorkspaceAdmin(caller)
-    ? holdsAdminRole(id)
-    : sql<boolean>`false`;
+  const actsAsAdmin = actsAsWorkspaceAdmin(caller);
+  const asAdmin = actsAsAdmin ? holdsAdminRole(id) : sql<boolean>`false`;
   const asTeamManager = sql`exists (select 1 from ${projectMember} where ${and(
     eq(projectMember.projectId, teamId),
     eq(projectMember.actorId, id),
@@ -181,7 +186,7 @@ function ownedBy(caller: Caller) {
   )})`;
   return (
     or(
-      isWorkspaceAdmin(caller.actor)
+      actsAsAdmin
         ? and(
             eq(resource, "legacy"),
             caller.owner
@@ -198,15 +203,8 @@ function ownedBy(caller: Caller) {
                 ),
           )
         : undefined,
-      caller.scopes.has("read")
-        ? or(
-            and(eq(resource, "workspace"), asAdmin),
-            and(
-              eq(resource, "team"),
-              or(reachesEveryTeam(caller), asTeamManager),
-            ),
-          )
-        : undefined,
+      and(eq(resource, "workspace"), asAdmin),
+      and(eq(resource, "team"), or(reachesEveryTeam(caller), asTeamManager)),
     ) ?? sql<boolean>`false`
   );
 }
@@ -224,7 +222,7 @@ export function registerWebhookRoutes(
   { db, secretKey, egressAllow }: AppDependencies,
 ): void {
   app.openapi(listWebhooksRoute, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -250,32 +248,21 @@ export function registerWebhookRoutes(
     "filter",
   );
   app.openapi(createWithTeam, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const { caller } = auth;
-    const {
-      resource = "legacy",
-      teamId = null,
-      ...request
-    } = c.req.valid("json");
-    if (
-      resource === "legacy"
-        ? !isWorkspaceAdmin(caller.actor)
-        : !(
-            caller.scopes.has("read") &&
-            (resource === "team" || actsAsWorkspaceAdmin(caller))
-          )
-    ) {
+    const { teamId = null, ...request } = c.req.valid("json");
+    const ofTeam = request.resource === "team";
+    if (!ofTeam && !actsAsWorkspaceAdmin(caller)) {
       return problem(c, "forbidden");
     }
     if (!(await urlAllowed(egressAllow, request.url))) {
       return problem(c, "egress-blocked");
     }
     const created = await db.transaction(async (tx) => {
-      const held =
-        resource === "team"
-          ? await holdWebhookCaller(tx, caller)
-          : await holdScope(tx, caller);
+      const held = ofTeam
+        ? await holdWebhookCaller(tx, caller)
+        : await holdScope(tx, caller);
       const reader = teamId
         ? { ...held, visits: await visitsPublicTeams(tx, caller) }
         : held;
@@ -285,7 +272,6 @@ export function registerWebhookRoutes(
       if (team && "problem" in team) return team;
       return insertSubscription(tx, secretKey, {
         ...request,
-        resource,
         teamId,
         ownerId: held.actor.id,
         ownerKind: held.actor.kind,
@@ -300,7 +286,7 @@ export function registerWebhookRoutes(
   });
 
   app.openapi(getWebhookRoute, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const row = await findOwned(db, auth.caller, c.req.valid("param").id);
     if (!row) return problem(c, "not-found");
@@ -314,7 +300,7 @@ export function registerWebhookRoutes(
     "filter",
   );
   app.openapi(updateWithTeam, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
@@ -363,7 +349,7 @@ export function registerWebhookRoutes(
   });
 
   app.openapi(deleteWebhookRoute, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const deleted = await db.transaction(async (tx) => {
       const caller = await holdWebhookCaller(tx, auth.caller);
@@ -382,7 +368,7 @@ export function registerWebhookRoutes(
   });
 
   app.openapi(rotateWebhookSecretRoute, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const secret = newSecret();
     const row = await db.transaction(async (tx) => {
@@ -421,7 +407,7 @@ export function registerWebhookRoutes(
   });
 
   app.openapi(listDeliveriesRoute, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { limit, beforeSeq } = c.req.valid("query");
@@ -449,7 +435,7 @@ export function registerWebhookRoutes(
   });
 
   app.openapi(replayWebhookRoute, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { fromSeq, toSeq } = c.req.valid("json");
@@ -523,7 +509,7 @@ export function registerWebhookRoutes(
   });
 
   app.openapi(pingWebhookRoute, async (c) => {
-    const auth = authorize(c, "webhooks:manage");
+    const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { result, seqs } = await transactWithEvents(db, async (tx) => {

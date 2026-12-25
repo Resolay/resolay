@@ -14,6 +14,7 @@ import {
 } from "../chat/content.ts";
 import type { Queryable } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
+import type { TeamReader } from "../db/projects.ts";
 import { actorRefs } from "../db/tasks.ts";
 import { addressOf } from "../domain/pull-requests.ts";
 import { toEvent } from "./log.ts";
@@ -132,21 +133,23 @@ export async function notificationRenderer(
   db: Queryable,
   publicUrl: URL,
   sources: readonly NotificationSource[],
+  reader?: TeamReader,
 ): Promise<(source: NotificationSource) => RenderedNotification> {
-  const [events, tasks, writers] = await Promise.all([
+  const [events, writers] = await Promise.all([
     messageEventsOf(
       db,
       sources.map(({ eventSeq }) => eventSeq),
-    ),
-    summaries(
-      db,
-      sources.map(({ taskId }) => taskId),
     ),
     actorRefs(
       db,
       sources.map(({ actorId }) => actorId),
     ),
   ]);
+  const tasks = await summaries(
+    db,
+    sources.map(({ taskId }) => taskId),
+    reader,
+  );
   return ({ type, taskId, eventSeq, actorId }) => {
     const shown = tasks.get(taskId);
     if (!shown) return { kind: "unrendered", reason: "task-not-visible" };

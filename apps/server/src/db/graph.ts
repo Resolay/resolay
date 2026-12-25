@@ -14,6 +14,7 @@ import type { Reader } from "../auth/scopes.ts";
 import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
+import type { TeamReader } from "./projects.ts";
 import { dependency, project, status, task } from "./schema.ts";
 import { isBlockedColumn, readableBy, visibleTo } from "./tasks.ts";
 
@@ -114,7 +115,7 @@ async function walk(
 export async function summaries(
   db: Queryable,
   ids: readonly TaskId[],
-  reader?: Reader,
+  reader?: TeamReader,
 ): Promise<Map<TaskId, TaskSummary>> {
   if (ids.length === 0) return new Map();
   const rows = await db

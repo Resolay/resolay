@@ -59,6 +59,8 @@ test.each<[string, Record<string, NamedKind>]>([
   ["eng-42 in lower case", {}],
   ["CVE-2024-1234 in a dependency", {}],
   ["PRE-ENG-42", {}],
+  ["Fixes [ENG-42][1]", { "ENG-42": "closes" }],
+  ["**ENG-42**1", { "ENG-42": "closes" }],
   ["See https://tracker.example/issue/ENG-42", {}],
   ["See https://resolay.example/tasks/ENG-42", { "ENG-42": "closes" }],
 ])("the title %j names %j", (title, names) => {
@@ -108,6 +110,26 @@ test.each<[string, Record<string, NamedKind>]>([
   ["<!-- never closed\nFixes ENG-42", {}],
   ["```\nFixes ENG-1\n```\n> Fixes ENG-2\n`Fixes ENG-3`", {}],
   ["prefix ENG-42, auto-fix ENG-43", {}],
+  ["Fixes [ENG-42][1]", { "ENG-42": "closes" }],
+  [
+    "Fixes [ENG-42][1]\n\n[1]: https://tracker.example/42",
+    { "ENG-42": "closes" },
+  ],
+  ["Fixes ENG-42[1](https://tracker.example/42)", { "ENG-42": "closes" }],
+  [
+    "Fixes [the export](https://resolay.example/tasks/ENG-42), **ENG-43**",
+    { "ENG-42": "closes", "ENG-43": "closes" },
+  ],
+  [
+    "Fixes [ENG-1](https://resolay.example/tasks/ENG-42)",
+    { "ENG-42": "closes" },
+  ],
+  ["Fixes\\\nENG-42", {}],
+  ["- Fixes ENG-42\n- ENG-43", { "ENG-42": "closes" }],
+  [
+    "> [a](https://resolay.example/tasks/ENG-1) Fixes ENG-2\n\nFixes ENG-42",
+    { "ENG-42": "closes" },
+  ],
 ])("the description %j names %j", (description, names) => {
   expect(namesIn({ description })).toEqual(names);
 });
@@ -150,22 +172,67 @@ test("a branch made of an identifier and words names that task alone, in any cas
   );
 });
 
-test("every name found in any text is an identifier that the text contains", () => {
+test("the word Fixes before any identifier closes that task", () => {
+  fc.assert(
+    fc.property(identifier, (name) => {
+      expect(namesIn({ description: `Fixes ${name}` })).toEqual({
+        [name]: "closes",
+      });
+    }),
+  );
+});
+
+test("a title names the identifier in it, and only identifiers that it contains", () => {
   const part = fc.oneof(
     identifier,
-    fc.constantFrom("fixes ", "skip ", "-", ".", ", ", " and ", "\n", "`", ">"),
+    fc.constantFrom("fixes ", "skip ", "-", ".", ", ", " and ", "*", "_", "["),
     fc.string({ maxLength: 5 }),
   );
-  const text = fc.array(part, { maxLength: 12 }).map((parts) => parts.join(""));
+  const text = fc.array(part, { maxLength: 8 }).map((parts) => parts.join(""));
   fc.assert(
-    fc.property(text, text, text, (branch, title, description) => {
-      const all = [branch.toUpperCase(), title, description]
-        .join("\n")
-        .replace(/[*_[\]]/g, "");
-      for (const name of Object.keys(namesIn({ branch, title, description }))) {
-        expect(name).toMatch(/^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}$/);
-        expect(all).toContain(name);
+    fc.property(text, identifier, text, (before, name, after) => {
+      const title = `${before} | ${name} | ${after}`;
+      const found = Object.keys(namesIn({ title }));
+      expect(found).toContain(name);
+      for (const each of found) {
+        expect(each).toMatch(/^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}$/);
+        expect(title).toContain(each);
       }
+    }),
+  );
+});
+
+test("a description names the tasks of its prose and none of its code, quotes and comments", () => {
+  const leftOut = fc.constantFrom<(text: string) => string>(
+    (text) => `\`${text}\``,
+    (text) => `\`\`a \` ${text}\`\``,
+    (text) => `\`a\n${text}\``,
+    (text) => `    ${text}`,
+    (text) => `\`\`\`\n${text}\n\`\`\``,
+    (text) => `~~~~\n~~~\n${text}\n~~~\n~~~~`,
+    (text) => `> a\n> > ${text}\n>\n> ${text}`,
+    (text) => `<!-- a\n\n${text} -->`,
+    (text) => `a <!-- ${text} --> b`,
+  );
+  const shown = fc.record({
+    name: identifier,
+    write: fc.constant((text: string) => text),
+    prose: fc.constant(true),
+  });
+  const hidden = fc.record({
+    name: identifier,
+    write: leftOut,
+    prose: fc.constant(false),
+  });
+  fc.assert(
+    fc.property(fc.array(fc.oneof(shown, hidden)), (blocks) => {
+      const description = blocks
+        .map(({ name, write }) => write(`Fixes ${name}`))
+        .join("\n\n");
+      const prose = blocks.filter((block) => block.prose);
+      expect(namesIn({ description })).toEqual(
+        Object.fromEntries(prose.map(({ name }) => [name, "closes"])),
+      );
     }),
   );
 });

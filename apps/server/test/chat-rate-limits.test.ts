@@ -369,7 +369,11 @@ describe("an error while a request is sent", () => {
     const workspace = await setUpWorkspace();
     const hook = await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body: { url, filter: { types: ["actor.created"] } },
+      body: {
+        resource: "workspace",
+        url,
+        filter: { types: ["actor.created"] },
+      },
     });
     expect(hook.status, JSON.stringify(hook.body)).toBe(201);
     await workspace.pool.query("UPDATE webhook_subscription SET url = $1", [

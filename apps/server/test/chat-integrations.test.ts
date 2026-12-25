@@ -934,6 +934,42 @@ describe("what a personal channel posts", () => {
     ]);
   });
 
+  test("the query that reads task content for a personal channel checks the recipient", async () => {
+    const { workspace, project, ada, mia } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectMyChannel(
+      workspace,
+      mia.credentials,
+      receiver.url,
+      { mentions: true },
+    );
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Add CSV export",
+    });
+    await comment(workspace, ada.credentials, task.id, "@mia any thoughts?");
+    const deps = dispatcherFor(workspace);
+    await fanOut(deps.db);
+    const gate = await heldTransaction(workspace);
+    await gate.query("LOCK TABLE task IN ACCESS EXCLUSIVE MODE");
+    const sending = sendDue(deps);
+    settledBeforeTeardown(sending);
+    await untilWaitingOnALock(workspace, {
+      waiters: [sending],
+      blockedBy: gate.pid,
+    });
+    await gate.query(
+      "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+      [project.id, mia.id],
+    );
+    await gate.end("COMMIT");
+    expect(await sending).toBe(1);
+    expect(receiver.received).toEqual([]);
+    expect(await deliveriesOf(workspace, channel.id)).toMatchObject([
+      { state: "dead", attempt: 1, lastStatus: null, lastError: "not-visible" },
+    ]);
+  });
+
   test("a personal channel posts nothing about an event the user may not read", async () => {
     const { workspace, project, ada } = await teamWithProject();
     const receiver = await startReceiver();

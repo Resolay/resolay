@@ -23,6 +23,7 @@ import {
   asc,
   eq,
   inArray,
+  isNull,
   or,
   type SQL,
   type SQLWrapper,
@@ -240,6 +241,7 @@ export async function projectFor(
       isAdmin: actsAsWorkspaceAdmin(reader)
         ? holdsAdminRole(reader.actor.id)
         : sql<boolean>`false`,
+      active: sql<boolean>`exists (select 1 from ${actor} where ${and(eq(actor.id, reader.actor.id), isNull(actor.deactivatedAt))})`,
     })
     .from(project)
     .leftJoin(
@@ -253,7 +255,8 @@ export async function projectFor(
   const [visible] = options.lock
     ? await query.for(options.lock, { of: project })
     : await query;
-  if (!visible?.reads) return { problem: "not-found" };
+  if (!visible?.reads || (need === "manage" && !visible.active))
+    return { problem: "not-found" };
   const manages =
     visible.reachesEvery ||
     visible.myRole === "admin" ||

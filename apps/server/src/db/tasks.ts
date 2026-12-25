@@ -59,10 +59,11 @@ import {
 } from "../domain/graph.ts";
 import { addressOf } from "../domain/pull-requests.ts";
 import {
+  automaticLinksAtMost,
   keepStrongest,
   type NamedKind,
+  namesReadAtMost,
   type TaskNames,
-  tasksNamedAtMost,
 } from "../domain/task-ids-in-pull-request.ts";
 import {
   applyTaskPatch,
@@ -1167,12 +1168,12 @@ export async function tasksNamed(
   names: TaskNames,
 ): Promise<[TaskId, NamedKind][]> {
   if (names.size === 0) return [];
-  const wanted = [...names.keys()].map((name) => name.split("-"));
+  const first = [...names].slice(0, namesReadAtMost);
+  const wanted = first.map(([name]) => name.split("-"));
   const found = await db
     .select({
       id: task.id,
       name: sql<string>`${projectKey.key} || '-' || ${taskAlias.number}`,
-      linked: sql<boolean>`EXISTS (SELECT 1 FROM ${taskPullRequest} JOIN ${pullRequest} ON ${pullRequest.id} = ${taskPullRequest.pullRequestId} WHERE ${taskPullRequest.taskId} = ${task.id} AND ${pullRequest.githubRepositoryId} = ${repositoryId} AND ${pullRequest.number} = ${number})`,
     })
     .from(taskAlias)
     .innerJoin(projectKey, eq(projectKey.projectId, taskAlias.projectId))
@@ -1187,19 +1188,31 @@ export async function tasksNamed(
       ),
     );
   const tasks = new Map(found.map((row) => [row.name, row.id]));
-  const linked = new Set(found.flatMap((row) => (row.linked ? row.id : [])));
+  const links = await db
+    .select({ id: taskPullRequest.taskId, kind: taskPullRequest.kind })
+    .from(taskPullRequest)
+    .innerJoin(pullRequest, eq(pullRequest.id, taskPullRequest.pullRequestId))
+    .where(
+      and(
+        eq(pullRequest.githubRepositoryId, repositoryId),
+        eq(pullRequest.number, number),
+      ),
+    );
+  const linked = new Set(links.map(({ id }) => id));
   const kinds = new Map<TaskId, NamedKind>();
-  for (const [name, kind] of names) {
+  for (const [name, kind] of first) {
     const id = tasks.get(name);
     if (id) keepStrongest(kinds, id, kind);
   }
   const all = [...kinds];
-  const added = all
-    .filter(([, kind]) => kind !== "skip")
-    .slice(0, tasksNamedAtMost);
+  const kept = links.filter(
+    ({ id, kind }) => kind !== null && kinds.get(id) !== "skip",
+  );
   return [
     ...all.filter(([id, kind]) => kind === "skip" && linked.has(id)),
-    ...added.filter(([id]) => !linked.has(id)),
+    ...all
+      .filter(([id, kind]) => kind !== "skip" && !linked.has(id))
+      .slice(0, Math.max(0, automaticLinksAtMost - kept.length)),
   ];
 }
 
@@ -1337,20 +1350,41 @@ export async function setTaskArchived(
   return { result: after, events };
 }
 
+export function delegatesNotJoined(tx: Transaction, team: SQL) {
+  return tx
+    .selectDistinct({ id: actor.id, handle: actor.handle })
+    .from(task)
+    .innerJoin(project, eq(project.id, task.projectId))
+    .innerJoin(actor, eq(actor.id, task.delegateId))
+    .leftJoin(
+      projectMember,
+      and(
+        eq(projectMember.projectId, task.projectId),
+        eq(projectMember.actorId, task.delegateId),
+      ),
+    )
+    .where(and(team, isNull(projectMember.actorId)));
+}
+
 export async function returnDelegatedTasks(
   tx: Transaction,
-  departed: { id: string; handle: string },
+  departed: readonly { id: string; handle: string }[],
   departure: Departure,
   projectId: ProjectId | null,
 ): Promise<NewEvent[]> {
-  const patch = departurePatch(departure, departed.handle);
+  const patches = new Map(
+    departed.map(({ id, handle }) => [
+      ActorId.parse(id),
+      departurePatch(departure, handle),
+    ]),
+  );
   return writeEachTask(
     tx,
     and(
-      eq(task.delegateId, ActorId.parse(departed.id)),
+      inArray(task.delegateId, [...patches.keys()]),
       projectId === null ? undefined : eq(task.projectId, projectId),
     ) as SQL,
-    () => patch,
+    ({ delegateId }) => (delegateId && patches.get(delegateId)) || {},
     await systemWriter(tx),
   );
 }

@@ -2769,7 +2769,7 @@
           "agent",
           "legacy"
         ],
-        "description": "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` was created without `resource` and sends what its owner may read."
+        "description": "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` is an older webhook, which no request creates, and sends what its owner may read."
       },
       "SubscriptionFilter": {
         "allOf": [
@@ -2943,7 +2943,7 @@
           "public",
           "private"
         ],
-        "description": "Whether the team is public or private. Every team is `private`, and no request changes that."
+        "description": "Everyone in the workspace can open a `public` team and work in it. Only its members and workspace owners can open a `private` team."
       },
       "PullRequestStatuses": {
         "type": "object",
@@ -3020,6 +3020,16 @@
             "maxLength": 20000,
             "default": null,
             "description": "Markdown that agents read before working in this project."
+          },
+          "visibility": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamVisibility"
+              },
+              {
+                "description": "The project is private when this is absent."
+              }
+            ]
           }
         },
         "required": [
@@ -3097,6 +3107,16 @@
                 ]
               }
             }
+          },
+          "visibility": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamVisibility"
+              },
+              {
+                "description": "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined, except workspace owners, and returns the tasks delegated to people who have not joined to their assignees."
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -12119,7 +12139,7 @@
               "team",
               "workspace"
             ],
-            "description": "The kind to create. A request without it creates a `legacy` webhook."
+            "description": "The kind to create."
           },
           "teamId": {
             "allOf": [
@@ -12149,6 +12169,7 @@
           }
         },
         "required": [
+          "resource",
           "url"
         ]
       },
@@ -12172,7 +12193,7 @@
             "maxItems": 100,
             "default": [],
             "deprecated": true,
-            "description": "Deprecated: use `resource` and `teamId` instead. A later release refuses a list that is not empty."
+            "description": "Deprecated: use `resource` and `teamId` instead. A list that is not empty is refused."
           },
           "teamIds": {
             "type": "array",
@@ -12180,7 +12201,7 @@
               "$ref": "#/components/schemas/ProjectId"
             },
             "maxItems": 100,
-            "description": "Deprecated: use `resource` and `teamId` instead. A later release refuses a list that is not empty.",
+            "description": "Deprecated: use `resource` and `teamId` instead. A list that is not empty is refused.",
             "deprecated": true
           }
         },
@@ -19894,7 +19915,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20198,7 +20219,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match. An agent and an MCP client cannot change the visibility.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26614,7 +26635,7 @@
     "/api/v1/webhooks": {
       "get": {
         "operationId": "listWebhooks",
-        "description": "Deprecated: access with a key that lacks `read`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks `admin`, which a later release leaves out. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to. A webhook that the key does not reach is left out.",
         "security": [
           {
             "bearerAuth": []
@@ -26695,7 +26716,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or belong to an agent or an MCP client.",
+            "description": "The credentials lack the `read` or `webhooks:manage` scope, or belong to an agent or an MCP client.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26711,7 +26732,7 @@
       },
       "post": {
         "operationId": "createWebhook",
-        "description": "Deprecated: a request without `resource`, which a later release refuses. Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -26762,7 +26783,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack `webhooks:manage`, or `read` for a `team` or `workspace` webhook, the caller may not manage the Team or the workspace's webhooks, or the origin does not match.",
+            "description": "The credentials lack `read` or `webhooks:manage`, the caller may not manage the Team or the workspace's webhooks, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26810,7 +26831,7 @@
     "/api/v1/webhooks/{id}": {
       "get": {
         "operationId": "getWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -26887,7 +26908,7 @@
       },
       "patch": {
         "operationId": "updateWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -26948,7 +26969,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+            "description": "The credentials lack the `read` or `webhooks:manage` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26994,7 +27015,7 @@
       },
       "delete": {
         "operationId": "deleteWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -27038,7 +27059,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+            "description": "The credentials lack the `read` or `webhooks:manage` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27066,7 +27087,7 @@
     "/api/v1/webhooks/{id}/rotate-secret": {
       "post": {
         "operationId": "rotateWebhookSecret",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -27117,7 +27138,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+            "description": "The credentials lack the `read` or `webhooks:manage` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27145,7 +27166,7 @@
     "/api/v1/webhooks/{id}/deliveries": {
       "get": {
         "operationId": "listWebhookDeliveries",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -27255,7 +27276,7 @@
     "/api/v1/webhooks/{id}/replay": {
       "post": {
         "operationId": "replayWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -27316,7 +27337,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+            "description": "The credentials lack the `read` or `webhooks:manage` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27364,7 +27385,7 @@
     "/api/v1/webhooks/{id}/ping": {
       "post": {
         "operationId": "pingWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
+        "description": "A key needs `read` and `webhooks:manage`. It also needs `admin`, except for the webhooks of a Team whose owner it belongs to.",
         "security": [
           {
             "bearerAuth": []
@@ -27423,7 +27444,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+            "description": "The credentials lack the `read` or `webhooks:manage` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29375,7 +29396,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29679,7 +29700,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin with the `admin` scope, lacks the `tasks:write` scope, or the origin does not match. An agent and an MCP client cannot change the visibility.",
             "content": {
               "application/problem+json": {
                 "schema": {

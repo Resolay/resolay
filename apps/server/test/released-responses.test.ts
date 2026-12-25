@@ -189,8 +189,9 @@ test("released response schemas parse live Team fields and webhook subscriptions
   await check("GET", "/view-preferences?viewType=allTasks&team=ENG", 200);
 
   const hook = await check("POST", "/webhooks", 201, {
+    resource: "team",
+    teamId: project.id,
     url: receiver.url,
-    filter: { teamIds: [project.id] },
   });
   expect(hook.secret).toBeTypeOf("string");
   await check("GET", "/webhooks", 200);

@@ -52,7 +52,11 @@ type Delivery = {
   headers?: Record<string, string>;
 };
 
-const pullDelivery = (number = 7, repositoryId = 42) => ({
+const pullDelivery = (
+  number = 7,
+  repositoryId = 42,
+  head: { id: number } | null = { id: repositoryId },
+) => ({
   action: "closed",
   repository: { id: repositoryId, full_name: "acme/web" },
   pull_request: {
@@ -60,6 +64,8 @@ const pullDelivery = (number = 7, repositoryId = 42) => ({
     title: "A title that only the delivery says",
     state: "closed",
     merged: true,
+    head: { repo: head },
+    base: { repo: { id: repositoryId } },
   },
 });
 const suiteDelivery = (headSha: string, repositoryId = 42) => ({
@@ -362,7 +368,7 @@ test.each(["pull_request", "pull_request_review"])(
   },
 );
 
-test("a pull_request delivery alone has the pull requests of its repository listed within seconds, also for one that no task links", async () => {
+test("a pull_request delivery alone has the pull requests of its repository listed within seconds, also for one that no task links, and not for one from a fork", async () => {
   const { workspace, link, statusOf } = await serverWithWebhook();
   await link(7);
   await workspace.pool.query(
@@ -377,6 +383,10 @@ test("a pull_request delivery alone has the pull requests of its repository list
 
   expect(await statusOf({ event: "pull_request_review" })).toBe(202);
   expect(await statusOf({ payload: pullDelivery(9, 99) })).toBe(202);
+  expect(await statusOf({ payload: pullDelivery(9, 42, { id: 99 }) })).toBe(
+    202,
+  );
+  expect(await statusOf({ payload: pullDelivery(9, 42, null) })).toBe(202);
   expect(await soon()).toEqual([]);
   expect(await statusOf({ payload: pullDelivery(9) })).toBe(202);
   expect(await soon()).toEqual([42]);

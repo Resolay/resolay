@@ -41,6 +41,7 @@ const administrationLabels = administrationPages.map(([label]) => label);
 const teamSections = [
   "Name and key",
   "Members",
+  "Access",
   "Statuses",
   "Pull requests",
   "Labels",
@@ -75,6 +76,7 @@ test("a member sees only account pages and administered projects, hides Administ
   const webhookName = `Boundary webhook ${suffix()}`;
   const createdWebhook = await api.request(createWebhookRoute, {
     body: {
+      resource: "workspace",
       url: `http://127.0.0.1:9/${randomUUID()}`,
       description: webhookName,
     },
@@ -414,7 +416,13 @@ test("the Team settings link to their sections in page order, and with the keybo
     "new Promise((scrolled) => { addEventListener('scroll', scrolled, { once: true }); scrollTo(0, 40); }).then(() => {})",
   );
   await links.first().focus();
-  for (const _ of ["Members", "Statuses", "Pull requests", "Labels"]) {
+  for (const _ of [
+    "Members",
+    "Access",
+    "Statuses",
+    "Pull requests",
+    "Labels",
+  ]) {
     await page.keyboard.press("Tab");
   }
   const link = links.filter({ hasText: "Labels" });
@@ -475,7 +483,11 @@ for (const destination of ["webhook", "filtered audit log"] as const) {
       const { api } = await workspace();
       heading = `Deploys ${suffix()}`;
       const webhook = await api.request(createWebhookRoute, {
-        body: { url: "http://127.0.0.1:9/hooks", description: heading },
+        body: {
+          resource: "workspace",
+          url: "http://127.0.0.1:9/hooks",
+          description: heading,
+        },
       });
       url = `/settings/admin/webhooks/${webhook.id}`;
     }

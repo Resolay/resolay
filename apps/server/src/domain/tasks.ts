@@ -716,13 +716,15 @@ export function archiveTask(
   };
 }
 
-export type Departure = "left" | "deactivated";
+export type Departure = "left" | "deactivated" | "closed";
 
 const departureNotes: Record<Departure, (handle: string) => string> = {
   left: (handle) =>
     `@${handle} left the team, so the task returns to its assignee.`,
   deactivated: (handle) =>
     `@${handle} was deactivated, so the task returns to its assignee.`,
+  closed: (handle) =>
+    `@${handle} has not joined the team, which is now private, so the task returns to its assignee.`,
 };
 
 export function departurePatch(
@@ -734,22 +736,28 @@ export function departurePatch(
 
 const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
-const markdown = new MarkdownIt("commonmark", { html: false, linkify: true });
-markdown.block.ruler.enable("table");
-markdown.inline.ruler.enable("linkify");
-applyLinkRules(markdown);
 const lazyLineLimit = 10_000;
-markdown.block.ruler.push(
-  "limit_lazy_lines",
-  ({ parentType, env }, _line, _end, silent) => {
-    if (!silent || parentType !== "blockquote") return false;
-    const lazyLines = Number(env.lazyLines ?? 0) + 1;
-    env.lazyLines = lazyLines;
-    return lazyLines > lazyLineLimit;
-  },
-  { alt: ["blockquote"] },
-);
-type Token = ReturnType<typeof markdown.parse>[number];
+
+export function markdownReader(html: boolean) {
+  const reader = new MarkdownIt("commonmark", { html, linkify: true });
+  reader.block.ruler.enable("table");
+  reader.inline.ruler.enable("linkify");
+  applyLinkRules(reader);
+  reader.block.ruler.push(
+    "limit_lazy_lines",
+    ({ parentType, env }, _line, _end, silent) => {
+      if (!silent || parentType !== "blockquote") return false;
+      const lazyLines = Number(env.lazyLines ?? 0) + 1;
+      env.lazyLines = lazyLines;
+      return lazyLines > lazyLineLimit;
+    },
+    { alt: ["blockquote"] },
+  );
+  return reader;
+}
+
+const markdown = markdownReader(false);
+export type Token = ReturnType<typeof markdown.parse>[number];
 const codeTokens = new Set(["code_inline", "code_block", "fence"]);
 
 const codeIn = (tokens: readonly Token[]): string[] =>

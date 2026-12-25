@@ -999,11 +999,11 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   await expect(
     menu.getByRole("group", { name: task.identifier }).getByRole("option"),
   ).toHaveText([
-    "Copy git branch name",
     "Change status…",
     "Change priority…",
     "Link pull request…",
     "Subscribe",
+    "Copy git branch name",
   ]);
   await pressInTheMenu(page, "status", "Change status…");
   await expect(menu).toHaveCount(0);

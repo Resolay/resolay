@@ -238,19 +238,16 @@ test("an admin who is not an owner is offered no agent that is in a private team
   expect(await grants()).toBe(2);
 }, 30_000);
 
-test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} and sees it in the list only after joining every private team of the agent, also with a key that holds webhooks:manage alone", async () => {
+test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} and sees it in the list only after joining every private team of the agent, and never with a key without admin", async () => {
   const { workspace, app, owner, ada, webhook, ...team } =
     await agentInAPrivateAndAPublicTeam();
-  const manageOnly = await personalToken(workspace, ada.credentials, [
-    "webhooks:manage",
-  ]);
+  const scopes = ["read", "webhooks:manage"];
+  const withoutAdmin = await personalToken(workspace, ada.credentials, scopes);
   const withAdmin = await personalToken(workspace, ada.credentials, [
-    "webhooks:manage",
+    ...scopes,
     "admin",
   ]);
-  const ownerManageOnly = await personalToken(workspace, owner, [
-    "webhooks:manage",
-  ]);
+  const ownerWithoutAdmin = await personalToken(workspace, owner, scopes);
   const onWebhook = (
     as: Credentials,
     method: string,
@@ -285,13 +282,13 @@ test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} 
     });
   };
 
-  for (const as of [ada.credentials, withAdmin, manageOnly]) {
+  for (const as of [ada.credentials, withAdmin]) {
     await hiddenFrom(as);
   }
-  expect(await listed(ownerManageOnly)).toEqual([webhook.id]);
+  await hiddenFrom(ownerWithoutAdmin);
 
   await team.join("ENG");
-  for (const as of [ada.credentials, withAdmin, manageOnly]) {
+  for (const as of [ada.credentials, withAdmin]) {
     expect(await listed(as)).toEqual([webhook.id]);
     for (const [method, suffix, body, status] of [
       ["GET", "", undefined, 200],
@@ -305,8 +302,10 @@ test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} 
     }
   }
 
+  await hiddenFrom(withoutAdmin);
+
   await team.setVisibility("OPS", "private");
-  for (const as of [ada.credentials, withAdmin, manageOnly]) {
+  for (const as of [ada.credentials, withAdmin]) {
     await hiddenFrom(as);
   }
 
@@ -316,7 +315,7 @@ test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} 
     ["POST", "/rotate-secret", undefined, 200],
     ["DELETE", "", undefined, 204],
   ] as const) {
-    const sent = await onWebhook(manageOnly, method, suffix, body);
+    const sent = await onWebhook(withAdmin, method, suffix, body);
     expect(sent.status, `${method} ${suffix}`).toBe(status);
   }
 }, 30_000);

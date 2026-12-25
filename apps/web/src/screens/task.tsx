@@ -258,10 +258,11 @@ function TaskDetailView({
   const { data: me } = useSuspenseQuery(meQuery);
   const names = useNames(task);
   const mentions = useMentionSource(project);
+  const branchCopy = useBranchCopy(task);
   useComposeProject(project.id);
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-10">
-      <TaskHeader task={task} project={project} />
+      <TaskHeader task={task} project={project} branchCopy={branchCopy} />
       <div className="min-w-0 lg:col-start-1 lg:row-start-2">
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
@@ -285,7 +286,15 @@ function TaskDetailView({
   );
 }
 
-function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
+function TaskHeader({
+  task,
+  project,
+  branchCopy,
+}: {
+  task: TaskDetail;
+  project: Project;
+  branchCopy: BranchCopy;
+}) {
   return (
     <header className="grid min-w-0 grid-cols-1 gap-2 lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -308,7 +317,12 @@ function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
             </li>
           </ol>
         </nav>
-        <TaskActions key={task.id} task={task} project={project} />
+        <TaskActions
+          key={task.id}
+          task={task}
+          project={project}
+          branchCopy={branchCopy}
+        />
       </div>
       <h1 className="text-xl font-semibold tracking-tight break-words">
         {task.title}
@@ -571,18 +585,7 @@ function ConfirmedOutcome({
   return null;
 }
 
-function TaskActions({
-  task,
-  project,
-}: {
-  task: TaskDetail;
-  project: Project;
-}) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const moveSelected = useRef(false);
-  const [open, setOpen] = useState(false);
-  const { data: projects } = useSuspenseQuery(projectsQuery);
-  const targets = projects.filter((each) => each.id !== project.id);
+function useBranchCopy(task: TaskDetail) {
   const [copied, setCopied] = useState("");
   const branch = task.identifier.toLowerCase();
   const copyBranch = {
@@ -613,6 +616,26 @@ function TaskActions({
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
   }, []);
+  return { copied, copies };
+}
+
+type BranchCopy = ReturnType<typeof useBranchCopy>;
+
+function TaskActions({
+  task,
+  project,
+  branchCopy,
+}: {
+  task: TaskDetail;
+  project: Project;
+  branchCopy: BranchCopy;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const moveSelected = useRef(false);
+  const [open, setOpen] = useState(false);
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const targets = projects.filter((each) => each.id !== project.id);
+  const { copied, copies } = branchCopy;
   if (targets.length + copies.length === 0) return null;
   return (
     <>
@@ -636,11 +659,6 @@ function TaskActions({
             setOpen(true);
           }}
         >
-          {copies.map(({ id, label, run }) => (
-            <MenuItem key={id} onSelect={run}>
-              {label}
-            </MenuItem>
-          ))}
           {targets.length === 0 ? null : (
             <MenuItem
               onSelect={() => {
@@ -650,6 +668,11 @@ function TaskActions({
               Move to team…
             </MenuItem>
           )}
+          {copies.map(({ id, label, run }) => (
+            <MenuItem key={id} onSelect={run}>
+              {label}
+            </MenuItem>
+          ))}
         </MenuContent>
       </Menu>
       <Dialog open={open} onOpenChange={setOpen}>

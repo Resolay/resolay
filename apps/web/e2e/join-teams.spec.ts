@@ -1,8 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   createProjectRoute,
+  createTaskRoute,
+  createTeamRoute,
+  type JoinableTeam,
   listProjectMembersRoute,
-  type Project,
+  removeProjectMemberRoute,
+  updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
@@ -130,46 +134,36 @@ test("a workspace owner finds a private team under Teams, joins it after the not
 test("a person who has not joined a public team sees Join and no Settings, and the team under Exploring until they leave its page", async ({
   page,
 }) => {
-  const { api } = await workspace();
-  const team = await api.request(createProjectRoute, { body: newTeam() });
-  const visitor = await newReader(api, team);
-  const hidden = { ...newTeam(), id: randomUUID(), visibility: "private" };
-  const open = { ...team, visibility: "public", myRole: null };
-  const listsTeams = (url: URL) => url.pathname === "/api/v1/projects";
-  await page.route(listsTeams, async (route) => {
-    const response = await fetchFromItsOwnAddress(route, page.context());
-    const body: { data: Project[] } = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...body,
-        data: body.data.map((item) => (item.id === team.id ? open : item)),
-      },
-    });
+  const { api, project } = await workspace();
+  const visitor = await newReader(api, project);
+  await api.request(removeProjectMemberRoute, {
+    params: { key: project.key, actorId: visitor.user.id },
   });
+  const team = await api.request(createTeamRoute, {
+    body: { ...newTeam(), visibility: "public" },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Water the beds" },
+  });
+  const hidden = { ...newTeam(), id: randomUUID(), visibility: "private" };
   await page.route(
     (url) => url.pathname === "/api/v1/joinable-teams",
-    (route) =>
-      route.fulfill({
-        json: {
-          data: [
-            {
-              id: team.id,
-              key: team.key,
-              name: team.name,
-              visibility: "public",
-            },
-            hidden,
-          ],
-          nextCursor: null,
-        },
-      }),
+    async (route) => {
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      const body: { data: JoinableTeam[] } = await response.json();
+      const data = body.data.filter(({ id }) => id === team.id);
+      await route.fulfill({
+        response,
+        json: { data: [...data, hidden], nextCursor: null },
+      });
+    },
   );
   await signIn(page, visitor.credentials);
   await page.goto(`/teams/${team.key}`);
   const sidebar = page.getByRole("navigation", { name: "Main" });
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: team.name })).toBeVisible();
+  await expect(main.getByText(task.title)).toBeVisible();
   await expect(sidebar.getByText("No teams yet")).toBeVisible();
   await expect(
     sidebar.getByRole("heading", { name: "Exploring" }),
@@ -214,7 +208,6 @@ test("a person who has not joined a public team sees Join and no Settings, and t
   await expect(joinHidden).toBeFocused();
 
   await openRow.getByRole("link", { name: team.name }).click();
-  await page.unroute(listsTeams);
   const join = answered(page, "POST", /\/teams\/[^/]+\/join$/);
   await main.getByRole("button", { name: `Join ${team.name}` }).click();
   expect((await join).status()).toBe(204);
@@ -223,6 +216,15 @@ test("a person who has not joined a public team sees Join and no Settings, and t
   await expect(sidebar.getByRole("heading", { name: "Exploring" })).toHaveCount(
     0,
   );
+  await expect(
+    sidebar.getByRole("link", { name: team.name }),
+  ).toHaveAccessibleDescription("");
+
+  await api.request(updateTeamRoute, {
+    params: { key: team.key },
+    body: { visibility: "private" },
+  });
+  await page.reload();
   await expect(
     sidebar.getByRole("link", { name: team.name }),
   ).toHaveAccessibleDescription("Private team");
