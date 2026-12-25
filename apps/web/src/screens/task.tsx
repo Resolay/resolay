@@ -53,9 +53,9 @@ import {
 } from "../api.ts";
 import { describeChange, type Names } from "../changes.ts";
 import {
-  forgetSentCommentDraft,
   keepCommentDraft,
   keptCommentDraft,
+  restoreCommentDraft,
 } from "../comment-draft.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
@@ -1232,8 +1232,13 @@ function CommentForm({
         params: { ref: identifier },
         body: { body: text },
       }),
+    onMutate: () => {
+      keepCommentDraft(me.id, taskId, "");
+    },
+    onError: (_, sent) => {
+      restoreCommentDraft(me.id, taskId, sent);
+    },
     onSuccess: async (_, sent) => {
-      forgetSentCommentDraft(me.id, taskId, sent);
       if (typed.current === sent) {
         editor.current?.setMarkdown("");
         typed.current = "";

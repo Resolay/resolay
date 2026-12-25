@@ -480,7 +480,12 @@ test("a comment written offline fails with the offline message, and nothing is s
   await expect(offlineBanner(page)).toBeHidden();
   await page.reload();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await expect(page.getByText("Written without a network")).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Activity" }),
+  ).not.toContainText("Written without a network");
+  await expect(
+    page.getByRole("textbox", { name: "Comment", exact: true }),
+  ).toHaveText("Written without a network");
   const { data: timeline } = await (await signedInApi(admin)).request(
     getTaskTimelineRoute,
     { params: { ref: task.identifier } },

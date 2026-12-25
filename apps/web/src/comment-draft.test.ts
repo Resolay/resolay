@@ -2,9 +2,9 @@ import { ActorId, TaskId } from "@resolay/schema";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   forgetCommentDrafts,
-  forgetSentCommentDraft,
   keepCommentDraft,
   keptCommentDraft,
+  restoreCommentDraft,
 } from "./comment-draft.ts";
 
 const ada = ActorId.parse("01938f3e-0000-7000-8000-000000000021");
@@ -91,18 +91,14 @@ describe("comment draft store", () => {
     expect(keptCommentDraft(ada, firstTask)).toBe("");
   });
 
-  test("deletes a sent draft only when storage still holds the sent text", () => {
-    const data = installMemoryStorage();
-    keepCommentDraft(ada, firstTask, "New text typed after returning");
+  test("restores a failed send only when storage has no newer draft for that task", () => {
+    installMemoryStorage();
+    restoreCommentDraft(ada, firstTask, "Failed send");
+    expect(keptCommentDraft(ada, firstTask)).toBe("Failed send");
 
-    forgetSentCommentDraft(ada, firstTask, "Earlier sent text");
-    expect(keptCommentDraft(ada, firstTask)).toBe(
-      "New text typed after returning",
-    );
-
-    forgetSentCommentDraft(ada, firstTask, "New text typed after returning");
-    expect(keptCommentDraft(ada, firstTask)).toBe("");
-    expect(data.size).toBe(0);
+    keepCommentDraft(ada, firstTask, "Newer text");
+    restoreCommentDraft(ada, firstTask, "Earlier failed send");
+    expect(keptCommentDraft(ada, firstTask)).toBe("Newer text");
   });
 
   test("treats unparseable stored data as empty", () => {

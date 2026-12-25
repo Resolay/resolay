@@ -36,12 +36,8 @@ export function keepCommentDraft(user: ActorId, task: TaskId, text: string) {
   write({ userId: user, drafts });
 }
 
-export function forgetSentCommentDraft(
-  user: ActorId,
-  task: TaskId,
-  sent: string,
-) {
-  if (keptCommentDraft(user, task) === sent) keepCommentDraft(user, task, "");
+export function restoreCommentDraft(user: ActorId, task: TaskId, text: string) {
+  if (keptCommentDraft(user, task) === "") keepCommentDraft(user, task, text);
 }
 
 export function forgetCommentDrafts(keepForUserId?: string): void {

@@ -140,3 +140,57 @@ for (const viewport of [
     await expect(commentBox(page)).toHaveText("");
   });
 }
+
+test("sending on a slow connection clears the draft before the answer so returning shows an empty box and posts one comment", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Slow");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Slow comment ${suffix()}`);
+
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started = () => {};
+  const requestStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  await page.route(
+    `**/api/v1/tasks/${task.identifier}/comments`,
+    async (route) => {
+      if (route.request().method() === "POST") {
+        started();
+        await held;
+      }
+      await route.fallback();
+    },
+  );
+
+  await commentBox(page).click();
+  await page.keyboard.type("Posted once on a slow link.");
+  await sendButton(page).click();
+  await requestStarted;
+
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "My tasks" })
+    .click();
+  await expect(page).toHaveURL("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(`/tasks/${task.identifier}`);
+  await expect(commentBox(page)).toHaveText("");
+
+  release();
+  await expect(activity(page)).toContainText("Posted once on a slow link.");
+  await expect(
+    activity(page)
+      .getByRole("article")
+      .filter({ hasText: "Posted once on a slow link." }),
+  ).toHaveCount(1);
+});
