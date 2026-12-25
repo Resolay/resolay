@@ -21,20 +21,11 @@ The connection lists the repositories that the app is installed on. [Linking a p
 
 ## Who sees what
 
-Everyone who can read a task sees the title and state of its pull requests from the repositories you choose, private ones too, and anyone who can edit a task can link any of them. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see.
-
-To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
+Everyone who can read a task sees the title and state of its pull requests from the repositories you choose, private ones too, and anyone who can edit a task can link any of them. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see. To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
 
 ## What the app may do
 
-| Repository permission | Access |
-| --------------------- | ------ |
-| Metadata              | read   |
-| Pull requests         | read   |
-| Checks                | read   |
-| Commit statuses       | read   |
-
-The app asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, and Repository. Its webhook is inactive, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
+The app has read access to four repository permissions: Metadata, Pull requests, Checks, and Commit statuses. It asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, and Repository. Its webhook is inactive, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
 
 ## When you come back and nothing is connected
 

@@ -7,12 +7,7 @@ import {
   replaceGitHubPrivateKeyRoute,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import {
-  type QueryClient,
-  useMutation,
-  useQuery,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, githubConnectionQuery, meQuery } from "../api.ts";
@@ -28,14 +23,14 @@ import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { shownTime } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
-type Returned = { code: string; state: string };
+type Returned = { code?: string; state?: string };
 
 const shown = [githubConnectionQuery.queryKey];
 const prose = "text-[13px] text-ink-muted";
 const link = "text-ink underline";
 const outside = { target: "_blank", rel: "noopener noreferrer" };
 
-const boundary =
+export const boundary =
   "Everyone who can read a task sees the title and state of its pull requests from the repositories you choose, private ones too, and anyone who can edit a task can link any of them.";
 
 const startAgain =
@@ -54,31 +49,26 @@ function appUrl({ slug }: GitHubConnection): string {
   return `https://github.com/apps/${slug}`;
 }
 
-export async function loadGitHub(queryClient: QueryClient): Promise<void> {
-  const me = await queryClient.ensureQueryData(meQuery);
-  if (me.role !== "admin") return;
-  await queryClient.fetchQuery(githubConnectionQuery).catch(() => {});
-}
-
-export function GitHubScreen({ returned }: { returned: Returned | null }) {
+export function GitHubScreen({ returned }: { returned: Returned }) {
   const { data: me } = useSuspenseQuery(meQuery);
   return me.role === "admin" ? <GitHub returned={returned} /> : <NotFound />;
 }
 
-function GitHub({ returned }: { returned: Returned | null }) {
+function GitHub({ returned: { code, state } }: { returned: Returned }) {
   const navigate = useNavigate();
   const connection = useQuery(githubConnectionQuery);
-  const { mutate, ...connect } = useInvalidatingWrite(shown, (body: Returned) =>
-    api.request(connectGitHubRoute, { body }),
+  const { mutate, ...connect } = useInvalidatingWrite(
+    shown,
+    (body: Required<Returned>) => api.request(connectGitHubRoute, { body }),
   );
   const [removed, setRemoved] = useState<GitHubConnection | null>(null);
   const sent = useRef(false);
   useEffect(() => {
-    if (returned === null || sent.current) return;
+    if (code === undefined || state === undefined || sent.current) return;
     sent.current = true;
     void navigate({ to: "/settings/admin/github", search: {}, replace: true });
-    mutate(returned);
-  }, [returned, navigate, mutate]);
+    mutate({ code, state });
+  }, [code, state, navigate, mutate]);
   const refusal = isProblem(connect.error) ? connect.error.slug : null;
   const again =
     refusal === "github-unavailable" ? connect.variables : undefined;
@@ -120,11 +110,7 @@ function GitHub({ returned }: { returned: Returned | null }) {
           <Connect />
         </>
       ) : (
-        <Connected
-          connection={connection.data}
-          read={() => void connection.refetch()}
-          onRemoved={setRemoved}
-        />
+        <Connected connection={connection.data} onRemoved={setRemoved} />
       )}
     </div>
   );
@@ -144,26 +130,25 @@ function Removed({ connection }: { connection: GitHubConnection }) {
   );
 }
 
-function postTo(url: string, manifest: string) {
-  const form = document.createElement("form");
-  form.method = "post";
-  form.action = url;
-  const field = document.createElement("input");
-  field.type = "hidden";
-  field.name = "manifest";
-  field.value = manifest;
-  form.append(field);
-  document.body.append(form);
-  form.submit();
-}
-
 function Connect() {
   const create = useMutation({
     mutationFn: (organization: string) =>
       api.request(createGitHubManifestRoute, {
         body: organization === "" ? {} : { organization },
       }),
-    onSuccess: ({ url, manifest }) => postTo(url, manifest),
+    onSuccess: ({ url, manifest }) => {
+      const form = document.createElement("form");
+      const field = document.createElement("input");
+      Object.assign(form, { method: "post", action: url });
+      Object.assign(field, {
+        type: "hidden",
+        name: "manifest",
+        value: manifest,
+      });
+      form.append(field);
+      document.body.append(form);
+      form.submit();
+    },
   });
   const errors = fieldErrors(create.error);
   return (
@@ -201,13 +186,12 @@ function Connect() {
 
 function Connected({
   connection,
-  read,
   onRemoved,
 }: {
   connection: GitHubConnection;
-  read: () => void;
   onRemoved: (connection: GitHubConnection) => void;
 }) {
+  const { refetch } = useQuery(githubConnectionQuery);
   const { slug, account, installed, listedAt, repositories } = connection;
   const count = `${repositories.length} ${repositories.length === 1 ? "repository" : "repositories"}`;
   return (
@@ -229,7 +213,7 @@ function Connected({
           >
             {installed ? "Change repositories on GitHub" : "Install on GitHub"}
           </a>
-          <Button onClick={read}>Read again</Button>
+          <Button onClick={() => void refetch()}>Read again</Button>
         </div>
         <p role="status" className={prose}>
           {listedAt === null
@@ -317,10 +301,6 @@ function Disconnect({ remove }: { remove: () => void }) {
   );
   return (
     <Section title="Disconnect">
-      <p className={prose}>
-        Disconnecting deletes the app's key and the list of repositories from
-        this server. The app stays on GitHub until you delete it there.
-      </p>
       <div>
         <ConfirmRevoke
           confirming={confirming}

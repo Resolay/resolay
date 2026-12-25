@@ -44,7 +44,7 @@ import {
 import { ApiKeysScreen, loadApiKeys } from "./screens/api-keys.tsx";
 import { AuditLogScreen, loadAuditLog } from "./screens/audit-log.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
-import { GitHubScreen, loadGitHub } from "./screens/github.tsx";
+import { GitHubScreen } from "./screens/github.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { loadMembers, MembersScreen } from "./screens/members.tsx";
@@ -570,12 +570,8 @@ const githubRoute = createRoute({
     typeof code === "string" && typeof state === "string"
       ? { code, state }
       : {},
-  loader: ({ context: { queryClient } }) => loadGitHub(queryClient),
   component: function GitHubRoute() {
-    const { code, state } = githubRoute.useSearch();
-    return (
-      <GitHubScreen returned={code === undefined ? null : { code, state }} />
-    );
+    return <GitHubScreen returned={githubRoute.useSearch()} />;
   },
 });
 
