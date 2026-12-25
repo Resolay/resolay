@@ -1,13 +1,16 @@
-import { randomBytes } from "node:crypto";
 import {
-  loginRoute,
   problemCatalog,
   problemMediaType,
   problemType,
+  sessionCookieName,
   ssoDenyDetail,
 } from "@resolay/schema";
-import { fromTheApp, newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { newReader, workspace } from "./people.ts";
+import {
+  failTenSignInsElsewhere,
+  signIn,
+  waitAfterFailedSignIns,
+} from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -33,24 +36,22 @@ test("a sign-in refused with 429 too-many-attempts shows the server's title", as
   await expect(page.getByText(tooManyAttempts.title)).toBeVisible();
 });
 
-test("after ten failed sign-ins for an email from elsewhere, the sign-in page says how many minutes to wait and that a browser which signed in before still works", async ({
+test("while ten failed sign-ins from elsewhere refuse an email, the browser that signed in to its account before still signs in, and without its cookies the sign-in page says how many minutes to wait", async ({
   page,
 }) => {
-  const email = `nobody-${randomBytes(4).toString("hex")}@example.test`;
-  const password = "not the password";
-  const elsewhere = fromTheApp();
-  for (let failed = 0; failed < 10; failed++) {
-    await expect(
-      elsewhere.request(loginRoute, { body: { email, password } }),
-    ).rejects.toMatchObject({ slug: "invalid-credentials" });
-  }
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  await failTenSignInsElsewhere(reader.credentials.email);
+  await page.context().clearCookies({ name: sessionCookieName });
+  await signIn(page, reader.credentials);
+
+  await page.context().clearCookies();
   await page.goto("/sign-in");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Email").fill(reader.credentials.email);
+  await page.getByLabel("Password").fill(reader.credentials.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    /^Too many failed sign-ins\. Try again in \d+ minutes\. If you have signed in to this account in another browser, you can still sign in there\.$/,
-  );
+  await expect(page.getByRole("alert")).toHaveText(waitAfterFailedSignIns);
 });
 
 for (const reason of ["state-mismatch", "session-changed"] as const) {
