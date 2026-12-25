@@ -1,6 +1,6 @@
 {
-  "id": "3df674f4-5555-4771-ba3f-ca4487fa1d7a",
-  "prevId": "9aab3441-0b6d-4d24-915e-5873ffd16ff0",
+  "id": "a6fb3151-5a1d-4995-861d-489ea007fdd5",
+  "prevId": "21d8601d-8714-4f6b-b0c6-9ccdaa583b7f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2138,102 +2138,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.known_browser": {
-      "name": "known_browser",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "uuidv7()"
-        },
-        "token_hash": {
-          "name": "token_hash",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "failures": {
-          "name": "failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {
-        "known_browser_user": {
-          "name": "known_browser_user",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "known_browser_user_id_app_user_actor_id_fk": {
-          "name": "known_browser_user_id_app_user_actor_id_fk",
-          "tableFrom": "known_browser",
-          "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "actor_id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "known_browser_token_hash_unique": {
-          "name": "known_browser_token_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "token_hash"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.label": {
       "name": "label",
       "schema": "",
@@ -3897,6 +3801,66 @@
       },
       "isRLSEnabled": false
     },
+    "public.pull_request": {
+      "name": "pull_request",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "owner": {
+          "name": "owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pull_request_address": {
+          "name": "pull_request_address",
+          "nullsNotDistinct": false,
+          "columns": [
+            "owner",
+            "name",
+            "number"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pull_request_lower_case": {
+          "name": "pull_request_lower_case",
+          "value": "\"pull_request\".\"owner\" = lower(\"pull_request\".\"owner\") AND \"pull_request\".\"name\" = lower(\"pull_request\".\"name\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.push_delivery": {
       "name": "push_delivery",
       "schema": "",
@@ -5512,6 +5476,102 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.task_pull_request": {
+      "name": "task_pull_request",
+      "schema": "",
+      "columns": {
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pull_request_id": {
+          "name": "pull_request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "task_pull_request_task_id_task_id_fk": {
+          "name": "task_pull_request_task_id_task_id_fk",
+          "tableFrom": "task_pull_request",
+          "tableTo": "task",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "task_pull_request_pull_request_id_pull_request_id_fk": {
+          "name": "task_pull_request_pull_request_id_pull_request_id_fk",
+          "tableFrom": "task_pull_request",
+          "tableTo": "pull_request",
+          "columnsFrom": [
+            "pull_request_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "task_pull_request_created_by_actor_id_fk": {
+          "name": "task_pull_request_created_by_actor_id_fk",
+          "tableFrom": "task_pull_request",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "task_pull_request_task_id_pull_request_id_pk": {
+          "name": "task_pull_request_task_id_pull_request_id_pk",
+          "columns": [
+            "task_id",
+            "pull_request_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "task_pull_request_title_length": {
+          "name": "task_pull_request_title_length",
+          "value": "char_length(\"task_pull_request\".\"title\") BETWEEN 1 AND 256"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.task_subscriber": {
       "name": "task_subscriber",
       "schema": "",
@@ -6022,7 +6082,7 @@
         },
         "view_preferences_view_type": {
           "name": "view_preferences_view_type",
-          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity')"
+          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity')"
         },
         "view_preferences_owner": {
           "name": "view_preferences_owner",
@@ -6030,7 +6090,7 @@
         },
         "view_preferences_project": {
           "name": "view_preferences_project",
-          "value": "(\"view_preferences\".\"view_type\" = 'allTasks') = (\"view_preferences\".\"project_id\" IS NOT NULL)"
+          "value": "(\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog')) = (\"view_preferences\".\"project_id\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
@@ -6271,11 +6331,24 @@
           "notNull": true,
           "default": "''"
         },
-        "filter": {
-          "name": "filter",
+        "event_filter": {
+          "name": "event_filter",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "resource": {
+          "name": "resource",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'legacy'"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "custom_headers": {
           "name": "custom_headers",
@@ -6360,6 +6433,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
+        "webhook_subscription_team_id_project_id_fk": {
+          "name": "webhook_subscription_team_id_project_id_fk",
+          "tableFrom": "webhook_subscription",
+          "tableTo": "project",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "webhook_subscription_owner_kind": {
           "name": "webhook_subscription_owner_kind",
           "tableFrom": "webhook_subscription",
@@ -6387,6 +6473,18 @@
         "webhook_subscription_previous_secret_has_rotation_time": {
           "name": "webhook_subscription_previous_secret_has_rotation_time",
           "value": "\"webhook_subscription\".\"previous_secret\" IS NULL OR \"webhook_subscription\".\"secret_rotated_at\" IS NOT NULL"
+        },
+        "webhook_subscription_resource": {
+          "name": "webhook_subscription_resource",
+          "value": "\"webhook_subscription\".\"resource\" IN ('legacy', 'team', 'workspace')"
+        },
+        "webhook_subscription_team_resource_has_team": {
+          "name": "webhook_subscription_team_resource_has_team",
+          "value": "(\"webhook_subscription\".\"resource\" = 'team') = (\"webhook_subscription\".\"team_id\" IS NOT NULL)"
+        },
+        "webhook_subscription_agent_is_legacy": {
+          "name": "webhook_subscription_agent_is_legacy",
+          "value": "\"webhook_subscription\".\"owner_kind\" <> 'agent' OR \"webhook_subscription\".\"resource\" = 'legacy'"
         }
       },
       "isRLSEnabled": false

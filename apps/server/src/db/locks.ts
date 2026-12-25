@@ -1,4 +1,5 @@
 import { asc, eq, inArray, sql } from "drizzle-orm";
+import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
 import type { Connection, Transaction } from "./client.ts";
 import {
   actor,
@@ -109,6 +110,19 @@ export function lockUserAccount(
   mode: AccountLock,
 ): Promise<void> {
   return lockUserAccounts(tx, [userId], mode);
+}
+
+export async function holdCallerRole<Caller extends Reader>(
+  tx: Transaction,
+  caller: Caller,
+): Promise<Caller> {
+  if (!actsAsWorkspaceAdmin(caller)) return caller;
+  const [held] = await tx
+    .select({ role: appUser.role })
+    .from(appUser)
+    .where(eq(appUser.actorId, caller.actor.id))
+    .for("share");
+  return held?.role === "admin" ? caller : { ...caller, authority: "member" };
 }
 
 export async function lockAccountForChange(

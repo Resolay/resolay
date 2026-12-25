@@ -15,7 +15,7 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -163,6 +163,32 @@ test("Task actions is absent for a member with no other project to move the task
   await expect(page.getByRole("button", { name: "Task actions" })).toHaveCount(
     0,
   );
+});
+
+test("at 390 pixels a long team name ends in an ellipsis and Task actions stays on screen", async ({
+  page,
+}) => {
+  const { api, project: other } = await workspace();
+  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会";
+  const project = await api.request(createProjectRoute, {
+    body: { key: `D${suffix().toUpperCase()}`, name },
+  });
+  const reader = await newReader(api, project);
+  await api.request(setProjectMemberRoute, {
+    params: { key: other.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  const task = await newTask(api, project, `Water the seedlings ${suffix()}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const actions = page.getByRole("button", { name: "Task actions" });
+  await expect(actions).toBeInViewport({ ratio: 1 });
+  await expectNoHorizontalScroll(page);
+  await expectEllipsis(header(page).getByRole("link", { name: project.name }));
+  await expect(header(page).getByText(task.identifier)).toBeInViewport({
+    ratio: 1,
+  });
 });
 
 test("a notification opens its task from the Inbox with the comment in Activity, and Back returns focus to that notification", async ({

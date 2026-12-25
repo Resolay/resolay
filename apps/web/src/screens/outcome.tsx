@@ -44,6 +44,7 @@ import {
   type ShownOutcome,
   showSavedOutcome,
 } from "../outcome-cache.ts";
+import { composing } from "../shell-keys.ts";
 import {
   groupRows,
   localActivityDate,
@@ -348,7 +349,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               onChange={(event) => name.change(event.target.value)}
               onBlur={name.blur}
               onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
+                if (event.key === "Enter" && !composing(event.nativeEvent))
+                  event.currentTarget.blur();
               }}
             />
           </h1>

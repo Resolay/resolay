@@ -47,7 +47,7 @@ Every route under `/api/v1/projects` has the same method, access rules, and resp
 
 When an input accepts `projectId`, `project`, or `projectIds` to name a Team, you can use `teamId`, `team`, or `teamIds` respectively. Use one name per pair. Validation errors point to the name you sent. If a request sends both, it gets `400 validation` with a pointer to the second name in request order.
 
-When the Team is required, supply one of the two names. To create a task, use `teamId` or `projectId`. To save an `allTasks` view, use `team` or `project`. For compatibility with existing clients, the OpenAPI request schemas for these two operations list only the required legacy name.
+When the Team is required, supply one of the two names. To create a task, use `teamId` or `projectId`. To save an `allTasks`, `activeTasks` or `backlog` view, use `team` or `project`. For compatibility with existing clients, the OpenAPI request schemas for these two operations list only the required legacy name.
 
 Responses include `teamId` alongside `projectId` on task records, statuses, labels, label groups, view preferences, Team chat integration scopes, and event envelopes. `GET /api/v1/me` includes `teams` alongside `projects`. Use `teamIds` as an input alias when creating or updating a webhook subscription. Subscription responses return those IDs in `filter.projectIds`. Stored event contexts include the Team aliases when they fit in the context size limit. Task moves use `projectId` in task history. Event types, subject types, problem identifiers, schema names, and `replaceProjectLabels` keep their original spelling.
 
@@ -154,6 +154,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `label-not-in-project`       | 422    | A task's labels are workspace-wide or of the task's project                  |
 | `labels-share-group`         | 422    | A task carries at most one label from each group                             |
 | `dependency-on-itself`       | 422    | A task cannot block itself                                                   |
+| `too-many-pull-requests`     | 422    | A task links at most 20 pull requests                                        |
 | `handoff-needs-change`       | 422    | A handoff note is written with its hand-off, as handoffNote                  |
 | `comment-parent-not-on-task` | 422    | A reply answers a comment of the same task                                   |
 | `idempotency-key-reused`     | 422    | This Idempotency-Key came with a different request                           |
