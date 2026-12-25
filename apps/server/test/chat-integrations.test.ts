@@ -1210,6 +1210,150 @@ describe("chat delivery", () => {
     expect(await reasonOf(team.workspace, "ENG", channel.id)).toBeNull();
   });
 
+  test.each([
+    { channel: "team", answer: discordUnknownWebhook, failedBefore: 0 },
+    { channel: "team", answer: serviceBroken, failedBefore: 0 },
+    {
+      channel: "team",
+      answer: serviceBroken,
+      failedBefore: chatMaxAttempts - 1,
+    },
+    { channel: "personal", answer: discordUnknownWebhook, failedBefore: 0 },
+    { channel: "personal", answer: serviceBroken, failedBefore: 0 },
+    {
+      channel: "personal",
+      answer: serviceBroken,
+      failedBefore: chatMaxAttempts - 1,
+    },
+  ] as const)(
+    "a $answer.status after $failedBefore failed attempts, from the address of a $channel channel that is replaced while it answers, does not count, and this message and the next go to the new address",
+    async ({ channel: kind, answer, failedBefore }) => {
+      const { workspace, project, ada, mia } = await teamWithProject();
+      const before = await startReceiver();
+      const after = await startReceiver();
+      const { id } =
+        kind === "team"
+          ? await connectProjectChannel(workspace, "ENG", before.url)
+          : await connectMyChannel(workspace, ada.credentials, before.url);
+      const assignToAda = (title: string) =>
+        newTask(workspace, mia.credentials, {
+          projectId: project.id,
+          title,
+          assigneeId: ada.id,
+        });
+      const disabledReason = async () => {
+        const { rows } = await workspace.pool.query(
+          "SELECT disabled_reason FROM chat_integration WHERE id = $1",
+          [id],
+        );
+        return rows[0].disabled_reason;
+      };
+      await assignToAda("Add CSV export");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      await workspace.pool.query("UPDATE chat_delivery SET attempt = $1", [
+        failedBefore,
+      ]);
+      const queued = await deliveriesOf(workspace, id);
+      before.respondWith(
+        queued.map(() => ({
+          ...answer,
+          beforeReplying: async () => {
+            const moved = await patchChannel(
+              workspace,
+              id,
+              { url: after.url },
+              kind === "team" ? workspace.admin : ada.credentials,
+            );
+            expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+          },
+        })),
+      );
+      expect(await sendDue(deps)).toBe(queued.length);
+      expect(before.received).toHaveLength(queued.length);
+      expect(await disabledReason()).toBeNull();
+      expect(await deliveriesOf(workspace, id)).toMatchObject(
+        queued.map(() => ({
+          state: "pending",
+          attempt: failedBefore,
+          lastStatus: answer.status,
+        })),
+      );
+
+      await makeDue(workspace);
+      await assignToAda("Update the changelog");
+      await dispatchOnce(deps);
+      expect(before.received).toHaveLength(queued.length);
+      const lines = spoken(after);
+      expect(lines.some((line) => line.includes("Add CSV export"))).toBe(true);
+      expect(lines.some((line) => line.includes("Update the changelog"))).toBe(
+        true,
+      );
+      expect(await disabledReason()).toBeNull();
+    },
+  );
+
+  test("a ping whose address is replaced while it answers 404 leaves the channel on and goes to the new address", async () => {
+    const { workspace, receiver, channel } = await oneChatDelivery("chat_ping");
+    const after = await startReceiver();
+    receiver.respondWith([
+      {
+        ...discordUnknownWebhook,
+        beforeReplying: async () => {
+          const moved = await patchChannel(workspace, channel.id, {
+            url: after.url,
+          });
+          expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+        },
+      },
+    ]);
+    const deps = dispatcherFor(workspace);
+    expect(await sendDue(deps)).toBe(1);
+    expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    await makeDue(workspace);
+    expect(await sendDue(deps)).toBe(1);
+    expect(receiver.received).toHaveLength(1);
+    expect(spoken(after)).toEqual([connectedLine]);
+  });
+
+  test.each([0, chatMaxAttempts - 1])(
+    "a stored address that cannot be opened, replaced while the failure after %i failed attempts is recorded, does not count",
+    async (failedBefore) => {
+      const { workspace, receiver, channel } =
+        await oneChatDelivery("chat_delivery");
+      const deps = dispatcherFor(workspace);
+      await fanOut(deps.db);
+      await workspace.pool.query("UPDATE chat_delivery SET attempt = $1", [
+        failedBefore,
+      ]);
+      const { rows } = await workspace.pool.query(
+        "SELECT url FROM chat_integration",
+      );
+      await workspace.pool.query(
+        "UPDATE chat_integration SET url = '\\x00'::bytea",
+      );
+      const repairing = await heldTransaction(workspace);
+      await repairing.query("UPDATE chat_integration SET url = $1", [
+        rows[0].url,
+      ]);
+      const sending = sendDue(deps);
+      settledBeforeTeardown(sending);
+      await untilWaitingOnALock(workspace, {
+        waiters: [sending],
+        blockedBy: repairing.pid,
+      });
+      await repairing.end("COMMIT");
+      expect(await sending).toBe(1);
+      expect(await deliveriesOf(workspace, channel.id)).toMatchObject([
+        { state: "pending", attempt: failedBefore },
+      ]);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+      await makeDue(workspace);
+      expect(await sendDue(deps)).toBe(1);
+      expect(receiver.received).toHaveLength(1);
+    },
+  );
+
   test("an integration whose URL cannot be opened fails alone, and the others in the batch still post", async () => {
     const { team, receiver, channel } = await channelWithOneEvent();
     const unreadable = await startReceiver();
