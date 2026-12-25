@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { Agent, User } from "./actors.ts";
+import { Agent, UserSnapshot, WorkspaceRoleWithOwner } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
@@ -37,7 +37,8 @@ const callerFields = {
 
 export const Me = z
   .discriminatedUnion("kind", [
-    User.extend({
+    UserSnapshot.extend({
+      workspaceRole: WorkspaceRoleWithOwner,
       ...callerFields,
       hasPassword: z.boolean().openapi({
         description:

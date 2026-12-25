@@ -90,7 +90,7 @@ export function OAuthClientSettings() {
 
 export async function loadOAuthClients(queryClient: QueryClient) {
   const me = await queryClient.ensureQueryData(meQuery);
-  if (me.role !== "admin") return;
+  if (me.workspaceRole !== "owner") return;
   await Promise.all([
     queryClient.ensureQueryData(adminOAuthClientsQuery),
     queryClient.ensureQueryData(oauthClientPolicyQuery),
@@ -100,7 +100,7 @@ export async function loadOAuthClients(queryClient: QueryClient) {
 
 export function OAuthClientsScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
-  return me.role === "admin" ? <OAuthClients /> : <NotFound />;
+  return me.workspaceRole === "owner" ? <OAuthClients /> : <NotFound />;
 }
 
 function OAuthClients() {
@@ -517,13 +517,13 @@ function ClientType({
 
 export async function loadOAuthClient(queryClient: QueryClient, id: string) {
   const me = await queryClient.ensureQueryData(meQuery);
-  if (me.role === "admin")
+  if (me.workspaceRole === "owner")
     await queryClient.ensureQueryData(adminOAuthClientQuery(id));
 }
 
 export function OAuthClientScreen({ id }: { id: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  return me.role === "admin" ? (
+  return me.workspaceRole === "owner" ? (
     <OAuthClientOrNotFound key={id} id={id} />
   ) : (
     <NotFound />

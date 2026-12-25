@@ -1,23 +1,18 @@
+import { expect } from "vitest";
+import { send } from "./client.ts";
 import { addUser, type Workspace } from "./fixtures.ts";
 
 export async function storeAsAdminNotOwner(
-  { pool }: Workspace,
+  { app, admin }: Workspace,
   id: string,
 ): Promise<void> {
-  for (const change of ["DROP EXPRESSION IF EXISTS", "SET DEFAULT false"]) {
-    await pool.query(`ALTER TABLE app_user ALTER COLUMN owner ${change}`);
-  }
-  await pool.query(
-    "UPDATE app_user SET role = 'admin', owner = false WHERE actor_id = $1",
-    [id],
-  );
+  const sent = await send(app, "PATCH", `/api/v1/users/${id}`, {
+    as: admin,
+    body: { workspaceRole: "admin" },
+  });
+  expect(sent.status).toBe(200);
 }
 
-export async function adminWhoIsNotAnOwner(
-  workspace: Workspace,
-  handle: string,
-) {
-  const admin = await addUser(workspace, handle, "admin");
-  await storeAsAdminNotOwner(workspace, admin.id);
-  return admin;
+export function adminWhoIsNotAnOwner(workspace: Workspace, handle: string) {
+  return addUser(workspace, handle, "admin", undefined, false);
 }

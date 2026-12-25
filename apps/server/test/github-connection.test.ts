@@ -678,10 +678,10 @@ test("no key in either form, secret or token is in an answer, an error, an audit
 test("an owner who becomes a member or an admin who is not an owner, or whose session ends, while GitHub answers stores no connection and no key", async () => {
   const { workspace, app, owner, hosted, stored } = await serverWithGitHub();
   const olga = await addUser(workspace, "olga", "admin");
-  const change = (column: string, to: unknown) =>
+  const store = (role: string, owner: boolean) =>
     workspace.pool.query(
-      `UPDATE app_user SET ${column} = $1 WHERE actor_id = $2`,
-      [to, olga.id],
+      "UPDATE app_user SET role = $1, owner = $2 WHERE actor_id = $3",
+      [role, owner, olga.id],
     );
   const refusedWhen = async (
     path: string,
@@ -701,9 +701,9 @@ test("an owner who becomes a member or an admin who is not an owner, or whose se
   hosted.codes.add("second-code").add("third-code");
 
   await refusedWhen("/app-manifests/", connecting("first-code"), () =>
-    change("role", "member"),
+    store("member", false),
   );
-  await change("role", "admin");
+  await store("admin", true);
   await refusedWhen("/app-manifests/", connecting("second-code"), notOwner);
 
   expect((await stored()).apps).toEqual([]);
@@ -719,7 +719,7 @@ test("an owner who becomes a member or an admin who is not an owner, or whose se
       body: { privateKey: hosted.pem },
     });
   for (const leave of [notOwner, signOut]) {
-    await change("owner", true);
+    await store("admin", true);
     await refusedWhen("/app", replacing, leave);
   }
   expect(await stored()).toEqual(before);

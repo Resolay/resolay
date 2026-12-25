@@ -544,6 +544,21 @@ describe("SSO completion acts on the account state that holds when it commits", 
     ]);
   });
 
+  test("an admin invite accepted through single sign-on makes an admin who is not an owner", async () => {
+    const workspace = await workspaceWithOidc(false);
+    await invite(workspace, nora.email, "admin");
+    const me = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(me).toMatchObject({ role: "admin", workspaceRole: "admin" });
+    const { rows } = await workspace.pool.query(
+      "SELECT role, owner FROM app_user WHERE email = $1",
+      [nora.email],
+    );
+    expect(rows).toEqual([{ role: "admin", owner: false }]);
+  });
+
   test("an invite that expires while the sign-in waits for its row lock is not accepted", async () => {
     const workspace = await workspaceWithOidc(false);
     await invite(workspace, nora.email, "admin");
@@ -732,6 +747,7 @@ describe("SSO completion refuses what changed while it waited", () => {
           handle: Handle.parse("nora"),
           displayName: "Nora",
           role: "member",
+          owner: false,
           passwordHash: null,
           breakGlass: false,
         });
@@ -846,6 +862,7 @@ describe("SSO completion refuses what changed while it waited", () => {
           handle: Handle.parse("nora"),
           displayName: "Nora",
           role: "member",
+          owner: false,
           passwordHash: null,
           breakGlass: false,
         });

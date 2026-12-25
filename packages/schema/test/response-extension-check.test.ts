@@ -54,7 +54,7 @@ test(
     const extended = document(ListedUser);
     expect(extended.components?.schemas?.ListedUser).toMatchObject({
       allOf: [
-        { $ref: "#/components/schemas/User" },
+        { $ref: "#/components/schemas/UserWithWorkspaceRole" },
         { type: "object", required: ["totpEnabled"] },
       ],
     });

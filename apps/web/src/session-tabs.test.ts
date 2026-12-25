@@ -39,6 +39,7 @@ const ada = {
   id: "01890000-0000-7000-8000-000000000001",
   kind: "human",
   role: "member",
+  workspaceRole: "member",
   handle: "ada",
   displayName: "Ada",
   email: "ada@example.test",

@@ -10,6 +10,7 @@ import {
   listIdentityProvidersRoute,
   updateAuthPolicyRoute,
   updateIdentityProviderRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import {
@@ -127,6 +128,15 @@ async function withLinkedOwner(
     await expect(
       owner.getByRole("heading", { name: "My tasks" }),
     ).toBeVisible();
+    await api.request(updateUserRoute, {
+      params: {
+        id: await owner.evaluate<string>(
+          async () => (await (await fetch("/api/v1/me")).json()).id,
+        ),
+      },
+      body: { workspaceRole: "owner" },
+    });
+    await owner.reload();
     await run({ owner, displayName, api, disableProvider });
   } finally {
     const restored = await sentFrom(
@@ -418,11 +428,15 @@ test("an owner signed in with a password is told the way back that their linked 
         email: `second-${suffix}@example.test`,
         password: passphrases.colleague,
       };
-      await joinByInvite(api, {
+      const { id } = await joinByInvite(api, {
         ...credentials,
         handle: `second-${suffix}`,
         displayName: `Second ${suffix}`,
         role: "admin",
+      });
+      await api.request(updateUserRoute, {
+        params: { id },
+        body: { workspaceRole: "owner" },
       });
       await signIn(page, credentials);
       const { passwordSignIn, confirmation } = await openSecurity(page);
