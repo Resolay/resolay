@@ -1,19 +1,23 @@
 import {
   type ActorId,
+  archiveTaskRoute,
   type ChangeTimelineItem,
   createCommentRoute,
   type DiscussionComment,
+  deleteCommentRoute,
   type Label,
   type Outcome,
   type OutcomeId,
   type Project,
   type ProjectId,
+  restoreTaskRoute,
   subscribeToTaskRoute,
   type TaskDetail,
   type TaskId,
   type TimelineItem,
   type UpdateTask,
   unsubscribeFromTaskRoute,
+  updateCommentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { isHiddenTask, isProblem } from "@resolay/sdk";
@@ -30,6 +34,7 @@ import {
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   lazy,
+  type ReactNode,
   Suspense,
   useEffect,
   useEffectEvent,
@@ -66,7 +71,11 @@ import {
 } from "../comment-draft.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
-import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
+import {
+  focusPageHeading,
+  useComposeProject,
+  usePageCommands,
+} from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
@@ -88,10 +97,11 @@ import {
 } from "../ui/markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
-import { PullRequests } from "../ui/pull-requests.tsx";
+import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
+import { TaskTitle } from "./task-title.tsx";
 
 const TaskDescription = lazy(async () => ({
   default: (await import("./task-description.tsx")).TaskDescription,
@@ -280,7 +290,11 @@ function TaskDetailView({
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
-        <Activity identifier={task.identifier} names={names} />
+        <Activity
+          identifier={task.identifier}
+          names={names}
+          mentions={mentions}
+        />
         {me.role === "admin" && <AppConnections task={task} names={names} />}
         <CommentForm
           key={task.id}
@@ -302,6 +316,7 @@ function TaskHeader({
   project: Project;
   branchCopy: BranchCopy;
 }) {
+  const archive = useArchive(task);
   return (
     <header className="grid min-w-0 grid-cols-1 gap-2 lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -329,11 +344,24 @@ function TaskHeader({
           task={task}
           project={project}
           branchCopy={branchCopy}
+          archive={archive}
         />
       </div>
-      <h1 className="text-xl font-semibold tracking-tight break-words">
-        {task.title}
-      </h1>
+      <TaskTitle task={task} />
+      {task.archivedAt === null ? null : (
+        <div className="flex items-center gap-3 rounded-md border border-line bg-hover px-3 py-1.5">
+          <p className="flex-1">This task is archived. Lists leave it out.</p>
+          <Button
+            onClick={() => {
+              focusPageHeading();
+              archive.run();
+            }}
+          >
+            Restore
+          </Button>
+        </div>
+      )}
+      <ErrorAlert error={archive.error} />
     </header>
   );
 }
@@ -628,14 +656,38 @@ function useBranchCopy(task: TaskDetail) {
 
 type BranchCopy = ReturnType<typeof useBranchCopy>;
 
+function useArchive({ id, identifier, archivedAt }: TaskDetail) {
+  const queryClient = useQueryClient();
+  const { mutate, error } = useMutation({
+    onMutate: () => captureSession(queryClient),
+    mutationFn: () =>
+      inTurn(id, () =>
+        api.request(archivedAt ? restoreTaskRoute : archiveTaskRoute, {
+          params: { ref: identifier },
+        }),
+      ),
+    onSuccess: async (saved, _, session) => {
+      showSavedTask(queryClient, saved, session);
+      if (session?.isCurrent())
+        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+  });
+  const label = archivedAt ? "Restore task" : "Archive task";
+  const command = { id: "archive", label, run: () => mutate() };
+  usePageCommands(identifier, () => [command]);
+  return { ...command, error };
+}
+
 function TaskActions({
   task,
   project,
   branchCopy,
+  archive,
 }: {
   task: TaskDetail;
   project: Project;
   branchCopy: BranchCopy;
+  archive: ReturnType<typeof useArchive>;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const moveSelected = useRef(false);
@@ -643,7 +695,6 @@ function TaskActions({
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   const { copied, copies } = branchCopy;
-  if (targets.length + copies.length === 0) return null;
   return (
     <>
       <span role="status" className="text-xs text-ink-muted">
@@ -675,7 +726,7 @@ function TaskActions({
               Move to team…
             </MenuItem>
           )}
-          {copies.map(({ id, label, run }) => (
+          {[...copies, archive].map(({ id, label, run }) => (
             <MenuItem key={id} onSelect={run}>
               {label}
             </MenuItem>
@@ -1008,7 +1059,15 @@ function hasLiveComment(items: readonly TimelineItem[], anchor: string) {
   );
 }
 
-function Activity({ identifier, names }: { identifier: string; names: Names }) {
+function Activity({
+  identifier,
+  names,
+  mentions,
+}: {
+  identifier: string;
+  names: Names;
+  mentions: MentionSource;
+}) {
   const { data: items, refetch } = useSuspenseQuery(timelineQuery(identifier));
   const hash = useLocation({ select: (location) => location.hash });
   const anchor = hash.startsWith("comment-") ? hash : null;
@@ -1070,7 +1129,11 @@ function Activity({ identifier, names }: { identifier: string; names: Names }) {
                 </div>
               </>
             ) : row.kind === "comment" ? (
-              <CommentCard comment={row.comment} names={names} />
+              <CommentCard
+                comment={row.comment}
+                names={names}
+                mentions={mentions}
+              />
             ) : (
               <ProgressRun comments={row.comments} names={names} />
             )}
@@ -1211,28 +1274,149 @@ function Subscription({ identifier }: { identifier: string }) {
 function CommentCard({
   comment,
   names,
+  mentions,
 }: {
   comment: DiscussionComment;
   names: Names;
+  mentions?: MentionSource;
 }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const live = comment.deletedAt === null;
+  const head = (
+    <p className="flex flex-wrap items-baseline gap-x-2">
+      <span className="font-medium">{names.actor(comment.authorId)}</span>
+      <When at={comment.createdAt} />
+      {live && comment.editedAt ? (
+        <span className="text-xs text-ink-muted">Edited</span>
+      ) : null}
+    </p>
+  );
   return (
     <article
-      id={comment.deletedAt === null ? `comment-${comment.id}` : undefined}
-      tabIndex={comment.deletedAt === null ? -1 : undefined}
-      className="scroll-mt-16 rounded-lg border border-line bg-surface px-3 py-2.5"
+      id={live ? `comment-${comment.id}` : undefined}
+      tabIndex={-1}
+      className="scroll-mt-16 rounded-lg border border-line bg-surface px-3 py-2.5 [&>.markdown]:mt-1"
     >
-      <p className="flex items-baseline gap-2">
-        <span className="font-medium">{names.actor(comment.authorId)}</span>
-        <When at={comment.createdAt} />
-      </p>
-      {comment.deletedAt === null ? (
-        <div className="mt-1">
-          <Markdown source={comment.body} />
-        </div>
+      {live && mentions && comment.authorId === me.id ? (
+        <OwnComment comment={comment} mentions={mentions}>
+          {head}
+        </OwnComment>
       ) : (
-        <p className="mt-1 text-ink-muted">The comment was deleted.</p>
+        <>
+          {head}
+          {live ? (
+            <Markdown source={comment.body} />
+          ) : (
+            <p className="mt-1 text-ink-muted">The comment was deleted.</p>
+          )}
+        </>
       )}
     </article>
+  );
+}
+
+function OwnComment({
+  comment,
+  mentions,
+  children,
+}: {
+  comment: DiscussionComment;
+  mentions: MentionSource;
+  children: ReactNode;
+}) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState<"edit" | "delete" | null>(null);
+  const [body, setBody] = useState(comment.body);
+  const opener = useRef<HTMLElement>(null);
+  const card = useRef<HTMLElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const close = () => {
+    setOpen(null);
+    (opener.current?.isConnected ? opener : card).current?.focus();
+  };
+  const write = useMutation({
+    mutationFn: async (action: "edit" | "delete") => {
+      const params = { id: comment.id };
+      if (action === "delete")
+        await api.request(deleteCommentRoute, { params });
+      else await api.request(updateCommentRoute, { params, body: { body } });
+      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onSuccess: close,
+  });
+  const start = (action: "edit" | "delete") => (trigger: HTMLElement) => {
+    opener.current = trigger;
+    card.current = trigger.closest("article");
+    write.reset();
+    setBody(comment.body);
+    setOpen(action);
+  };
+  useEffect(() => {
+    if (open === "edit")
+      form.current?.querySelector<HTMLElement>("[role=textbox]")?.focus();
+  }, [open]);
+  const blocked = write.isPending || body.trim() === "";
+  return (
+    <>
+      <div className="-my-1 flex items-center justify-between">
+        {children}
+        {open === "edit" ? null : (
+          <RowActions
+            label="Comment actions"
+            choices={{ "Edit…": start("edit"), "Delete…": start("delete") }}
+          />
+        )}
+      </div>
+      {open === "edit" ? (
+        <form
+          ref={form}
+          className="mt-1 grid gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!blocked) write.mutate("edit");
+          }}
+        >
+          <MarkdownField
+            label="Edit comment"
+            defaultValue={comment.body}
+            onChange={setBody}
+            onSubmit={() => form.current?.requestSubmit()}
+            mentions={mentions}
+          />
+          <ErrorAlert error={write.error} />
+          <div className="flex justify-end gap-2">
+            <Button onClick={close}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={blocked}>
+              Save
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Markdown source={comment.body} />
+      )}
+      <Dialog open={open === "delete"} onOpenChange={close}>
+        <DialogContent
+          title="Delete this comment?"
+          description="Its text is removed for everyone, and this cannot be undone. The activity keeps its place and says that the comment was deleted."
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            close();
+          }}
+        >
+          <ErrorAlert error={write.error} />
+          <div className="flex justify-end gap-2">
+            <Button onClick={close}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={write.isPending}
+              onClick={() => write.mutate("delete")}
+            >
+              Delete
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
