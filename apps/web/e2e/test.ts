@@ -27,7 +27,7 @@ export async function fromItsOwnAddress(
   const address = ownAddress();
   addresses.set(context, address);
   await context.route(countedByTheServer, (route) =>
-    route.continue(fromAddress(route, address)),
+    route.fallback(fromAddress(route, address)),
   );
 }
 
@@ -49,6 +49,16 @@ export const test = base.extend({
     if (pushLookupsNeverAnswer) {
       await context.addInitScript(withoutPushManager);
     }
-    await use(context);
+    try {
+      await use(context);
+    } finally {
+      await Promise.all([
+        context.unrouteAll({ behavior: "ignoreErrors" }),
+        ...context
+          .pages()
+          .filter((page) => !page.isClosed())
+          .map((page) => page.unrouteAll({ behavior: "ignoreErrors" })),
+      ]);
+    }
   },
 });
