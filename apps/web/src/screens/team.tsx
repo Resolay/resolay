@@ -1,7 +1,14 @@
-import type { ListedTask, Project, ProjectId } from "@resolay/schema";
+import {
+  type ListedTask,
+  type Project,
+  type ProjectId,
+  type Status,
+  TeamViewType,
+} from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useLayoutEffect, useRef } from "react";
 import {
   actorsQuery,
   managesProject,
@@ -13,6 +20,7 @@ import {
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
+import type { ComposeContext } from "../compose-draft.ts";
 import {
   boardGrouping,
   type Display,
@@ -27,8 +35,10 @@ import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
   groupRows,
+  inTeamView,
   localActivityDate,
   taskRows,
+  teamViews,
   withoutEmptyGroups,
 } from "../task-list.ts";
 import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
@@ -42,19 +52,21 @@ import {
 } from "../ui/use-display-options.ts";
 import { NotFound } from "./not-found.tsx";
 
-const allTasksOf = (project: Project) =>
-  ({ viewType: "allTasks", project: project.key }) as const;
+type TeamView = { project: Project; viewType: TeamViewType };
+
+let switchedFromTab = false;
 
 export async function loadProject(
   queryClient: QueryClient,
   project: Project,
+  viewType: TeamViewType,
 ): Promise<void> {
   await Promise.all([
     queryClient
-      .ensureQueryData(viewPreferencesQuery(allTasksOf(project)))
+      .ensureQueryData(viewPreferencesQuery({ viewType, project: project.key }))
       .then((records) => {
         const { viewOrdering } = resolveDisplay(
-          "allTasks",
+          viewType,
           storedDisplay(records),
           untouched,
         );
@@ -70,41 +82,35 @@ export async function loadProject(
 
 export function ProjectScreen({
   projectId,
-  layout,
+  ...view
 }: {
   projectId: ProjectId | null;
+  viewType: TeamViewType;
   layout: Layout | undefined;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project =
     projectId === null ? undefined : projectById(projects, projectId);
   if (!project) return <NotFound />;
-  return <ProjectTasks key={project.id} project={project} layout={layout} />;
+  return <ProjectTasks key={project.id} project={project} {...view} />;
 }
 
 function ProjectTasks({
-  project,
   layout,
-}: {
-  project: Project;
-  layout: Layout | undefined;
-}) {
+  ...view
+}: TeamView & { layout: Layout | undefined }) {
+  const { project, viewType } = view;
   const navigate = useNavigate();
   useComposeProject(project.id);
   const saved = useDisplayOptions(
-    allTasksOf(project),
+    { viewType, project: project.key },
     layout === undefined ? {} : { layout },
   );
   const options: DisplayOptions = {
     ...saved,
     change: (key, value) => {
       if (key === "layout" && layout !== undefined) {
-        void navigate({
-          to: "/teams/$key",
-          params: { key: project.key },
-          search: {},
-          replace: true,
-        });
+        void navigate({ to: ".", search: {}, replace: true });
       }
       saved.change(key, value);
     },
@@ -112,23 +118,35 @@ function ProjectTasks({
   const tasks = useQuery(
     projectTasksQuery(project.key, sortOf[options.display.viewOrdering]),
   );
+  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
+  const status =
+    viewType === "activeTasks" &&
+    statuses.find(({ type }) => type === "unstarted");
+  const newTask: ComposeContext = {
+    projectId: project.id,
+    ...(status && { statusId: status.id }),
+  };
+  const shown = inTeamView(viewType, tasks.data ?? [], statuses);
   return (
     <div className="px-4 py-6">
       <ProjectTaskHeader
         project={project}
-        count={tasks.data?.length}
+        count={tasks.data && shown.tasks.length}
         options={options}
+        newTask={newTask}
       />
       {tasks.data !== undefined ? (
         <ProjectTaskResults
-          project={project}
-          tasks={tasks.data}
+          {...view}
+          tasks={shown.tasks}
+          groupStatuses={shown.statuses}
           display={options.display}
+          newTask={newTask}
         />
       ) : tasks.isError ? (
         <LoadError error={tasks.error} onRetry={() => void tasks.refetch()} />
       ) : (
-        <div className="mx-auto max-w-6xl">
+        <div className="mx-auto max-w-248">
           <LoadingRows />
         </div>
       )}
@@ -136,22 +154,59 @@ function ProjectTasks({
   );
 }
 
+function TeamViewTabs({ project }: { project: Project }) {
+  const group = useRef<HTMLFieldSetElement>(null);
+  useLayoutEffect(() => {
+    const tabs = group.current;
+    if (switchedFromTab) {
+      tabs?.querySelector<HTMLElement>("[aria-current]")?.focus();
+    }
+    return () => {
+      switchedFromTab =
+        location.pathname.startsWith(`/teams/${project.key}`) &&
+        tabs?.contains(document.activeElement) === true;
+    };
+  }, [project.key]);
+  return (
+    <fieldset
+      ref={group}
+      aria-label="Team views"
+      className="flex flex-wrap gap-1"
+    >
+      {TeamViewType.options.map((each) => (
+        <Link
+          key={each}
+          to={teamViews[each].to}
+          params={{ key: project.key }}
+          activeOptions={{ exact: true, includeSearch: false }}
+          className={headerLink}
+        >
+          {teamViews[each].label}
+        </Link>
+      ))}
+    </fieldset>
+  );
+}
+
 function ProjectTaskHeader({
   project,
   count,
   options,
+  newTask,
 }: {
   project: Project;
   count: number | undefined;
   options: DisplayOptions;
+  newTask: ComposeContext;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto max-w-248">
       <ListHeader
         title={project.name}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
         note={count}
+        newTask={newTask}
         controls={
           <>
             <LayoutSwitch options={options} />
@@ -160,22 +215,25 @@ function ProjectTaskHeader({
         }
         links={
           <>
-            {managesProject(project, me) ? (
+            <TeamViewTabs project={project} />
+            <div className="ml-1 flex flex-wrap gap-1 border-l border-line pl-2">
+              {managesProject(project, me) ? (
+                <Link
+                  to="/teams/$key/settings"
+                  params={{ key: project.key }}
+                  className={headerLink}
+                >
+                  Settings
+                </Link>
+              ) : null}
               <Link
-                to="/teams/$key/settings"
-                params={{ key: project.key }}
+                to="/projects"
+                search={{ team: project.key }}
                 className={headerLink}
               >
-                Settings
+                Projects
               </Link>
-            ) : null}
-            <Link
-              to="/projects"
-              search={{ team: project.key }}
-              className={headerLink}
-            >
-              Projects
-            </Link>
+            </div>
           </>
         }
       />
@@ -185,34 +243,43 @@ function ProjectTaskHeader({
 
 function ProjectTaskResults({
   project,
+  viewType,
   tasks,
+  groupStatuses,
   display,
-}: {
-  project: Project;
-  tasks: ListedTask[];
+  newTask,
+}: TeamView & {
+  tasks: readonly ListedTask[];
+  groupStatuses: readonly Status[];
   display: Display;
+  newTask: ComposeContext;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
   const onBoard = display.layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[display.layout]];
-  if (tasks.length === 0 && !(onBoard && showEmptyGroups)) {
-    return (
-      <EmptyState title="No tasks yet" action={<NewTask label="Create task" />}>
-        Create the first task of {project.name}.
-      </EmptyState>
-    );
-  }
+  const { label, types } = teamViews[viewType];
+  const empty = (
+    <EmptyState
+      title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}
+      action={<NewTask context={newTask} label="Create task" />}
+    >
+      {types ? "Create a task in" : "Create the first task of"} {project.name}.
+    </EmptyState>
+  );
   const rows = taskRows(tasks, statuses, me.id);
   const grouping = onBoard
     ? boardGrouping(display.taskGrouping)
     : display.taskGrouping;
   const allGroups = groupRows(rows, grouping, {
-    statuses,
+    statuses: groupStatuses,
     activityDate: localActivityDate,
   });
-  const groups = showEmptyGroups ? allGroups : withoutEmptyGroups(allGroups);
+  const groups =
+    showEmptyGroups && (onBoard || tasks.length > 0)
+      ? allGroups
+      : withoutEmptyGroups(allGroups);
   const presentation = {
     fields: display,
     statusInHeading: grouping === "status",
@@ -223,6 +290,7 @@ function ProjectTaskResults({
       <TaskBoard
         groups={groups}
         presentation={presentation}
+        empty={empty}
         onNewTaskIn={(status) =>
           openComposer({ projectId: project.id, statusId: status.id })
         }
@@ -230,8 +298,8 @@ function ProjectTaskResults({
     );
   }
   return (
-    <div className="mx-auto max-w-6xl">
-      <TaskList groups={groups} presentation={presentation} />
+    <div className="mx-auto max-w-248">
+      <TaskList groups={groups} presentation={presentation} empty={empty} />
     </div>
   );
 }

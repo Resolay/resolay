@@ -118,7 +118,7 @@ test("a fan-out pass over many subscriptions reads none of an event's context bu
   expect(readOnce).toBeGreaterThan(0);
 
   const fanOutReads = await eventToastBlocksReadBy(pool, async () => {
-    expect(await fanOut(deps.db)).toBe(subscriptions);
+    expect(await fanOut(deps.db)).toMatchObject({ queued: subscriptions });
   });
   const sendReads = await eventToastBlocksReadBy(pool, async () => {
     expect(await sendDue(deps)).toBe(subscriptions);
@@ -242,7 +242,7 @@ test("a delivery whose event was pruned before it was sent ends dead with event-
   await addUser(workspace, "noa");
   const [pruned, kept] = await eventsAfter(workspace, from, "actor.created");
   const deps = dispatcherFor(workspace);
-  expect(await fanOut(deps.db)).toBe(2);
+  expect(await fanOut(deps.db)).toMatchObject({ queued: 2 });
   await workspace.pool.query(
     "UPDATE event SET occurred_at = now() - interval '91 days' WHERE seq <= $1",
     [pruned?.seq],

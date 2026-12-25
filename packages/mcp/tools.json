@@ -518,6 +518,10 @@
               "false"
             ]
           },
+          "pullRequest": {
+            "type": "string",
+            "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$"
+          },
           "pullRequestState": {
             "type": "string",
             "enum": [

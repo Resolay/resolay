@@ -10,6 +10,7 @@ import {
   type ListedTask,
   type OutcomeId,
   type ProjectId,
+  PullRequestUrl,
   StatusId,
   type StatusType,
   Task,
@@ -56,6 +57,7 @@ import {
   noChildren,
   type ParentNode,
 } from "../domain/graph.ts";
+import { addressOf } from "../domain/pull-requests.ts";
 import {
   applyTaskPatch,
   archiveTask,
@@ -107,6 +109,7 @@ import {
   project,
   projectKey,
   projectMember,
+  pullRequest,
   status,
   task,
   taskAlias,
@@ -1433,6 +1436,14 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
+function linksTo(url: string): SQL {
+  const { owner, name, number } = addressOf(url);
+  return inArray(
+    task.id,
+    sql`(select ${taskPullRequest.taskId} from ${taskPullRequest} join ${pullRequest} on ${pullRequest.id} = ${taskPullRequest.pullRequestId} where ${pullRequest.owner} = ${owner} and ${pullRequest.name} = ${name} and ${pullRequest.number} = ${number})`,
+  );
+}
+
 function searchCondition(q: string): SQL | undefined {
   const text = sql`${task.title} || ' ' || ${task.description}`;
   const lowered = (value: SQL | string) =>
@@ -1452,6 +1463,7 @@ function searchCondition(q: string): SQL | undefined {
       ? words
       : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
     identifier.success ? refCondition(identifier.data) : undefined,
+    PullRequestUrl.safeParse(q).success ? linksTo(q) : undefined,
   );
 }
 
@@ -1576,6 +1588,9 @@ async function taskPage(
         query.pullRequestState === undefined
           ? undefined
           : eq(pullRequestState, query.pullRequestState),
+        query.pullRequest === undefined
+          ? undefined
+          : linksTo(query.pullRequest),
         query.status === undefined
           ? undefined
           : eq(task.statusId, query.status),

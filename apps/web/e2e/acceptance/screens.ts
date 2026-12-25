@@ -5,6 +5,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
+import type { GitHubConnection } from "@resolay/schema";
 import { readAcmeWebFromGitHub } from "../github-details.ts";
 import { serverUrl } from "../instance.ts";
 import { propertyChip } from "../property-chips.ts";
@@ -209,6 +210,18 @@ async function settle(page: Page, world: World, viewer: Viewer) {
   }
   await page.evaluate("document.fonts.ready.then(() => true)");
 }
+
+const connectedGitHub: GitHubConnection = {
+  appId: 4711,
+  slug: "resolay-acme",
+  account: "Acme",
+  installed: true,
+  listedAt: new Date(frozenNow.getTime() - 20_000).toISOString(),
+  repositories: [
+    { id: 43, owner: "acme", name: "api", private: false },
+    { id: 42, owner: "acme", name: "web", private: true },
+  ],
+};
 
 async function visit(page: Page, path: string, heading: string) {
   await page.goto(path);
@@ -658,6 +671,33 @@ export const screens: readonly Screen[] = [
     viewer: "viewer",
     async open(page) {
       await visit(page, "/settings/admin/workspace", "Workspace");
+    },
+  },
+  {
+    id: "settings-github",
+    title: "Administration > GitHub before a connection",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/settings/admin/github", "GitHub");
+      await expect(
+        page.getByRole("button", { name: "Create GitHub App" }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "settings-github-connected",
+    title: "Administration > GitHub with an installed app",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      await page.route("**/api/v1/admin/github/connection", (route) =>
+        route.fulfill({ json: connectedGitHub }),
+      );
+      await visit(page, "/settings/admin/github", "GitHub");
+      await expect(
+        page.getByRole("list", { name: "Repositories" }),
+      ).toBeVisible();
     },
   },
   {

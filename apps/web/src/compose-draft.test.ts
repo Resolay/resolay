@@ -16,7 +16,6 @@ import {
   emptyDraft,
   firstProblem,
   forgetComposeDraft,
-  inContext,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -27,7 +26,6 @@ import {
 const garden = ProjectId.parse("01938f3e-0000-7000-8000-000000000001");
 const orchard = ProjectId.parse("01938f3e-0000-7000-8000-000000000002");
 const todo = StatusId.parse("01938f3e-0000-7000-8000-000000000011");
-const doing = StatusId.parse("01938f3e-0000-7000-8000-000000000012");
 const ada = ActorId.parse("01938f3e-0000-7000-8000-000000000021");
 const grace = ActorId.parse("01938f3e-0000-7000-8000-000000000022");
 const outcome = OutcomeId.parse("01938f3e-0000-7000-8000-000000000023");
@@ -76,33 +74,6 @@ describe("inProject", () => {
     expect(eligibleOutcomeId(moved, [{ id: outcome }])).toBe(outcome);
     expect(eligibleOutcomeId(moved, [])).toBeNull();
     expect(inProject(linked, null).outcomeId).toBeNull();
-  });
-});
-
-describe("inContext", () => {
-  test("a status column sets its project and its status", () => {
-    expect(
-      inContext(
-        { ...emptyDraft, title: "Prune" },
-        { projectId: orchard, statusId: doing },
-        new Set(),
-      ),
-    ).toEqual({
-      ...emptyDraft,
-      title: "Prune",
-      projectId: orchard,
-      statusId: doing,
-    });
-  });
-
-  test("a page in the same project keeps the status chosen before", () => {
-    expect(inContext(draft, { projectId: garden }, new Set())).toBe(draft);
-  });
-
-  test("a contextual team change carries the project choice into eligibility checking", () => {
-    const linked = { ...draft, outcomeId: outcome };
-    const moved = inContext(linked, { projectId: orchard }, new Set());
-    expect(eligibleOutcomeId(moved, [{ id: outcome }])).toBe(outcome);
   });
 });
 

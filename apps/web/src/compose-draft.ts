@@ -73,17 +73,6 @@ export function inProject(
   };
 }
 
-export function inContext(
-  draft: ComposeDraft,
-  context: ComposeContext,
-  activeMemberIds: ReadonlySet<ActorId>,
-): ComposeDraft {
-  const moved = inProject(draft, context.projectId, activeMemberIds);
-  return context.statusId === undefined
-    ? moved
-    : { ...moved, statusId: context.statusId };
-}
-
 export function defaultStatusOf(statuses: readonly Status[]): Status | null {
   const ordered = [...statuses].sort((a, b) => a.position - b.position);
   return (

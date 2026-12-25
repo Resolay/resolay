@@ -1,17 +1,24 @@
 import type { ReactNode } from "react";
+import type { ComposeContext } from "../compose-draft.ts";
 import { Button } from "../ui/button.tsx";
 import { useCommandHost } from "./command-host.tsx";
 
 export const headerLink =
   "relative rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-2 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:bg-primary";
 
-export function NewTask({ label = "New task" }: { label?: string }) {
+export function NewTask({
+  label = "New task",
+  context,
+}: {
+  label?: string;
+  context?: ComposeContext | undefined;
+}) {
   const { canCreate, openComposer } = useCommandHost();
   return (
     <Button
       variant="primary"
       disabled={!canCreate}
-      onClick={() => openComposer()}
+      onClick={() => openComposer(context)}
     >
       {label}
     </Button>
@@ -24,12 +31,14 @@ export function ListHeader({
   note,
   controls,
   links,
+  newTask,
 }: {
   title: string;
   prefix?: ReactNode;
   note: ReactNode;
   controls: ReactNode;
   links?: ReactNode;
+  newTask?: ComposeContext;
 }) {
   return (
     <header>
@@ -41,7 +50,7 @@ export function ListHeader({
         </div>
         <div className="ml-auto flex flex-wrap justify-end gap-2">
           {controls}
-          <NewTask />
+          <NewTask context={newTask} />
         </div>
       </div>
       {links === undefined ? null : (
