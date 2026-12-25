@@ -30,7 +30,12 @@ import {
   transactWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, type Caller } from "../caller.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeVisit,
+  type Caller,
+} from "../caller.ts";
 import { problem } from "../problem.ts";
 import { registerTeamRoute } from "../team-routes.ts";
 
@@ -136,7 +141,7 @@ export function registerStatusRoutes(
     app,
     [listStatusesRoute, listTeamStatusesRoute],
     async (c) => {
-      const auth = authorize(c, "read");
+      const auth = await authorizeVisit(c, db);
       if ("denied" in auth) return auth.denied;
       const { key } = c.req.valid("param");
       const lookup = await projectFor(

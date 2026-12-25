@@ -11,6 +11,7 @@ import {
   ProjectSnapshot,
   Status,
   suggestTeamKey,
+  type WorkspaceRoleWithOwner,
   withTeamId,
 } from "@resolay/schema";
 import {
@@ -33,10 +34,12 @@ import { one, type Queryable, type Transaction } from "./client.ts";
 import {
   actor,
   agent,
+  appUser,
   project,
   projectKey,
   projectMember,
   status,
+  task,
 } from "./schema.ts";
 import { holdsAdminRole, holdsOwnerFlag } from "./users.ts";
 
@@ -102,10 +105,15 @@ export function actorSummaries(db: Queryable) {
 
 export function membersQuery(db: Queryable) {
   return db
-    .select({ ...actorSummaryColumns, role: projectMember.role })
+    .select({
+      ...actorSummaryColumns,
+      role: projectMember.role,
+      workspaceRole: sql<WorkspaceRoleWithOwner | null>`case when ${appUser.owner} then 'owner' else ${appUser.role} end`,
+    })
     .from(projectMember)
     .innerJoin(actor, eq(actor.id, projectMember.actorId))
-    .leftJoin(agent, eq(agent.actorId, actor.id));
+    .leftJoin(agent, eq(agent.actorId, actor.id))
+    .leftJoin(appUser, eq(appUser.actorId, actor.id));
 }
 
 export function toProjectMember(
@@ -121,8 +129,6 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
   ) as SQL;
 }
 
-export type ProjectAccess = "none" | "read" | "manage";
-
 export type TeamReader = Reader | { account: string | SQL };
 
 export function accountOf(reader: TeamReader): string | SQL {
@@ -135,28 +141,45 @@ export function reachesEveryTeam(reader: TeamReader): SQL<boolean> | undefined {
     : undefined;
 }
 
+export async function visitsPublicTeams(
+  db: Queryable,
+  reader: Reader,
+): Promise<boolean> {
+  if (reader.authority !== "full" || reader.owner) return false;
+  const [open] = await db
+    .select({ id: project.id })
+    .from(project)
+    .where(eq(project.visibility, "public"))
+    .limit(1);
+  return open !== undefined;
+}
+
 export function readsTeam(
   reader: TeamReader,
   teamId: SQLWrapper,
-  mode: "read" | "lock" = "read",
+  mode: "read" | "lock" | "joined" = "read",
 ): SQL {
   const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
+  if (mode === "joined") return sql`${teamId} in (${joined})`;
+  const read =
+    "account" in reader || !reader.visits
+      ? sql`${teamId} in (${joined})`
+      : teamId === task.projectId
+        ? sql`(${teamId} = any(array(${joined})) or ${teamId} = any(array(select ${project.id} from ${project} where ${project.visibility} = 'public')))`
+        : sql`(${teamId} in (${joined}) or exists (select 1 from ${project} as open_team where open_team.id = ${teamId} and open_team.visibility = 'public'))`;
   return or(
     reachesEveryTeam(reader),
     mode === "lock"
       ? sql`exists (${joined} and ${projectMember.projectId} = ${teamId} for key share)`
-      : sql`${teamId} in (${joined})`,
+      : read,
   ) as SQL;
 }
 
-function projectAccess(
-  projectRole: ProjectRole | null,
-  reachesEvery: boolean,
-  isAdmin: boolean,
-): ProjectAccess {
-  if (reachesEvery) return "manage";
-  if (projectRole === null) return "none";
-  return projectRole === "admin" || isAdmin ? "manage" : "read";
+export function joinsTeam(reader: Reader): SQL<boolean> {
+  const asAdmin = actsAsWorkspaceAdmin(reader)
+    ? holdsAdminRole(reader.actor.id)
+    : undefined;
+  return sql<boolean>`${or(eq(project.visibility, "public"), asAdmin)}`;
 }
 
 export type VisibleProject = {
@@ -179,6 +202,7 @@ export async function projectFor(
     .select({
       row: project,
       myRole: projectMember.role,
+      reads: sql<boolean>`${readsTeam(reader, project.id)}`,
       reachesEvery: reachesEveryTeam(reader) ?? sql<boolean>`false`,
       isAdmin: actsAsWorkspaceAdmin(reader)
         ? holdsAdminRole(reader.actor.id)
@@ -196,11 +220,12 @@ export async function projectFor(
   const [visible] = options.lock
     ? await query.for("no key update", { of: project })
     : await query;
-  const access = visible
-    ? projectAccess(visible.myRole, visible.reachesEvery, visible.isAdmin)
-    : ("none" as const);
-  if (!visible || access === "none") return { problem: "not-found" };
-  if (need === "manage" && access !== "manage") return { problem: "forbidden" };
+  if (!visible?.reads) return { problem: "not-found" };
+  const manages =
+    visible.reachesEvery ||
+    visible.myRole === "admin" ||
+    (visible.myRole !== null && visible.isAdmin);
+  if (need === "manage" && !manages) return { problem: "forbidden" };
   return { found: { row: visible.row, myRole: visible.myRole } };
 }
 

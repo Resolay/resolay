@@ -23,12 +23,19 @@ import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { type StartedSession, startSession } from "../../auth/sessions.ts";
 import {
   applyPasswordSignIn,
+  authPolicyOf,
   holdPasswordSignIn,
   lockPasswordSignIn,
   noProviderEnabled,
+  ownerNotLinked,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
-import { one, type Queryable } from "../../db/client.ts";
+import {
+  one,
+  type Queryable,
+  readSnapshot,
+  type Transaction,
+} from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
 import {
@@ -60,7 +67,9 @@ import {
   authorizeHuman,
   authorizeOwner,
   clientInfo,
+  holdOwner,
   holdScope,
+  sessionHashOfCaller,
   setSignInCookies,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -224,6 +233,7 @@ export function registerUserRoutes(
           email: row.email,
           emailTrusted: true,
           role: row.role,
+          owner: false,
           passwordHash,
           breakGlass: false,
         });
@@ -247,6 +257,7 @@ export function registerUserRoutes(
           created.user.id,
           client,
           "password",
+          sessionHashOfCaller(c),
         );
         return {
           result: { outcome: "accepted", user: created.user, session },
@@ -310,34 +321,39 @@ export function registerUserRoutes(
       if (change.deactivated === false) await lockNotificationFanOut(tx);
       const targetFirst = id.toLowerCase() <= auth.user.id;
       if (targetFirst) await lockUserAccount(tx, id, "change");
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       if (!targetFirst) await lockUserAccount(tx, id, "change");
       await lockActor(tx, id, "change");
       const row = await findUserRow(tx, id);
       if (!row) return { result: { outcome: "not-found" }, events: [] };
-      if (row.owner && !auth.caller.owner) {
+      const role =
+        change.workspaceRole ??
+        (change.role === "admin" && row.owner ? "owner" : change.role);
+      if ((row.owner || role === "owner") && !caller.owner) {
         return { result: { outcome: "workspace-owner-required" }, events: [] };
       }
       const target = toUser(row);
       const changesOwnRoleOrSuspension =
         target.id === auth.user.id &&
-        (change.role !== undefined || change.deactivated !== undefined);
+        (role !== undefined || change.deactivated !== undefined);
       if (changesOwnRoleOrSuspension) {
         return { result: { outcome: "forbidden" }, events: [] };
       }
       if (target.breakGlass) {
         return { result: { outcome: "break-glass-protected" }, events: [] };
       }
-      if (change.role !== undefined) {
+      if (role !== undefined) {
         await tx
           .update(appUser)
-          .set({ role: change.role })
+          .set({
+            role: role === "member" ? "member" : "admin",
+            owner: role === "owner",
+          })
           .where(eq(appUser.actorId, id));
       }
       const ending = { by: auth.user.id, from: clientInfo(c) };
       if (
-        change.role !== undefined &&
-        change.role !== "admin" &&
+        (role === "member" || (role === "admin" && row.owner)) &&
         change.deactivated !== true
       ) {
         await endAgentGrants(tx, eq(oauthGrant.userId, id), {
@@ -376,10 +392,21 @@ export function registerUserRoutes(
     return c.json(result.user, 200);
   });
 
+  const authPolicy = (tx: Transaction, c: Context<AppEnv>) => {
+    const credential = c.get("caller")?.credential;
+    return authPolicyOf(
+      tx,
+      credential?.kind === "session" ? credential.sessionId : null,
+    );
+  };
+
   app.openapi(getAuthPolicyRoute, async (c) => {
     const auth = authorizeOwner(c);
     if ("denied" in auth) return auth.denied;
-    return c.json({ passwordSignIn: await passwordSignInOf(db) }, 200);
+    return c.json(
+      await db.transaction((tx) => authPolicy(tx, c), readSnapshot),
+      200,
+    );
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
@@ -388,15 +415,21 @@ export function registerUserRoutes(
     const { passwordSignIn } = c.req.valid("json");
     const settings = await db.transaction(async (tx) => {
       await lockPasswordSignIn(tx);
-      await holdScope(tx, auth.caller);
-      return applyPasswordSignIn(tx, passwordSignIn, {
+      await holdOwner(tx, auth.caller);
+      const sessionsEnded = await applyPasswordSignIn(tx, passwordSignIn, {
         userId: auth.user.id,
         client: clientInfo(c),
       });
+      return typeof sessionsEnded === "string"
+        ? sessionsEnded
+        : { ...(await authPolicy(tx, c)), sessionsEnded };
     });
     if (settings === "sign-in-lockout") {
       return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
     }
-    return c.json({ passwordSignIn: settings.passwordSignIn }, 200);
+    if (settings === "owner-not-linked") {
+      return problem(c, "sign-in-lockout", { detail: ownerNotLinked });
+    }
+    return c.json(settings, 200);
   });
 }

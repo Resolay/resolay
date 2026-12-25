@@ -30,6 +30,10 @@ export async function serve(config: Config): Promise<void> {
     connectionString: config.databaseUrl,
     connectionTimeoutMillis: databaseConnectTimeoutMs,
   });
+  pool.on("error", (error) => {
+    process.stderr.write(`database connection: ${String(error)}\n`);
+  });
+  pool.on("connect", (client) => client.on("error", () => {}));
   await connectWithRetry(pool, config.databaseUrl, config.databaseConnectRetry);
   const db = database(pool);
   if (config.migrateOnStart) await migrateUnderLock(pool);

@@ -4,11 +4,11 @@ Resolay records workspace setup, sign-ins, sign-outs, account and sign-in settin
 
 ## Web app
 
-Workspace admins can read the same entries in the web app under **Settings > Administration > Audit log**. See [Web app](../guide/web-app.md) for the page's columns and filters.
+Workspace owners can read the same entries in the web app under **Settings > Administration > Audit log**. See [Web app](../guide/web-app.md) for the page's columns and filters.
 
 ## Who can read it
 
-A workspace admin, with a session or a token that has the `admin` scope. Members, agents, and tokens without the scope get `403`.
+A workspace owner, with a session or a token that has the `admin` scope. Workspace admins who are not owners, members, agents, and tokens without the scope get `403`.
 
 ## Read the entries
 
@@ -60,7 +60,7 @@ A connection that acts as an agent writes `oauthRevoke` in every one of these ca
 | none                   | An admin chose **Revoke** on the agent's page.                       |
 | `agent-deactivated`    | The agent was deactivated.                                           |
 | `approver-deactivated` | The person who approved it was deactivated.                          |
-| `approver-lost-admin`  | The person who approved it is no longer a workspace admin.           |
+| `approver-lost-admin`  | The person who approved it stopped being a workspace owner or admin. |
 | `password-reset`       | `resolay-server admin reset-password` reset the approver's password. |
 
 ### OAuth client administration
@@ -94,7 +94,7 @@ A page of audit entries that holds one of these entries fails with `500` on a re
 
 When someone approves an MCP client in the browser, every event written through that connection stores a copy of the connection's ID, the person who approved it, the agent it acts as if any, the app's client ID, and the app's name. The copy stays readable after the connection ends or the app is deleted, for as long as an audit entry. See [Retention](#retention). **Event retention** doesn't apply to the copy, so the list can include an event that the event API no longer returns.
 
-`GET /api/v1/connection-events` lists these events newest first, for a workspace admin with a session or a token that has the `admin` scope. It takes the same `limit` and `cursor` as the audit log. `taskId` keeps the events of one task. In each item, `connection` has `grantId`, `approvedBy`, `agentId`, which is the agent the connection acts as or `null` when it acts as the person, `clientId`, `clientName`, and `active`, which is `false` once the connection has ended. Workspace admins see the same list on the task page under **App connections**.
+`GET /api/v1/connection-events` lists these events newest first, for a workspace admin with a session or a token that has the `admin` scope. It takes the same `limit` and `cursor` as the audit log. `taskId` keeps the events of one task. A workspace admin who is not an owner gets only the events about tasks they can read. In each item, `connection` has `grantId`, `approvedBy`, `agentId`, which is the agent the connection acts as or `null` when it acts as the person, `clientId`, `clientName`, and `active`, which is `false` once the connection has ended. Workspace admins see the same list on the task page under **App connections**.
 
 `clientName` is the name that Resolay had on file when the change was made. Unless an admin registered the app, the app chose that name itself, so check `clientId` to tell apart two apps with the same name.
 
@@ -104,7 +104,7 @@ Events that members, webhooks, chat channels, notifications, and MCP clients rec
 
 ## Retention
 
-**Audit log retention** under **Settings > Administration > Workspace**, or `auditRetentionDays` in `PATCH /api/v1/workspace`, sets how many days audit entries and changes made through an app connection are kept, from 1 to 3650. The default is 90, and a day counts as 24 hours. Only a workspace admin can change it.
+**Audit log retention** under **Settings > Administration > Workspace**, or `auditRetentionDays` in `PATCH /api/v1/workspace`, sets how many days audit entries and changes made through an app connection are kept, from 1 to 3650. The default is 90, and a day counts as 24 hours. Only a workspace owner can change it.
 
 The API never lists entries or changes older than that, so a shorter time hides them at once. The next hourly cleanup of a server running the `all` or `worker` role deletes them, which cannot be undone. If every server runs the `api` role, expired entries remain in the database.
 

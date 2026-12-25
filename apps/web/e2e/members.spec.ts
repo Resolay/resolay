@@ -233,7 +233,7 @@ test("changing a member's role to Admin lists them as an admin", async ({
   await chooseAction(page, row, reader.user.displayName, "Change role…");
   const dialog = page.getByRole("dialog", { name: "Change role" });
   await expect(dialog).toContainText(
-    "When an admin becomes a member, the app connections they approved for agents end.",
+    "When an owner becomes an admin, or an admin a member, the app connections they approved for agents end.",
   );
   const role = dialog.getByLabel("Role", { exact: true });
   await expect(role).toHaveValue("member");

@@ -14,6 +14,7 @@ import {
   auditAccessDeniedKey,
   forgetAuditDenialForOtherUser,
   handleAuditQueryError,
+  refreshRoleWhenForbidden,
 } from "./audit-access.ts";
 
 for (const resource of ["audit-entries", "audit-entry-types"]) {
@@ -27,6 +28,7 @@ for (const resource of ["audit-entries", "audit-entry-types"]) {
     client.setQueryData(meQuery.queryKey, {
       id: "user",
       role: "admin",
+      workspaceRole: "owner",
     } as never);
     client.setQueryData(["admin", "audit-entries", { from: "2020-01-01" }], {
       pages: [1],
@@ -41,6 +43,7 @@ for (const resource of ["audit-entries", "audit-entry-types"]) {
           client.setQueryData(meQuery.queryKey, {
             id: "user",
             role: "member",
+            workspaceRole: "member",
           } as never);
           throw new ProblemError({
             type: "about:blank",
@@ -68,7 +71,11 @@ test("a denial lets a loader finish when eviction cancels its pending filter req
     }),
     defaultOptions: { queries: { retry: false } },
   });
-  client.setQueryData(meQuery.queryKey, { id: "user", role: "admin" } as never);
+  client.setQueryData(meQuery.queryKey, {
+    id: "user",
+    role: "admin",
+    workspaceRole: "owner",
+  } as never);
   let started = () => {};
   const requested = new Promise<void>((resolve) => {
     started = resolve;
@@ -127,6 +134,7 @@ for (const resource of ["users", "identity-providers"]) {
     client.setQueryData(meQuery.queryKey, {
       id: "user",
       role: "admin",
+      workspaceRole: "owner",
     } as never);
     client.setQueryData(auditEntriesQuery({}, {}).queryKey, {
       pages: [{ data: [], nextCursor: null }],
@@ -203,3 +211,28 @@ test("a different user clears failed supporting queries after an audit denial", 
   expect(client.getQueryData(identityProvidersQuery.queryKey)).toEqual([]);
   client.clear();
 });
+
+test.each([
+  { workspaceRole: "owner", problem: "workspace-owner-required", reads: true },
+  { workspaceRole: "admin", problem: "workspace-owner-required", reads: false },
+  { workspaceRole: "admin", problem: "forbidden", reads: true },
+] as const)(
+  "the role is read again when $problem refuses a request of an $workspaceRole: $reads",
+  ({ workspaceRole, problem, reads }) => {
+    const client = new QueryClient();
+    client.setQueryData(meQuery.queryKey, {
+      id: "user",
+      role: "admin",
+      workspaceRole,
+    } as never);
+    refreshRoleWhenForbidden(
+      client,
+      new ProblemError({
+        type: `urn:resolay:problem:${problem}`,
+        title: "Refused",
+        status: 403,
+      }),
+    );
+    expect(client.getQueryState(meQuery.queryKey)?.isInvalidated).toBe(reads);
+  },
+);

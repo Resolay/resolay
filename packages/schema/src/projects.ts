@@ -1,8 +1,10 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, ActorSummary } from "./actors.ts";
+import { ActorId, ActorSummary, WorkspaceRoleWithOwner } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
+  sessionOnly,
+  sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -81,7 +83,7 @@ export const Project = z
     visibility: TeamVisibility,
     myRole: z.nullable(ProjectRole).openapi({
       description:
-        "The caller's role in the project. Null for a workspace admin who has not joined it.",
+        "The caller's role in the project. Null when the caller has not joined it.",
     }),
   })
   .openapi("Project");
@@ -93,6 +95,16 @@ export const TeamId = ProjectId;
 export type TeamId = ProjectId;
 export const TeamKey = ProjectKey;
 export type TeamKey = ProjectKey;
+
+export const JoinableTeam = z
+  .object({
+    id: ProjectId,
+    key: ProjectKey,
+    name: z.string(),
+    visibility: TeamVisibility,
+  })
+  .openapi("JoinableTeam");
+export type JoinableTeam = z.infer<typeof JoinableTeam>;
 
 export const CreateProject = z
   .object({
@@ -120,6 +132,13 @@ export const ProjectMember = z
   .object({ actor: ActorSummary, role: ProjectRole })
   .openapi("ProjectMember");
 export type ProjectMember = z.infer<typeof ProjectMember>;
+
+export const ListedProjectMember = ProjectMember.extend({
+  workspaceRole: z.union([WorkspaceRoleWithOwner, z.null()]).openapi({
+    description: "Null for an agent.",
+  }),
+}).openapi("ListedProjectMember");
+export type ListedProjectMember = z.infer<typeof ListedProjectMember>;
 
 export const SetProjectMember = z
   .object({ role: ProjectRole })
@@ -159,7 +178,7 @@ export const listProjectsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
+        "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
       ...json(page(Project)),
     },
     400: validationResponse,
@@ -232,7 +251,7 @@ export const listProjectMembersRoute = createRoute({
   responses: {
     200: {
       description: "The project's members, humans and agents alike.",
-      ...json(page(ProjectMember)),
+      ...json(page(ListedProjectMember)),
     },
     400: validationResponse,
     401: unauthenticatedResponse,
@@ -284,6 +303,44 @@ export const removeProjectMemberRoute = createRoute({
     403: settingsForbiddenResponse,
     404: problemResponse(
       "No such project is visible to the caller, or the actor is not a member.",
+    ),
+  },
+});
+
+export const listJoinableTeamsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/joinable-teams",
+  operationId: "listJoinableTeams",
+  security: sessionOnly,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description:
+        "The teams the caller has not joined and may join: a public team for everyone, a private team for a workspace admin.",
+      ...json(page(JoinableTeam)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: sessionOnlyResponse,
+  },
+});
+
+export const joinProjectRoute = createRoute({
+  method: "post",
+  path: "/api/v1/projects/{key}/join",
+  operationId: "joinProject",
+  security: sessionOnly,
+  request: { params: projectParams },
+  responses: {
+    204: {
+      description:
+        "The caller is a member of the project. A caller who joins gets the role `member`, and one who had joined keeps their role.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: sessionOnlyResponse,
+    404: problemResponse(
+      "No such project exists, or the caller has not joined it and may not join it.",
     ),
   },
 });

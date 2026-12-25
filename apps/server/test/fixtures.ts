@@ -3,6 +3,8 @@ import {
   CreateAgent,
   CreatedAgent,
   CreatedInvite,
+  Email,
+  Handle,
   type McpEndpoint,
   OAuthError,
   OAuthTokenResponse,
@@ -30,6 +32,7 @@ import {
   oauthGrant,
   oauthRefreshToken,
 } from "../src/db/schema.ts";
+import { createUser } from "../src/db/users.ts";
 import {
   appFor,
   type Credentials,
@@ -79,15 +82,54 @@ export async function passwordSignInNow({
   return (read.body as { passwordSignIn: unknown }).passwordSignIn;
 }
 
+export async function linkOwner(
+  workspace: Workspace,
+  handle = "linked-owner",
+): Promise<string> {
+  const email = Email.parse(`${handle}@example.test`);
+  const { rows } = await workspace.pool.query<{ id: string }>(
+    "SELECT actor_id AS id FROM app_user WHERE email = $1",
+    [email],
+  );
+  let id = rows[0]?.id;
+  if (id === undefined) {
+    const added = await createUser(database(workspace.pool), {
+      email,
+      emailTrusted: true,
+      handle: Handle.parse(handle),
+      displayName: handle,
+      role: "admin",
+      owner: true,
+      passwordHash: "never checked",
+      breakGlass: false,
+    });
+    if (!added.created) throw new Error(added.conflict);
+    id = added.user.id;
+  }
+  await workspace.pool.query(
+    "INSERT INTO user_identity (user_id, provider_id, subject) SELECT $1, id, $2 FROM identity_provider WHERE enabled ON CONFLICT DO NOTHING",
+    [id, handle],
+  );
+  return id;
+}
+
+export async function withSessionsThatStay(
+  workspace: Workspace,
+): Promise<void> {
+  await linkOwner(workspace);
+  await workspace.pool.query("UPDATE web_session SET opened_with = 'sso'");
+}
+
 export async function turnPasswordSignInOff(
   workspace: Workspace,
 ): Promise<void> {
   await addIdentityProvider(workspace, "switch-off");
+  await withSessionsThatStay(workspace);
   const sent = await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
     as: workspace.admin,
     body: { passwordSignIn: false },
   });
-  expect(sent.body).toEqual({ passwordSignIn: false });
+  expect(sent.body).toMatchObject({ passwordSignIn: false, sessionsEnded: 0 });
 }
 
 export async function adminId(workspace: Workspace): Promise<string> {
@@ -116,6 +158,7 @@ export async function addUser(
   handle: string,
   role: WorkspaceRole = "member",
   email = `${handle}@example.com`,
+  owner = role === "admin",
 ): Promise<{ credentials: Credentials; id: string }> {
   const token = await invite(workspace, email, role);
   const sent = await send(
@@ -127,10 +170,14 @@ export async function addUser(
     },
   );
   expect(sent.status).toBe(201);
-  return {
-    credentials: session(sent),
-    id: (sent.body as { id: string }).id,
-  };
+  const { id } = sent.body as { id: string };
+  if (owner) {
+    await workspace.pool.query(
+      "UPDATE app_user SET owner = true WHERE actor_id = $1",
+      [id],
+    );
+  }
+  return { credentials: session(sent), id };
 }
 
 export async function addIdentityProvider(

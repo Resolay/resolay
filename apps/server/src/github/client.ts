@@ -40,6 +40,7 @@ export type GitHubLink = {
     webhook: { url: string; secret: string },
   ) => Promise<GitHubAnswer>;
   as: (app: GitHubApp) => GitHubClient;
+  paused: (installationId: number) => boolean;
 };
 
 export type GitHubFailure = "blocked" | "no answer" | "refused" | "limited";
@@ -69,17 +70,18 @@ function limitOf(
   const reset = numberOf(headers["x-ratelimit-reset"]);
   const halfUsed =
     remaining !== null && limit !== null && remaining <= limit / 2;
-  const spent = remaining === 0 || halfUsed;
   const refused =
     status === 429 ||
     (status === 403 &&
       (retryAt > 0 ||
         remaining === 0 ||
         secondaryLimit.test(String(Object(body).message))));
-  const resetAt = timeOf(spent && reset !== null ? reset * 1000 : null);
-  const latest = Math.max(retryAt, resetAt);
-  if (latest > now) return { refused, until: latest };
-  return { refused, until: refused || spent ? now + minuteMs : null };
+  const resetAt = timeOf(reset === null ? null : reset * 1000);
+  const soon = now + minuteMs;
+  const half = halfUsed ? (resetAt > now ? resetAt : soon) : null;
+  const latest = Math.max(retryAt, remaining === 0 ? resetAt : 0);
+  if (latest > now) return { refused, until: latest, half };
+  return { refused, until: refused || remaining === 0 ? soon : null, half };
 }
 
 export function jsonOf(body: Buffer): unknown {
@@ -132,7 +134,8 @@ function transport(api: URL, allow: EgressAllowList, now: () => number) {
     if (result.kind === "failed") return result;
     const { status, headers } = result;
     const body = jsonOf(result.body);
-    const { refused, until } = limitOf(status, headers, body, now());
+    const { refused, until, half } = limitOf(status, headers, body, now());
+    if (half !== null) waits.set(`${budget}/reads`, half);
     if (until !== null) {
       const wait = Math.max(until, waits.get(budget) ?? 0);
       waits.set(budget, wait);
@@ -183,6 +186,10 @@ export function githubLink(
       }
       return (held as { client: GitHubClient }).client;
     },
+    paused: (installationId) =>
+      ["", "/reads"].some((part) =>
+        shared.limited(`installation/${installationId}${part}`),
+      ),
   };
 }
 
@@ -241,7 +248,8 @@ function clientOver(
       return send("app", appToken(app, now()), path, { etag });
     }
     const budget = `installation/${auth.installationId}`;
-    const waiting = limited(budget);
+    const reads = auth.kind === "list" ? budget : `${budget}/reads`;
+    const waiting = limited(budget) ?? limited(reads);
     if (waiting) return waiting;
     const key = `${budget}/${auth.kind === "list" ? "" : auth.repositoryId}`;
     const current = tokens.get(key);

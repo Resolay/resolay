@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import type { GitHubConnection } from "@resolay/schema";
+import { readAcmeWebFromGitHub } from "../github-details.ts";
 import { serverUrl } from "../instance.ts";
 import { propertyChip } from "../property-chips.ts";
 import { signIn } from "../sign-in.ts";
@@ -309,6 +310,7 @@ async function openProjectList(page: Page, world: World) {
 }
 
 async function openTask(page: Page, world: World) {
+  await readAcmeWebFromGitHub(page.context());
   await page.goto(`/tasks/${world.tasks.imagePipeline}`);
   const activity = page.getByRole("region", { name: "Activity" });
   await expect(activity.locator(":scope > ol > li").first()).toBeVisible();
@@ -665,7 +667,7 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-workspace",
-    title: "Administration > Workspace as a workspace admin",
+    title: "Administration > Workspace as a workspace owner",
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
@@ -722,7 +724,7 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-drawer-admin",
-    title: "Settings navigation drawer as a workspace admin",
+    title: "Settings navigation drawer as a workspace owner",
     areas: ["settings"],
     viewer: "viewer",
     onlyBelowWidth: 768,

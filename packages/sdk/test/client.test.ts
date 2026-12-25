@@ -92,6 +92,7 @@ const user = {
   displayName: "Ada",
   email: "ada@example.test",
   role: "admin",
+  workspaceRole: "owner",
   breakGlass: true,
   createdAt: at,
   deactivatedAt: null,
@@ -101,6 +102,7 @@ const me = {
   ...user,
   scopes: ["read", "admin"],
   projects: [],
+  session: null,
   hasPassword: true,
 };
 
@@ -271,6 +273,13 @@ describe("request", () => {
     expect(
       server.sent.map((each) => [each.url, each.headers.get("authorization")]),
     ).toEqual([["/api/v1/me", "Bearer rsp_secret"]]);
+  });
+
+  test("the answer of /me from a server that names no session is accepted, with no session", async () => {
+    const { session, ...answerWithoutSession } = me;
+    const server = fakeServer(json(answerWithoutSession));
+    const caller = await createClient({ fetch: server.fetch }).request(meRoute);
+    expect(caller.session).toBeNull();
   });
 
   test("client-wide headers go on every request, under the client's own headers and the call's headers", async () => {
@@ -722,6 +731,7 @@ describe("agents", () => {
         projects: [
           { id: ids.project, key: "ENG", name: "Eng", role: "member" },
         ],
+        session: null,
       }),
     );
     const caller = await createClient({

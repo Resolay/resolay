@@ -58,6 +58,8 @@ import {
   patchTask,
   projectWithStatuses,
   type TestProject,
+  textChanges,
+  writeText,
   written,
 } from "./task-fixtures.ts";
 
@@ -427,6 +429,39 @@ describe("a send re-reads the notification", () => {
       expect(workspace.pushService.received).toEqual([]);
       expect(await deliveryRows(workspace)).toMatchObject([
         { state: "dead", lastError: reason },
+      ]);
+    },
+  );
+
+  test.each(textChanges)(
+    "a push that failed before %s goes out with the text of now",
+    async (_, on, changed) => {
+      const { workspace, project, ada, bob, laptop, deps } = await pushTeam();
+      const line = {
+        assigneeId: "ada assigned ENG-1 Export to you",
+        delegateId: "ada delegated ENG-1 Export to you",
+        comment: "ada commented on ENG-1 Export",
+      }[on];
+      const task = await newTask(workspace, bob.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+      const changeText = await writeText(
+        workspace,
+        ada.credentials,
+        task,
+        bob.id,
+        on,
+        "At first this",
+      );
+      workspace.pushService.respondWith([{ status: 500 }]);
+      await dispatchOnce(deps);
+      await changeText(changed);
+      await makePushesDue(workspace);
+      await sendDue(deps);
+      expect(payloadsTo(workspace, laptop).map(({ body }) => body)).toEqual([
+        `${line}\nAt first this`,
+        changed === null ? line : `${line}\n${changed}`,
       ]);
     },
   );

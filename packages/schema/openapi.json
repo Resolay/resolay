@@ -455,7 +455,7 @@
           "saml"
         ]
       },
-      "User": {
+      "UserWithWorkspaceRole": {
         "type": "object",
         "properties": {
           "id": {
@@ -492,6 +492,9 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "workspaceRole": {
+            "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
           }
         },
         "required": [
@@ -503,7 +506,8 @@
           "role",
           "breakGlass",
           "createdAt",
-          "deactivatedAt"
+          "deactivatedAt",
+          "workspaceRole"
         ]
       },
       "Email": {
@@ -516,6 +520,15 @@
           "admin",
           "member"
         ]
+      },
+      "WorkspaceRoleWithOwner": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "admin",
+          "member"
+        ],
+        "description": "The person's role in the workspace. An owner has `role` `admin`."
       },
       "ValidationProblem": {
         "type": "object",
@@ -746,6 +759,9 @@
               {
                 "type": "object",
                 "properties": {
+                  "workspaceRole": {
+                    "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+                  },
                   "scopes": {
                     "type": "array",
                     "items": {
@@ -760,6 +776,23 @@
                     },
                     "description": "The projects the caller has joined."
                   },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
+                  },
                   "hasPassword": {
                     "type": "boolean",
                     "description": "Whether the person has a password. It signs them in only while the workspace allows password sign-in."
@@ -773,6 +806,7 @@
                   }
                 },
                 "required": [
+                  "workspaceRole",
                   "scopes",
                   "projects",
                   "hasPassword"
@@ -801,6 +835,23 @@
                       "$ref": "#/components/schemas/JoinedProject"
                     },
                     "description": "The projects the caller has joined."
+                  },
+                  "session": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "default": null,
+                    "required": [
+                      "endsAt"
+                    ],
+                    "description": "The browser session of this request and when it ends, 30 days after the sign-in at the latest. `null` for a token."
                   },
                   "teams": {
                     "type": "array",
@@ -862,6 +913,67 @@
         "enum": [
           "admin",
           "member"
+        ]
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human"
+            ]
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          },
+          "role": {
+            "$ref": "#/components/schemas/WorkspaceRole"
+          },
+          "breakGlass": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deactivatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "workspaceRole": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+              },
+              {
+                "description": "Absent only from an event that was stored before owners and admins had different roles."
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "handle",
+          "displayName",
+          "email",
+          "role",
+          "breakGlass",
+          "createdAt",
+          "deactivatedAt"
         ]
       },
       "Agent": {
@@ -1617,7 +1729,7 @@
       "ListedUser": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/User"
+            "$ref": "#/components/schemas/UserWithWorkspaceRole"
           },
           {
             "type": "object",
@@ -1637,12 +1749,72 @@
         "type": "object",
         "properties": {
           "role": {
-            "$ref": "#/components/schemas/WorkspaceRole"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRole"
+              },
+              {
+                "description": "`admin` leaves an owner an owner and makes a member an admin who is not an owner. A request that also has `workspaceRole` answers `400`."
+              }
+            ]
+          },
+          "workspaceRole": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+              },
+              {
+                "description": "The role to give. Only an owner gives `owner`. A request that also has `role` answers `400`."
+              }
+            ]
           },
           "deactivated": {
             "type": "boolean"
           }
         }
+      },
+      "AuthPolicyState": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuthPolicy"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "passwordSessions": {
+                "type": "object",
+                "properties": {
+                  "sessions": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "people": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "includesYours": {
+                    "type": "boolean",
+                    "description": "Whether the session that sent this request is one of them. `false` for a token."
+                  }
+                },
+                "required": [
+                  "sessions",
+                  "people",
+                  "includesYours"
+                ],
+                "description": "The sessions that turning password sign-in off ends: those opened with a password, and those whose way in is not stored."
+              },
+              "canTurnOffPasswordSignIn": {
+                "type": "boolean",
+                "description": "Whether an active workspace owner has an identity at an enabled identity provider. While it is `false`, turning password sign-in off answers `sign-in-lockout`."
+              }
+            },
+            "required": [
+              "passwordSessions",
+              "canTurnOffPasswordSignIn"
+            ]
+          }
+        ]
       },
       "AuthPolicy": {
         "type": "object",
@@ -1654,6 +1826,26 @@
         },
         "required": [
           "passwordSignIn"
+        ]
+      },
+      "UpdatedAuthPolicy": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuthPolicyState"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sessionsEnded": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The sessions that this request ended. More than 0 only when it turned password sign-in from on to off."
+              }
+            },
+            "required": [
+              "sessionsEnded"
+            ]
+          }
         ]
       },
       "OAuthClientApproval": {
@@ -2134,7 +2326,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "The name the consent page shows.",
+            "description": "The name the consent page shows, without a NUL character.",
             "example": "Test client"
           },
           "redirectUris": {
@@ -2495,6 +2687,17 @@
           "id": {
             "$ref": "#/components/schemas/WebhookId"
           },
+          "resource": {
+            "$ref": "#/components/schemas/WebhookResource"
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The Team of a `team` webhook, which `filter.projectIds` repeats. Null on every other kind."
+          },
           "ownerId": {
             "$ref": "#/components/schemas/ActorId"
           },
@@ -2543,6 +2746,8 @@
         },
         "required": [
           "id",
+          "resource",
+          "teamId",
           "ownerId",
           "url",
           "description",
@@ -2555,6 +2760,16 @@
       "WebhookId": {
         "type": "string",
         "format": "uuid"
+      },
+      "WebhookResource": {
+        "type": "string",
+        "enum": [
+          "team",
+          "workspace",
+          "agent",
+          "legacy"
+        ],
+        "description": "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` was created without `resource` and sends what its owner may read."
       },
       "SubscriptionFilter": {
         "allOf": [
@@ -2706,7 +2921,7 @@
               "member",
               null
             ],
-            "description": "The caller's role in the project. Null for a workspace admin who has not joined it."
+            "description": "The caller's role in the project. Null when the caller has not joined it."
           }
         },
         "required": [
@@ -2782,6 +2997,32 @@
         },
         "additionalProperties": false
       },
+      "ListedProjectMember": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProjectMember"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "workspaceRole": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Null for an agent."
+              }
+            },
+            "required": [
+              "workspaceRole"
+            ]
+          }
+        ]
+      },
       "ProjectMember": {
         "type": "object",
         "properties": {
@@ -2806,6 +3047,29 @@
         },
         "required": [
           "role"
+        ]
+      },
+      "JoinableTeam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ProjectKey"
+          },
+          "name": {
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/TeamVisibility"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
+          "visibility"
         ]
       },
       "Status": {
@@ -3593,6 +3857,19 @@
             "minimum": 0,
             "default": 0,
             "description": "The number of pull requests linked to the task."
+          },
+          "pullRequestState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "open",
+              "closed",
+              "merged",
+              null
+            ],
+            "description": "`open` while one of the linked pull requests is open, else `merged` when one is merged, else `closed`. `null` when no link shows `details`. Events leave it out."
           },
           "version": {
             "type": "integer",
@@ -7027,6 +7304,9 @@
                       "null"
                     ],
                     "format": "date-time"
+                  },
+                  "workspaceRole": {
+                    "$ref": "#/components/schemas/WorkspaceRoleWithOwner"
                   },
                   "description": {
                     "type": "string"
@@ -11671,6 +11951,24 @@
       "CreateWebhook": {
         "type": "object",
         "properties": {
+          "resource": {
+            "type": "string",
+            "enum": [
+              "team",
+              "workspace"
+            ],
+            "description": "The kind to create. A request without it creates a `legacy` webhook."
+          },
+          "teamId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "description": "The Team of a `team` webhook. No other kind takes it."
+              }
+            ]
+          },
           "url": {
             "type": "string",
             "maxLength": 2048,
@@ -11682,7 +11980,7 @@
             "default": ""
           },
           "filter": {
-            "$ref": "#/components/schemas/WebhookFilterInput"
+            "$ref": "#/components/schemas/CreateWebhookFilter"
           },
           "customHeaders": {
             "$ref": "#/components/schemas/WebhookCustomHeadersInput"
@@ -11691,6 +11989,44 @@
         "required": [
           "url"
         ]
+      },
+      "CreateWebhookFilter": {
+        "type": "object",
+        "properties": {
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventTypePattern"
+            },
+            "maxItems": 100,
+            "default": [],
+            "description": "Event types or globs to send. Empty sends every type."
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "maxItems": 100,
+            "default": [],
+            "deprecated": true,
+            "description": "Deprecated: use `resource` and `teamId` instead. A later release refuses a list that is not empty."
+          },
+          "teamIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "maxItems": 100,
+            "description": "Deprecated: use `resource` and `teamId` instead. A later release refuses a list that is not empty.",
+            "deprecated": true
+          }
+        },
+        "default": {
+          "types": [],
+          "projectIds": []
+        },
+        "additionalProperties": false
       },
       "UpdateWebhook": {
         "type": "object",
@@ -13621,7 +13957,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "The name the consent page shows.",
+            "description": "The name the consent page shows, without a NUL character.",
             "example": "Test client"
           },
           "redirect_uris": {
@@ -13942,7 +14278,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -14028,7 +14364,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -14181,7 +14517,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -14301,7 +14637,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -16245,7 +16581,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -16395,7 +16731,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -16591,7 +16927,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
                 }
               }
             }
@@ -16737,7 +17073,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthPolicy"
+                  "$ref": "#/components/schemas/AuthPolicyState"
                 }
               }
             }
@@ -16789,11 +17125,11 @@
         },
         "responses": {
           "200": {
-            "description": "The policy now in force.",
+            "description": "The policy now in force. Turning password sign-in from on to off ends, in the same request, every session in `passwordSessions`, the caller's own included. Sessions from single sign-on and from a sign-in link stay.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthPolicy"
+                  "$ref": "#/components/schemas/UpdatedAuthPolicy"
                 }
               }
             }
@@ -16829,7 +17165,7 @@
             }
           },
           "409": {
-            "description": "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
+            "description": "sign-in-lockout: turning password sign-in off needs an enabled identity provider, and an active workspace owner with an identity at an enabled one. The `detail` says which is missing.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17614,7 +17950,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "description": "The name the consent page shows.",
+                    "description": "The name the consent page shows, without a NUL character.",
                     "example": "Test client"
                   },
                   "redirectUris": {
@@ -18431,7 +18767,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. When the request restores a suspended agent: `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18516,7 +18852,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18975,7 +19311,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19071,7 +19407,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19160,7 +19496,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19396,7 +19732,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19805,7 +20141,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/ProjectMember"
+                        "$ref": "#/components/schemas/ListedProjectMember"
                       }
                     },
                     "nextCursor": {
@@ -20074,6 +20410,177 @@
           },
           "404": {
             "description": "No such project is visible to the caller, or the actor is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{key}/join": {
+      "post": {
+        "operationId": "joinProject",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller is a member of the project. A caller who joins gets the role `member`, and one who had joined keeps their role."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project exists, or the caller has not joined it and may not join it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/joinable-teams": {
+      "get": {
+        "operationId": "listJoinableTeams",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The teams the caller has not joined and may join: a public team for everyone, a private team for a workspace admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/JoinableTeam"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22263,6 +22770,21 @@
             "required": false,
             "description": "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
             "name": "pullRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "merged"
+              ],
+              "description": "Keeps the tasks whose `pullRequestState` has this value."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `pullRequestState` has this value.",
+            "name": "pullRequestState",
             "in": "query"
           },
           {
@@ -25854,7 +26376,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out.",
+            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. A workspace admin who is not an owner gets only the events about tasks they can read.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25920,7 +26442,7 @@
     "/api/v1/webhooks": {
       "get": {
         "operationId": "listWebhooks",
-        "description": "Deprecated: access with a key that lacks `read`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks `admin`, which a later release leaves out. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, which a later release refuses, and listing webhooks that belong to a person or an agent with a key that lacks `admin`, which a later release leaves out. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26017,7 +26539,7 @@
       },
       "post": {
         "operationId": "createWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: a request without `resource`, which a later release refuses. Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26068,7 +26590,17 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+            "description": "The credentials lack `webhooks:manage`, or `read` for a `team` or `workspace` webhook, the caller may not manage the Team or the workspace's webhooks, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller cannot read the Team in `teamId`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26106,7 +26638,7 @@
     "/api/v1/webhooks/{id}": {
       "get": {
         "operationId": "getWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26183,7 +26715,7 @@
       },
       "patch": {
         "operationId": "updateWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26290,7 +26822,7 @@
       },
       "delete": {
         "operationId": "deleteWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26362,7 +26894,7 @@
     "/api/v1/webhooks/{id}/rotate-secret": {
       "post": {
         "operationId": "rotateWebhookSecret",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26441,7 +26973,7 @@
     "/api/v1/webhooks/{id}/deliveries": {
       "get": {
         "operationId": "listWebhookDeliveries",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26551,7 +27083,7 @@
     "/api/v1/webhooks/{id}/replay": {
       "post": {
         "operationId": "replayWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -26660,7 +27192,7 @@
     "/api/v1/webhooks/{id}/ping": {
       "post": {
         "operationId": "pingWebhook",
-        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team, which a later release adds.",
+        "description": "Deprecated: access with a key that lacks `read`, or with a key that lacks `admin` to a webhook that belongs to a person or an agent. A later release refuses both. The operation stays. A Team owner's key with `read` and `webhooks:manage` is not deprecated for webhooks that belong to that Team.",
         "security": [
           {
             "bearerAuth": []
@@ -27637,7 +28169,7 @@
             }
           },
           "409": {
-            "description": "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
+            "description": "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included, or password sign-in is on and no active workspace owner has an identity at another enabled provider.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28671,7 +29203,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29080,7 +29612,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/ProjectMember"
+                        "$ref": "#/components/schemas/ListedProjectMember"
                       }
                     },
                     "nextCursor": {
@@ -29349,6 +29881,82 @@
           },
           "404": {
             "description": "No such project is visible to the caller, or the actor is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/join": {
+      "post": {
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "joinTeam",
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller is a member of the project. A caller who joins gets the role `member`, and one who had joined keeps their role."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project exists, or the caller has not joined it and may not join it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29873,6 +30481,20 @@
             "description": "Comma-separated or repeated filters: created, status, assignment, comment, other. An entry matching any selected filter is returned once.",
             "name": "kind",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` keeps only the entries on tasks of teams the caller has joined."
+            },
+            "required": false,
+            "description": "`true` keeps only the entries on tasks of teams the caller has joined.",
+            "name": "joined",
+            "in": "query"
           }
         ],
         "responses": {
@@ -29926,7 +30548,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
+          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Beside HTTP Basic, `client_id` may repeat the same client ID. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -29943,7 +30565,7 @@
                   "scope": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "Separated by spaces or commas, up to 32 entries of 128 characters each. With `client_credentials`, required: the scopes to grant. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read write` when the grant has `write`, or `read`, which narrows the grant itself, so the new pair and every later refresh of it hold `read`, and the grant's earlier access tokens that can write stop working; never wider than the grant.",
+                    "description": "Separated by spaces or commas, up to 32 entries of 128 characters each. With `client_credentials`, the scopes to grant, by default `write`. An agent holds at most `read`, `tasks:write`, and `comments:write`, and `write` stands for all three. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read write` when the grant has `write`, or `read`, which narrows the grant itself, so the new pair and every later refresh of it hold `read`, and the grant's earlier access tokens that can write stop working; never wider than the grant.",
                     "example": "read tasks:write comments:write"
                   },
                   "code": {
@@ -29974,7 +30596,7 @@
                   "client_id": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "The client ID, when the client skips HTTP Basic. A public MCP client sends only this."
+                    "description": "The client ID. Optional beside HTTP Basic. A public MCP client sends only this."
                   },
                   "client_secret": {
                     "type": "string",
@@ -30001,7 +30623,7 @@
             }
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`, which every client is refused while the public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, a `client_id` that differs from the one in HTTP Basic or holds a NUL character, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`, which every client is refused while the public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30056,7 +30678,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
+          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Beside HTTP Basic, `client_id` may repeat the same client ID. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -30075,7 +30697,7 @@
                   "client_id": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "The client ID, when the client skips HTTP Basic. A public MCP client sends only this."
+                    "description": "The client ID. Optional beside HTTP Basic. A public MCP client sends only this."
                   },
                   "client_secret": {
                     "type": "string",
@@ -30095,7 +30717,7 @@
             "description": "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh narrows the grant to `read`. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer."
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, a `client_id` that differs from the one in HTTP Basic or holds a NUL character, or a missing `token`.",
             "content": {
               "application/json": {
                 "schema": {

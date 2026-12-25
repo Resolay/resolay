@@ -31,6 +31,7 @@ import {
   type UpdateTask,
   updateNotificationRoute,
   updateTaskRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi, signedInApi } from "../api.ts";
@@ -305,6 +306,10 @@ export type World = {
 export async function seedAcceptanceWorld(browser: Browser): Promise<World> {
   const adminApi = await signedInApi(admin);
   const ids = await ensurePeople(adminApi);
+  await adminApi.request(updateUserRoute, {
+    params: { id: ids.viewer },
+    body: { workspaceRole: "owner" },
+  });
   const viewerApi = await signedInApi(personas.viewer);
   const clients: Record<Exclude<Teller, "agent">, Client> = {
     viewer: viewerApi,

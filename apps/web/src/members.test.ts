@@ -18,6 +18,7 @@ function person(
     handle: string;
     email: string;
     role: "admin" | "member";
+    workspaceRole: "owner";
     breakGlass: boolean;
     deactivatedAt: string | null;
     totpEnabled: boolean;
@@ -30,6 +31,7 @@ function person(
     displayName: `Person ${n}`,
     email: `person-${n}@example.test`,
     role: "member",
+    workspaceRole: fields.role ?? "member",
     breakGlass: false,
     createdAt: "2026-12-01T09:00:00.000Z",
     deactivatedAt: null,
@@ -58,6 +60,7 @@ const ada = person(1, {
   handle: "ada",
   email: "ada@example.test",
   role: "admin",
+  workspaceRole: "owner",
   breakGlass: true,
 });
 const grace = person(2, {
@@ -156,8 +159,8 @@ describe("filterMembers", () => {
   });
 
   test("the role filter keeps the people and the invites with that role", () => {
+    expect(shownNames({ role: "owner" })).toEqual(["Ada Admin"]);
     expect(shownNames({ role: "admin" })).toEqual([
-      "Ada Admin",
       "Grace Hopper",
       "boss@example.test",
     ]);
@@ -216,6 +219,17 @@ describe("actionsOf", () => {
 
   test("another admin's row offers actions to an admin who is not them", () => {
     expect(actionKinds("grace", ada)).toEqual(["change-role", "suspend"]);
+  });
+
+  test("an owner's row offers its actions to another owner and none to an admin who is not an owner", () => {
+    const olga = person(7, { role: "admin", workspaceRole: "owner" });
+    const seenBy = (me: ListedUser) =>
+      memberRowsOf([olga], [], me).map((row) => [
+        row.kind === "person" && row.lock,
+        actionsOf(row).map(({ kind }) => kind),
+      ]);
+    expect(seenBy(ada)).toEqual([[null, ["change-role", "suspend"]]]);
+    expect(seenBy(grace)).toEqual([["owner", []]]);
   });
 
   test("an invite can be revoked", () => {

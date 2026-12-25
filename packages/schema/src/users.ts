@@ -1,5 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, Email, User, WorkspaceRole } from "./actors.ts";
+import {
+  ActorId,
+  Email,
+  User,
+  WorkspaceRole,
+  WorkspaceRoleWithOwner,
+} from "./actors.ts";
 import {
   authenticated,
   LinkToken,
@@ -65,8 +71,22 @@ export const ListedUser = User.extend({
 export type ListedUser = z.infer<typeof ListedUser>;
 
 export const UpdateUser = z
-  .object({ role: WorkspaceRole, deactivated: z.boolean() })
+  .object({
+    role: WorkspaceRole.openapi({
+      description:
+        "`admin` leaves an owner an owner and makes a member an admin who is not an owner. A request that also has `workspaceRole` answers `400`.",
+    }),
+    workspaceRole: WorkspaceRoleWithOwner.openapi({
+      description:
+        "The role to give. Only an owner gives `owner`. A request that also has `role` answers `400`.",
+    }),
+    deactivated: z.boolean(),
+  })
   .partial()
+  .refine((change) => !("role" in change && "workspaceRole" in change), {
+    error: "Send role or workspaceRole, not both.",
+    path: ["workspaceRole"],
+  })
   .openapi("UpdateUser");
 export type UpdateUser = z.infer<typeof UpdateUser>;
 
@@ -74,6 +94,34 @@ export const AuthPolicy = z
   .object({ passwordSignIn: PasswordSignIn })
   .openapi("AuthPolicy");
 export type AuthPolicy = z.infer<typeof AuthPolicy>;
+
+export const AuthPolicyState = AuthPolicy.extend({
+  passwordSessions: z
+    .object({
+      sessions: z.number().int().nonnegative(),
+      people: z.number().int().nonnegative(),
+      includesYours: z.boolean().openapi({
+        description:
+          "Whether the session that sent this request is one of them. `false` for a token.",
+      }),
+    })
+    .openapi({
+      description:
+        "The sessions that turning password sign-in off ends: those opened with a password, and those whose way in is not stored.",
+    }),
+  canTurnOffPasswordSignIn: z.boolean().openapi({
+    description:
+      "Whether an active workspace owner has an identity at an enabled identity provider. While it is `false`, turning password sign-in off answers `sign-in-lockout`.",
+  }),
+}).openapi("AuthPolicyState");
+export type AuthPolicyState = z.infer<typeof AuthPolicyState>;
+
+export const UpdatedAuthPolicy = AuthPolicyState.extend({
+  sessionsEnded: z.number().int().nonnegative().openapi({
+    description:
+      "The sessions that this request ended. More than 0 only when it turned password sign-in from on to off.",
+  }),
+}).openapi("UpdatedAuthPolicy");
 
 export const adminOnlyResponse = problemResponse(
   "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
@@ -257,7 +305,7 @@ export const getAuthPolicyRoute = createRoute({
   responses: {
     200: {
       description: "The policy in force.",
-      content: { "application/json": { schema: AuthPolicy } },
+      content: { "application/json": { schema: AuthPolicyState } },
     },
     401: unauthenticatedResponse,
     403: ownerOnlyResponse,
@@ -277,14 +325,15 @@ export const updateAuthPolicyRoute = createRoute({
   },
   responses: {
     200: {
-      description: "The policy now in force.",
-      content: { "application/json": { schema: AuthPolicy } },
+      description:
+        "The policy now in force. Turning password sign-in from on to off ends, in the same request, every session in `passwordSessions`, the caller's own included. Sessions from single sign-on and from a sign-in link stay.",
+      content: { "application/json": { schema: UpdatedAuthPolicy } },
     },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: ownerOnlyResponse,
     409: problemResponse(
-      "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
+      "sign-in-lockout: turning password sign-in off needs an enabled identity provider, and an active workspace owner with an identity at an enabled one. The `detail` says which is missing.",
     ),
   },
 });

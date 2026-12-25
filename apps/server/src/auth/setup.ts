@@ -100,6 +100,7 @@ export async function bootstrapWorkspace(
         handle: request.admin.handle,
         displayName: request.admin.displayName,
         role: "admin",
+        owner: true,
         passwordHash,
         breakGlass: true,
       });
@@ -134,7 +135,13 @@ export async function bootstrapWorkspace(
       });
       const session =
         proof.kind === "setup-token"
-          ? await startSession(tx, created.user.id, proof.client, "password")
+          ? await startSession(
+              tx,
+              created.user.id,
+              proof.client,
+              "password",
+              null,
+            )
           : null;
       return {
         result: { outcome: "complete", user: created.user, session },

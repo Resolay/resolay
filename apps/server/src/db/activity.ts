@@ -28,6 +28,7 @@ import {
   outcomeVisibility,
   showChangeOutcome,
 } from "./outcome-visibility.ts";
+import { readsTeam } from "./projects.ts";
 import {
   actor,
   comment,
@@ -37,7 +38,6 @@ import {
   task,
   taskChange,
 } from "./schema.ts";
-import { visibleTo } from "./tasks.ts";
 
 type Cursor = { at: string; id: string };
 type Row = {
@@ -62,7 +62,31 @@ const storedInstant = z.iso
     (at) =>
       !at.startsWith("0000-") && /T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(at),
   );
-const markdown = new MarkdownIt({ html: true });
+const parsedLength = 800;
+const tableTokenLimit = 2_000;
+const quoteLineLimit = 1_000;
+const commentOrTag =
+  /<!--[\s\S]*?-->|<\/?[a-z][a-z0-9-]*(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/iy;
+const markdown = new MarkdownIt({ maxNesting: 20 });
+markdown.inline.ruler.at("html_inline", (state) => {
+  if (state.src[state.pos] !== "<") return false;
+  commentOrTag.lastIndex = state.pos;
+  if (!commentOrTag.test(state.src)) return false;
+  state.pos = commentOrTag.lastIndex;
+  return true;
+});
+markdown.block.ruler.push(
+  "end_table_or_quote",
+  ({ parentType, tokens, env }, _line, _end, silent) => {
+    if (!silent) return false;
+    if (parentType === "table") return tokens.length > tableTokenLimit;
+    if (parentType !== "blockquote") return false;
+    const quoteLines = Number(env.quoteLines ?? 0) + 1;
+    env.quoteLines = quoteLines;
+    return quoteLines > quoteLineLimit;
+  },
+  { alt: ["blockquote"] },
+);
 type Token = ReturnType<typeof markdown.parse>[number];
 const statusChanged = sql`${taskChange.changes} ? 'statusId'`;
 const assignmentChanged = sql`${taskChange.changes} ?| array['assigneeId', 'delegateId']`;
@@ -95,22 +119,23 @@ function blockText(token: Token): string {
     case "fence":
     case "code_block":
       return token.content;
-    case "html_block":
-      return token.content.replace(/<!--[\s\S]*?-->|<[^>]*>/g, " ");
     default:
       return "";
   }
 }
 
-function excerpt(body: string): string {
+export function excerpt(body: string): string {
+  const start = [...body.slice(0, 2 * parsedLength)]
+    .slice(0, parsedLength)
+    .join("");
   const text = markdown
-    .parse(body, {})
+    .parse(start, {})
     .map(blockText)
     .join(" ")
     .replace(/\s+/gu, " ")
     .trim();
   const points = [...text];
-  return points.length <= activityExcerptLength
+  return start.length === body.length && points.length <= activityExcerptLength
     ? text
     : `${points.slice(0, activityExcerptLength - 1).join("")}…`;
 }
@@ -118,13 +143,13 @@ function excerpt(body: string): string {
 async function activityRows(
   tx: Transaction,
   reader: Reader,
-  { actorId, kind, limit }: ActivityQuery,
+  { actorId, kind, joined, limit }: ActivityQuery,
   after: Cursor | null,
 ): Promise<Row[]> {
   const matchesActor = (
     column: typeof taskChange.actorId | typeof comment.authorId,
   ) => (actorId === undefined ? undefined : eq(column, actorId));
-  const allowed = visibleTo(reader);
+  const allowed = readsTeam(reader, task.projectId, joined ? "joined" : "read");
   const changeActor = matchesActor(taskChange.actorId);
   const selectedChanges =
     kind === undefined
@@ -235,7 +260,7 @@ async function statusesOf(
     })
     .from(status)
     .where(
-      and(inArray(status.id, [...ids]), visibleTo(reader, status.projectId)),
+      and(inArray(status.id, [...ids]), readsTeam(reader, status.projectId)),
     );
   return new Map(found.map((row) => [row.id, ActivityStatus.parse(row)]));
 }
@@ -347,8 +372,8 @@ export async function listActivity(
   query: ActivityQuery,
 ): Promise<ActivityPage | { errors: ValidationIssue[] }> {
   const reader = caller.actor;
-  const scope = `${reader.id} ${query.actorId?.toLowerCase() ?? "-"} ${query.kind?.toSorted().join(",") ?? "-"}`;
-  const start = decodeCursor(query.cursor, /^\S+ \S+ \S+ \S+ \S+$/);
+  const scope = `${reader.id} ${query.actorId?.toLowerCase() ?? "-"} ${query.kind?.toSorted().join(",") ?? "-"}${query.joined ? " joined" : ""}`;
+  const start = decodeCursor(query.cursor, /^\S+ \S+ \S+ \S+ \S+( joined)?$/);
   if (!start.valid) return { errors: start.errors };
   let after: Cursor | null = null;
   if (start.after !== null) {

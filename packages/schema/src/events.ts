@@ -281,7 +281,11 @@ export const TaskUpdatedEvent = z
     type: z.literal("task.updated"),
     data: z.object({
       object: Task,
-      previous: Task.omit({ outcomeId: true, pullRequestCount: true })
+      previous: Task.omit({
+        outcomeId: true,
+        pullRequestCount: true,
+        pullRequestState: true,
+      })
         .partial()
         .extend({
           outcomeId: Task.shape.outcomeId.removeDefault().optional(),
@@ -642,7 +646,7 @@ export const listConnectionEventsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out.",
+        "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. A workspace admin who is not an owner gets only the events about tasks they can read.",
       content: { "application/json": { schema: page(ConnectionEvent) } },
     },
     400: validationResponse,

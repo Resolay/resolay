@@ -349,6 +349,8 @@ export const accessContract = defineAccessContract({
     "delete /api/v1/teams/{key}/members/{actorId}",
     writeTasks,
   ),
+  joinTeam: operation("post /api/v1/teams/{key}/join", sessionWriteTasks),
+  listJoinableTeams: operation("get /api/v1/joinable-teams", sessionRead),
   listTeamStatuses: operation("get /api/v1/teams/{key}/statuses", read),
   createTeamStatus: operation("post /api/v1/teams/{key}/statuses", writeTasks),
   listProjects: operation("get /api/v1/projects", read),
@@ -364,6 +366,7 @@ export const accessContract = defineAccessContract({
     "delete /api/v1/projects/{key}/members/{actorId}",
     writeTasks,
   ),
+  joinProject: operation("post /api/v1/projects/{key}/join", sessionWriteTasks),
   listStatuses: operation("get /api/v1/projects/{key}/statuses", read),
   createStatus: operation("post /api/v1/projects/{key}/statuses", writeTasks),
   updateStatus: operation("patch /api/v1/statuses/{id}", writeTasks),
@@ -1577,6 +1580,8 @@ function requestFixtures(
       body: { role: "member" },
     },
     removeTeamMember: { params: { key, actorId: r.member.id } },
+    joinTeam: { params: { key } },
+    listJoinableTeams: { query: {} },
     listTeamStatuses: { params: { key } },
     createTeamStatus: {
       params: { key },
@@ -1595,6 +1600,7 @@ function requestFixtures(
       body: { role: "member" },
     },
     removeProjectMember: { params: { key, actorId: r.memberToRemove.id } },
+    joinProject: { params: { key } },
     listStatuses: { params: { key } },
     createStatus: {
       params: { key },

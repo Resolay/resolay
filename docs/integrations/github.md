@@ -80,6 +80,6 @@ Replace the key when it may have leaked, or when `RESOLAY_SECRET_KEY` changed an
 
 ## Disconnect
 
-**Disconnect** deletes the app's key, the webhook secrets, and the list of repositories from the server. Links between tasks and pull requests stay. The app stays on GitHub until you delete it there, under **Advanced** in its settings.
+**Disconnect** deletes the app's key, the webhook secrets, the list of repositories, and everything the server read about pull requests from GitHub. Links between tasks and pull requests stay, with the titles typed for them. The app stays on GitHub until you delete it there, under **Advanced** in its settings.
 
 Connecting, replacing the key or the webhook secret, and disconnecting each write an entry to the [audit log](../operating/audit-log.md#github-connection).

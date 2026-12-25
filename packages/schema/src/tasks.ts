@@ -187,6 +187,13 @@ export const Task = z
     pullRequestCount: z.int().min(0).default(0).openapi({
       description: "The number of pull requests linked to the task.",
     }),
+    pullRequestState: z
+      .nullable(PullRequestDetails.shape.state)
+      .optional()
+      .openapi({
+        description:
+          "`open` while one of the linked pull requests is open, else `merged` when one is merged, else `closed`. `null` when no link shows `details`. Events leave it out.",
+      }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
     }),
@@ -606,6 +613,9 @@ export const TaskListQuery = PageQuery.extend({
       description:
         "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
     },
+  }),
+  pullRequestState: PullRequestDetails.shape.state.optional().openapi({
+    description: "Keeps the tasks whose `pullRequestState` has this value.",
   }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
   updatedAfter: z.iso.datetime({ offset: true }).optional().openapi({

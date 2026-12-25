@@ -17,11 +17,18 @@ Stop every replica older than 0.6.0 before an admin uses one of these:
 - [Connections that act as an agent](../agents.md#app-connections): it answers their requests with `401`, and reads them as connections of the admin who approved them.
 - [Audit log retention](audit-log.md#retention): it still deletes entries after 90 days, and drops the setting when it saves another workspace setting.
 
-Stop every replica older than 0.7.0 before an owner changes this setting:
+Stop every replica older than 0.7.0 before an owner changes one of these settings:
 
 - [Who can create teams](../guide/teams.md#create-a-team): it lets everyone create teams, and drops the setting when it saves another workspace setting. No audit entry records that. A page of audit entries that holds a change of the setting fails with `500` there.
+- [Password sign-in](../sign-in/password.md#turning-it-off): it turns it off without ending a session and without asking for a linked owner. The sessions that it opens do not record how they were opened, so turning the switch off ends them too.
 
-Stop them as well before a workspace owner connects the server to GitHub. A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on an older replica. So do `GET /api/v1/events` and a webhook delivery that meet a [`pull_request.updated`](../webhooks.md#pull-request-updates) event.
+Stop them as well before a workspace owner connects the server to GitHub. A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on an older replica.
+
+Stop every replica older than 0.8.0 before a workspace owner connects the server to GitHub, or before 0.8.0 starts if the server is connected already. `GET /api/v1/events` and a webhook delivery that meet a [`pull_request.updated`](../webhooks.md#pull-request-updates) event fail on an older replica.
+
+From 0.7.0 a browser session ends 30 days after its sign-in. Using a session no longer extends it and no longer sets the cookie again, so a script that keeps a session cookie signs in again within 30 days. A sign-in that sends the cookie of a session ends that session. A session from before the upgrade also ends 30 days after its sign-in, but not in the first 7 days after the upgrade unless it would have expired by then. A replica older than 0.7.0 goes on extending the sessions that it serves, so stop it. A session that is past its end is refused as soon as 0.7.0 serves it.
+
+From 0.8.0 a workspace admin is no longer always a workspace owner. Every admin from before the upgrade is an owner, suspended ones included. An admin invite accepted after the upgrade, by password or through single sign-on, makes an admin who is not an owner, and so does `PATCH /api/v1/users/{id}` with `role: "admin"` for a member. A script that needs an owner sends `PATCH /api/v1/users/{id}` with `workspaceRole: "owner"` and an owner's credentials after the invite is accepted. [The REST API](../api.md) lists what only an owner does. Stop every replica older than 0.8.0 before 0.8.0 starts. An older replica answers `200` to a `PATCH /api/v1/users/{id}` that carries only `workspaceRole` and changes nothing. It fails when it demotes an owner, runs setup, or transfers break-glass to a person who is not an owner. A replica of 0.6.0 or earlier also treats every admin as an owner.
 
 Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, because the task search answers an error on a database with another encoding.
 
@@ -63,6 +70,17 @@ Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, b
 
 The server applies pending migrations on start, under a Postgres advisory lock, so several replicas can start at once.
 
+## Password sign-in after 0.7.0
+
+The upgrade signs nobody out. From 0.7.0, two requests that earlier versions accepted answer `409 sign-in-lockout`:
+
+- `PATCH /api/v1/admin/auth-policy` with `passwordSignIn: false` while password sign-in is on and no active workspace owner has an identity at an enabled identity provider.
+- `POST /api/v1/admin/identity-providers` with `passwordSignIn: false` while password sign-in is on and no active workspace owner has an identity at another enabled provider. Nobody has an identity at the new provider yet, so with the first provider this is always refused.
+
+A script that adds its first provider and turns password sign-in off in one request now adds the provider, has an owner link their account, and then turns it off.
+
+Turning password sign-in off now [ends sessions](../sign-in/password.md#turning-it-off), those from before the upgrade included. If it is already off when you upgrade, those sessions stay until they expire. Turning it on and off again ends them.
+
 ## Go back to the earlier version
 
 Downgrades are not supported. To go back, restore the backup from step 3. Everything written since that backup is lost.
@@ -87,7 +105,8 @@ The backup goes back together with the image. Version 0.5.0 starts on a database
 - **Audit log.** A page of audit entries that holds a change of the audit log retention fails with `500`.
 - **Who can create teams.** Version 0.6.0 or earlier lets everyone create teams, whatever is set, and drops the setting without an audit entry when it saves another workspace setting. A page of audit entries that holds a change of the setting fails with `500`.
 - **Audit log retention.** It deletes audit entries, and the records of changes made through an app connection, after 90 days, whatever is set.
-- **GitHub connection.** A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on version 0.6.0 or earlier. So do `GET /api/v1/events` and a webhook delivery that meet a `pull_request.updated` event.
+- **GitHub connection.** A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on version 0.6.0 or earlier. On version 0.7.0 or earlier, `GET /api/v1/events` and a webhook delivery that meet a `pull_request.updated` event fail.
+- **Workspace roles.** Version 0.6.0 or earlier treats every workspace admin as an owner, so an admin who is not an owner opens every private team and the owner-only settings. Version 0.7.0 keeps owners and other admins apart in what they may do, but its Members page shows both as Admin. Version 0.7.0 or earlier answers `200` to a `PATCH /api/v1/users/{id}` that carries only `workspaceRole` and changes nothing. It fails when it demotes an owner, runs setup, or transfers break-glass to a person who is not an owner, and an admin it creates is not an owner.
 - **Webhooks and notifications.** Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
 
 If only the image went back, stop the server and restore the backup. If you must start it before that, delete the connections that act as an agent first. Their clients have to sign in again. This does not help with the audit log:

@@ -11,12 +11,15 @@ import {
   agentToken,
   createProject,
   personalToken,
+  setMember,
   setUpWorkspace,
   type Workspace,
+  withSessionsThatStay,
 } from "./fixtures.ts";
 import { storeGitHubApp } from "./github-fixtures.ts";
 import {
   heldTransaction,
+  holdQuery,
   runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
@@ -30,6 +33,7 @@ import {
   link,
   newTask,
   person,
+  refused,
   statusIdOf,
 } from "./task-fixtures.ts";
 
@@ -313,6 +317,7 @@ const writes: Write[] = [
     ({ eve }) => `teams/LEAD/members/${eve}`,
     () => ({ role: "member" }),
   ],
+  ["joining a Team", 404, "POST", () => "teams/LEAD/join"],
 ];
 
 function requestOf(
@@ -343,7 +348,7 @@ test.each(writes)(
     const sent = await requestDuringChange(workspace, {
       lock: (tx) =>
         tx.execute(
-          sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
+          sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${eve.id}`,
         ),
       request: requestOf(context, write),
     });
@@ -353,34 +358,61 @@ test.each(writes)(
   30000,
 );
 
-test("a write that holds the role of its caller commits before a role change that began later", async () => {
-  const { workspace, eve, fixtures } = await setup();
-  const gate = await heldTransaction(workspace);
-  await gate.query("SELECT 1 FROM project WHERE id = $1 FOR UPDATE", [
-    fixtures.team,
-  ]);
-  const [renamed, demoted] = await runInLockOrder(
-    workspace,
-    gate,
-    () =>
-      send(workspace.app, "PATCH", "/api/v1/teams/LEAD", {
-        as: eve.credentials,
-        body: { name: "Led" },
-      }),
-    () =>
-      send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
-        as: workspace.admin,
-        body: { role: "member" },
-      }),
-  );
-  expect(renamed.status, renamed.text).toBe(200);
-  expect(User.parse(demoted.body).role).toBe("member");
-  const { rows } = await workspace.pool.query(
-    "SELECT name FROM project WHERE id = $1",
-    [fixtures.team],
-  );
-  expect(rows).toEqual([{ name: "Led" }]);
-}, 30000);
+test.each(
+  writes.filter(
+    ([name, refusal]) => refusal === 404 && name !== "joining a Team",
+  ),
+)(
+  "%s waits until its caller, an owner outside the Team, is made an admin, and then answers %i and stores nothing",
+  async (...write) => {
+    const context = await setup();
+    const { workspace, eve, stored } = context;
+    const before = await stored();
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = false WHERE actor_id = ${eve.id}`,
+        ),
+      request: requestOf(context, write),
+    });
+    expect(sent.status, sent.text).toBe(404);
+    expect(await stored()).toEqual(before);
+  },
+  30000,
+);
+
+test.each(["member", "admin"] as const)(
+  "a write that holds the role of its caller, an owner outside the Team, commits before a change to %s that began later",
+  async (workspaceRole) => {
+    const { workspace, eve, fixtures } = await setup();
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT 1 FROM project WHERE id = $1 FOR UPDATE", [
+      fixtures.team,
+    ]);
+    const [renamed, demoted] = await runInLockOrder(
+      workspace,
+      gate,
+      () =>
+        send(workspace.app, "PATCH", "/api/v1/teams/LEAD", {
+          as: eve.credentials,
+          body: { name: "Led" },
+        }),
+      () =>
+        send(workspace.app, "PATCH", `/api/v1/users/${eve.id}`, {
+          as: workspace.admin,
+          body: { workspaceRole },
+        }),
+    );
+    expect(renamed.status, renamed.text).toBe(200);
+    expect(User.parse(demoted.body).workspaceRole).toBe(workspaceRole);
+    const { rows } = await workspace.pool.query(
+      "SELECT name FROM project WHERE id = $1",
+      [fixtures.team],
+    );
+    expect(rows).toEqual([{ name: "Led" }]);
+  },
+  30000,
+);
 
 const administrativeTables = [
   "workspace",
@@ -493,6 +525,19 @@ async function previewOf(administrator: Administrator): Promise<string> {
   return shown.preview;
 }
 
+async function teamWebhook(administrator: Administrator) {
+  const team = await made(administrator, "POST", "teams", {
+    key: "ENG",
+    name: "Engineering",
+  });
+  const added = await made(administrator, "POST", "webhooks", {
+    ...hook,
+    resource: "team",
+    teamId: team.id,
+  });
+  return { team, added };
+}
+
 const administrativeWrites: AdministrativeWrite[] = [
   [
     "changing the workspace",
@@ -540,6 +585,15 @@ const administrativeWrites: AdministrativeWrite[] = [
         path: `agents/${agent.id}`,
         body: { displayName: "Robot" },
       };
+    },
+  ],
+  [
+    "restoring a suspended agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return { method: "PATCH", path, body: { deactivated: false } };
     },
   ],
   [
@@ -730,9 +784,56 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
+    "adding a team webhook",
+    async (administrator) => {
+      const team = await made(administrator, "POST", "teams", {
+        key: "OPS",
+        name: "Operations",
+      });
+      return {
+        method: "POST",
+        path: "webhooks",
+        body: { ...hook, resource: "team", teamId: team.id },
+      };
+    },
+  ],
+  [
+    "adding a workspace webhook",
+    () => ({
+      method: "POST",
+      path: "webhooks",
+      body: { ...hook, resource: "workspace" },
+    }),
+  ],
+  [
     "changing a webhook",
     async (administrator) => {
       const added = await made(administrator, "POST", "webhooks", hook);
+      return {
+        method: "PATCH",
+        path: `webhooks/${added.id}`,
+        body: { description: "Build" },
+      };
+    },
+  ],
+  [
+    "changing a team webhook and repeating its team",
+    async (administrator) => {
+      const { team, added } = await teamWebhook(administrator);
+      return {
+        method: "PATCH",
+        path: `webhooks/${added.id}`,
+        body: { description: "Build", filter: { teamIds: [team.id] } },
+      };
+    },
+  ],
+  [
+    "changing a workspace webhook",
+    async (administrator) => {
+      const added = await made(administrator, "POST", "webhooks", {
+        ...hook,
+        resource: "workspace",
+      });
       return {
         method: "PATCH",
         path: `webhooks/${added.id}`,
@@ -887,7 +988,7 @@ test.each(administrativeWrites)(
     const sent = await requestDuringChange(workspace, {
       lock: (tx) =>
         tx.execute(
-          sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${eve.id}`,
+          sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${eve.id}`,
         ),
       request: () => sending(context, prepared),
     });
@@ -895,6 +996,49 @@ test.each(administrativeWrites)(
     expect(sent.body).toMatchObject({
       type: expect.stringMatching(/forbidden$/),
     });
+    expect(await storedIn(workspace, administrativeTables)).toEqual(before);
+  },
+  30000,
+);
+
+const ownerOnlyWrites = [
+  "changing the workspace",
+  "changing the sign-in policy",
+  "changing the OAuth client policy",
+  "registering an OAuth client",
+  "disabling an OAuth client",
+  "rotating the secret of an OAuth client",
+  "approving an OAuth client document",
+  "disabling an OAuth client approval",
+  "adding an identity provider",
+  "changing an identity provider",
+  "refreshing the metadata of an identity provider",
+  "deleting an identity provider",
+  "disconnecting GitHub",
+];
+
+test("every owner-only write is among the administrative writes", () => {
+  const names = administrativeWrites.map(([name]) => name);
+  expect(names).toEqual(expect.arrayContaining(ownerOnlyWrites));
+});
+
+test.each(
+  administrativeWrites.filter(([name]) => ownerOnlyWrites.includes(name)),
+)(
+  "%s waits until its caller, an owner, is made an admin, and then answers workspace-owner-required and stores nothing",
+  async (_name, prepare) => {
+    const context = await administrator();
+    const { workspace, eve } = context;
+    const prepared = await prepare(context);
+    const before = await storedIn(workspace, administrativeTables);
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = false WHERE actor_id = ${eve.id}`,
+        ),
+      request: () => sending(context, prepared),
+    });
+    refused(sent, "workspace-owner-required");
     expect(await storedIn(workspace, administrativeTables)).toEqual(before);
   },
   30000,
@@ -954,6 +1098,55 @@ const heldFirst: [
     },
   ],
   [
+    "adding a team webhook",
+    async (administrator) => {
+      const team = await made(administrator, "POST", "teams", {
+        key: "OPS",
+        name: "Operations",
+      });
+      return {
+        sent: {
+          method: "POST",
+          path: "webhooks",
+          body: { ...hook, resource: "team", teamId: team.id },
+        },
+        gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
+        row: team.id,
+      };
+    },
+  ],
+  [
+    "restoring a suspended agent in a Team",
+    async (administrator) => {
+      const { workspace } = administrator;
+      const agent = await made(administrator, "POST", "agents", bot);
+      const team = await createProject(workspace, workspace.admin, "ENG");
+      await setMember(workspace, "ENG", agent.id);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return {
+        sent: { method: "PATCH", path, body: { deactivated: false } },
+        gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
+        row: team.id,
+      };
+    },
+  ],
+  [
+    "changing a team webhook and repeating its team",
+    async (administrator) => {
+      const { team, added } = await teamWebhook(administrator);
+      return {
+        sent: {
+          method: "PATCH",
+          path: `webhooks/${added.id}`,
+          body: { description: "Build", filter: { teamIds: [team.id] } },
+        },
+        gate: "SELECT 1 FROM webhook_subscription WHERE id = $1 FOR UPDATE",
+        row: added.id,
+      };
+    },
+  ],
+  [
     "changing the role of a person",
     async ({ workspace }) => {
       const mia = await addUser(workspace, "mia");
@@ -1007,6 +1200,7 @@ test.each(heldFirst)(
 
 test.each([
   ["change the role", "PATCH", "", { role: "member" }, [200, 403]],
+  ["take the owner role", "PATCH", "", { workspaceRole: "admin" }, [200, 403]],
   ["reset the second factor", "DELETE", "/totp", undefined, [204, 204]],
 ] as const)(
   "two admins who %s of each other at the same time are both answered",
@@ -1089,10 +1283,9 @@ test("deleting an identity provider and a change of its caller by a linked perso
 
 test("deleting an identity provider does not count a caller who is not linked to it", async () => {
   const context = await administrator();
-  await made(context, "POST", providers, {
-    ...provider,
-    passwordSignIn: false,
-  });
+  await made(context, "POST", providers, provider);
+  await withSessionsThatStay(context.workspace);
+  await made(context, "PATCH", "admin/auth-policy", { passwordSignIn: false });
   const unused = await made(context, "POST", providers, {
     ...provider,
     slug: "unused",
@@ -1135,9 +1328,12 @@ test("a replay checks the role of its caller again for each batch", async () => 
     waiters: [replay],
     blockedBy: gate.pid,
   });
+  const secondBatch = holdQuery(workspace, (text) =>
+    text.includes('from "event"'),
+  );
   const change = await heldTransaction(workspace);
   const demoted = change.query(
-    "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
+    "UPDATE app_user SET role = 'member', owner = false WHERE actor_id = $1",
     [eve.id],
   );
   settledBeforeTeardown(demoted);
@@ -1146,7 +1342,8 @@ test("a replay checks the role of its caller again for each batch", async () => 
     atLeast: 2,
   });
   await gate.end("ROLLBACK");
-  await demoted;
+  await Promise.all([demoted, secondBatch.queried]);
+  secondBatch.resume();
   await untilWaitingOnALock(workspace, {
     waiters: [replay],
     blockedBy: change.pid,

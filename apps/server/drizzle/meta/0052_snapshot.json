@@ -1,6 +1,6 @@
 {
-  "id": "d55cd2bc-7abc-40b7-9b20-60df33a89a9e",
-  "prevId": "cba3ec17-0f77-44d1-860d-b2befeab66c5",
+  "id": "dc5afa77-ebb6-4116-a249-c647e0f7f5bd",
+  "prevId": "58602d98-8905-4d26-bd08-d55886ccb431",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1916,12 +1916,6 @@
           "type": "bytea",
           "primaryKey": false,
           "notNull": true
-        },
-        "webhook_seen_at": {
-          "name": "webhook_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "listed_at": {
           "name": "listed_at",
@@ -6483,6 +6477,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now() + interval '30 days'"
         },
         "ip": {
           "name": "ip",

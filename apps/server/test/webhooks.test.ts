@@ -50,7 +50,7 @@ import {
 } from "./held-locks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import { type Received, startReceiver } from "./receiver.ts";
-import { newTask, patchTask, written } from "./task-fixtures.ts";
+import { inEvents, newTask, patchTask, written } from "./task-fixtures.ts";
 
 async function subscribe(
   workspace: Workspace,
@@ -437,14 +437,17 @@ describe("webhook delivery", () => {
         teamId: source.id,
         taskId: created.id,
         schemaVersion: 1,
-        data: { object: { ...created, teamId: source.id }, mentions: [] },
+        data: {
+          object: { ...inEvents(created), teamId: source.id },
+          mentions: [],
+        },
       },
       expect.objectContaining({
         type: "task.updated",
         projectId: source.id,
         teamId: source.id,
         data: {
-          object: { ...renamed, teamId: source.id },
+          object: { ...inEvents(renamed), teamId: source.id },
           previous: { title: created.title },
         },
       }),
@@ -453,7 +456,7 @@ describe("webhook delivery", () => {
         projectId: target.id,
         teamId: target.id,
         data: {
-          object: { ...moved, teamId: target.id },
+          object: { ...inEvents(moved), teamId: target.id },
           previous: expect.objectContaining({
             projectId: source.id,
             identifier: created.identifier,
@@ -471,7 +474,7 @@ describe("webhook delivery", () => {
       projectId: target.id,
       teamId: target.id,
       data: {
-        object: { ...moved, teamId: target.id },
+        object: { ...inEvents(moved), teamId: target.id },
         previous: { outcomeId: null },
       },
     });

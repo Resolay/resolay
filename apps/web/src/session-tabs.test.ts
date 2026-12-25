@@ -39,6 +39,7 @@ const ada = {
   id: "01890000-0000-7000-8000-000000000001",
   kind: "human",
   role: "member",
+  workspaceRole: "member",
   handle: "ada",
   displayName: "Ada",
   email: "ada@example.test",
@@ -47,6 +48,7 @@ const ada = {
   deactivatedAt: null,
   scopes: [],
   projects: [],
+  session: { endsAt: "2026-01-31T00:00:00Z" },
   hasPassword: true,
 };
 const grace = {
@@ -468,6 +470,18 @@ test.each<[string, (session: typeof ada) => Response]>([
     expect(draftTitle(tab)).toBe("Unsaved");
   },
 );
+
+test("an answer of /me that the browser saved before answers named a session is read offline, and names no end of the session", async () => {
+  const tab = await openTab();
+  answerOfMe = ({ session, ...savedBefore }) =>
+    Response.json(savedBefore, {
+      headers: { [savedAnswerHeader]: "network" },
+    });
+  await expect(readMe(tab)).resolves.toEqual({ ...grace, session: null });
+  await expect(
+    tab.client.fetchQuery({ ...tab.sessionEndQuery, ...fresh }),
+  ).resolves.toBeNull();
+});
 
 test("signing out names no person, so it ends the session that the browser holds", async () => {
   const tab = await openTab();

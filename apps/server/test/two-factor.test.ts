@@ -35,7 +35,13 @@ import {
 import { database, one, type Transaction } from "../src/db/client.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
 import { updateWorkspaceSettings } from "../src/db/workspace.ts";
-import { type Credentials, type Sent, secretKey, send } from "./client.ts";
+import {
+  type Credentials,
+  type Sent,
+  secretKey,
+  send,
+  session,
+} from "./client.ts";
 import { closePool, createDatabase, type TestDatabase } from "./database.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
@@ -48,6 +54,7 @@ import {
   memberPassword,
   personalToken,
   turnPasswordSignInOff,
+  withSessionsThatStay,
 } from "./fixtures.ts";
 import { settledBeforeTeardown, untilWaitingOnALock } from "./held-locks.ts";
 import {
@@ -396,7 +403,7 @@ describe("signing in with two-factor authentication", () => {
     },
     { name: "account failure limit", lock: lockAccountFailureLimit },
   ])(
-    "turning password sign-in off waits for the break-glass admin's sign-in that waits for the $name lock, and takes effect after that sign-in",
+    "turning password sign-in off waits for the break-glass admin's sign-in that waits for the $name lock, and then ends the session of that sign-in",
     async ({ lock }) => {
       const workspace = await clockedWorkspace();
       const userId = await adminId(workspace);
@@ -407,6 +414,7 @@ describe("signing in with two-factor authentication", () => {
       );
       const [code = "", nextCode = ""] = recoveryCodes;
       await addIdentityProvider(workspace);
+      await withSessionsThatStay(workspace);
       let turnedOff: Promise<Sent> | undefined;
       const signedIn = await requestDuringChange(workspace, {
         lock: (tx) => lock(tx, userId),
@@ -430,7 +438,17 @@ describe("signing in with two-factor authentication", () => {
       });
       expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
       expect(signedIn.sessionId).not.toBeNull();
-      expect((await turnedOff)?.body).toEqual({ passwordSignIn: false });
+      expect((await turnedOff)?.body).toMatchObject({
+        passwordSignIn: false,
+        sessionsEnded: 1,
+      });
+      refusedWith(
+        await send(workspace.app, "GET", "/api/v1/me", {
+          as: session(signedIn),
+        }),
+        401,
+        "unauthenticated",
+      );
       expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
         recoveryCodesRemaining: recoveryCodes.length - 1,
       });
@@ -967,7 +985,7 @@ async function singleSignOnRequest(
         username: null,
         groups: [],
       },
-      intent: { kind: "sign-in" },
+      intent: { kind: "sign-in", replaced: null },
       client: { ip: null, userAgent: null },
     });
   return { providerId, subject, request };

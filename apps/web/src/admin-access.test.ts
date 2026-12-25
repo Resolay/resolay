@@ -42,6 +42,7 @@ const admin = {
   id,
   kind: "human",
   role: "admin",
+  workspaceRole: "owner",
   handle: "ada",
   displayName: "Ada",
   email: "ada@example.test",
@@ -53,8 +54,10 @@ const currentRoleIs = (role: "admin" | "member") => () =>
   Response.json({
     ...admin,
     role,
+    workspaceRole: role === "admin" ? "owner" : "member",
     scopes: [],
     projects: [],
+    session: { endsAt: "2026-01-31T00:00:00Z" },
     hasPassword: true,
   });
 const colleague = {

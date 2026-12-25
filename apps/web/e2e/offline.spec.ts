@@ -14,6 +14,7 @@ import {
 } from "@resolay/schema";
 import { offlineRuleFor } from "../src/offline.ts";
 import { signedInApi } from "./api.ts";
+import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -106,7 +107,7 @@ function pathAndQuery(url: string): string {
 
 function savedApiAnswers(page: Page): Promise<string[]> {
   return page.evaluate<string[]>(`(async () => {
-    const saved = await (await caches.open("resolay-api")).keys();
+    const saved = await (await caches.open("resolay-api-2")).keys();
     return saved
       .map(({ url }) => new URL(url))
       .map(({ pathname, search }) => pathname + search)
@@ -118,7 +119,7 @@ type SavedAnswer = { key: string; status: number; body: string };
 
 function savedApiAnswersInFull(page: Page): Promise<SavedAnswer[]> {
   return page.evaluate<SavedAnswer[]>(`(async () => {
-    const cache = await caches.open("resolay-api");
+    const cache = await caches.open("resolay-api-2");
     const saved = await Promise.all(
       (await cache.keys()).map(async (request) => {
         const { pathname, search } = new URL(request.url);
@@ -375,7 +376,7 @@ test("the app opens offline with a team list that an earlier version saved witho
     "/api/v1/projects?limit=200",
   ]);
   const savedWithoutVisibility = await page.evaluate<number>(`(async () => {
-    const cache = await caches.open("resolay-api");
+    const cache = await caches.open("resolay-api-2");
     let teams = 0;
     for (const request of await cache.keys()) {
       if (new URL(request.url).pathname !== "/api/v1/projects") continue;
@@ -696,7 +697,7 @@ test("the worker removes the saved answer header from a precached answer", async
   await untilControlled(page);
   expect(
     await page.evaluate(`(async () => {
-      const [name] = (await caches.keys()).filter((name) => name !== "resolay-api");
+      const [name] = (await caches.keys()).filter((name) => name !== "resolay-api-2");
       const precache = await caches.open(name);
       const storedOnlyInThePrecache = "<!-- stored by the test -->";
       const shell =
@@ -726,6 +727,72 @@ test("the worker removes the saved answer header from a precached answer", async
     returnedHeader: null,
     returnedFromThePrecache: true,
   });
+});
+
+test("the worker deletes the saved answers of an earlier version when it takes over", async ({
+  page,
+}) => {
+  await page.goto("/favicon.svg");
+  await page.evaluate(`caches.open("resolay-api").then(() => null)`);
+
+  await page.goto("/sign-in");
+  await untilControlled(page);
+
+  expect(await page.evaluate("caches.keys()")).not.toContain("resolay-api");
+});
+
+test("a pull request that the app reads shows its address and typed title only while offline, and no saved answer holds its title or state", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "This browser cannot route service worker requests.",
+  );
+  const title = `Print the map ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  const [task] = await reader.api.requestAll(listTasksRoute, {
+    query: { holder: "me" },
+  });
+  await reader.api.request(updateTaskRoute, {
+    params: { ref: task?.identifier ?? "" },
+    body: {
+      pullRequests: [
+        { url: "https://github.com/acme/web/pull/128", title: "Typed" },
+      ],
+    },
+  });
+  const stopReading = await readAcmeWebFromGitHub(context);
+  const unsaved = savingOf(page);
+  await signInWithTheWorker(page, reader.credentials);
+  const row = page.getByRole("link", { name: title });
+  await expect(row).toHaveAccessibleDescription(/1 pull request, open/);
+  await row.click();
+  const link = page
+    .getByRole("region", { name: "Pull requests" })
+    .getByRole("link");
+  await expect(link).toContainText(details.title);
+  await untilTheWorkerHasSaved(page, unsaved, [
+    "/api/v1/tasks",
+    `/api/v1/tasks/${task?.identifier}`,
+  ]);
+  const saved = (await savedApiAnswersInFull(page))
+    .map(({ body }) => body)
+    .filter((body) => body.includes("pullRequestState"));
+  expect(saved.length).toBeGreaterThan(1);
+  for (const body of saved) {
+    expect(body).not.toContain(details.title);
+    expect(body).not.toMatch(/"pullRequestState":"/);
+  }
+
+  await stopReading();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(link).toHaveAccessibleName("acme/web#128 Typed");
+  await page.goto("/");
+  await expect(row).toHaveAccessibleDescription(/1 pull request(?!,)/);
 });
 
 test.describe("when the worker's own requests fail", () => {

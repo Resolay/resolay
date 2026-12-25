@@ -3,18 +3,21 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Agent } from "@resolay/schema";
+import { Agent, EventsPage } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { one } from "../src/db/client.ts";
-import { appFor, send } from "./client.ts";
+import { runAdminCommand } from "./admin-run.ts";
+import { appFor, type Credentials, send, session } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
 import {
+  addUser,
   adminPassword,
   createProject,
+  memberPassword,
   oauthRefused,
   requestToken,
   setMember,
@@ -26,6 +29,7 @@ import {
   newTask,
   patchTask,
   person,
+  refused,
   statusIdOf,
   written,
 } from "./task-fixtures.ts";
@@ -60,6 +64,15 @@ const pullRequestTables = readFileSync(
   "utf8",
 );
 
+const [githubAppTable = "", githubRepositoryTable = ""] = readFileSync(
+  join(migrationsFolder, "0050_github_connection.sql"),
+  "utf8",
+).split("--> statement-breakpoint");
+const pullRequestDetailColumns = readFileSync(
+  join(migrationsFolder, "0052_github_reader.sql"),
+  "utf8",
+);
+
 async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   const previous = await createDatabase("empty");
   await migrate(drizzle({ client: previous.pool }), {
@@ -67,12 +80,15 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   });
   await previous.pool.query(rateLimitBucketTable);
   await previous.pool.query(pullRequestTables);
+  await previous.pool.query(githubAppTable);
+  await previous.pool.query(githubRepositoryTable);
+  await previous.pool.query(pullRequestDetailColumns);
   await previous.pool.query("ALTER TABLE task ADD COLUMN outcome_id uuid");
   await previous.pool.query(
-    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean GENERATED ALWAYS AS (role = 'admin') STORED",
+    "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean NOT NULL DEFAULT false",
   );
   await previous.pool.query(
-    "ALTER TABLE web_session ADD COLUMN opened_with text",
+    "ALTER TABLE web_session ADD COLUMN opened_with text, ADD COLUMN ends_at timestamptz NOT NULL DEFAULT now() + interval '30 days'",
   );
   await previous.pool.query(
     "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private'",
@@ -93,11 +109,14 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
 async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("DROP TABLE task_pull_request, pull_request");
+  await pool.query("DROP TABLE github_repository, github_app");
   await pool.query("ALTER TABLE task DROP COLUMN outcome_id");
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
-  await pool.query("ALTER TABLE web_session DROP COLUMN opened_with");
+  await pool.query(
+    "ALTER TABLE web_session DROP COLUMN opened_with, DROP COLUMN ends_at",
+  );
   await pool.query("ALTER TABLE project DROP COLUMN visibility");
   await pool.query("ALTER TABLE event DROP COLUMN team_public");
   await pool.query(
@@ -1408,7 +1427,8 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
     task: `'{"outcome_id":null}'::jsonb`,
-    web_session: `'{"opened_with":null}'::jsonb`,
+    web_session:
+      "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
     project: `'{"visibility":"private"}'::jsonb`,
     event: `'{"team_public":false}'::jsonb`,
     webhook_subscription:
@@ -1680,7 +1700,9 @@ async function databaseWithAccountsBeforeTheOwnerColumn() {
 test("the workspace owner migration makes every existing admin an owner, suspended ones included, and no member, and then refuses a write of the column", async () => {
   const { pool, db, owners } = await databaseWithAccountsBeforeTheOwnerColumn();
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0042_workspace_owner"),
+  });
 
   expect(await owners()).toEqual([
     { handle: "ada", role: "admin", owner: true },
@@ -1702,7 +1724,9 @@ test("the workspace owner migration makes every existing admin an owner, suspend
 test("after the workspace owner migration, the statements with which the previous release creates an account, changes a role and transfers break-glass succeed, and the owners are again the admins", async () => {
   const { pool, db, addAccount, owners } =
     await databaseWithAccountsBeforeTheOwnerColumn();
-  await migrate(db, { migrationsFolder });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0042_workspace_owner"),
+  });
 
   await addAccount("fay", "admin");
   await addAccount("gus", "member");
@@ -1725,6 +1749,88 @@ test("after the workspace owner migration, the statements with which the previou
     { handle: "fay", role: "admin", owner: true },
     { handle: "gus", role: "admin", owner: true },
   ]);
+});
+
+test("the workspace roles migration keeps the owner flag of every account, and then an admin from before it is an owner, an admin invited after it is none, an account event stored before it is answered without workspaceRole, and nobody takes the flag from the only active owner", async () => {
+  const previous =
+    await databaseOfThePreviousReleaseServedByThisOne("0015_web_push");
+  await acceptAuditRowsOfThisRelease(previous);
+  const workspace = await setUpWorkspace(previous);
+  const { app, pool } = workspace;
+  const ada = await addUser(workspace, "ada", "admin");
+  const cy = await addUser(workspace, "cy", "admin");
+  await addUser(workspace, "dee");
+  await pool.query("UPDATE actor SET deactivated_at = now() WHERE id = $1", [
+    cy.id,
+  ]);
+  await pool.query(
+    "UPDATE event SET data = data #- '{object,workspaceRole}' WHERE type = 'actor.created'",
+  );
+  await restorePreviousAuditColumns(previous);
+  await dropTheColumnsOfLaterReleases(previous);
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0052_github_reader"),
+  });
+  const flags = async () =>
+    (
+      await pool.query(
+        "SELECT a.handle, u.role, u.owner FROM app_user u JOIN actor a ON a.id = u.actor_id ORDER BY a.handle",
+      )
+    ).rows;
+  const before = await flags();
+  expect(before).toEqual([
+    { handle: "ada", role: "admin", owner: true },
+    { handle: "cy", role: "admin", owner: true },
+    { handle: "dee", role: "member", owner: false },
+    { handle: "root", role: "admin", owner: true },
+  ]);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await flags()).toEqual(before);
+  const signedIn = await send(app, "POST", "/api/v1/auth/login", {
+    body: { email: "ada@example.com", password: memberPassword },
+  });
+  const asAda = session(signedIn);
+  expect(signedIn.body).toMatchObject({ workspaceRole: "owner" });
+  const auditLog = (as: Credentials) =>
+    send(app, "GET", "/api/v1/audit-entries", { as });
+  expect((await auditLog(asAda)).status).toBe(200);
+  const fay = await addUser(workspace, "fay", "admin", undefined, false);
+  refused(await auditLog(fay.credentials), "workspace-owner-required");
+  const created = await send(app, "GET", "/api/v1/events?types=actor.created", {
+    as: asAda,
+  });
+  expect(
+    EventsPage.parse(created.body).data.map(({ data }) =>
+      "object" in data && "email" in data.object
+        ? [data.object.handle, data.object.workspaceRole]
+        : [],
+    ),
+  ).toEqual([
+    ["root", undefined],
+    ["ada", undefined],
+    ["cy", undefined],
+    ["dee", undefined],
+    ["fay", "admin"],
+  ]);
+  await pool.query(
+    "UPDATE actor SET deactivated_at = now() WHERE handle = 'root'",
+  );
+  const demotion = (as: Credentials) =>
+    send(app, "PATCH", `/api/v1/users/${ada.id}`, {
+      as,
+      body: { workspaceRole: "admin" },
+    });
+  refused(await demotion(asAda), "forbidden");
+  refused(await demotion(fay.credentials), "workspace-owner-required");
+  await expect(
+    runAdminCommand(previous.url, ["deactivate", "--email", "ada@example.com"]),
+  ).rejects.toThrow(/last active owner/);
+  expect(await flags()).toEqual(
+    before.toSpliced(3, 0, { handle: "fay", role: "admin", owner: false }),
+  );
 });
 
 test("the session origin migration keeps every existing session with no stored origin, stores a session written without the column the same way, and refuses an origin it does not know", async () => {
@@ -1755,7 +1861,7 @@ test("the session origin migration keeps every existing session with no stored o
 
   await startSession("by the previous release");
   expect(await stored()).toEqual([
-    { ...before, opened_with: null },
+    { ...before, opened_with: null, ends_at: before.expires_at },
     expect.objectContaining({ opened_with: null }),
   ]);
   await expect(
@@ -1801,6 +1907,95 @@ test("the known browser migration adds an empty table, and with a known browser 
     userId,
   ]);
   expect(await stored()).toEqual(before);
+});
+
+test("the session end migration ends each existing session 30 days after it was opened and no sooner than 7 days after the migration, keeps an expiry that comes sooner, and gives a session that the previous release starts or renews an end 30 days after it was opened", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0050_github_connection"),
+  });
+  const { rows } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  const userId = one(rows).id;
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [userId],
+  );
+  const openSession = (name: string, daysAgo: number, expiresInDays: number) =>
+    pool.query(
+      "INSERT INTO web_session (id_hash, user_id, user_agent, created_at, expires_at) VALUES ($1, $2, $3, now() - make_interval(days => $4), now() + make_interval(days => $5))",
+      [sha256(name), userId, name, daysAgo, expiresInDays],
+    );
+  await openSession("opened today", 0, 30);
+  await openSession("opened 22 days ago", 22, 30);
+  await openSession("opened 24 days ago", 24, 30);
+  await openSession("opened 90 days ago", 90, 30);
+  await openSession("expires in 2 days", 90, 2);
+  const now = async () =>
+    one((await pool.query<{ now: Date }>("SELECT now()")).rows).now.getTime();
+
+  const before = await now();
+  await migrate(db, { migrationsFolder });
+  const after = await now();
+
+  await openSession("opened by the previous release", 0, 30);
+  await pool.query(
+    "UPDATE web_session SET expires_at = now() + interval '30 days' WHERE user_agent = 'opened 22 days ago'",
+  );
+  const stored = await pool.query<{
+    name: string;
+    after_30_days: boolean;
+    ends_at: Date;
+    expires_sooner: boolean;
+  }>(
+    "SELECT user_agent AS name, ends_at = created_at + interval '30 days' AS after_30_days, ends_at, expires_at < ends_at AS expires_sooner FROM web_session",
+  );
+  const sevenDays = 7 * 24 * 60 * 60 * 1000;
+  const sevenDaysAfterTheMigration = (endsAt: Date) =>
+    before + sevenDays <= endsAt.getTime() &&
+    endsAt.getTime() <= after + sevenDays;
+  expect(
+    Object.fromEntries(
+      stored.rows.map((session) => [
+        session.name,
+        {
+          end: session.after_30_days
+            ? "30 days after it was opened"
+            : sevenDaysAfterTheMigration(session.ends_at)
+              ? "7 days after the migration"
+              : session.ends_at,
+          expiresSooner: session.expires_sooner,
+        },
+      ]),
+    ),
+  ).toEqual({
+    "opened today": {
+      end: "30 days after it was opened",
+      expiresSooner: false,
+    },
+    "opened 22 days ago": {
+      end: "30 days after it was opened",
+      expiresSooner: false,
+    },
+    "opened 24 days ago": {
+      end: "7 days after the migration",
+      expiresSooner: false,
+    },
+    "opened 90 days ago": {
+      end: "7 days after the migration",
+      expiresSooner: false,
+    },
+    "expires in 2 days": {
+      end: "7 days after the migration",
+      expiresSooner: true,
+    },
+    "opened by the previous release": {
+      end: "30 days after it was opened",
+      expiresSooner: false,
+    },
+  });
 });
 
 async function databaseWithATeamBeforeItsVisibility() {

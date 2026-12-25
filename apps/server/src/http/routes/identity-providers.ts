@@ -25,6 +25,7 @@ import {
   lockSignInPaths,
   membersCanSignIn,
   noProviderEnabled,
+  ownerNotLinked,
 } from "../../auth/sign-in-paths.ts";
 import {
   type OidcPreset,
@@ -61,7 +62,7 @@ import {
   type AppEnv,
   authorizeOwner,
   clientInfo,
-  holdScope,
+  holdOwner,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
@@ -413,7 +414,7 @@ export function registerIdentityProviderRoutes(
     try {
       const created = await db.transaction(async (tx) => {
         if (passwordSignIn !== undefined) await lockPasswordSignIn(tx);
-        await holdScope(tx, auth.caller);
+        await holdOwner(tx, auth.caller);
         const row = one(
           await tx
             .insert(identityProvider)
@@ -443,7 +444,12 @@ export function registerIdentityProviderRoutes(
             userId: auth.user.id,
             client: clientInfo(c),
           });
-          if (applied === "sign-in-lockout") throw new SignInLockout();
+          if (applied === "sign-in-lockout") {
+            throw new SignInLockout(noProviderEnabled);
+          }
+          if (applied === "owner-not-linked") {
+            throw new SignInLockout(ownerNotLinked);
+          }
         }
         return parseProviderRow(row);
       });
@@ -453,7 +459,7 @@ export function registerIdentityProviderRoutes(
         return problem(c, "slug-taken");
       }
       if (error instanceof SignInLockout) {
-        return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
+        return problem(c, "sign-in-lockout", { detail: error.message });
       }
       throw error;
     }
@@ -485,7 +491,7 @@ export function registerIdentityProviderRoutes(
     }
     const updated = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       const [row] = await tx
         .select()
         .from(identityProvider)
@@ -578,7 +584,7 @@ export function registerIdentityProviderRoutes(
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       if (!row) return "not-found" as const;
       const current = parseProviderRow(row);
       if (current.protocol !== "saml") return "not-found" as const;
@@ -639,7 +645,7 @@ export function registerIdentityProviderRoutes(
         );
       const linked = linkedUsers.map((user) => user.id);
       const paths = await lockSignInPaths(tx, [...linked, auth.user.id]);
-      await holdScope(tx, auth.caller);
+      await holdOwner(tx, auth.caller);
       if (!linked.includes(auth.user.id)) paths.delete(auth.user.id);
       if (!row) return { kind: "not-found" } as const;
       if (row.enabled && !(await membersCanSignIn(tx, passwordSignIn, id))) {

@@ -62,6 +62,7 @@ import {
   authorize,
   clearSessionCookie,
   clientInfo,
+  sessionHashOfCaller,
   setSignInCookies,
 } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -273,6 +274,7 @@ export function registerAuthRoutes(
             verdict.account.id,
             client,
             "password",
+            sessionHashOfCaller(c),
             {
               sentCookie: getCookie(
                 c,
@@ -330,7 +332,13 @@ export function registerAuthRoutes(
         const used = await useSignInLink(tx, token);
         await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
-        const session = await startSession(tx, used.account.id, client, "link");
+        const session = await startSession(
+          tx,
+          used.account.id,
+          client,
+          "link",
+          sessionHashOfCaller(c),
+        );
         return {
           outcome: "signed-in",
           user: toUser(used.account),
@@ -372,7 +380,7 @@ export function registerAuthRoutes(
   app.openapi(meRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { actor: me, scopes } = auth.caller;
+    const { actor: me, scopes, credential } = auth.caller;
     const [projects, [account]] = await Promise.all([
       joinedProjects(db, me.id),
       me.kind === "human"
@@ -386,6 +394,10 @@ export function registerAuthRoutes(
       scopes: Scope.options.filter((scope) => scopes.has(scope)),
       projects,
       teams: projects,
+      session:
+        credential.kind === "session"
+          ? { endsAt: credential.endsAt.toISOString() }
+          : null,
     };
     if (me.kind === "agent") return c.json({ ...me, ...callerFields }, 200);
     return c.json(
