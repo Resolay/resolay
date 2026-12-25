@@ -38,7 +38,7 @@ These administrative actions require a signed-in browser session and answer `403
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
 
-Every workspace admin is a workspace owner. A route that needs an owner answers `403 workspace-owner-required` to an admin who is not one: the routes under `/api/v1/admin`, the audit log, a change to the workspace other than its agent guidance, and a change to another owner's account. An owner manages every webhook under `/api/v1/webhooks`. An admin who is not an owner manages only the webhooks they created, and any other webhook answers `404 not-found`.
+Every workspace admin is a workspace owner. A route that needs an owner answers `403 workspace-owner-required` to an admin who is not one: the routes under `/api/v1/admin`, the audit log, a change to the workspace other than its agent guidance, and a change to another owner's account. A role change, a suspension, a restore and a two-factor reset of another person answer `403 forbidden` when the caller stopped being an active workspace admin while the request waited. Of two owners who demote each other at the same time, one change is stored and the other gets `403 forbidden`. An owner manages every webhook under `/api/v1/webhooks`. An admin who is not an owner manages only the webhooks they created, and any other webhook answers `404 not-found`.
 
 ## Teams
 

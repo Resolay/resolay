@@ -386,11 +386,11 @@ export function registerTotpRoutes(
     const outcome = await db.transaction(async (tx) => {
       const targetFirst = id.toLowerCase() <= auth.user.id;
       if (targetFirst) await lockUserAccount(tx, id, "change");
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       if (!targetFirst) await lockUserAccount(tx, id, "change");
       const [target] = await usersQuery(tx).where(eq(actor.id, id));
       if (!target) return "not-found" as const;
-      if (target.owner && !auth.caller.owner) {
+      if (target.owner && !caller.owner) {
         return "workspace-owner-required" as const;
       }
       if (target.breakGlass) return "break-glass-protected" as const;
