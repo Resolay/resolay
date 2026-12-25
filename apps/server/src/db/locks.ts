@@ -1,8 +1,6 @@
-import type { ProjectId } from "@resolay/schema";
-import { and, asc, eq, inArray, not, or, sql } from "drizzle-orm";
-import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
+import { asc, eq, inArray, sql } from "drizzle-orm";
+import { narrowed, type Reader } from "../auth/scopes.ts";
 import type { Connection, Transaction } from "./client.ts";
-import { readsTeam } from "./projects.ts";
 import {
   actor,
   appUser,
@@ -114,39 +112,22 @@ export function lockUserAccount(
   return lockUserAccounts(tx, [userId], mode);
 }
 
-export async function holdCallerRole<
-  Caller extends Reader & { credential?: { kind: string } },
->(
+export async function holdCallerRole<Caller extends Reader>(
   tx: Transaction,
   caller: Caller,
-  { people = [], team }: { people?: readonly string[]; team?: ProjectId } = {},
+  people: readonly string[] = [],
 ): Promise<Caller> {
   const me = caller.actor.id;
-  const asAdmin = actsAsWorkspaceAdmin(caller);
-  const visited = caller.visits ? team : undefined;
-  const named = asAdmin ? [me, ...people] : people;
-  if (named.length === 0 && visited === undefined) return caller;
   const held = await tx
     .select({ id: appUser.actorId, role: appUser.role, owner: appUser.owner })
     .from(appUser)
-    .where(
-      or(
-        inArray(appUser.actorId, [...new Set(named)]),
-        visited &&
-          and(
-            eq(appUser.actorId, me),
-            not(readsTeam({ account: me }, sql`${visited}::uuid`, "joined")),
-          ),
-      ),
-    )
+    .where(inArray(appUser.actorId, [me, ...people]))
     .orderBy(asc(appUser.actorId))
     .for("share");
-  if (!asAdmin) return caller;
-  const row = held.find(({ id }) => id === me);
-  const owner = caller.owner && row?.owner === true;
-  if (row?.role === "admin") return { ...caller, owner };
-  const visits = caller.visits && caller.credential?.kind === "session";
-  return { ...caller, owner, authority: "member", visits };
+  return narrowed(
+    caller,
+    held.find(({ id }) => id === me),
+  );
 }
 
 export async function lockAccountForChange(

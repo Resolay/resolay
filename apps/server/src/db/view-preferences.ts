@@ -133,7 +133,7 @@ export async function holdView(
   row: Parameters<typeof visibleTo>[2],
 ): Promise<boolean> {
   const team = row.type === "workspace" ? row.projectId : null;
-  const caller = await holdCallerRole(tx, reader, team ? { team } : {});
+  const caller = await holdCallerRole(tx, reader);
   return team
     ? (await holdEachTeam(tx, caller, [team])) !== null
     : visibleTo(tx, caller, row);

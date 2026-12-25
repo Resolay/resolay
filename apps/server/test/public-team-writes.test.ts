@@ -9,6 +9,7 @@ import {
   addAgent,
   addUser,
   createProject,
+  personalToken,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -565,6 +566,113 @@ const changes = {
       "mia@example.test",
     ]).then(() => 200),
 };
+
+test("a request to join waits for a change to public and is then accepted", async () => {
+  const { workspace, noah, ops } = await openTeam();
+  await setVisibility(workspace, ops.id, "private");
+  const joined = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(sql`SELECT FROM project WHERE id = ${ops.id} FOR UPDATE`),
+    request: () =>
+      send(workspace.app, "POST", "/api/v1/teams/OPS/join", {
+        as: noah.credentials,
+      }),
+    beforeCommit: (tx) =>
+      tx.execute(
+        sql`UPDATE project SET visibility = 'public' WHERE id = ${ops.id}`,
+      ),
+  });
+  expect(joined.status, joined.text).toBe(204);
+}, 30_000);
+
+test("a mention names the people who had the handle when the write began", async () => {
+  const { workspace, lead, noah, vera, ops } = await openTeam();
+  const label = await send(workspace.app, "POST", "/api/v1/labels", {
+    as: lead.credentials,
+    body: { name: "Work", color: "#eb5757", projectId: ops.id },
+  });
+  const { id: labelId } = label.body as { id: string };
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM label WHERE id = $1 FOR UPDATE", [labelId]);
+  const creation = postTask(workspace, noah.credentials, {
+    projectId: ops.id,
+    title: "New",
+    description: "@vera @late",
+    labelIds: [labelId],
+  });
+  settledBeforeTeardown(creation);
+  await untilWaitingOnALock(workspace, {
+    waiters: [creation],
+    blockedBy: gate.pid,
+  });
+  const late = await addUser(workspace, "late");
+  await gate.end("COMMIT");
+  const { task } = written(await creation, 201);
+  const subscribers = await subscribersOf(workspace, task.id);
+  expect(subscribers).toContain(vera.id);
+  expect(subscribers).not.toContain(late.id);
+}, 30_000);
+
+test("a suspension waits for a write by a member whose membership ends during the write", async () => {
+  const { workspace, lead, noah, ops, shared } = await openTeam();
+  await setMember(workspace, "OPS", noah.id, "member", lead.credentials);
+  const removal = await heldTransaction(workspace);
+  await removal.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [ops.id, noah.id],
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM task WHERE id = $1 FOR UPDATE", [shared.id]);
+  const write = patchTask(workspace, noah.credentials, shared.id, {
+    title: "Renamed",
+  });
+  settledBeforeTeardown(write);
+  await untilWaitingOnALock(workspace, {
+    waiters: [write],
+    blockedBy: removal.pid,
+  });
+  await removal.end("COMMIT");
+  await untilWaitingOnALock(workspace, {
+    waiters: [write],
+    blockedBy: gate.pid,
+  });
+  const suspension = changes.suspension(workspace, noah.id);
+  settledBeforeTeardown(suspension);
+  await untilWaitingOnALock(workspace, {
+    waiters: [write, suspension],
+    atLeast: 2,
+  });
+  await gate.end("COMMIT");
+  expect(written(await write).task.title).toBe("Renamed");
+  expect(await suspension).toBe(200);
+}, 30_000);
+
+test("a repeated request with a token answers 404 when the account stops being an admin meanwhile", async () => {
+  const { workspace, ops } = await openTeam();
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+  const token = await personalToken(workspace, ada.credentials, [
+    "tasks:write",
+    "admin",
+  ]);
+  const create = () =>
+    send(workspace.app, "POST", "/api/v1/tasks", {
+      as: token,
+      headers: { "Idempotency-Key": "once" },
+      body: { projectId: ops.id, title: "New" },
+    });
+  expect((await create()).status).toBe(201);
+  expect((await create()).status).toBe(201);
+  const repeated = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(sql`LOCK TABLE idempotency_key IN ACCESS EXCLUSIVE MODE`),
+    request: create,
+    beforeCommit: (tx) =>
+      tx.execute(
+        sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${ada.id}`,
+      ),
+  });
+  expect(slugOf(repeated)).toEqual(answer("not-found"));
+}, 30_000);
 
 async function naming() {
   const team = await openTeam();

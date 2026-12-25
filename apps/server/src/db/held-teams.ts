@@ -6,11 +6,11 @@ import { holdCallerRole } from "./locks.ts";
 import { actor, project, projectMember } from "./schema.ts";
 import { locateTask, lockTaskRows } from "./tasks.ts";
 
-export async function lockOpenTeams(tx: Transaction, where: SQL) {
+export async function lockTeams(tx: Transaction, ...where: SQL[]) {
   const rows = await tx
     .select({ id: project.id })
     .from(project)
-    .where(and(where, eq(project.visibility, "public")))
+    .where(and(...where))
     .orderBy(asc(project.id))
     .for("key share");
   return new Set(rows.map(({ id }) => id));
@@ -26,7 +26,7 @@ export async function holdTeams(
 ) {
   const me = caller.actor.id;
   const inTeams = inArray(project.id, [...teamIds]);
-  const open = await lockOpenTeams(tx, inTeams);
+  const open = await lockTeams(tx, inTeams, eq(project.visibility, "public"));
   const joined = await tx
     .select({ teamId: projectMember.projectId, actorId: projectMember.actorId })
     .from(projectMember)
@@ -95,7 +95,7 @@ export async function holdTask(
     const { id, projectId: team } = located;
     try {
       return await tx.transaction(async (attempt) => {
-        const caller = await holdCallerRole(attempt, reader, { people, team });
+        const caller = await holdCallerRole(attempt, reader, people);
         const held = await holdEachTeam(attempt, caller, [team]);
         if (!held) return null;
         await lockTaskRows(attempt, [id], "share");

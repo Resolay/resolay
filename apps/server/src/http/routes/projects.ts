@@ -27,7 +27,7 @@ import {
 import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
-import { lockOpenTeams } from "../../db/held-teams.ts";
+import { lockTeams } from "../../db/held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   actorSummaries,
@@ -359,7 +359,7 @@ export function registerProjectRoutes(
       const { result } = await transactWithEvents<ProjectRefusal | null>(
         db,
         async (tx) => {
-          await holdCallerRole(tx, auth.caller, { people: [actorId] });
+          await holdCallerRole(tx, auth.caller, [actorId]);
           const lookup = await projectFor(
             tx,
             auth.caller,
@@ -450,7 +450,7 @@ export function registerProjectRoutes(
       db,
       async (tx) => {
         await holdCallerRole(tx, auth.caller);
-        await lockOpenTeams(tx, projectKeyIs(key));
+        await lockTeams(tx, projectKeyIs(key));
         const [team] = await tx
           .select({
             id: project.id,

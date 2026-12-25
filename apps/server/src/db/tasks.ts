@@ -280,20 +280,13 @@ export async function locateTask(
   db: Queryable,
   reader: Reader,
   ref: TaskRef,
-  lock?: "share",
 ): Promise<{ id: TaskId; projectId: ProjectId } | null> {
-  const locate = async () => {
-    const [row] = await db
-      .select({ id: task.id, projectId: task.projectId })
-      .from(task)
-      .innerJoin(project, eq(project.id, task.projectId))
-      .where(and(refCondition(ref), visibleTo(reader)));
-    return row ?? null;
-  };
-  const located = await locate();
-  if (!located || !lock) return located;
-  await lockTaskRows(db, [located.id], lock);
-  return locate();
+  const [row] = await db
+    .select({ id: task.id, projectId: task.projectId })
+    .from(task)
+    .innerJoin(project, eq(project.id, task.projectId))
+    .where(and(refCondition(ref), visibleTo(reader)));
+  return row ?? null;
 }
 
 export async function locateCurrentTask(
@@ -482,11 +475,14 @@ async function writtenPeople(
   { assigneeId, delegateId, description, handoffNote }: Partial<UpdateTask>,
 ) {
   const actorIds = [assigneeId, delegateId].flatMap((id) => id ?? []);
-  const mentioned = [
-    ...(await resolveMentions(tx, description ?? "")),
-    ...(await resolveMentions(tx, handoffNote ?? "")),
-  ];
-  return { actorIds, people: [...actorIds, ...mentioned] };
+  const described = await resolveMentions(tx, description ?? "");
+  const handedOff = await resolveMentions(tx, handoffNote ?? "");
+  const mentions = (before = ""): Mentions => ({
+    handoffMentions: [...handedOff.values()],
+    newDescriptionMentions: newlyMentioned(before, described),
+  });
+  const people = [...actorIds, ...described.values(), ...handedOff.values()];
+  return { actorIds, mentions, people };
 }
 
 async function teamsOfTasks(
@@ -563,33 +559,28 @@ export async function actorRefs(
   );
 }
 
+type Mentions = Pick<TaskContext, "handoffMentions" | "newDescriptionMentions">;
+
 export async function resolveMentions(
   db: Queryable,
   body: string,
-): Promise<ActorId[]> {
+): Promise<Map<string, ActorId>> {
   const handles = mentionedHandles(body);
-  if (handles.length === 0) return [];
+  if (handles.length === 0) return new Map();
   const rows = await db
     .select({ id: actor.id, handle: actor.handle })
     .from(actor)
     .where(and(inArray(actor.handle, handles), ne(actor.kind, "system")));
-  const byHandle = new Map(rows.map((row) => [row.handle, row.id]));
-  return handles.flatMap((handle) => {
-    const id = byHandle.get(handle);
-    return id ? [ActorId.parse(id)] : [];
-  });
+  rows.sort((a, b) => handles.indexOf(a.handle) - handles.indexOf(b.handle));
+  return new Map(rows.map((row) => [row.handle, ActorId.parse(row.id)]));
 }
 
-async function newlyMentioned(
-  db: Queryable,
+function newlyMentioned(
   before: string,
-  after: string,
-): Promise<ActorId[]> {
+  after: ReadonlyMap<string, ActorId>,
+): ActorId[] {
   const earlier = new Set(mentionedHandles(before));
-  const added = mentionedHandles(after).filter(
-    (handle) => !earlier.has(handle),
-  );
-  return resolveMentions(db, added.map((handle) => `@${handle}`).join(" "));
+  return [...after].flatMap(([handle, id]) => (earlier.has(handle) ? [] : id));
 }
 
 type Placements = TaskContext["labels"];
@@ -655,7 +646,7 @@ async function loadContext(
   labels: Placements,
   ids: NewRowIds,
   linkedOutcome: TaskContext["outcome"],
-): Promise<TaskContext> {
+): Promise<Omit<TaskContext, keyof Mentions>> {
   const source = before?.task.projectId ?? projectId;
   const moved = source !== projectId;
   const statuses = [
@@ -683,17 +674,6 @@ async function loadContext(
       patch.assigneeId,
       patch.delegateId,
     ]),
-    handoffMentions: patch.handoffNote
-      ? await resolveMentions(tx, patch.handoffNote)
-      : [],
-    newDescriptionMentions:
-      patch.description === undefined
-        ? []
-        : await newlyMentioned(
-            tx,
-            before?.task.description ?? "",
-            patch.description,
-          ),
     graph: await graphContext(tx, before, patch, moved),
     at: ids.at,
     ids: { change: ids.change, comment: ids.comment },
@@ -806,8 +786,8 @@ async function applyAndSave(
   patch: TaskPatch,
   by: Writer,
   members: ReadonlySet<ActorId>,
-  context: TaskContext,
-  extra?: Pick<TaskContext, "links" | "visitors">,
+  context: Omit<TaskContext, keyof Mentions>,
+  extra: Mentions & Pick<TaskContext, "links" | "visitors">,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const write = applyTaskPatch(target, patch, by, members, {
     ...context,
@@ -825,6 +805,7 @@ async function writeTask(
   by: Writer,
   members: ReadonlySet<ActorId>,
   labels: Placements,
+  mentions: Mentions,
   destination?: TaskPlace,
   linkedOutcome: TaskContext["outcome"] = null,
   extra?: Pick<TaskContext, "links" | "visitors">,
@@ -840,7 +821,7 @@ async function writeTask(
     by,
     members,
     await loadContext(tx, projectId, before, patch, labels, ids, linkedOutcome),
-    extra,
+    { ...extra, ...mentions },
   );
 }
 
@@ -860,6 +841,7 @@ async function writeTaskOrThrow(
     by,
     members,
     await labelPlacements(tx, patch.labelIds, "read"),
+    (await writtenPeople(tx, patch)).mentions(before.task.description),
     destination,
     linkedOutcome,
   );
@@ -975,11 +957,8 @@ export async function createTask(
   { projectId, blocks, blockedBy, pullRequests, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const by = authenticated.actor;
-  const { actorIds, people } = await writtenPeople(tx, request);
-  const caller = await holdCallerRole(tx, authenticated, {
-    people: [by.id, ...people],
-    team: projectId,
-  });
+  const { actorIds, mentions, people } = await writtenPeople(tx, request);
+  const caller = await holdCallerRole(tx, authenticated, people);
   const edits = { blocks, blockedBy };
   const names = Object.values(edits).some((refs) => refs?.length);
   if (request.outcomeId || movesInGraph(request) || names) {
@@ -990,11 +969,8 @@ export async function createTask(
   const { located, counterparts } = dependencies;
   const patch = await withParent(tx, caller, request);
   if (!patch) return { refusal: { problem: "not-found" } };
-  const relatedTeams = await teamsOfTasks(tx, [
-    patch.parentId,
-    ...counterparts,
-  ]);
-  const held = await holdEachTeam(tx, caller, [projectId, ...relatedTeams], {
+  const related = await teamsOfTasks(tx, [patch.parentId, ...counterparts]);
+  const held = await holdEachTeam(tx, caller, [projectId, ...related], {
     actorIds,
     memberships: membershipsOf(projectId, actorIds),
   });
@@ -1020,6 +996,7 @@ export async function createTask(
     members,
     await loadContext(tx, projectId, null, patch, labels, ids, linkedOutcome),
     {
+      ...mentions(),
       visitors: held.visitorsOf(projectId),
       links: pullRequests && { stored: [], edits: { pullRequests } },
     },
@@ -1057,11 +1034,8 @@ export async function updateTask(
   const moves =
     destinationId !== undefined && destinationId !== located.projectId;
   const target = destinationId ?? located.projectId;
-  const { actorIds, people } = await writtenPeople(tx, fields);
-  const caller = await holdCallerRole(tx, authenticated, {
-    people: fields.handoffNote === undefined ? people : [by.id, ...people],
-    team: target,
-  });
+  const { actorIds, mentions, people } = await writtenPeople(tx, fields);
+  const caller = await holdCallerRole(tx, authenticated, people);
   const edits = { removeBlocks, removeBlockedBy, blocks, blockedBy };
   if (
     moves ||
@@ -1076,19 +1050,12 @@ export async function updateTask(
   const { located: dependencyIds, counterparts } = dependencies;
   const patch = await withParent(tx, caller, fields);
   if (!patch) return { refusal: { problem: "not-found" } };
-  const relatedTeams = await teamsOfTasks(tx, [
-    patch.parentId,
-    ...counterparts,
-  ]);
-  const held = await holdEachTeam(
-    tx,
-    caller,
-    [located.projectId, target, ...relatedTeams],
-    {
-      actorIds,
-      memberships: membershipsOf(target, moves ? undefined : actorIds),
-    },
-  );
+  const related = await teamsOfTasks(tx, [patch.parentId, ...counterparts]);
+  const teams = [located.projectId, target, ...related];
+  const held = await holdEachTeam(tx, caller, teams, {
+    actorIds,
+    memberships: membershipsOf(target, moves ? undefined : actorIds),
+  });
   if (!held) return { refusal: { problem: "not-found" } };
   const members = held.membersOf(target);
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
@@ -1148,6 +1115,7 @@ export async function updateTask(
     by,
     members,
     labels,
+    mentions(before.task.description),
     place,
     linkedOutcome,
     {
@@ -1184,11 +1152,10 @@ export async function setTaskArchived(
   const by = authenticated.actor;
   const located = await locateTask(tx, authenticated, ref);
   if (!located) return { refusal: { problem: "not-found" } };
-  const team = located.projectId;
-  const caller = await holdCallerRole(tx, authenticated, { team });
+  const caller = await holdCallerRole(tx, authenticated);
   await lockTaskGraph(tx);
-  if (!(await holdEachTeam(tx, caller, [team])))
-    return { refusal: { problem: "not-found" } };
+  const held = await holdEachTeam(tx, caller, [located.projectId]);
+  if (!held) return { refusal: { problem: "not-found" } };
   await lockTaskRows(tx, [located.id], "update");
   const confirmed = await locateTask(tx, caller, located.id);
   if (confirmed?.projectId !== located.projectId)

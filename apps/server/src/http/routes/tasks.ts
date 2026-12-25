@@ -27,6 +27,7 @@ import {
   showChangeOutcome,
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
+import { callerInSnapshot } from "../../db/outcomes.ts";
 import { linksOf, pullRequestStateOf } from "../../db/pull-requests.ts";
 import {
   createTask,
@@ -91,10 +92,11 @@ async function showWriteResult(
     body.task.outcomeId || body.change?.change.changes.outcomeId;
   if (!replayed && !projectReferences) return body;
   return db.transaction(async (tx) => {
-    if (replayed && !(await locateCurrentTask(tx, caller, body.task.id)))
-      return null;
+    const reader = replayed ? await callerInSnapshot(tx, caller) : caller;
+    if (!reader) return null;
+    if (replayed && !(await locateTask(tx, reader, body.task.id))) return null;
     if (!projectReferences) return body;
-    const visible = await outcomeVisibility(tx, caller);
+    const visible = await outcomeVisibility(tx, reader);
     return {
       task: showTaskOutcome(body.task, visible),
       change: body.change && {

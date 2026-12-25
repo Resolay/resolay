@@ -24,7 +24,7 @@ import {
   lt,
   sql,
 } from "drizzle-orm";
-import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
+import { actsAsWorkspaceOwner, narrowed, type Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
@@ -69,7 +69,7 @@ export async function callerInSnapshot<C extends Reader>(
   const actor =
     kind === "human" ? user && toUser(user) : await findAgent(tx, id);
   if (!actor || actor.deactivatedAt) return null;
-  return { ...caller, actor, owner: caller.owner && user?.owner === true };
+  return { ...narrowed(caller, user), actor };
 }
 
 const zero: TaskCounts = {
@@ -383,7 +383,7 @@ async function lockOutcomeWrite(
   },
 ) {
   const people = leadId ? [leadId] : [];
-  const holding = await holdCallerRole(tx, authenticated, { people });
+  const holding = await holdCallerRole(tx, authenticated, people);
   const actorIds = new Set([authenticated.actor.id]);
   if (leadId) actorIds.add(leadId);
   for (const actorId of [...actorIds].sort()) {

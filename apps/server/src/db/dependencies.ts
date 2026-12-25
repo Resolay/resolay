@@ -75,9 +75,7 @@ export async function editPair<Result>(
   edit: (...pair: Parameters<typeof locatePair>) => Promise<Result>,
 ): Promise<Result | { refusal: NotFound }> {
   const missing: { refusal: NotFound } = { refusal: { problem: "not-found" } };
-  const located = await locateTask(tx, reader, ref);
-  if (!located) return missing;
-  const caller = await holdCallerRole(tx, reader, { team: located.projectId });
+  const caller = await holdCallerRole(tx, reader);
   await lockTaskGraph(tx);
   const blocked = await locateTask(tx, caller, ref);
   const blocker = blocked && (await locateTask(tx, caller, blockerRef));

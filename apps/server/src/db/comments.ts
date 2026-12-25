@@ -85,8 +85,8 @@ export async function addComment(
   request: CreateComment,
 ): Promise<Refusable<CommentWrite, CommentRefusal | NotFound>> {
   const by = caller.actor;
-  const mentions = await resolveMentions(tx, request.body);
-  const held = await holdTask(tx, caller, ref, [by.id, ...mentions]);
+  const mentions = [...(await resolveMentions(tx, request.body)).values()];
+  const held = await holdTask(tx, caller, ref, mentions);
   if (!held) return { refusal: { problem: "not-found" } };
   const [parent] =
     request.parentId === null
@@ -145,7 +145,7 @@ export async function reviseComment(
   const { at } = await draftComment(tx);
   const written = editComment(found.stored, found.projectId, by, body, {
     at,
-    mentions: await resolveMentions(tx, body),
+    mentions: [...(await resolveMentions(tx, body)).values()],
   });
   if ("problem" in written) return { refusal: written };
   if (written.events.length > 0) {
@@ -168,7 +168,7 @@ export async function retractComment(
   const { at } = await draftComment(tx);
   const written = deleteComment(found.stored, found.projectId, by, {
     at,
-    mentions: await resolveMentions(tx, found.stored.body),
+    mentions: [...(await resolveMentions(tx, found.stored.body)).values()],
   });
   if ("problem" in written) return { refusal: written };
   if (written.events.length > 0) {
