@@ -301,10 +301,13 @@ describe("the push service's answer", () => {
   });
 
   test.each([
-    ["a private address", (url: string) => url],
     [
-      "plain http",
-      (url: string) => url.replace("127.0.0.1", "push.example.test"),
+      "https to a private address",
+      (url: string) => url.replace("http:", "https:"),
+    ],
+    [
+      "plain http to a public address",
+      (url: string) => url.replace("127.0.0.1", "203.0.113.7"),
     ],
     [
       "https to a name that resolves to 0.0.0.0",
@@ -326,7 +329,9 @@ describe("the push service's answer", () => {
       await assignToBob(team);
       await dispatchOnce({
         ...deps,
-        egressAllow: parseEgressAllow("127.0.0.1,push.example.test"),
+        egressAllow: parseEgressAllow(
+          "127.0.0.1,203.0.113.7,push.example.test",
+        ),
         pushEgressAllow: parseEgressAllow(undefined),
       });
       expect(workspace.pushService.requestsStarted).toBe(0);

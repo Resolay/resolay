@@ -145,13 +145,12 @@ describe("a running server", { timeout: 40_000 }, () => {
     const workspace = await pushWorkspace();
     const ada = await pushPerson(workspace, "ada");
     const server = await startServer(workspace);
+    const laptop = deviceOf(workspace.pushService, "laptop");
+    const endpoint = laptop.endpoint.replace("http:", "https:");
     const sent = await register(
       { ...workspace, app: server.app },
       ada.credentials,
-      registration(
-        deviceOf(workspace.pushService, "laptop"),
-        await instanceKey(workspace),
-      ),
+      registration({ ...laptop, endpoint }, await instanceKey(workspace)),
     );
     refused(sent, "egress-blocked");
     expect(await rowCount(workspace, "push_subscription")).toBe(0);

@@ -6,7 +6,10 @@ import {
   TimelineItem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { storeAsAdminNotOwner } from "./admin-not-owner.ts";
+import {
+  adminWhoIsNotAnOwner,
+  storeAsAdminNotOwner,
+} from "./admin-not-owner.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addUser,
@@ -16,6 +19,11 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import {
   eventsAfter,
   eventsOfType,
@@ -202,13 +210,13 @@ describe("labels and label groups", () => {
     expect(unknown.status).toBe(404);
   });
 
-  test("a label group of a team the caller cannot see answers as an unknown group does, on create and on PATCH", async () => {
+  async function groupOfAnotherTeam() {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
-    const noah = await addUser(workspace, "noah");
+    const noah = await adminWhoIsNotAnOwner(workspace, "noah");
     const ops = await createProject(workspace, mia.credentials, "OPS");
     const eng = await createProject(workspace, noah.credentials, "ENG");
-    const hidden = await createGroup(workspace, mia.credentials, {
+    const group = await createGroup(workspace, mia.credentials, {
       name: "Area",
       projectId: ops.id,
     });
@@ -216,23 +224,58 @@ describe("labels and label groups", () => {
       name: "bug",
       projectId: eng.id,
     });
-    const answers = async (groupId: string) => {
-      const as = noah.credentials;
-      const body = { name: "new", color: "#eb5757", projectId: eng.id };
-      return [
-        await send(workspace.app, "POST", "/api/v1/labels", {
+    const as = noah.credentials;
+    const writes = [
+      (groupId: string) =>
+        send(workspace.app, "POST", "/api/v1/labels", {
           as,
-          body: { ...body, groupId },
+          body: { name: "new", color: "#eb5757", projectId: eng.id, groupId },
         }),
-        await send(workspace.app, "PATCH", `/api/v1/labels/${own.id}`, {
+      (groupId: string) =>
+        send(workspace.app, "PATCH", `/api/v1/labels/${own.id}`, {
           as,
           body: { groupId },
         }),
-      ].map((sent) => refused(sent, "not-found"));
-    };
-    expect(await answers(hidden.id)).toEqual(
-      await answers("01938f7e-5d2a-7c4e-9f1a-2b3c4d5e6f70"),
+    ];
+    return { workspace, as, ops, group, writes };
+  }
+
+  test("a label group of a team the caller cannot see answers as an unknown group does, on create and on PATCH, also while its row is locked", async () => {
+    const { workspace, group, writes } = await groupOfAnotherTeam();
+    const held = await heldTransaction(workspace);
+    await held.query("SELECT FROM label_group WHERE id = $1 FOR UPDATE", [
+      group.id,
+    ]);
+    for (const write of writes) {
+      const answer = write(group.id);
+      settledBeforeTeardown(answer);
+      await expect(
+        untilWaitingOnALock(workspace, {
+          waiters: [answer],
+          blockedBy: held.pid,
+        }),
+      ).rejects.toThrow("finished without waiting");
+      expect(refused(await answer, "not-found")).toEqual(
+        refused(
+          await write("01938f7e-5d2a-7c4e-9f1a-2b3c4d5e6f70"),
+          "not-found",
+        ),
+      );
+    }
+  });
+
+  test("a label group of a public team that a workspace admin has not joined is listed for them and answers label-scope-mismatch, on create and on PATCH", async () => {
+    const { workspace, as, ops, group, writes } = await groupOfAnotherTeam();
+    await workspace.pool.query(
+      "UPDATE project SET visibility = 'public' WHERE id = $1",
+      [ops.id],
     );
+    expect(
+      await names(workspace, as, "/api/v1/label-groups?project=OPS"),
+    ).toEqual(["Area"]);
+    for (const write of writes) {
+      refused(await write(group.id), "label-scope-mismatch");
+    }
   });
 
   const namedPaths = ["/api/v1/labels", "/api/v1/label-groups"] as const;

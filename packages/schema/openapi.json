@@ -21787,7 +21787,7 @@
             }
           },
           "422": {
-            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+            "description": "The label group is visible to the caller and belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21905,7 +21905,7 @@
             }
           },
           "422": {
-            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+            "description": "The label group is visible to the caller and belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26365,7 +26365,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The caller's own record is gone, or no record with this ID is visible to the caller."
+            "description": "The record is gone, or was already."
           },
           "400": {
             "description": "The request failed validation.",
@@ -26398,7 +26398,7 @@
             }
           },
           "404": {
-            "description": "Answered only by earlier releases, for a record that is not visible to the caller.",
+            "description": "Deprecated: a later release answers `204` instead. The record is another person's own, or of a project the caller cannot see.",
             "content": {
               "application/problem+json": {
                 "schema": {

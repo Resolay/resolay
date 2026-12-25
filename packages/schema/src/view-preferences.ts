@@ -280,17 +280,14 @@ export const deleteViewPreferencesRoute = createRoute({
   security: authenticated,
   request: { params: viewPreferencesParams },
   responses: {
-    204: {
-      description:
-        "The caller's own record is gone, or no record with this ID is visible to the caller.",
-    },
+    204: { description: "The record is gone, or was already." },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
       "`forbidden`: the record is a shared default, or the credentials lack the `tasks:write` scope. `humans-only`: the caller is an agent.",
     ),
     404: problemResponse(
-      "Answered only by earlier releases, for a record that is not visible to the caller.",
+      "Deprecated: a later release answers `204` instead. The record is another person's own, or of a project the caller cannot see.",
     ),
   },
 });
