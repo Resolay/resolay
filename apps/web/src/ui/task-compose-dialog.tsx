@@ -48,7 +48,6 @@ import {
   firstProblem,
   forgetComposeDraft,
   hasContent,
-  inContext,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -91,7 +90,7 @@ function openingDraft(
   if (project === undefined) return stillVisible;
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inContext(stillVisible, context, activeMemberIds(members));
+  return inProject(stillVisible, project.id, activeMemberIds(members));
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -114,6 +113,7 @@ export function TaskComposeDialog({
   const [draft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
+  const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const projectFieldId = useId();
@@ -134,7 +134,9 @@ export function TaskComposeDialog({
     queries: selectedTeams.map(({ key }) => statusesQuery(key)),
   });
   const statusId =
-    statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
+    statuses?.data?.find(
+      ({ id }) => id === (startingStatusId ?? draft.statusId),
+    )?.id ?? null;
   const checkingAssignee =
     draft.assigneeId !== null && (members?.isPending || members?.isFetching);
   const assigneeId =
@@ -225,11 +227,13 @@ export function TaskComposeDialog({
   }
 
   const edit: Edit = (patch) => {
+    if ("statusId" in patch) setStartingStatusId(undefined);
     setDraft((current) => ({ ...current, ...patch }));
     clearProblems(Object.keys(patch));
   };
 
   function chooseProject(projectId: ProjectId | null) {
+    setStartingStatusId(undefined);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
   }
