@@ -12,6 +12,7 @@ import {
   checkTheSession,
   meQuery,
   myTasksQueryKey,
+  readTeamsAgainWhenNotFound,
   shouldRetry,
 } from "./api.ts";
 import {
@@ -43,6 +44,7 @@ const queryClient: QueryClient = new QueryClient({
     onError: (error, query) => {
       handleAuditQueryError(queryClient, error, query.queryKey);
       refreshRoleWhenForbidden(queryClient, error, query.queryKey);
+      readTeamsAgainWhenNotFound(queryClient, error);
     },
   }),
   mutationCache: new MutationCache({
@@ -51,7 +53,10 @@ const queryClient: QueryClient = new QueryClient({
         queryKey: myTasksQueryKey,
         refetchType: "none",
       }),
-    onError: (error) => refreshRoleWhenForbidden(queryClient, error),
+    onError: (error) => {
+      refreshRoleWhenForbidden(queryClient, error);
+      readTeamsAgainWhenNotFound(queryClient, error);
+    },
   }),
 });
 

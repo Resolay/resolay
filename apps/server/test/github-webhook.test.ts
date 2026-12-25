@@ -52,7 +52,11 @@ type Delivery = {
   headers?: Record<string, string>;
 };
 
-const pullDelivery = (number = 7, repositoryId = 42) => ({
+const pullDelivery = (
+  number = 7,
+  repositoryId = 42,
+  head: { id: number } | null = { id: repositoryId },
+) => ({
   action: "closed",
   repository: { id: repositoryId, full_name: "acme/web" },
   pull_request: {
@@ -60,6 +64,8 @@ const pullDelivery = (number = 7, repositoryId = 42) => ({
     title: "A title that only the delivery says",
     state: "closed",
     merged: true,
+    head: { repo: head },
+    base: { repo: { id: repositoryId } },
   },
 });
 const suiteDelivery = (headSha: string, repositoryId = 42) => ({
@@ -361,6 +367,30 @@ test.each(["pull_request", "pull_request_review"])(
     expect([readsOf(7), readsOf(8)]).toEqual([2, 1]);
   },
 );
+
+test("a pull_request delivery alone has the pull requests of its repository listed within seconds, also for one that no task links, and not for one from a fork", async () => {
+  const { workspace, link, statusOf } = await serverWithWebhook();
+  await link(7);
+  await workspace.pool.query(
+    "UPDATE github_repository SET pulls_due_at = now() + interval '5 minutes'",
+  );
+  const soon = async () => {
+    const { rows } = await workspace.pool.query(
+      "SELECT github_id::int AS id FROM github_repository WHERE pulls_due_at <= now() + interval '5 seconds'",
+    );
+    return rows.map(({ id }) => id);
+  };
+
+  expect(await statusOf({ event: "pull_request_review" })).toBe(202);
+  expect(await statusOf({ payload: pullDelivery(9, 99) })).toBe(202);
+  expect(await statusOf({ payload: pullDelivery(9, 42, { id: 99 }) })).toBe(
+    202,
+  );
+  expect(await statusOf({ payload: pullDelivery(9, 42, null) })).toBe(202);
+  expect(await soon()).toEqual([]);
+  expect(await statusOf({ payload: pullDelivery(9) })).toBe(202);
+  expect(await soon()).toEqual([42]);
+});
 
 test("an event that Resolay does not know, another pull request and a repository that is not in the list answer 202 and ask for no read", async () => {
   const { link, statusOf, read, pass } = await serverWithWebhook();

@@ -22,6 +22,7 @@ import {
   sectionsRequiredFrom,
   seqsRunFromOneWithoutGap,
   sessionCaller,
+  teamWebhookSince,
   type WrittenComment,
   withoutField,
 } from "./upgrade-common.ts";
@@ -119,6 +120,22 @@ test("a nested volatile field drops only that field and ignores bodies without i
   ).toEqual({ passwordSessions: { people: 2 } });
   const before = { passwordSignIn: true };
   expect(withoutField(before, field)).toStrictEqual(before);
+});
+
+test("a start point before 0.7.0 is sent a webhook with a team filter and no kind, and every other one a team webhook without a team filter", () => {
+  const types = ["task.*", "comment.*"];
+  for (const startPoint of ["0.1.0", "0.6.9"]) {
+    expect(teamWebhookSince(startPoint, "t1")).toEqual({
+      filter: { types, projectIds: ["t1"] },
+    });
+  }
+  for (const startPoint of ["0.7.0", "0.8.0", undefined]) {
+    expect(teamWebhookSince(startPoint, "t1")).toEqual({
+      resource: "team",
+      teamId: "t1",
+      filter: { types },
+    });
+  }
 });
 
 test("a member's account from before 0.8.0 is expected to gain only the webhook scope", () => {

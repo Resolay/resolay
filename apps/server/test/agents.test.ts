@@ -539,7 +539,7 @@ describe("agent tokens", () => {
       (
         await send(workspace.app, "POST", "/api/v1/webhooks", {
           as: token,
-          body: { url: "https://hooks.example.test/" },
+          body: { resource: "workspace", url: "https://hooks.example.test/" },
         })
       ).status,
     ).toBe(403);

@@ -50,6 +50,7 @@ import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
 import { NotFound } from "./not-found.tsx";
+import { TeamAccess } from "./team-access.tsx";
 import { TeamWebhooks } from "./webhooks.tsx";
 
 export async function loadProjectSettings(
@@ -115,6 +116,7 @@ export function ProjectSettingsScreen({
 const sections = [
   { id: "name-and-key", title: "Name and key", Content: NameAndKey },
   { id: "members", title: "Members", Content: Members },
+  { id: "access", title: "Access", Content: TeamAccess },
   { id: "statuses", title: "Statuses", Content: Statuses },
   { id: "labels", title: "Labels", Content: Labels },
   { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },

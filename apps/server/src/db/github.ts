@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import type { Database, Queryable, Transaction } from "./client.ts";
 import { bindPullRequests } from "./pull-requests.ts";
 import { githubApp, githubRepository } from "./schema.ts";
@@ -103,12 +103,41 @@ export async function saveRepositoryList(
       )
       .returning({ id: githubApp.id });
     if (current.length === 0) return;
-    await tx.delete(githubRepository);
+    const { githubId } = githubRepository;
+    const ids = repositories.map((repository) => repository.githubId);
+    await tx.delete(githubRepository).where(notInArray(githubId, ids));
     if (repositories.length > 0) {
-      await tx.insert(githubRepository).values(repositories);
+      await tx
+        .insert(githubRepository)
+        .values(repositories)
+        .onConflictDoUpdate({
+          target: githubId,
+          set: {
+            owner: sql`excluded.owner`,
+            name: sql`excluded.name`,
+            private: sql`excluded.private`,
+          },
+        });
     }
     await bindPullRequests(tx);
   });
+}
+
+export async function pullsRead(
+  db: Queryable,
+  repositoryId: number,
+  pullsReadUntil: Date,
+  pullsEtag: string | null,
+): Promise<void> {
+  await db
+    .update(githubRepository)
+    .set({ pullsReadUntil, pullsEtag })
+    .where(
+      and(
+        eq(githubRepository.githubId, repositoryId),
+        sql`date_trunc('milliseconds', ${githubRepository.pullsReadUntil}) <= ${pullsReadUntil}`,
+      ),
+    );
 }
 
 export async function deleteGitHubApp(db: Queryable) {

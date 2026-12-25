@@ -23,7 +23,7 @@ function capturedStderr(): () => string {
 async function createWebhook({ app, admin }: Workspace, url: string) {
   const created = await send(app, "POST", "/api/v1/webhooks", {
     as: admin,
-    body: { url },
+    body: { resource: "workspace", url },
   });
   return WebhookWithSecret.parse(created.body);
 }

@@ -96,6 +96,10 @@ export const inventory = {
       "topologicalOrderCoversTasks",
     ],
   },
+  "github-links": {
+    actions: ["beginRead", "commitLink", "removeLink", "addLink", "changeList"],
+    invariants: ["removedLinkStaysAway"],
+  },
   headers: {
     actions: [
       "requestUpdate",
@@ -188,6 +192,16 @@ export const inventory = {
       "commitRemoval",
     ],
     invariants: ["delegateCanReadTeam"],
+  },
+  "content-read": {
+    actions: [
+      "checkAccess",
+      "readContent",
+      "moveTask",
+      "removeMember",
+      "makePrivate",
+    ],
+    invariants: ["contentOnlyReadWithAccess"],
   },
 } satisfies Record<string, Inventory>;
 
@@ -494,6 +508,11 @@ export const checks = {
     minimumStates: 900,
     singleWorker: true,
   },
+  "formal/github-links.tla.ts": {
+    inventory: inventory["github-links"],
+    minimumStates: 50,
+    singleWorker: true,
+  },
   "formal/headers.tla.ts": {
     inventory: inventory.headers,
     minimumStates: 1500,
@@ -546,6 +565,11 @@ export const checks = {
   "formal/team-writes.tla.ts": {
     inventory: inventory["team-writes"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/content-read.tla.ts": {
+    inventory: inventory["content-read"],
+    minimumStates: 20,
     singleWorker: true,
   },
 
@@ -948,6 +972,27 @@ export const checks = {
     valueIs("disabled", "old", "failed", "headersFor"),
     valueIs("disabled", null, "current", "headersFor"),
   ),
+  "formal/mutants/github-links-no-removal-check.tla.ts": mutant(
+    "github-links",
+    "removedLinkStaysAway",
+    "beginRead addLink removeLink commitLink",
+    valueIs("removedByPerson", true),
+    valueIs("link", "reader", "by"),
+  ),
+  "formal/mutants/github-links-check-before-lock.tla.ts": mutant(
+    "github-links",
+    "removedLinkStaysAway",
+    "beginRead addLink removeLink commitLink",
+    valueIs("removedByPerson", true),
+    valueIs("link", "reader", "by"),
+  ),
+  "formal/mutants/github-links-forget-repository.tla.ts": mutant(
+    "github-links",
+    "removedLinkStaysAway",
+    'beginRead addLink removeLink changeList("second") commitLink',
+    valueIs("removal", null, "repository"),
+    valueIs("link", "new", "name"),
+  ),
   "formal/mutants/in-flight-claim-busy-receiver.tla.ts": mutant(
     "in-flight",
     "laterBatchWaitsForEarlier",
@@ -1148,6 +1193,14 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("joined", false),
     valueIs("delegated", true),
+  ),
+  "formal/mutants/content-read-unchecked.tla.ts": mutant(
+    "content-read",
+    "contentOnlyReadWithAccess",
+    "checkAccess moveTask readContent",
+    valueIs("team", "b"),
+    valueIs("delivered", true),
+    valueIs("deliveredWithAccess", false),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(

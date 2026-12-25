@@ -2,6 +2,7 @@ import {
   type ActorId,
   type PullRequestDetails,
   type PullRequestLink,
+  type PullRequestLinkKind,
   pullRequestsPerTask,
   pullRequestUrlPattern,
   type TaskChanges,
@@ -16,12 +17,14 @@ export type StoredLink = {
   title: string | null;
   createdBy: ActorId;
   createdAt: string;
+  kind: PullRequestLinkKind | null;
   details?: PullRequestDetails | null;
 };
 
 export type LinkEdits = {
   stored: readonly StoredLink[];
   edits: PullRequestEdits;
+  kind?: PullRequestLinkKind;
 };
 
 export type LinkPlan = {
@@ -60,12 +63,14 @@ export function linksInOrder(stored: readonly StoredLink[]): PullRequestLink[] {
         addedById: link.createdBy,
         addedAt: link.createdAt,
         details: link.details ?? null,
+        automatic: link.kind !== null,
+        kind: link.kind ?? "closes",
       };
     });
 }
 
 export function editLinks(
-  { stored, edits }: LinkEdits,
+  { stored, edits, kind }: LinkEdits,
   by: ActorId,
   at: string,
 ): LinkPlan | { problem: "too-many-pull-requests" } {
@@ -81,6 +86,7 @@ export function editLinks(
       title: null,
       createdBy: by,
       createdAt: at,
+      kind: kind ?? null,
     };
     links.set(url, title === undefined ? link : { ...link, title });
   }

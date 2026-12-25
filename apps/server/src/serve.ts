@@ -60,7 +60,8 @@ export async function serve(config: Config): Promise<void> {
   const now = () => new Date();
   const github = githubLink(egressAllow);
   const listRepositories = repositoryLister({ db, secretKey, github, now });
-  const reader = { db, secretKey, github, listRepositories };
+  const { publicUrl } = config;
+  const reader = { db, secretKey, github, listRepositories, publicUrl };
   const stopReader = config.role === "api" ? null : startReader(reader);
   const stopDispatcher =
     config.role === "api"

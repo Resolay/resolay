@@ -1,4 +1,4 @@
-import { OAuthConsent, WebhookWithSecret } from "@resolay/schema";
+import { OAuthConsent } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
@@ -7,6 +7,7 @@ import { appFor, type Sent, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import { addUser, createProject, setUpWorkspace } from "./fixtures.ts";
 import { consentRequest, registered } from "./oauth-flow.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { commentOn, newTask, person } from "./task-fixtures.ts";
 
 async function setup() {
@@ -76,13 +77,12 @@ test("the task list answers a person who became a workspace admin after the requ
 }, 30000);
 
 test("the webhook list shows a person who stopped being a workspace admin after the request began no webhook", async () => {
-  const { workspace, app, eve, read, readWhileRoleChanges } = await setup();
+  const { workspace, eve, read, readWhileRoleChanges } = await setup();
   const subscribe = async (as = workspace.admin) => {
-    const sent = await send(app, "POST", "/api/v1/webhooks", {
-      as,
-      body: { url: "http://127.0.0.1/hook" },
+    const { id } = await addOlderWebhook(workspace, as, {
+      url: "http://127.0.0.1/hook",
     });
-    return WebhookWithSecret.parse(sent.body).id;
+    return id;
   };
   const ids = ({ body }: Sent) =>
     (body as { data: { id: string }[] }).data.map(({ id }) => id).sort();

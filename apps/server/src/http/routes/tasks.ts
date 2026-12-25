@@ -143,11 +143,17 @@ export function registerTaskRoutes(
     const found = await findTask(db, auth.caller, c.req.valid("param").ref);
     if (!found) return problem(c, "not-found");
     const include = new Set(c.req.valid("query").include);
+    const relay = include.has("relay")
+      ? await changeItemsOf(db, found.id, true, auth.caller)
+      : undefined;
+    if (relay === null) return problem(c, "not-found");
+    const comments = include.has("comments")
+      ? await latestDiscussion(db, found.id, auth.caller)
+      : undefined;
+    if (comments === null) return problem(c, "not-found");
     const detail: TaskDetail = {
       ...withTeamId(found),
-      ...(include.has("relay")
-        ? { relay: await changeItemsOf(db, found.id, true, auth.caller) }
-        : {}),
+      ...(relay !== undefined ? { relay } : {}),
       ...(include.has("graph")
         ? {
             graph: withGraphTeamIds(
@@ -159,9 +165,7 @@ export function registerTaskRoutes(
             ),
           }
         : {}),
-      ...(include.has("comments")
-        ? { comments: await latestDiscussion(db, found.id) }
-        : {}),
+      ...(comments !== undefined ? { comments } : {}),
       ...(include.has("pullRequests")
         ? { pullRequests: linksInOrder(await linksOf(db, found.id)) }
         : {}),
@@ -177,6 +181,7 @@ export function registerTaskRoutes(
     const data = c.req.valid("query").relay
       ? await changeItemsOf(db, located.id, true, auth.caller)
       : await timelineOf(db, located.id, auth.caller);
+    if (!data) return problem(c, "not-found");
     return c.json({ data }, 200);
   });
 

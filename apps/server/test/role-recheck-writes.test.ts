@@ -25,6 +25,7 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { startReceiver } from "./receiver.ts";
 import {
   act,
@@ -566,6 +567,12 @@ async function previewOf(administrator: Administrator): Promise<string> {
   return shown.preview;
 }
 
+const webhookScopes = ["read", "webhooks:manage", "admin"];
+
+function olderWebhook({ workspace, eve }: Administrator) {
+  return addOlderWebhook(workspace, eve.credentials, hook);
+}
+
 async function teamWebhook({ workspace }: Administrator) {
   const team = await createProject(workspace, workspace.admin, "ENG");
   const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
@@ -805,20 +812,15 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
-    "adding a webhook",
-    () => ({ method: "POST", path: "webhooks", body: hook }),
-  ],
-  [
-    "adding a webhook with a token limited to webhooks",
+    "adding a workspace webhook with a token",
     async (administrator) => {
       const { workspace, eve } = administrator;
-      const as = await personalToken(workspace, eve.credentials, [
-        "webhooks:manage",
-      ]);
+      const as = await personalToken(workspace, eve.credentials, webhookScopes);
       expect(
         (await send(workspace.app, "GET", "/api/v1/webhooks", { as })).status,
       ).toBe(200);
-      return { method: "POST", path: "webhooks", body: hook, as };
+      const body = { ...hook, resource: "workspace" };
+      return { method: "POST", path: "webhooks", body, as };
     },
   ],
   [
@@ -830,9 +832,9 @@ const administrativeWrites: AdministrativeWrite[] = [
     }),
   ],
   [
-    "changing a webhook",
+    "changing an older webhook",
     async (administrator) => {
-      const added = await made(administrator, "POST", "webhooks", hook);
+      const added = await olderWebhook(administrator);
       return {
         method: "PATCH",
         path: `webhooks/${added.id}`,
@@ -855,23 +857,23 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
-    "deleting a webhook",
+    "deleting an older webhook",
     async (administrator) => {
-      const added = await made(administrator, "POST", "webhooks", hook);
+      const added = await olderWebhook(administrator);
       return { method: "DELETE", path: `webhooks/${added.id}` };
     },
   ],
   [
-    "rotating the secret of a webhook",
+    "rotating the secret of an older webhook",
     async (administrator) => {
-      const added = await made(administrator, "POST", "webhooks", hook);
+      const added = await olderWebhook(administrator);
       return { method: "POST", path: `webhooks/${added.id}/rotate-secret` };
     },
   ],
   [
-    "replaying events to a webhook",
+    "replaying events to an older webhook",
     async (administrator) => {
-      const added = await made(administrator, "POST", "webhooks", hook);
+      const added = await olderWebhook(administrator);
       const ping = await made<{ seq: number }>(
         administrator,
         "POST",
@@ -885,28 +887,23 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
-    "pinging a webhook",
+    "pinging an older webhook",
     async (administrator) => {
-      const added = await made(administrator, "POST", "webhooks", hook);
+      const added = await olderWebhook(administrator);
       return { method: "POST", path: `webhooks/${added.id}/ping` };
     },
   ],
   [
-    "changing a webhook of another person with a token limited to webhooks",
+    "changing an older webhook of another person with a token",
     async ({ workspace, eve }) => {
-      const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-        as: workspace.admin,
-        body: hook,
-      });
-      const as = await personalToken(workspace, eve.credentials, [
-        "webhooks:manage",
-      ]);
+      const { id } = await addOlderWebhook(workspace, workspace.admin, hook);
+      const as = await personalToken(workspace, eve.credentials, webhookScopes);
       expect(
         (await send(workspace.app, "GET", "/api/v1/webhooks", { as })).status,
       ).toBe(200);
       return {
         method: "PATCH",
-        path: `webhooks/${(sent.body as { id: string }).id}`,
+        path: `webhooks/${id}`,
         body: { description: "Build" },
         as,
       };
@@ -1101,9 +1098,9 @@ const heldFirst: [
   (administrator: Administrator) => Promise<Gated>,
 ][] = [
   [
-    "rotating the secret of a webhook",
+    "rotating the secret of an older webhook",
     async (administrator) => {
-      const added = await made(administrator, "POST", "webhooks", hook);
+      const added = await olderWebhook(administrator);
       return {
         sent: { method: "POST", path: `webhooks/${added.id}/rotate-secret` },
         gate: "SELECT 1 FROM webhook_subscription WHERE id = $1 FOR UPDATE",
@@ -1332,7 +1329,7 @@ test("deleting an identity provider does not count a caller who is not linked to
 test("a replay checks the role of its caller again for each batch", async () => {
   const context = await administrator();
   const { workspace, eve } = context;
-  const added = await made(context, "POST", "webhooks", hook);
+  const added = await olderWebhook(context);
   const { seqs } = await transactWithEvents(
     database(workspace.pool),
     async () => ({

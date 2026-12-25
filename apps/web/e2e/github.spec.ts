@@ -28,7 +28,7 @@ const connectionPath = "/api/v1/admin/github/connection";
 const unanswered =
   "The server did not answer, so GitHub may or may not be connected. Try again reads the connection first, and sends GitHub's code again only if there is none.";
 const boundary =
-  "Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them.";
+  "Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them. Anyone who can open a pull request between branches of these repositories can link it to tasks of every Team by naming them, even without an account here: people who can push, members of the organization, and readers of a private repository.";
 
 type Visit = { method: string; url: URL; manifest: string | null };
 

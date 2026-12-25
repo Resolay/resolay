@@ -109,6 +109,7 @@ import {
   signIn,
   startPointFromEnvironment,
   startReceiver,
+  teamWebhookSince,
   textAt,
   type WebhookEndpoint,
   withoutField,
@@ -697,17 +698,14 @@ const sections: Section[] = [
     ],
     seed: async (world) => {
       const receiverPath = "/webhooks/workspace";
-      const webhook = await callerOf(world, "admin").caller.call(
-        createWebhookRoute,
+      const { engineering } = seeded(world, "projects");
+      const webhook = await callerOf(world, "admin").caller.send(
+        "POST",
+        createWebhookRoute.path,
         {
-          body: {
-            url: receiverUrlFor(receiverUrl, receiverPath),
-            description: "Task and comment events of Engineering",
-            filter: {
-              types: ["task.*", "comment.*"],
-              projectIds: [seeded(world, "projects").engineering.id],
-            },
-          },
+          url: receiverUrlFor(receiverUrl, receiverPath),
+          description: "Task and comment events of Engineering",
+          ...teamWebhookSince(startPoint, engineering.id),
         },
       );
       const webhookId = textAt(webhook, "id");

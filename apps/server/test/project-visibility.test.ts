@@ -1,9 +1,4 @@
-import {
-  Event,
-  EventsPage,
-  type Project,
-  WebhookWithSecret,
-} from "@resolay/schema";
+import { Event, EventsPage, type Project } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { dispatchOnce, fanOut, sendDue } from "../src/events/dispatcher.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
@@ -15,6 +10,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { type Receiver, startReceiver } from "./receiver.ts";
 import {
   link,
@@ -45,12 +41,7 @@ async function subscribe(
   url: string,
   filter: object = {},
 ) {
-  const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-    as,
-    body: { url, filter },
-  });
-  expect(sent.status).toBe(201);
-  return WebhookWithSecret.parse(sent.body);
+  return addOlderWebhook(workspace, as, { url, filter });
 }
 
 async function delivered(workspace: Workspace, receiver: Receiver) {

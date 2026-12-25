@@ -1,6 +1,5 @@
 import {
   ActorId,
-  type CreateWebhook,
   ProjectId,
   ProjectKey,
   problemType,
@@ -20,8 +19,10 @@ import {
   projectOptionsWith,
   prunedReplayOf,
   soonestDeliveriesRefreshMs,
+  type WebhookBody,
   webhookBodyOf,
   webhookChangeOf,
+  webhookKindFrom,
   webhookKindOf,
   webhookStatusOf,
 } from "./webhooks.ts";
@@ -142,15 +143,12 @@ describe("webhookBodyOf", () => {
     form.set("url", "https://hooks.example.test/resolay");
     form.set("teamId", "0195f3a4-0000-7000-8000-000000000001");
     form.set("resource", "team");
-    expect(webhookBodyOf(form)).toMatchObject({
+    expect(webhookKindFrom(form)).toEqual({
       resource: "team",
       teamId: "0195f3a4-0000-7000-8000-000000000001",
-      filter: { projectIds: [] },
     });
     form.set("resource", "workspace");
-    const ofWorkspace = webhookBodyOf(form);
-    expect(ofWorkspace).toMatchObject({ resource: "workspace" });
-    expect(ofWorkspace).not.toHaveProperty("teamId");
+    expect(webhookKindFrom(form)).toEqual({ resource: "workspace" });
   });
 });
 
@@ -267,13 +265,13 @@ describe("webhookChangeOf", () => {
     },
     customHeaders: [],
   };
-  const untouched: CreateWebhook = {
+  const untouched: WebhookBody = {
     url,
     description: "Deploys",
     filter: { types: ["comment.*", "task.*"], projectIds: [ownTeam] },
   };
 
-  test.each<[string, Partial<CreateWebhook>, UpdateWebhook]>([
+  test.each<[string, Partial<WebhookBody>, UpdateWebhook]>([
     ["nothing", {}, {}],
     ["the label", { description: "" }, { description: "" }],
     ["the URL", { url: `${url}new` }, { url: `${url}new` }],

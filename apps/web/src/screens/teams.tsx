@@ -92,12 +92,12 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
         <Link
           to="/teams/$key"
           params={{ key: team.key }}
-          className="min-w-0 truncate font-medium hover:underline"
+          className="min-w-0 wrap-anywhere font-medium hover:underline"
         >
           {team.name}
         </Link>
       ) : (
-        <span className="min-w-0 truncate font-medium">{team.name}</span>
+        <span className="min-w-0 wrap-anywhere font-medium">{team.name}</span>
       )}
       <span className="font-mono text-xs text-ink-muted">{team.key}</span>
       {team.visibility === "private" ? (

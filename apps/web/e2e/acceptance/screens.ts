@@ -5,12 +5,16 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import type { GitHubConnection } from "@resolay/schema";
+import type {
+  GitHubConnection,
+  ListedProjectMember,
+  Project,
+} from "@resolay/schema";
 import { readAcmeWebFromGitHub } from "../github-details.ts";
 import { serverUrl } from "../instance.ts";
 import { propertyChip } from "../property-chips.ts";
 import { signIn } from "../sign-in.ts";
-import { fromItsOwnAddress } from "../test.ts";
+import { fetchFromItsOwnAddress, fromItsOwnAddress } from "../test.ts";
 import { frozenNow, type PersonaId, personas, type World } from "./world.ts";
 
 export type AreaId =
@@ -342,6 +346,47 @@ async function openTask(page: Page, world: World) {
     properties: page.getByRole("button", { name: "Properties" }),
     trailToggle,
   };
+}
+
+async function openVisibilityDialog(
+  page: Page,
+  world: World,
+  next: "public" | "private",
+) {
+  await visit(page, `/teams/${world.project.key}/settings`, "Settings");
+  await page.getByRole("button", { name: `Make ${next}`, exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: `Make ${world.project.name} ${next}?`,
+  });
+  await expect(dialog.getByRole("listitem").first()).toBeVisible();
+}
+
+async function showAsPublicTeam(page: Page, world: World) {
+  await page.context().route(
+    (url) => url.pathname === "/api/v1/projects",
+    async (route) => {
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      const teams: { data: Project[] } = await response.json();
+      const data = teams.data.map((team) =>
+        team.key === world.project.key
+          ? { ...team, visibility: "public" }
+          : team,
+      );
+      await route.fulfill({ response, json: { ...teams, data } });
+    },
+  );
+  await page.context().route(
+    (url) => url.pathname === `/api/v1/projects/${world.project.key}/members`,
+    async (route) => {
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      const members: { data: ListedProjectMember[] } = await response.json();
+      const data = members.data.filter(
+        ({ actor }) =>
+          actor.kind === "agent" || actor.handle === personas.viewer.handle,
+      );
+      await route.fulfill({ response, json: { ...members, data } });
+    },
+  );
 }
 
 async function openCommandMenu(page: Page, world: World) {
@@ -710,6 +755,42 @@ export const screens: readonly Screen[] = [
       await visit(page, `/teams/${world.project.key}/settings`, "Settings");
       await expect(
         page.getByRole("region", { name: "Name and key" }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "team-create",
+    title: "Create team",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/teams", "Teams");
+      await page.keyboard.press("Control+k");
+      await page.getByRole("option", { name: "Create team" }).click();
+      await expect(
+        page
+          .getByRole("dialog", { name: "Create team" })
+          .getByRole("radio", { name: "Public" }),
+      ).toBeChecked();
+    },
+  },
+  {
+    id: "settings-project-make-public",
+    title: "Team settings with the question before a team becomes public",
+    areas: ["settings"],
+    viewer: "viewer",
+    open: (page, world) => openVisibilityDialog(page, world, "public"),
+  },
+  {
+    id: "settings-project-make-private",
+    title: "Team settings with the question before a team becomes private",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page, world) {
+      await showAsPublicTeam(page, world);
+      await openVisibilityDialog(page, world, "private");
+      await expect(
+        page.getByRole("button", { name: /^Add as member: / }).first(),
       ).toBeVisible();
     },
   },
