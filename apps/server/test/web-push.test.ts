@@ -919,3 +919,38 @@ test("the query that reads task summaries for web push checks each recipient", a
     { state: "dead", last_error: "task-not-visible" },
   ]);
 });
+
+test("the reader check runs after reading comment text for web push", async () => {
+  const team = await pushTeam();
+  const { workspace, project, ada, bob, laptop, deps } = team;
+  const task = await newTask(workspace, ada.credentials, {
+    projectId: project.id,
+    title: "Release notes",
+  });
+  await commentOn(workspace, ada.credentials, task.id, "@bob please read");
+  await fanOut(deps.db);
+  const gate = await heldTransaction(workspace);
+  await gate.query("LOCK TABLE comment IN ACCESS EXCLUSIVE MODE");
+  const sending = sendDue(deps);
+  settledBeforeTeardown(sending);
+  await untilWaitingOnALock(workspace, {
+    waiters: [sending],
+    blockedBy: gate.pid,
+  });
+  await gate.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [project.id, bob.id],
+  );
+  await gate.end("COMMIT");
+  expect(await sending).toBe(1);
+  expect(payloadsTo(workspace, laptop)).toEqual([]);
+  const bobDeliveries = await workspace.pool.query(
+    `SELECT d.state, d.last_error FROM push_delivery d
+     JOIN push_subscription s ON s.id = d.subscription_id
+     WHERE s.user_id = $1`,
+    [bob.id],
+  );
+  expect(bobDeliveries.rows).toEqual([
+    { state: "dead", last_error: "task-not-visible" },
+  ]);
+});

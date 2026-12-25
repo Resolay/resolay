@@ -135,21 +135,21 @@ export async function notificationRenderer(
   sources: readonly NotificationSource[],
   reader?: TeamReader,
 ): Promise<(source: NotificationSource) => RenderedNotification> {
-  const [events, tasks, writers] = await Promise.all([
+  const [events, writers] = await Promise.all([
     messageEventsOf(
       db,
       sources.map(({ eventSeq }) => eventSeq),
-    ),
-    summaries(
-      db,
-      sources.map(({ taskId }) => taskId),
-      reader,
     ),
     actorRefs(
       db,
       sources.map(({ actorId }) => actorId),
     ),
   ]);
+  const tasks = await summaries(
+    db,
+    sources.map(({ taskId }) => taskId),
+    reader,
+  );
   return ({ type, taskId, eventSeq, actorId }) => {
     const shown = tasks.get(taskId);
     if (!shown) return { kind: "unrendered", reason: "task-not-visible" };
