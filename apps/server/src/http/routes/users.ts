@@ -310,12 +310,12 @@ export function registerUserRoutes(
       if (change.deactivated === false) await lockNotificationFanOut(tx);
       const targetFirst = id.toLowerCase() <= auth.user.id;
       if (targetFirst) await lockUserAccount(tx, id, "change");
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       if (!targetFirst) await lockUserAccount(tx, id, "change");
       await lockActor(tx, id, "change");
       const row = await findUserRow(tx, id);
       if (!row) return { result: { outcome: "not-found" }, events: [] };
-      if (row.owner && !auth.caller.owner) {
+      if (row.owner && !caller.owner) {
         return { result: { outcome: "workspace-owner-required" }, events: [] };
       }
       const target = toUser(row);

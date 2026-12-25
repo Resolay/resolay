@@ -131,6 +131,18 @@ export async function runInLockOrder<T>(
 }
 
 export function holdTaskSummary(workspace: Workspace) {
+  return holdQuery(
+    workspace,
+    (sql) =>
+      sql.includes('"task"."title", "status"."type"') &&
+      sql.includes('"task"."id" in'),
+  );
+}
+
+export function holdQuery(
+  workspace: Workspace,
+  matches: (sql: string) => boolean,
+) {
   const queried = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const original = workspace.pool.query;
@@ -139,10 +151,7 @@ export function holdTaskSummary(workspace: Workspace) {
       apply(target, receiver, args) {
         const [config] = args;
         const sql = typeof config === "string" ? config : config?.text;
-        if (
-          sql?.includes('"task"."title", "status"."type"') &&
-          sql.includes('"task"."id" in')
-        ) {
+        if (sql !== undefined && matches(sql)) {
           query.mockRestore();
           queried.resolve();
           return resume.promise.then(() =>
