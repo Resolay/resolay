@@ -587,7 +587,7 @@ test.each([
   },
 ] as const)(
   "a $state admin's existing key gets $status on the next REST request",
-  async ({ change, status, type }) => {
+  async ({ state, change, status, type }) => {
     const workspace = await setUpWorkspace();
     const { app, admin } = workspace;
     const mia = await addUser(workspace, "mia", "admin", "mia@example.test");
@@ -604,8 +604,19 @@ test.each([
       body: change,
     });
     expect(updated.status).toBe(200);
-    for (const path of routes) {
-      expectProblem(await send(app, "GET", path, { as }), status, type);
+    expectProblem(
+      await send(app, "GET", "/api/v1/users", { as }),
+      status,
+      type,
+    );
+    const webhooks = await send(app, "GET", "/api/v1/webhooks", { as });
+    if (state === "demoted") {
+      expect([webhooks.status, webhooks.body]).toEqual([
+        200,
+        { data: [], nextCursor: null },
+      ]);
+    } else {
+      expectProblem(webhooks, status, type);
     }
   },
 );
@@ -1149,20 +1160,36 @@ test("member sessions, member keys, admin keys without admin, and agents get rou
         as,
         body: adminRequestBodies[route.operationId],
       });
+      const memberOnWebhooks =
+        (caller === "member session" || caller === "member token") &&
+        route.path.startsWith("/api/v1/webhooks");
+      if (memberOnWebhooks && route.operationId === "listWebhooks") {
+        expect(
+          [sent.status, sent.body],
+          `${caller} ${route.method.toUpperCase()} ${route.path}`,
+        ).toEqual([200, { data: [], nextCursor: null }]);
+        continue;
+      }
+      const memberMissingWebhook =
+        memberOnWebhooks && route.operationId !== "createWebhook";
       expect(
         [sent.status, sent.body],
         `${caller} ${route.method.toUpperCase()} ${route.path}`,
-      ).toMatchObject([
-        403,
-        {
-          type: problemType(
-            adminSessionOperations.has(route.operationId) &&
-              caller !== "member session"
-              ? "session-required"
-              : "forbidden",
-          ),
-        },
-      ]);
+      ).toMatchObject(
+        memberMissingWebhook
+          ? [404, { type: problemType("not-found") }]
+          : [
+              403,
+              {
+                type: problemType(
+                  adminSessionOperations.has(route.operationId) &&
+                    caller !== "member session"
+                    ? "session-required"
+                    : "forbidden",
+                ),
+              },
+            ],
+      );
     }
   }
 }, 30_000);

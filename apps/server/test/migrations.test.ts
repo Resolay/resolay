@@ -2247,6 +2247,196 @@ test("the team views migration keeps every stored record as it was, takes a reco
   ]);
 });
 
+test("the member webhook scope migration strips stored webhooks:manage from non-admins, revokes keys left without scopes without overwriting earlier revoked_at, and leaves current admins' keys intact", async () => {
+  const testDb = await createDatabase("empty");
+  const { pool } = testDb;
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0053_workspace_roles"),
+  });
+  await pool.query("INSERT INTO workspace (name) VALUES ('Acme')");
+  const { rows: actors } = await pool.query<{ id: string; handle: string }>(
+    `INSERT INTO actor (kind, handle, display_name) VALUES
+     ('human', 'owner', 'Owner'),
+     ('human', 'admin', 'Admin'),
+     ('human', 'former', 'Former Admin'),
+     ('agent', 'coder', 'Coder')
+     RETURNING id, handle`,
+  );
+  const idOf = (handle: string) =>
+    one(actors.filter((row) => row.handle === handle)).id;
+  await pool.query(
+    `INSERT INTO app_user (actor_id, email, role, owner) VALUES
+     ($1, 'owner@example.test', 'admin', true),
+     ($2, 'admin@example.test', 'admin', false),
+     ($3, 'former@example.test', 'member', false)`,
+    [idOf("owner"), idOf("admin"), idOf("former")],
+  );
+  await pool.query(
+    "INSERT INTO agent (actor_id, owner_id, client_id, client_secret_hash) VALUES ($1, $2, $3, $4)",
+    [idOf("coder"), idOf("owner"), "a".repeat(32), sha256("secret")],
+  );
+  const secretFor = (tag: string) => `rsp_${tag.padEnd(base62Length, "0")}`;
+  const earlierRevoked = new Date("2026-01-01T00:00:00Z");
+  const tokens = [
+    {
+      name: "owner-full",
+      actorId: idOf("owner"),
+      kind: "human",
+      scopes: ["read", "webhooks:manage", "admin"],
+      revokedAt: null,
+      expiresAt: null,
+    },
+    {
+      name: "owner-only",
+      actorId: idOf("owner"),
+      kind: "human",
+      scopes: ["webhooks:manage"],
+      revokedAt: null,
+      expiresAt: null,
+    },
+    {
+      name: "admin-key",
+      actorId: idOf("admin"),
+      kind: "human",
+      scopes: ["read", "webhooks:manage"],
+      revokedAt: null,
+      expiresAt: null,
+    },
+    {
+      name: "former-read-and-webhooks",
+      actorId: idOf("former"),
+      kind: "human",
+      scopes: ["read", "webhooks:manage"],
+      revokedAt: null,
+      expiresAt: null,
+    },
+    {
+      name: "former-webhooks-only",
+      actorId: idOf("former"),
+      kind: "human",
+      scopes: ["webhooks:manage"],
+      revokedAt: null,
+      expiresAt: null,
+    },
+    {
+      name: "former-already-revoked",
+      actorId: idOf("former"),
+      kind: "human",
+      scopes: ["webhooks:manage"],
+      revokedAt: earlierRevoked,
+      expiresAt: null,
+    },
+    {
+      name: "former-webhooks-and-admin",
+      actorId: idOf("former"),
+      kind: "human",
+      scopes: ["webhooks:manage", "admin"],
+      revokedAt: null,
+      expiresAt: null,
+    },
+    {
+      name: "former-ordinary",
+      actorId: idOf("former"),
+      kind: "human",
+      scopes: ["read", "tasks:write"],
+      revokedAt: null,
+      expiresAt: null,
+    },
+  ] as const;
+  for (const [index, token] of tokens.entries()) {
+    const secret = secretFor(`k${index}`);
+    await pool.query(
+      `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes, revoked_at, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        token.actorId,
+        token.kind,
+        token.name,
+        secret.slice(0, 12),
+        sha256(secret),
+        token.scopes,
+        token.revokedAt,
+        token.expiresAt,
+      ],
+    );
+  }
+  await pool.query(
+    `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes, expires_at)
+     VALUES ($1, 'agent', NULL, 'rso_agent000', $2, $3, now() + interval '30 days')`,
+    [
+      idOf("coder"),
+      sha256(`rso_${"agent".padEnd(base62Length, "0")}`),
+      ["read", "webhooks:manage"],
+    ],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows } = await pool.query<{
+    name: string | null;
+    kind: string;
+    scopes: string[];
+    revoked_at: Date | null;
+  }>("SELECT name, kind, scopes, revoked_at FROM api_token ORDER BY id");
+  const byName = new Map(rows.map((row) => [row.name ?? row.kind, row]));
+  expect(byName.get("owner-full")).toMatchObject({
+    scopes: ["read", "webhooks:manage", "admin"],
+    revoked_at: null,
+  });
+  expect(byName.get("owner-only")).toMatchObject({
+    scopes: ["webhooks:manage"],
+    revoked_at: null,
+  });
+  expect(byName.get("admin-key")).toMatchObject({
+    scopes: ["read", "webhooks:manage"],
+    revoked_at: null,
+  });
+  expect(byName.get("former-read-and-webhooks")).toMatchObject({
+    scopes: ["read"],
+    revoked_at: null,
+  });
+  expect(byName.get("former-webhooks-only")?.scopes).toEqual([]);
+  expect(byName.get("former-webhooks-only")?.revoked_at).toBeInstanceOf(Date);
+  expect(byName.get("former-already-revoked")).toEqual({
+    name: "former-already-revoked",
+    kind: "human",
+    scopes: [],
+    revoked_at: earlierRevoked,
+  });
+  expect(byName.get("former-webhooks-and-admin")).toMatchObject({
+    scopes: ["admin"],
+    revoked_at: null,
+  });
+  expect(byName.get("former-ordinary")).toMatchObject({
+    scopes: ["read", "tasks:write"],
+    revoked_at: null,
+  });
+  expect(byName.get("agent")).toMatchObject({
+    scopes: ["read"],
+    revoked_at: null,
+  });
+
+  const app = appFor(testDb);
+  const formerRead = { kind: "token", secret: secretFor("k3") } as const;
+  const formerOnly = { kind: "token", secret: secretFor("k4") } as const;
+  const formerAdmin = { kind: "token", secret: secretFor("k6") } as const;
+  expect(
+    (await send(app, "GET", "/api/v1/me", { as: formerRead })).body,
+  ).toMatchObject({
+    scopes: ["read"],
+  });
+  expect(
+    (await send(app, "GET", "/api/v1/webhooks", { as: formerRead })).status,
+  ).toBe(403);
+  expect(
+    (await send(app, "GET", "/api/v1/me", { as: formerOnly })).status,
+  ).toBe(401);
+  expect(
+    (await send(app, "GET", "/api/v1/webhooks", { as: formerAdmin })).status,
+  ).toBe(403);
+});
+
 test("the pull request notifications migration adds pullRequests on by default to stored settings, keeps existing settings and notifications, and accepts every new notification type", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });

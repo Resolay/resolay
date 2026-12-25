@@ -32,6 +32,8 @@ From 0.7.0 a browser session ends 30 days after its sign-in. Using a session no 
 
 From 0.8.0 a workspace admin is no longer always a workspace owner. Every admin from before the upgrade is an owner, suspended ones included. An admin invite accepted after the upgrade, by password or through single sign-on, makes an admin who is not an owner, and so does `PATCH /api/v1/users/{id}` with `role: "admin"` for a member. A script that needs an owner sends `PATCH /api/v1/users/{id}` with `workspaceRole: "owner"` and an owner's credentials after the invite is accepted. [The REST API](../api.md) lists what only an owner does. Stop every replica older than 0.8.0 before 0.8.0 starts. An older replica answers `200` to a `PATCH /api/v1/users/{id}` that carries only `workspaceRole` and changes nothing. It fails when it demotes an owner, runs setup, or transfers break-glass to a person who is not an owner. A replica of 0.6.0 or earlier also treats every admin as an owner.
 
+The upgrade to 0.8.0 removes `webhooks:manage` from the stored personal API keys of people who are not workspace admins, and revokes a key that held only this scope. To get a key again, such a person creates a new one under **Settings > API keys** with `read` and `webhooks:manage`, which manages the webhooks of the teams where they are a [team owner](../guide/teams.md).
+
 Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, because the task search answers an error on a database with another encoding.
 
 1. Note the version that runs now. You need it to go back:

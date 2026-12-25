@@ -17,7 +17,7 @@ describe("createKeyBody", () => {
   test("full access asks for every scope a member holds and no admin scope", () => {
     expect(createKeyBody(filled, "member")).toEqual({
       name: "Deploy script",
-      scopes: ["read", "tasks:write", "comments:write"],
+      scopes: ["read", "tasks:write", "comments:write", "webhooks:manage"],
       expiresInDays: 90,
     });
   });
@@ -35,7 +35,7 @@ describe("createKeyBody", () => {
   test("full access ignores permissions left checked from only selected permissions", () => {
     expect(
       createKeyBody({ ...filled, checkedScopes: ["read"] }, "member").scopes,
-    ).toEqual(["read", "tasks:write", "comments:write"]);
+    ).toEqual(["read", "tasks:write", "comments:write", "webhooks:manage"]);
   });
 
   test("only selected permissions asks for exactly the checked scopes", () => {
