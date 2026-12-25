@@ -524,6 +524,35 @@ test("a new secret that GitHub does not take says why, and can be tried again", 
   expect(github.hosted.webhooks).toEqual([]);
 });
 
+test("while GitHub answers New secret does nothing more, and a refusal that is not about the key does not ask for another key", async ({
+  page,
+  github,
+}) => {
+  const shown = parts(page);
+  await openAsOwner(page);
+  await createTheApp(page);
+  await expect(shown.install).toBeVisible();
+  const answered = Promise.withResolvers<void>();
+  const { answer } = github.hosted.github;
+  github.hosted.github.answer = async (request) => {
+    if (request.path !== "/app/hook/config") return answer(request);
+    await answered.promise;
+    return { status: 422, body: {} };
+  };
+  await press(page, shown.newSecret);
+  await expect(shown.newSecret).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  await expect(shown.newSecret).toBeFocused();
+  answered.resolve();
+
+  await expect(shown.alert).toHaveText(
+    "GitHub refused to change the webhook for a reason other than the app's key",
+  );
+  await expect(shown.newSecret).toHaveAttribute("aria-disabled", "false");
+  await expect(shown.newSecret).toBeFocused();
+  expect(github.hosted.requestsTo("/app/hook/config").length).toBe(1);
+});
+
 test("nothing holds a refused key after the owner leaves the page", async ({
   page,
   context,

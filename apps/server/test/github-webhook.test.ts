@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import { type AddressInfo, connect } from "node:net";
+import { serve } from "@hono/node-server";
 import { AuditEntry, page, problemType } from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
@@ -9,7 +11,12 @@ import { repositoryLister } from "../src/http/routes/github.ts";
 import { seal } from "../src/secret-box.ts";
 import { appFor, loopbackAllowed, secretKey, send } from "./client.ts";
 import type { FakeGitHubRequest } from "./fake-github.ts";
-import { addUser, createProject, setUpWorkspace } from "./fixtures.ts";
+import {
+  addUser,
+  createProject,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
 import {
   ageList,
   connectionOf,
@@ -23,7 +30,7 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
-import { newTask } from "./task-fixtures.ts";
+import { newTask, patchTask, written } from "./task-fixtures.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -59,6 +66,15 @@ const suiteDelivery = (headSha: string, repositoryId = 42) => ({
   repository: { id: repositoryId },
   check_suite: { head_sha: headSha, pull_requests: [] },
 });
+const statusDelivery = (headSha: string, repositoryId = 42) => ({
+  sha: headSha,
+  state: "success",
+  repository: { id: repositoryId },
+});
+const byHeadCommit = [
+  ["check_suite", suiteDelivery],
+  ["status", statusDelivery],
+] as const;
 
 function signatureOf(body: string, secret = firstSecret) {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
@@ -79,6 +95,38 @@ function watchedBody() {
       ),
   };
   return watched;
+}
+
+function slowDelivery(
+  app: Workspace["app"],
+  length: Record<string, string>,
+  remoteAddress: string,
+) {
+  const waiting = Promise.withResolvers<void>();
+  let sent = false;
+  const body = new ReadableStream({
+    pull: async (controller) => {
+      if (sent) {
+        waiting.resolve();
+        await new Promise(() => {});
+      }
+      sent = true;
+      controller.enqueue(new Uint8Array(8));
+    },
+  });
+  const headers = { ...length, "x-hub-signature-256": signatureOf("") };
+  const answer = app.request(
+    new Request(`https://resolay.test${webhookPath}`, {
+      method: "POST",
+      headers,
+      body,
+      duplex: "half",
+    } as RequestInit),
+    undefined,
+    { incoming: { socket: { remoteAddress } } },
+  );
+  const status = Promise.resolve(answer).then((response) => response.status);
+  return { status, waiting: waiting.promise };
 }
 
 async function serverWithWebhook() {
@@ -134,9 +182,9 @@ async function serverWithWebhook() {
     now: () => new Date(),
   });
   const reader = { ...access, listRepositories };
-  const storeSecret = (secret: string) =>
+  const storeSecret = (...secrets: string[]) =>
     pool.query("UPDATE github_app SET webhook_secrets = $1", [
-      seal(secretKey, JSON.stringify([secret])),
+      seal(secretKey, JSON.stringify(secrets)),
     ]);
   await storeSecret(firstSecret);
 
@@ -293,6 +341,8 @@ test("an event that Resolay does not know, another pull request and a repository
     { payload: pullDelivery(7, 99) },
     { event: "check_suite", payload: suiteDelivery(sha("c")) },
     { event: "check_suite", payload: suiteDelivery(sha("a"), 99) },
+    { event: "status", payload: statusDelivery(sha("c")) },
+    { event: "status", payload: statusDelivery(sha("a"), 99) },
   ]) {
     expect(await statusOf(delivery), JSON.stringify(delivery)).toBe(202);
   }
@@ -331,7 +381,7 @@ test("1,000 deliveries from one address for one pull request are one read, and d
     }
   };
 
-  const flood = Promise.all([sender(), sender(), sender()]);
+  const flood = Promise.all([sender(), sender()]);
   const asked = await send(app, "GET", "/api/v1/me", { as: owner });
   await flood;
   expect(await statusOf({ payload: pullDelivery(8) })).toBe(202);
@@ -367,16 +417,82 @@ test("deliveries that keep coming do not postpone the read, and a pull request i
   expect(await read()).toBe(true);
 });
 
-test("a finished check suite has the pull requests with its head commit read again", async () => {
-  const { link, statusOf, read, readsOf, pass } = await serverWithWebhook();
-  await link(7, 8);
+test.each(byHeadCommit)(
+  "a %s delivery has the pull requests with its head commit read again",
+  async (event, about) => {
+    const { link, statusOf, read, readsOf, pass } = await serverWithWebhook();
+    await link(7, 8);
 
-  const suite = { event: "check_suite", payload: suiteDelivery(sha("b")) };
-  expect(await statusOf(suite)).toBe(202);
-  await pass(2);
+    expect(await statusOf({ event, payload: about(sha("b")) })).toBe(202);
+    await pass(2);
 
-  expect([await read(), await read()]).toEqual([true, false]);
-  expect([readsOf(7), readsOf(8)]).toEqual([1, 2]);
+    expect([await read(), await read()]).toEqual([true, false]);
+    expect([readsOf(7), readsOf(8)]).toEqual([1, 2]);
+  },
+);
+
+async function relinking(setup: Setup) {
+  const { workspace, link, read, pass, statusOf } = setup;
+  const { id } = await link(8);
+  const urls = [7, 8].map(
+    (number) => `https://github.com/acme/web/pull/${number}`,
+  );
+  const change = async (body: Record<string, unknown>) =>
+    written(await patchTask(workspace, workspace.admin, id, body));
+  await change({ pullRequests: [{ url: urls[0] }] });
+  expect(await read()).toBe(true);
+  await pass(60);
+  await workspace.pool.query("UPDATE pull_request SET next_read_at = now()");
+  const gate = await heldTransaction(workspace);
+  await gate.query(
+    "SELECT FROM pull_request WHERE number = 7 FOR NO KEY UPDATE",
+  );
+  return {
+    gate,
+    unlink: () => change({ removePullRequests: urls }),
+    linkAgain: () => change({ pullRequests: urls.map((url) => ({ url })) }),
+    suite: () =>
+      statusOf({ event: "check_suite", payload: suiteDelivery(sha("c")) }),
+  };
+}
+
+test("a check suite that waits for two pull requests which leave a task and come back ends, and so does the change of the task", async () => {
+  const setup = await serverWithWebhook();
+  const { gate, unlink, linkAgain, suite } = await relinking(setup);
+
+  const answers = await runInLockOrder<unknown>(
+    setup.workspace,
+    gate,
+    suite,
+    async () => {
+      await unlink();
+      await linkAgain();
+    },
+  );
+
+  expect(answers[0]).toBe(202);
+});
+
+test("a check suite does not wait for two pull requests that a task is about to link again", async () => {
+  const setup = await serverWithWebhook();
+  const { gate, unlink, linkAgain, suite } = await relinking(setup);
+  await unlink();
+  const linking = linkAgain();
+  settledBeforeTeardown(linking);
+  await untilWaitingOnALock(setup.workspace, {
+    waiters: [linking],
+    blockedBy: gate.pid,
+  });
+
+  const answer = suite();
+  settledBeforeTeardown(answer);
+  const waits = untilWaitingOnALock(setup.workspace, {
+    waiters: [answer],
+    atLeast: 2,
+  }).then(() => "waits");
+  expect(await Promise.race([answer, waits])).toBe(202);
+  await gate.end("COMMIT");
+  await linking;
 });
 
 test("a check suite for a head commit that is not stored yet has a pull request read again whose read is under way or due", async () => {
@@ -488,13 +604,23 @@ test("a request without a connection answers 404, one without a signature in Git
   expect(await statusOf()).toBe(404);
 });
 
-test("a signed delivery that is not JSON, or names no pull request, answers 400", async () => {
+test("a signed delivery that is not JSON, or lacks the field that its event is about, answers 400", async () => {
   const { statusOf } = await serverWithWebhook();
+  const repository = { id: 42 };
 
   expect(await statusOf({ body: "payload=%7B%7D" })).toBe(400);
-  expect(await statusOf({ payload: { pull_request: { number: 7 } } })).toBe(
-    400,
-  );
+  for (const [event, payload] of [
+    ["pull_request", { pull_request: { number: 7 } }],
+    ["pull_request", { repository }],
+    ["pull_request_review", { repository, review: {} }],
+    ["check_suite", { repository, sha: sha("a") }],
+    ["status", { repository, check_suite: { head_sha: sha("a") } }],
+  ] as const) {
+    expect(
+      await statusOf({ event, payload }),
+      JSON.stringify([event, payload]),
+    ).toBe(400);
+  }
 });
 
 test("a body of 2 MiB is accepted and a larger one refused with 413, with and without a stated length", async () => {
@@ -585,7 +711,9 @@ test("a fifth delivery beside four in work answers 503 while other requests are 
   await link(7);
   const gate = await heldTransaction(workspace);
   await gate.query("SELECT FROM pull_request FOR UPDATE");
-  const four = Array.from({ length: 4 }, () => statusOf());
+  const four = ["192.0.2.1", "192.0.2.1", "192.0.2.2", "192.0.2.2"].map(
+    (peer) => statusOf({ peer }),
+  );
   four.forEach(settledBeforeTeardown);
   await untilWaitingOnALock(workspace, { waiters: four, atLeast: 4 });
 
@@ -611,42 +739,14 @@ test("a delivery whose body is not complete after 10 seconds answers 408 and lea
     vi.useRealTimers();
   });
   const { app, statusOf } = await serverWithWebhook();
-  let answered = 0;
-  const slow = (length: Record<string, string>) => {
-    const waiting = Promise.withResolvers<void>();
-    let sent = false;
-    const body = new ReadableStream({
-      pull: async (controller) => {
-        if (sent) {
-          waiting.resolve();
-          await new Promise(() => {});
-        }
-        sent = true;
-        controller.enqueue(new Uint8Array(8));
-      },
-    });
-    const headers = { ...length, "x-hub-signature-256": signatureOf("") };
-    const status = Promise.resolve(
-      app.request(
-        new Request(`https://resolay.test${webhookPath}`, {
-          method: "POST",
-          headers,
-          body,
-          duplex: "half",
-        } as RequestInit),
-      ),
-    ).then((response) => {
-      answered += 1;
-      return response.status;
-    });
-    return { status, waiting: waiting.promise };
-  };
   const four = [
     { "content-length": "16" },
     { "content-length": "16" },
     { "transfer-encoding": "chunked" },
     { "transfer-encoding": "chunked" },
-  ].map(slow);
+  ].map((length, at) => slowDelivery(app, length, `192.0.2.${at % 2}`));
+  let answered = 0;
+  for (const { status } of four) status.then(() => (answered += 1));
   await Promise.all(four.map(({ waiting }) => waiting));
 
   expect(await statusOf()).toBe(503);
@@ -658,6 +758,84 @@ test("a delivery whose body is not complete after 10 seconds answers 408 and lea
   expect(statuses).toEqual([408, 408, 408, 408]);
   expect(await statusOf()).toBe(202);
 });
+
+test.each([
+  ["an IPv4 address", "192.0.2.1", "::ffff:192.0.2.1", "::ffff:192.0.2.2"],
+  ["an IPv6 network", "2001:db8::1", "2001:db8::ffff:1", "2001:db8:0:1::1"],
+])(
+  "a third delivery beside two in work from %s answers 503, and one from another address is accepted",
+  async (_, peer, samePeer, otherPeer) => {
+    const { workspace, link, statusOf } = await serverWithWebhook();
+    await link(7);
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM pull_request FOR UPDATE");
+    const two = [statusOf({ peer }), statusOf({ peer: samePeer })];
+    two.forEach(settledBeforeTeardown);
+    await untilWaitingOnALock(workspace, { waiters: two, atLeast: 2 });
+
+    const ping = (from: string) => statusOf({ event: "ping", peer: from });
+    expect([
+      await ping(peer),
+      await ping(samePeer),
+      await ping(otherPeer),
+    ]).toEqual([503, 503, 202]);
+    await gate.end("COMMIT");
+
+    expect(await Promise.all(two)).toEqual([202, 202]);
+    expect(await ping(peer)).toBe(202);
+  },
+);
+
+test.each(["408", "413", "a broken connection"])(
+  "a delivery that ends with %s counts for its address like a wrong signature",
+  async (end) => {
+    const { app, statusOf } = await serverWithWebhook();
+    const peer = "127.0.0.1";
+    for (let sent = 0; sent < 59; sent += 1) {
+      expect(await statusOf({ secret: "wrong", peer })).toBe(401);
+    }
+    expect(await statusOf({ peer })).toBe(202);
+
+    if (end === "408") {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const slow = slowDelivery(app, { "content-length": "16" }, peer);
+      await slow.waiting;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await slow.status).toBe(408);
+      vi.useRealTimers();
+    } else if (end === "413") {
+      const headers = { "content-length": String(bodyLimit + 1) };
+      expect(await statusOf({ peer, headers })).toBe(413);
+    } else {
+      const answered = Promise.withResolvers<void>();
+      const server = serve({
+        fetch: async (request, env) => {
+          const answer = await app.fetch(request, env);
+          answered.resolve();
+          return answer;
+        },
+        port: 0,
+        hostname: peer,
+      });
+      onTestFinished(() => {
+        server.close();
+      });
+      await new Promise((resolve) => server.once("listening", resolve));
+      const socket = connect((server.address() as AddressInfo).port, peer);
+      socket.write(
+        `POST ${webhookPath} HTTP/1.1\r\nHost: resolay.test\r\nContent-Length: 16\r\nX-Hub-Signature-256: ${signatureOf("")}\r\n\r\nhalf`,
+        () => socket.destroy(),
+      );
+      await answered.promise;
+    }
+
+    expect(await statusOf({ peer })).toBe(429);
+    expect(await statusOf()).toBe(202);
+  },
+);
 
 test("only a POST to the exact path is a delivery, from any origin, and the web app does not answer there", async () => {
   const { app, statusOf } = await serverWithWebhook();
@@ -749,55 +927,82 @@ test("a new secret goes to GitHub with the address of the webhook, is never show
   expect(shown).not.toContain(firstSecret);
 });
 
-test("when GitHub does not confirm a new secret both stay valid, and the next attempt sends the same one", async () => {
-  const { hosted, clock, webhooks, newSecret, statusOf, app, owner } =
-    await serverWithWebhook();
-  const answer = hosted.github.answer;
-  for (const [status, slug] of [
-    [500, "github-unavailable"],
-    [422, "github-refused"],
-  ] as const) {
-    hosted.github.answer = async (request) => {
-      await answer(request);
-      return { status, body: {} };
-    };
-    expect((await newSecret()).body).toMatchObject({ type: problemType(slug) });
-  }
-  const secret = webhooks[0]?.secret ?? "";
-  clock.ahead += 2 * hour;
-  expect([await statusOf(), await statusOf({ secret })]).toEqual([202, 202]);
-  const changes = "/api/v1/audit-entries?type=githubSecretChange";
-  const audit = await send(app, "GET", changes, { as: owner });
-  expect(audit.body).toMatchObject({ data: [] });
+const starts = [
+  ["one secret", [firstSecret], 202],
+  ["no secret", [], 401],
+] as const;
 
-  hosted.github.answer = answer;
-  expect((await newSecret()).status).toBe(204);
-  expect(new Set(webhooks.map((sent) => sent.secret))).toEqual(
-    new Set([secret]),
-  );
-  clock.ahead += hour;
-  expect([await statusOf(), await statusOf({ secret })]).toEqual([401, 202]);
-});
+test.each(starts)(
+  "with %s at the start, an attempt that GitHub does not confirm is sent again, and the one after makes a new secret",
+  async (_, stored, before) => {
+    const setup = await serverWithWebhook();
+    const { hosted, clock, webhooks, newSecret, statusOf, app, owner } = setup;
+    await setup.storeSecret(...stored);
+    const answer = hosted.github.answer;
+    for (const [status, slug] of [
+      [500, "github-unavailable"],
+      [401, "github-refused"],
+      [422, "github-refused"],
+    ] as const) {
+      hosted.github.answer = async (request) => {
+        await answer(request);
+        return { status, body: {} };
+      };
+      const { body } = await newSecret();
+      expect(body).toMatchObject({ type: problemType(slug) });
+      expect((body as { detail?: string }).detail, String(status)).toBe(
+        status === 422
+          ? "GitHub refused to change the webhook for a reason other than the app's key"
+          : undefined,
+      );
+    }
+    const secret = webhooks[0]?.secret ?? "";
+    clock.ahead += 2 * hour;
+    expect([await statusOf(), await statusOf({ secret })]).toEqual([
+      before,
+      202,
+    ]);
+    const changes = "/api/v1/audit-entries?type=githubSecretChange";
+    const audit = await send(app, "GET", changes, { as: owner });
+    expect(audit.body).toMatchObject({ data: [] });
 
-test("two owners who ask for a new secret at once give GitHub the same one", async () => {
-  const setup = await serverWithWebhook();
-  const { clock, webhooks, newSecret, statusOf } = setup;
-  const change = holdFirst(setup, "/app/hook/config");
-  const first = newSecret();
-  await change.arrived;
+    hosted.github.answer = answer;
+    expect((await newSecret()).status).toBe(204);
+    expect(new Set(webhooks.map((sent) => sent.secret))).toEqual(
+      new Set([secret]),
+    );
+    clock.ahead += hour;
+    expect([await statusOf(), await statusOf({ secret })]).toEqual([401, 202]);
+    expect((await newSecret()).status).toBe(204);
+    expect(webhooks.at(-1)?.secret).not.toBe(secret);
+  },
+);
 
-  expect((await newSecret()).status).toBe(204);
-  change.release();
-  expect((await first).status).toBe(204);
+test.each(starts)(
+  "with %s at the start, two owners who ask for a new secret at once give GitHub the same one, and the next attempt makes another",
+  async (_, stored) => {
+    const setup = await serverWithWebhook();
+    const { clock, webhooks, newSecret, statusOf } = setup;
+    await setup.storeSecret(...stored);
+    const change = holdFirst(setup, "/app/hook/config");
+    const first = newSecret();
+    await change.arrived;
 
-  expect(webhooks).toHaveLength(2);
-  const secret = webhooks[0]?.secret ?? "";
-  expect(webhooks[1]?.secret).toBe(secret);
-  clock.ahead += hour;
-  expect([await statusOf(), await statusOf({ secret })]).toEqual([401, 202]);
-});
+    expect((await newSecret()).status).toBe(204);
+    change.release();
+    expect((await first).status).toBe(204);
 
-test("a secret that GitHub confirms after a newer one stays valid beside it", async () => {
+    expect(webhooks).toHaveLength(2);
+    const secret = webhooks[0]?.secret ?? "";
+    expect(webhooks[1]?.secret).toBe(secret);
+    clock.ahead += hour;
+    expect([await statusOf(), await statusOf({ secret })]).toEqual([401, 202]);
+    expect((await newSecret()).status).toBe(204);
+    expect(webhooks[2]?.secret).not.toBe(secret);
+  },
+);
+
+test("a secret that GitHub confirms after a newer one stays valid beside it until the next attempt, which makes a new one", async () => {
   const setup = await serverWithWebhook();
   const { clock, webhooks, newSecret, statusOf } = setup;
   const change = holdFirst(setup, "/app/hook/config");
@@ -816,6 +1021,16 @@ test("a secret that GitHub confirms after a newer one stays valid beside it", as
     await statusOf({ secret: late }),
     await statusOf({ secret: newest }),
   ]).toEqual([401, 202, 202]);
+
+  expect((await newSecret()).status).toBe(204);
+  const next = webhooks[3]?.secret ?? "";
+  expect([late, newest]).not.toContain(next);
+  clock.ahead += hour;
+  expect([
+    await statusOf({ secret: late }),
+    await statusOf({ secret: newest }),
+    await statusOf({ secret: next }),
+  ]).toEqual([401, 401, 202]);
 });
 
 test("an owner who is demoted while the request for a new secret waits gives GitHub none", async () => {

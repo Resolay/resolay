@@ -12977,6 +12977,7 @@
               "null"
             ],
             "format": "date-time",
+            "default": null,
             "description": "When the last webhook delivery with a valid signature came, up to a minute late. Null before the first one."
           },
           "repositories": {
@@ -12993,7 +12994,6 @@
           "account",
           "installed",
           "listedAt",
-          "lastDeliveryAt",
           "repositories"
         ]
       },
@@ -28611,7 +28611,7 @@
             }
           },
           "422": {
-            "description": "github-refused: GitHub did not accept the app's key, or the server cannot open it.",
+            "description": "github-refused: GitHub did not accept the app's key, or the server cannot open it. With `detail`, GitHub refused to change the webhook for a reason other than the key.",
             "content": {
               "application/problem+json": {
                 "schema": {

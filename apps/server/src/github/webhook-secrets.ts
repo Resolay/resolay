@@ -7,11 +7,12 @@ const keptAfterReplacementMs = 60 * 60_000;
 const WebhookSecret = z.object({
   secret: z.string(),
   endsAt: z.number().nullable(),
+  pending: z.boolean().default(false),
 });
 const WebhookSecrets = z.array(
   z
     .string()
-    .transform((secret) => ({ secret, endsAt: null }))
+    .transform((secret) => ({ secret, endsAt: null, pending: false }))
     .or(WebhookSecret),
 );
 type WebhookSecret = z.infer<typeof WebhookSecret>;
@@ -29,10 +30,10 @@ function validSecrets(
 
 export function withPendingSecret(key: SecretKey, sealed: Buffer, now: number) {
   const secrets = validSecrets(key, sealed, now);
-  const [newest, ...older] = secrets.filter(({ endsAt }) => endsAt === null);
-  if (newest && older.length > 0) return { secret: newest.secret, sealed };
+  const waiting = secrets.find(({ pending }) => pending);
+  if (waiting) return { secret: waiting.secret, sealed };
   const secret = randomBytes(32).toString("hex");
-  const all = [{ secret, endsAt: null }, ...secrets];
+  const all = [{ secret, endsAt: null, pending: true }, ...secrets];
   return { secret, sealed: seal(key, JSON.stringify(all)) };
 }
 
@@ -44,10 +45,10 @@ export function withSecretInUse(
 ): Buffer {
   const secrets = validSecrets(key, sealed, now);
   const at = secrets.findIndex(({ secret }) => secret === used);
-  const kept = secrets.map(({ secret, endsAt }, index) => {
-    if (index < at) return { secret, endsAt };
-    const end = endsAt ?? now + keptAfterReplacementMs;
-    return { secret, endsAt: index === at ? null : end };
+  const kept = secrets.map((entry, index) => {
+    if (index < at) return entry;
+    const end = entry.endsAt ?? now + keptAfterReplacementMs;
+    return { ...entry, endsAt: index === at ? null : end, pending: false };
   });
   return seal(key, JSON.stringify(kept));
 }

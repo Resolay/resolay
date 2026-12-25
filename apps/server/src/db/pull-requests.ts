@@ -114,24 +114,25 @@ export async function claimPullRequest(db: Database) {
   });
 }
 
-export async function wantReads(
-  db: Queryable,
-  repositoryId: number,
-  number: number | undefined,
-  headSha: string | undefined,
-): Promise<void> {
-  const { id, owner, name, nextReadAt, readAt } = pullRequest;
+export type ReadHint = { repositoryId: number } & (
+  | { number: number }
+  | { headSha: string }
+);
+
+export async function wantReads(db: Queryable, hint: ReadHint): Promise<void> {
+  const { repositoryId } = hint;
+  const { id, nextReadAt, readAt } = pullRequest;
   const affected =
-    number === undefined
-      ? sql`(${pullRequest.headSha} = ${headSha ?? null} OR ${nextReadAt} <= now())`
-      : eq(pullRequest.number, number);
+    "number" in hint
+      ? eq(pullRequest.number, hint.number)
+      : sql`(${pullRequest.headSha} = ${hint.headSha} OR ${nextReadAt} <= now())`;
   const hinted = db
     .select({ id })
     .from(pullRequest)
     .where(
-      sql`${pullRequest.githubRepositoryId} = ${repositoryId} AND EXISTS (SELECT 1 FROM ${githubRepository} WHERE ${githubRepository.githubId} = ${repositoryId}) AND ${affected}`,
+      sql`${pullRequest.githubRepositoryId} = ${repositoryId} AND EXISTS (SELECT 1 FROM ${githubRepository} WHERE ${githubRepository.githubId} = ${repositoryId}) AND ${linked} AND ${affected}`,
     )
-    .orderBy(asc(owner), asc(name), asc(pullRequest.number))
+    .orderBy(asc(id))
     .for("no key update");
   await db
     .update(pullRequest)

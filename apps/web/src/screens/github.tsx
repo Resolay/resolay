@@ -314,7 +314,8 @@ function Webhook({ lastDeliveryAt }: Pick<GitHubConnection, "lastDeliveryAt">) {
           ? "No signed delivery has arrived yet."
           : `Last signed delivery: ${shownTime(lastDeliveryAt)}.`}
       </p>
-      {isProblem(replace.error, "github-refused") ? (
+      {isProblem(replace.error, "github-refused") &&
+      replace.error.problem.detail === undefined ? (
         <FormAlert>
           GitHub did not accept the app's key, or this server cannot open it, so
           the secret was not replaced. Replace the key above, then try again.
@@ -324,7 +325,15 @@ function Webhook({ lastDeliveryAt }: Pick<GitHubConnection, "lastDeliveryAt">) {
       )}
       {replace.isSuccess ? <SecretReplaced /> : null}
       <div>
-        <Button onClick={() => replace.mutate(undefined)}>New secret</Button>
+        <Button
+          aria-disabled={replace.isPending}
+          className="aria-disabled:opacity-50"
+          onClick={() => {
+            if (!replace.isPending) replace.mutate(undefined);
+          }}
+        >
+          New secret
+        </Button>
       </div>
     </Section>
   );

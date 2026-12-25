@@ -155,6 +155,7 @@ test("the manifest asks for four read permissions and four events, keeps the web
       "pull_request",
       "pull_request_review",
       "check_suite",
+      "status",
       "repository",
     ],
   });

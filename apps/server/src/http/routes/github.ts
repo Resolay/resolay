@@ -194,6 +194,7 @@ export function registerGitHubRoutes(
         "pull_request",
         "pull_request_review",
         "check_suite",
+        "status",
         "repository",
       ],
     });
@@ -301,8 +302,17 @@ export function registerGitHubRoutes(
     if (!added) return problem(c, "not-found");
     const url = new URL(githubWebhookPath, publicUrl).href;
     const app = { clientId, privateKey };
-    const failure = failureOf(await github.setWebhook(app, { url, secret }));
-    if (failure) return problem(c, failed("webhook secret", failure));
+    const answer = await github.setWebhook(app, { url, secret });
+    const failure = failureOf(answer);
+    if (failure) {
+      const slug = failed("webhook secret", failure);
+      const aboutKey = answer.kind !== "answered" || answer.status === 401;
+      const detail =
+        "GitHub refused to change the webhook for a reason other than the app's key";
+      return slug === "github-refused" && !aboutKey
+        ? problem(c, slug, { detail })
+        : problem(c, slug);
+    }
     const replaced = await db.transaction(async (tx) => {
       const written = await changeWebhookSecrets(tx, appId, (sealed) =>
         withSecretInUse(secretKey, sealed, secret, now().getTime()),

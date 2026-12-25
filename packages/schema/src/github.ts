@@ -31,7 +31,7 @@ export const GitHubConnection = z
       description:
         "When the last list that GitHub answered began. Null before the first one.",
     }),
-    lastDeliveryAt: z.iso.datetime().nullable().openapi({
+    lastDeliveryAt: z.iso.datetime().nullable().default(null).openapi({
       description:
         "When the last webhook delivery with a valid signature came, up to a minute late. Null before the first one.",
     }),
@@ -185,7 +185,9 @@ export const replaceGitHubWebhookSecretRoute = createRoute({
     },
     ...refusals,
     404: notConnectedResponse,
-    422: refusedResponse("app's key, or the server cannot open it"),
+    422: refusedResponse(
+      "app's key, or the server cannot open it. With `detail`, GitHub refused to change the webhook for a reason other than the key",
+    ),
     502: unavailableResponse,
   },
 });

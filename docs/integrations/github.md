@@ -28,7 +28,7 @@ Everyone who can read a task sees the title and state of its pull requests from 
 
 ## What the app may do
 
-The app has read access to four repository permissions: Metadata, Pull requests, Checks, and Commit statuses. It asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, and Repository. Its webhook is inactive until you turn it on, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
+The app has read access to four repository permissions: Metadata, Pull requests, Checks, and Commit statuses. It asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, Status, and Repository. Its webhook is inactive until you turn it on, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
 
 ## When you come back and nothing is connected
 
@@ -48,23 +48,23 @@ The server reads open pull requests every 5 minutes. With the webhook, GitHub te
 
 1. Let `POST /integrations/github/webhook` through your firewall or access proxy without a sign-in, and no other path.
 2. In Resolay, open **Settings > Administration > GitHub** and choose **New secret**. The server gives GitHub a new secret and the address of the webhook.
-3. In the app's settings on GitHub, under **Webhook**, select **Active**. Keep the SSL verification on, and save.
+3. In the [app's settings on GitHub](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration), under **Webhook**, select **Active**. Keep the SSL verification on, and save.
 4. Push to a linked pull request, or close and reopen it. In Resolay, choose **Read again**. The page then says when the last signed delivery came. It can be up to a minute behind.
 
 A delivery only says what to read again. The server reads the pull request or the list of repositories from GitHub and stores nothing else from the delivery. GitHub does not repeat a delivery that failed, and the regular reads bring that change.
 
 GitHub shows the answer to each delivery under **Advanced** in the app's settings:
 
-| Answer | Why                                                                                                                       |
-| ------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `202`  | The signature is right.                                                                                                   |
-| `400`  | The delivery is not JSON. Choose **New secret**, which also sets the format.                                              |
-| `401`  | The signature does not match. Choose **New secret**.                                                                      |
-| `404`  | The server is not connected to GitHub.                                                                                    |
-| `408`  | The delivery did not arrive completely within 10 seconds.                                                                 |
-| `413`  | The delivery is larger than 2 MiB.                                                                                        |
-| `429`  | The address sent 60 wrong signatures within an hour. Choose **New secret**. The address can deliver again after a minute. |
-| `503`  | The server is working on four other deliveries.                                                                           |
+| Answer | Why                                                                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `202`  | The signature is right.                                                                                                                                                        |
+| `400`  | The delivery is not JSON, or lacks a field that the server needs. Choose **New secret**, which also sets the format.                                                           |
+| `401`  | The signature does not match. Choose **New secret**.                                                                                                                           |
+| `404`  | The server is not connected to GitHub.                                                                                                                                         |
+| `408`  | The delivery did not arrive completely within 10 seconds.                                                                                                                      |
+| `413`  | The delivery is larger than 2 MiB.                                                                                                                                             |
+| `429`  | The address sent 60 deliveries with a wrong signature, a `408`, a `413` or a broken connection. One more fits each minute. If the signatures are wrong, choose **New secret**. |
+| `503`  | The server is working on four other deliveries, or on two from the same address.                                                                                               |
 
 ## Replace the webhook secret
 
