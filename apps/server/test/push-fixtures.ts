@@ -21,10 +21,15 @@ export type Person = {
 
 export type PushWorkspace = Workspace & { pushService: Receiver };
 
-export async function pushWorkspace(): Promise<PushWorkspace> {
-  const workspace = await setUpWorkspace();
+export async function withPush<Served extends Workspace>(
+  workspace: Served,
+): Promise<Served & { pushService: Receiver }> {
   await preparePushKeys(database(workspace.pool), secretKey);
   return { ...workspace, pushService: await startReceiver() };
+}
+
+export async function pushWorkspace(): Promise<PushWorkspace> {
+  return withPush(await setUpWorkspace());
 }
 
 export async function pushPerson(
@@ -42,8 +47,10 @@ export async function pushPerson(
 export async function signIn(
   workspace: Workspace,
   { handle }: Person,
+  inABrowserWith: Credentials = { kind: "anonymous" },
 ): Promise<Credentials> {
   const sent = await send(workspace.app, "POST", "/api/v1/auth/login", {
+    as: inABrowserWith,
     body: { email: `${handle}@example.test`, password: memberPassword },
   });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
