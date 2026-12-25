@@ -27,7 +27,14 @@ import {
   subscribe,
 } from "./push-fixtures.ts";
 import { type Receiver, startReceiver } from "./receiver.ts";
-import { act, inboxOf, newTask, patchTask, written } from "./task-fixtures.ts";
+import {
+  act,
+  inboxOf,
+  newTask,
+  patchTask,
+  statusIdOf,
+  written,
+} from "./task-fixtures.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -697,4 +704,137 @@ test("when review and checks change in one read, the holder gets the Priority ch
   expect(await inboxOf(workspace, subscriber.credentials)).toMatchObject([
     { type: "pullRequestChangesRequested", inboxTab: "other" },
   ]);
+});
+
+test("without SMTP, an unread failed-checks entry older than the email digest delay still blocks the same commit but lets a later failing commit send a second push", async () => {
+  const ctx = await setUpAllChannels();
+  const { workspace, team, holder } = ctx;
+  await newTask(workspace, workspace.admin, {
+    projectId: team.id,
+    title: "Push without SMTP",
+    assigneeId: holder.id,
+    pullRequests: [{ url: web }],
+  });
+  const dispatchWithoutEmail = () => dispatchOnce(dispatcherFor(workspace));
+  expect(await ctx.read()).toBe(true);
+  await dispatchWithoutEmail();
+  await act(
+    workspace,
+    holder.credentials,
+    "POST",
+    `/api/v1/notifications/${(await inboxOf(workspace, holder.credentials))[0]?.id}/archive`,
+  );
+  ctx.clearMailAndPush();
+
+  ctx.change({ head: sha("a"), runs: [failed] });
+  expect(await ctx.read()).toBe(true);
+  await dispatchWithoutEmail();
+  expect(
+    payloadsFor(workspace.pushService.received, ctx.holderDevice),
+  ).toHaveLength(1);
+
+  ctx.change({ head: sha("b"), runs: [passed] });
+  expect(await ctx.read()).toBe(true);
+  ctx.change({ head: sha("b"), runs: [failed] });
+  expect(await ctx.read()).toBe(true);
+  await dispatchWithoutEmail();
+  expect(
+    payloadsFor(workspace.pushService.received, ctx.holderDevice),
+  ).toHaveLength(1);
+
+  await workspace.pool.query(
+    "UPDATE notification SET created_at = now() - interval '16 minutes' WHERE user_id = $1 AND type = 'pullRequestChecksFailed'",
+    [holder.id],
+  );
+
+  ctx.change({ head: sha("a"), runs: [passed] });
+  expect(await ctx.read()).toBe(true);
+  ctx.change({ head: sha("a"), runs: [failed] });
+  expect(await ctx.read()).toBe(true);
+  await dispatchWithoutEmail();
+  expect(
+    payloadsFor(workspace.pushService.received, ctx.holderDevice),
+  ).toHaveLength(1);
+
+  ctx.change({ head: sha("c"), runs: [passed] });
+  expect(await ctx.read()).toBe(true);
+  ctx.change({ head: sha("c"), runs: [failed] });
+  expect(await ctx.read()).toBe(true);
+  await dispatchWithoutEmail();
+  expect(
+    payloadsFor(workspace.pushService.received, ctx.holderDevice),
+  ).toHaveLength(2);
+});
+
+test("an archived task sends no pull request notification to people, while a completed task keeps them", async () => {
+  const ctx = await setUpAllChannels();
+  const { workspace, team, holder, subscriber } = ctx;
+  const archivedTask = await newTask(workspace, subscriber.credentials, {
+    projectId: team.id,
+    title: "Archived work",
+    assigneeId: holder.id,
+    pullRequests: [{ url: web }],
+  });
+  const completedTask = await newTask(workspace, subscriber.credentials, {
+    projectId: team.id,
+    title: "Completed work",
+    assigneeId: holder.id,
+    pullRequests: [{ url: web }],
+  });
+  const doneId = await statusIdOf(workspace, team.key, "completed");
+  written(
+    await patchTask(workspace, workspace.admin, completedTask.id, {
+      statusId: doneId,
+    }),
+  );
+  const archived = await send(
+    workspace.app,
+    "POST",
+    `/api/v1/tasks/${archivedTask.id}/archive`,
+    { as: workspace.admin },
+  );
+  expect(archived.status).toBe(200);
+  expect(await ctx.read()).toBe(true);
+  await ctx.dispatch();
+  for (const user of [holder, subscriber]) {
+    for (const item of await inboxOf(workspace, user.credentials)) {
+      await act(
+        workspace,
+        user.credentials,
+        "POST",
+        `/api/v1/notifications/${item.id}/archive`,
+      );
+    }
+  }
+  ctx.clearMailAndPush();
+
+  ctx.change({ reviews: [approved], runs: [failed] });
+  expect(await ctx.read()).toBe(true);
+  await ctx.dispatch();
+
+  expect(await inboxOf(workspace, holder.credentials)).toMatchObject([
+    {
+      type: "pullRequestChecksFailed",
+      inboxTab: "priority",
+      task: { id: completedTask.id },
+    },
+  ]);
+  expect(await inboxOf(workspace, subscriber.credentials)).toMatchObject([
+    {
+      type: "pullRequestApproved",
+      inboxTab: "other",
+      task: { id: completedTask.id },
+    },
+  ]);
+  expect(
+    payloadsFor(workspace.pushService.received, ctx.holderDevice),
+  ).toMatchObject([{ title: "ENG-2 Completed work" }]);
+  expect(
+    payloadsFor(workspace.pushService.received, ctx.subscriberDevice),
+  ).toMatchObject([{ title: "ENG-2 Completed work" }]);
+  const holderMail = ctx.smtp.received.find(({ to }) =>
+    to.includes("holder@example.test"),
+  );
+  expect(holderMail?.raw).toContain("ENG-2 Completed work");
+  expect(holderMail?.raw).not.toContain("ENG-1 Archived work");
 });

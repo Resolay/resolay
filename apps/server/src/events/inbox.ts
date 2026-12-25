@@ -10,6 +10,7 @@ import {
 } from "../db/schema.ts";
 import { lockTaskRows } from "../db/tasks.ts";
 import { addressOf } from "../domain/pull-requests.ts";
+import { emailDigestDelaySeconds } from "../email/digest.ts";
 import { type NewNotification, queuePushDeliveries } from "../push/fan-out.ts";
 import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
 import { publicTeamIds, viewerOf } from "./viewer.ts";
@@ -46,7 +47,8 @@ async function checksFailureState(
       SELECT 1 FROM ${notification}
       WHERE user_id = ${userId} AND task_id = ${taskId}
         AND type = 'pullRequestChecksFailed' AND pull_request_url = ${url}
-        AND ((read_at IS NULL AND archived_at IS NULL AND emailed_at IS NULL)
+        AND ((read_at IS NULL AND archived_at IS NULL AND emailed_at IS NULL
+            AND created_at > now() - make_interval(secs => ${emailDigestDelaySeconds}))
           OR pull_request_head_sha = (SELECT head_sha FROM pr))
     ) AS skip`,
   );

@@ -13,7 +13,7 @@ import {
   withTeamId,
   withVisibleTeamId,
 } from "@resolay/schema";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import {
   type Database,
@@ -186,9 +186,27 @@ async function inboxRecipientsPerEvent(
     tx,
     drafted.flat().map((recipient) => recipient.userId),
   );
-  return drafted.map((recipients) =>
-    recipients.filter((recipient) => people.has(recipient.userId)),
+  const prIds = events.flatMap((each) =>
+    each.type === "pull_request.updated" && each.taskId ? [each.taskId] : [],
   );
+  const archived = new Set(
+    prIds.length === 0
+      ? []
+      : (
+          await tx
+            .select({ id: task.id })
+            .from(task)
+            .where(and(inArray(task.id, prIds), isNotNull(task.archivedAt)))
+        ).map((row) => row.id),
+  );
+  return drafted.map((recipients, index) => {
+    const each = events[index];
+    return each?.type === "pull_request.updated" &&
+      each.taskId &&
+      archived.has(each.taskId)
+      ? []
+      : recipients.filter((recipient) => people.has(recipient.userId));
+  });
 }
 
 async function appendEvents(
