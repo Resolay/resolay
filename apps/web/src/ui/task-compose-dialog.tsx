@@ -422,6 +422,16 @@ export function TaskComposeDialog({
               retryStatuses={() => void statuses?.refetch()}
               retryMembers={() => void members?.refetch()}
             />
+            <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
+              Due date
+              <input
+                type="date"
+                value={draft.dueOn ?? ""}
+                onChange={(event) =>
+                  edit({ dueOn: event.target.value || null })
+                }
+              />
+            </label>
             <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
               <SelectField
                 label="Project"

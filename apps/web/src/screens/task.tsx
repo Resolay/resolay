@@ -41,6 +41,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   actorsQuery,
   agentsQuery,
@@ -69,6 +70,7 @@ import {
   keptCommentDraft,
   restoreCommentDraft,
 } from "../comment-draft.ts";
+import { calendarDay, shortDay } from "../due.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
 import {
@@ -378,13 +380,16 @@ function Properties({
   mentions: MentionSource;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [picker, setPicker] = useState<"status" | "priority" | null>(null);
+  const [picker, setPicker] = useState<"status" | "priority" | "due" | null>(
+    null,
+  );
   const write = useTaskWrite(task, project);
   usePageCommands(task.identifier, () =>
     (
       [
         ["status", "Change status…"],
         ["priority", "Change priority…"],
+        ["due", "Change due date…"],
       ] as const
     ).map(([name, label]) => ({
       id: `change-${name}`,
@@ -395,7 +400,7 @@ function Properties({
       },
     })),
   );
-  const pickerState = (name: "status" | "priority") => ({
+  const pickerState = (name: "status" | "priority" | "due") => ({
     open: picker === name,
     onOpenChange: (open: boolean) => setPicker(open ? name : null),
   });
@@ -450,6 +455,13 @@ function Properties({
             />
           </MenuContent>
         </Menu>
+      </Property>
+      <Property label="Due date">
+        <DueDateField
+          dueOn={task.dueOn}
+          {...pickerState("due")}
+          onChange={(dueOn) => write.mutate(() => ({ dueOn }))}
+        />
       </Property>
       <Property label="Assignee">
         <Menu>
@@ -514,6 +526,72 @@ function Properties({
         />
       </div>
     </DetailDisclosure>
+  );
+}
+
+function DueDateField({
+  dueOn,
+  open,
+  onOpenChange,
+  onChange,
+}: {
+  dueOn: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: (dueOn: string | null) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const shown =
+    dueOn === null ? "No due date" : shortDay(dueOn, calendarDay(new Date()));
+  if (open) {
+    return (
+      <input
+        ref={(input) => input?.focus()}
+        type="date"
+        aria-label="Due date"
+        className={pickerTrigger}
+        defaultValue={dueOn ?? ""}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== "Escape") return;
+          event.preventDefault();
+          const input = event.currentTarget;
+          if (event.key === "Escape") input.value = input.defaultValue;
+          flushSync(() => input.blur());
+          trigger.current?.focus();
+        }}
+        onBlur={({ currentTarget: input }) => {
+          onOpenChange(false);
+          if (!input.validity.badInput && input.value !== input.defaultValue)
+            onChange(input.value || null);
+        }}
+      />
+    );
+  }
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={`Due date: ${shown}`}
+        className={pickerTrigger}
+        onClick={() => onOpenChange(true)}
+      >
+        {shown}
+      </button>
+      {dueOn === null ? null : (
+        <button
+          type="button"
+          aria-label="Clear due date"
+          className="hit-area shrink-0 px-2"
+          onClick={() => {
+            trigger.current?.focus();
+            onChange(null);
+          }}
+        >
+          ×
+        </button>
+      )}
+    </div>
   );
 }
 

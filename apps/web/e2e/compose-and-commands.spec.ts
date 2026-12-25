@@ -1003,6 +1003,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
     "Archive task",
     "Change status…",
     "Change priority…",
+    "Change due date…",
     "Link pull request…",
     "Subscribe",
     "Copy git branch name",

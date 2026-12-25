@@ -1,0 +1,235 @@
+import { randomBytes } from "node:crypto";
+import {
+  createProjectRoute,
+  createTaskRoute,
+  getTaskRoute,
+  listStatusesRoute,
+} from "@resolay/schema";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+
+test.use({ timezoneId: "Asia/Tokyo", locale: "en-US" });
+
+async function team() {
+  const { api } = await workspace();
+  const key = `D${randomBytes(3).toString("hex").toUpperCase()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Dates ${key}` },
+  });
+  const reader = await newReader(api, project);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key },
+  });
+  const newTask = async (
+    title: string,
+    dueOn: string | null,
+    status?: string,
+  ) => {
+    const statusId = statuses.find((each) => each.name === status)?.id;
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title,
+        dueOn,
+        assigneeId: reader.user.id,
+        ...(statusId === undefined ? {} : { statusId }),
+      },
+    });
+    return task;
+  };
+  const stored = async (id: string) =>
+    (await api.request(getTaskRoute, { params: { ref: id }, query: {} })).dueOn;
+  return { project, reader, newTask, stored };
+}
+
+async function open(page: Page, path: string) {
+  await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+function patchesOf(page: Page): unknown[] {
+  const bodies: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") bodies.push(request.postDataJSON());
+  });
+  return bodies;
+}
+
+const dueButton = (page: Page) =>
+  page.getByRole("button", { name: /^Due date: / });
+
+const dueInput = (page: Page) => page.getByLabel("Due date", { exact: true });
+
+test("the due date is set, changed and cleared by keyboard, and nothing is saved until it is confirmed", async ({
+  page,
+}) => {
+  const { reader, newTask, stored } = await team();
+  const task = await newTask("Prune the pear tree", null);
+  await signIn(page, reader.credentials);
+  await open(page, `/tasks/${task.identifier}`);
+  const patches = patchesOf(page);
+  await expect(dueButton(page)).toHaveText("No due date");
+
+  await dueButton(page).press("Enter");
+  await expect(dueInput(page)).toBeFocused();
+  await page.keyboard.type("0115202");
+  await expect(dueInput(page)).toHaveValue("0202-01-15");
+  expect(patches).toEqual([]);
+  await page.keyboard.type("7");
+  await expect(dueInput(page)).toHaveValue("2027-01-15");
+  expect(patches).toEqual([]);
+  await page.keyboard.press("Enter");
+  await expect(dueButton(page)).toHaveText("Jan 15, 2027");
+  await expect(dueButton(page)).toBeFocused();
+  expect(patches).toEqual([{ dueOn: "2027-01-15" }]);
+
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill("due date");
+  await expect(
+    menu.getByRole("option", { selected: true }),
+  ).toHaveAccessibleName("Change due date…");
+  await page.keyboard.press("Enter");
+  await expect(dueInput(page)).toBeFocused();
+  await page.keyboard.type("12312026");
+  await page.keyboard.press("Escape");
+  await expect(dueButton(page)).toHaveText("Jan 15, 2027");
+  await expect(dueButton(page)).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(dueInput(page)).toBeFocused();
+  await page.keyboard.type("12312026");
+  await page.getByRole("heading", { name: "Activity" }).click();
+  await expect(dueButton(page)).toHaveText("Dec 31");
+  await expect.poll(() => stored(task.id)).toBe("2026-12-31");
+
+  await page.getByRole("button", { name: "Clear due date" }).press("Enter");
+  await expect(dueButton(page)).toHaveText("No due date");
+  await expect(dueButton(page)).toBeFocused();
+  await expect.poll(() => stored(task.id)).toBeNull();
+  expect(patches).toEqual([
+    { dueOn: "2027-01-15" },
+    { dueOn: "2026-12-31" },
+    { dueOn: null },
+  ]);
+});
+
+test("a refused due date keeps the saved one and says why", async ({
+  page,
+}) => {
+  const { reader, newTask } = await team();
+  const task = await newTask("Mow the meadow", "2027-02-01");
+  await signIn(page, reader.credentials);
+  await open(page, `/tasks/${task.identifier}`);
+  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: {
+            type: "urn:resolay:problem:forbidden",
+            title: "Not allowed here",
+            status: 403,
+          },
+        })
+      : route.fallback(),
+  );
+
+  await dueButton(page).click();
+  await dueInput(page).fill("2027-03-01");
+  await dueInput(page).press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(dueButton(page)).toHaveText("Feb 1, 2027");
+});
+
+test.describe("at 390 pixels by touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("the due date is set, changed and cleared", async ({ page }) => {
+    const { reader, newTask, stored } = await team();
+    const task = await newTask("Stack the firewood", null);
+    await signIn(page, reader.credentials);
+    await open(page, `/tasks/${task.identifier}`);
+    await page.getByRole("button", { name: "Properties" }).tap();
+
+    for (const [day, shown] of [
+      ["2026-12-28", "Dec 28"],
+      ["2027-01-04", "Jan 4, 2027"],
+    ] as const) {
+      await dueButton(page).tap();
+      await dueInput(page).fill(day);
+      await page.getByRole("heading", { name: "Activity" }).tap();
+      await expect(dueButton(page)).toHaveText(shown);
+      await expect.poll(() => stored(task.id)).toBe(day);
+    }
+    await expectNoHorizontalScroll(page);
+    await page.getByRole("button", { name: "Clear due date" }).tap();
+    await expect(dueButton(page)).toHaveText("No due date");
+    await expect.poll(() => stored(task.id)).toBeNull();
+  });
+});
+
+test("list, board and My tasks show the date only where there is one, and mark overdue and soon but not finished tasks", async ({
+  page,
+}) => {
+  const { project, reader, newTask } = await team();
+  const expected = [
+    [await newTask("Overdue", "2026-12-25", "Todo"), "overdue Dec 25"],
+    [await newTask("Today", "2026-12-26", "Todo"), "due soon Dec 26"],
+    [await newTask("Week", "2027-01-02", "Todo"), "due soon Jan 2, 2027"],
+    [await newTask("Later", "2027-01-03", "Todo"), "due Jan 3, 2027"],
+    [await newTask("Done", "2026-12-01", "Done"), "due Dec 1"],
+    [await newTask("Canceled", "2026-12-01", "Canceled"), "due Dec 1"],
+  ] as const;
+  const undated = await newTask("Undated", null, "Todo");
+  await signIn(page, reader.credentials);
+  const row = (identifier: string) =>
+    page
+      .getByRole("main")
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: identifier }) });
+  const shows = async (rows: typeof expected | (typeof expected)[number][]) => {
+    for (const [task, words] of rows) {
+      const time = row(task.identifier).locator("time");
+      await expect(time.locator("xpath=..")).toHaveText(words);
+      await expect(
+        row(task.identifier).getByRole("link"),
+      ).toHaveAccessibleDescription(new RegExp(words));
+    }
+    await expect(row(undated.identifier)).toBeVisible();
+    await expect(row(undated.identifier).locator("time")).toHaveCount(0);
+  };
+
+  await open(page, `/teams/${project.key}`);
+  await shows(expected);
+  await page.getByRole("button", { name: "Display options" }).click();
+  await page.getByRole("menuitemradio", { name: "Board" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
+  await shows(expected);
+  await open(page, "/my-tasks/assigned");
+  await shows(expected.slice(0, 4));
+});
+
+test("a new task takes the due date of the dialog, which its draft keeps", async ({
+  page,
+}) => {
+  const { project, reader, newTask } = await team();
+  await newTask("Sharpen the shears", null);
+  await signIn(page, reader.credentials);
+  await open(page, `/teams/${project.key}`);
+  const dialog = page.getByRole("dialog", { name: "New task" });
+
+  await page.keyboard.press("c");
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Oil the gate");
+  await dialog.getByLabel("Due date").fill("2027-03-01");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("c");
+  await expect(dialog.getByLabel("Due date")).toHaveValue("2027-03-01");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dueButton(page)).toHaveText("Mar 1, 2027");
+});

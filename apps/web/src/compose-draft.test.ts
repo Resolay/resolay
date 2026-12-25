@@ -38,6 +38,7 @@ const draft: ComposeDraft & { projectId: ProjectId } = {
   statusId: todo,
   priority: 2,
   assigneeId: ada,
+  dueOn: "2026-12-31",
 };
 
 function status(name: string, type: Status["type"], position: number): Status {
@@ -148,7 +149,10 @@ describe("problems", () => {
 describe("createBody", () => {
   test("sends a status and an assignee only when chosen, so the server's default status applies otherwise", () => {
     expect(
-      createBody({ ...draft, statusId: null, assigneeId: null }, []),
+      createBody(
+        { ...draft, statusId: null, assigneeId: null, dueOn: null },
+        [],
+      ),
     ).toEqual({
       projectId: garden,
       title: "Water the ferns",
@@ -158,6 +162,7 @@ describe("createBody", () => {
     expect(createBody(draft, [])).toMatchObject({
       statusId: todo,
       assigneeId: ada,
+      dueOn: "2026-12-31",
     });
   });
 
