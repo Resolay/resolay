@@ -90,10 +90,7 @@ function openingDraft(
   if (project === undefined) return stillVisible;
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  const draft = inProject(stillVisible, project.id, activeMemberIds(members));
-  return context.assigneeId === undefined
-    ? draft
-    : { ...draft, assigneeId: context.assigneeId };
+  return inProject(stillVisible, project.id, activeMemberIds(members));
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -117,6 +114,7 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
+  const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const [partDate, setPartDate] = useState(false);
@@ -141,16 +139,18 @@ export function TaskComposeDialog({
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
     )?.id ?? null;
+  const chosenAssigneeId =
+    columnAssignee === undefined ? draft.assigneeId : columnAssignee;
   const checkingAssignee =
-    draft.assigneeId !== null && (members?.isPending || members?.isFetching);
+    chosenAssigneeId !== null && (members?.isPending || members?.isFetching);
   const assigneeId =
     members?.isSuccess &&
     !members.isFetching &&
     members.data.some(
       ({ actor }) =>
-        actor.id === draft.assigneeId && actor.deactivatedAt === null,
+        actor.id === chosenAssigneeId && actor.deactivatedAt === null,
     )
-      ? draft.assigneeId
+      ? chosenAssigneeId
       : null;
   const outcomes = useQuery({
     ...outcomesQuery(me.id, project?.key),
@@ -173,6 +173,7 @@ export function TaskComposeDialog({
 
   useEffect(() => {
     if (
+      columnAssignee !== undefined ||
       !members?.isSuccess ||
       checkingAssignee ||
       draft.assigneeId === assigneeId
@@ -185,6 +186,7 @@ export function TaskComposeDialog({
         : current,
     );
   }, [
+    columnAssignee,
     members?.isSuccess,
     checkingAssignee,
     draft.projectId,
@@ -232,12 +234,14 @@ export function TaskComposeDialog({
 
   const edit: Edit = (patch) => {
     if ("statusId" in patch) setStartingStatusId(undefined);
+    if ("assigneeId" in patch) setColumnAssignee(undefined);
     setDraft((current) => ({ ...current, ...patch }));
     clearProblems(Object.keys(patch));
   };
 
   function chooseProject(projectId: ProjectId | null) {
     setStartingStatusId(undefined);
+    setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
   }
@@ -422,7 +426,7 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               members={members?.data ?? []}
-              draft={{ ...draft, statusId }}
+              draft={{ ...draft, statusId, assigneeId: chosenAssigneeId }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}

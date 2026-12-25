@@ -11,7 +11,7 @@ import {
 } from "@resolay/schema";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
-import { propertyChip } from "./property-chips.ts";
+import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
@@ -277,6 +277,15 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
 
   const dialog = page.getByRole("dialog", { name: "New task" });
   const assignee = propertyChip(dialog, "Assignee");
+  const newTaskButton = page.getByRole("button", {
+    name: "New task",
+    exact: true,
+  });
+  await newTaskButton.click();
+  await chooseFromChip(assignee, team.zed.displayName);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
   await page
     .getByRole("button", { name: `New task in ${bea.displayName}` })
     .press("Enter");
@@ -286,6 +295,13 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
 
   await page.getByRole("button", { name: "New task in No assignee" }).click();
   await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await newTaskButton.click();
+  await expect(assignee).toHaveAccessibleName(
+    `Assignee: ${team.zed.displayName}`,
+  );
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
