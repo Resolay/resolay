@@ -43,7 +43,9 @@ export function SignInScreen({
           denied === undefined ? null : <SingleSignOnDenied reason={denied} />
         }
         returnTo={localPath(redirect)}
-        onSignedIn={() => startOverInEveryTab(returnAfterSignIn(redirect).href)}
+        onSignedIn={({ id }) =>
+          startOverInEveryTab(returnAfterSignIn(redirect).href, id)
+        }
       />
     </AuthCard>
   );

@@ -10,20 +10,21 @@ const changed = "changed";
 const signedInAgain = "signed-in-again";
 const subscribers = new Set<() => void>();
 export const startingOver = new AbortController();
-let forgetThePerson = () => {};
+let forgetThePerson: (nextPerson?: string) => void = () => {};
 let person: string | undefined;
 let session = startSession();
 
-function startOver(load: () => void): void {
+function startOver(load: () => void, nextPerson?: string): void {
   startingOver.abort();
   load();
-  forgetThePerson();
+  forgetThePerson(nextPerson);
 }
 
-export function startOverInEveryTab(path?: string): void {
+export function startOverInEveryTab(path?: string, nextPerson?: string): void {
   channel.postMessage(changed);
-  startOver(() =>
-    path === undefined ? location.reload() : location.replace(path),
+  startOver(
+    () => (path === undefined ? location.reload() : location.replace(path)),
+    nextPerson,
   );
 }
 
@@ -62,7 +63,7 @@ export function signedInAgainInEveryTab(): void {
 }
 
 export function startOverWhenTold(
-  forget: () => void,
+  forget: (nextPerson?: string) => void,
   checkTheSession: () => Promise<boolean>,
 ): void {
   forgetThePerson = forget;

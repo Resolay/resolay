@@ -10,6 +10,7 @@ import {
   type ProjectId,
   subscribeToTaskRoute,
   type TaskDetail,
+  type TaskId,
   type TimelineItem,
   type UpdateTask,
   unsubscribeFromTaskRoute,
@@ -58,6 +59,11 @@ import {
   usersQuery,
 } from "../api.ts";
 import { describeChange, type Names } from "../changes.ts";
+import {
+  keepCommentDraft,
+  keptCommentDraft,
+  restoreCommentDraft,
+} from "../comment-draft.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
 import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
@@ -278,6 +284,7 @@ function TaskDetailView({
         {me.role === "admin" && <AppConnections task={task} names={names} />}
         <CommentForm
           key={task.id}
+          taskId={task.id}
           identifier={task.identifier}
           mentions={mentions}
         />
@@ -1270,19 +1277,24 @@ function keyOf(row: TimelineRow): string {
 }
 
 function CommentForm({
+  taskId,
   identifier,
   mentions,
 }: {
+  taskId: TaskId;
   identifier: string;
   mentions: MentionSource;
 }) {
   const queryClient = useQueryClient();
+  const { data: me } = useSuspenseQuery(meQuery);
   const editor = useRef<MarkdownEditorHandle>(null);
-  const typed = useRef("");
-  const [body, setBody] = useState("");
+  const [initial] = useState(() => keptCommentDraft(me.id, taskId));
+  const typed = useRef(initial);
+  const [body, setBody] = useState(initial);
   const edit = (markdown: string) => {
     typed.current = markdown;
     setBody(markdown);
+    keepCommentDraft(me.id, taskId, markdown);
   };
   const comment = useMutation({
     mutationFn: (text: string) =>
@@ -1290,10 +1302,17 @@ function CommentForm({
         params: { ref: identifier },
         body: { body: text },
       }),
+    onMutate: () => {
+      keepCommentDraft(me.id, taskId, "");
+    },
+    onError: (_, sent) => {
+      restoreCommentDraft(me.id, taskId, sent);
+    },
     onSuccess: async (_, sent) => {
       if (typed.current === sent) {
         editor.current?.setMarkdown("");
-        edit("");
+        typed.current = "";
+        setBody("");
       }
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
     },
@@ -1313,6 +1332,7 @@ function CommentForm({
       <MarkdownField
         ref={editor}
         label="Comment"
+        defaultValue={initial}
         onChange={edit}
         onSubmit={send}
         mentions={mentions}
