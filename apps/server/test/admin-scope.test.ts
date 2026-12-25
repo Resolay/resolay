@@ -11,7 +11,8 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { outcomeVisibility } from "../src/db/outcome-visibility.ts";
-import { event } from "../src/db/schema.ts";
+import { readsTeam } from "../src/db/projects.ts";
+import { event, task as taskTable } from "../src/db/schema.ts";
 import { locateCurrentTask } from "../src/db/tasks.ts";
 import { findUser } from "../src/db/users.ts";
 import { dispatchOnce, fanOut } from "../src/events/dispatcher.ts";
@@ -667,6 +668,33 @@ test("a read that began while a team was public answers as for a private team on
       tx.execute(sql`UPDATE project SET visibility = 'private'`),
   });
   expect(late.status).toBe(404);
+}, 60_000);
+
+test("a statement for a caller who reads public teams reads the teams once, however many tasks it tests", async () => {
+  const { workspace, ops, lead, noah } = await privateTeam();
+  await makePublic(workspace, "OPS");
+  for (let n = 0; n < 12; n++) {
+    await newTask(workspace, lead.credentials, {
+      projectId: ops.id,
+      title: `Rotate the keys ${n}`,
+    });
+  }
+  await workspace.pool.query("ANALYZE");
+  const db = database(workspace.pool);
+  const actor = await findUser(db, noah.id);
+  if (!actor) throw new Error("The account is missing");
+  const reads = readsTeam(
+    { actor, owner: false, authority: "full", visits: true },
+    taskTable.projectId,
+  );
+  const plan = await db.execute<{ "QUERY PLAN": string }>(
+    sql`explain (analyze, costs off, timing off) select ${taskTable.id} from ${taskTable} where ${reads} and ${taskTable.title} like all (array['%the%', '%keys%'])`,
+  );
+  const lines = plan.rows.map((row) => row["QUERY PLAN"]);
+  expect(lines.join("\n")).toContain("rows=13.00");
+  const teamScans = lines.filter((line) => / on project(_member)? /.test(line));
+  expect(teamScans.length).toBeGreaterThan(0);
+  for (const line of teamScans) expect(line).toContain("loops=1)");
 }, 60_000);
 
 test("a read for managers of a team that began for a joined workspace admin answers as for a member once the admin role is gone", async () => {

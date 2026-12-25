@@ -326,6 +326,24 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await expect(loadMore).toBeFocused();
 });
 
+test("an empty Activity page of the joined teams names the Teams filter", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { name: "Quiet team", key: `Q${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  await signIn(page, reader.credentials);
+  await goToActivity(page).click();
+  await expect(
+    page.getByText(
+      "No activity in the teams you have joined. Choose Teams: All for every team you can read.",
+    ),
+  ).toBeVisible();
+});
+
 test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", async ({
   page,
 }) => {

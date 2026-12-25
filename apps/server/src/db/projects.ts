@@ -37,6 +37,7 @@ import {
   projectKey,
   projectMember,
   status,
+  task,
 } from "./schema.ts";
 import { holdsAdminRole, holdsOwnerFlag } from "./users.ts";
 
@@ -154,9 +155,11 @@ export function readsTeam(
   const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${accountOf(reader)}`;
   if (mode === "joined") return sql`${teamId} in (${joined})`;
   const read =
-    !("account" in reader) && reader.visits
-      ? sql`(${teamId} = any(array(${joined})) or ${teamId} = any(array(select ${project.id} from ${project} where ${project.visibility} = 'public')))`
-      : sql`${teamId} in (${joined})`;
+    "account" in reader || !reader.visits
+      ? sql`${teamId} in (${joined})`
+      : teamId === task.projectId
+        ? sql`(${teamId} = any(array(${joined})) or ${teamId} = any(array(select ${project.id} from ${project} where ${project.visibility} = 'public')))`
+        : sql`(${teamId} in (${joined}) or exists (select 1 from ${project} as open_team where open_team.id = ${teamId} and open_team.visibility = 'public'))`;
   return or(
     reachesEveryTeam(reader),
     mode === "lock"
