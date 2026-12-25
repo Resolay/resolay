@@ -1810,7 +1810,7 @@ test("the session end migration ends each existing session 30 days after it was 
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0048_known_browser"),
+    migrationsFolder: migrationsUpTo("0050_github_connection"),
   });
   const { rows } = await pool.query<{ id: string }>(
     "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",

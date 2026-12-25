@@ -10,6 +10,7 @@ import {
   type ListedTask,
   type OutcomeId,
   type ProjectId,
+  PullRequestUrl,
   StatusId,
   type StatusType,
   Task,
@@ -42,7 +43,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
+import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
 import {
   type DependencyEdits,
   type DependencyField,
@@ -56,6 +57,7 @@ import {
   noChildren,
   type ParentNode,
 } from "../domain/graph.ts";
+import { addressOf } from "../domain/pull-requests.ts";
 import {
   applyTaskPatch,
   archiveTask,
@@ -82,13 +84,14 @@ import {
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
 import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
-import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
+import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
   projectFor,
   projectKeyIs,
-  reachesEveryTeam,
+  readsTeam,
   statusesOf,
+  type TeamReader,
 } from "./projects.ts";
 import { linksOf, lockPullRequests, saveLinks } from "./pull-requests.ts";
 import {
@@ -101,6 +104,7 @@ import {
   project,
   projectKey,
   projectMember,
+  pullRequest,
   status,
   task,
   taskAlias,
@@ -157,7 +161,7 @@ const taskColumns = {
 function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
   db: Queryable,
   extra?: Extra,
-  reader?: OutcomeReader,
+  reader?: TeamReader,
 ) {
   return db
     .select({
@@ -236,19 +240,13 @@ function refCondition(ref: TaskRef): SQL {
 }
 
 export function visibleTo(
-  reader: Reader,
+  reader: TeamReader,
   projectId: AnyColumn = task.projectId,
 ): SQL {
-  return or(
-    reachesEveryTeam(reader),
-    inArray(
-      projectId,
-      sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${reader.actor.id})`,
-    ),
-  ) as SQL;
+  return readsTeam(reader, projectId);
 }
 
-export function readableBy(reader: Reader): SQL<boolean> {
+export function readableBy(reader: TeamReader): SQL<boolean> {
   return sql<boolean>`${visibleTo(reader)}`;
 }
 
@@ -635,7 +633,7 @@ async function lockOutcomeAtDestination(
   const reader = await callerInSnapshot(tx, caller);
   if (
     !reader ||
-    (!members.has(reader.actor.id) && !actsAsWorkspaceAdmin(reader))
+    (!members.has(reader.actor.id) && !actsAsWorkspaceOwner(reader))
   )
     return null;
   const [requestedOutcome] =
@@ -1104,7 +1102,7 @@ export async function updateTask(
     const current = await callerInSnapshot(tx, caller);
     if (
       !current ||
-      (!members.has(current.actor.id) && !actsAsWorkspaceAdmin(current))
+      (!members.has(current.actor.id) && !actsAsWorkspaceOwner(current))
     ) {
       return { refusal: { problem: "not-found" } };
     }
@@ -1428,6 +1426,14 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
+function linksTo(url: string): SQL {
+  const { owner, name, number } = addressOf(url);
+  return inArray(
+    task.id,
+    sql`(select ${taskPullRequest.taskId} from ${taskPullRequest} join ${pullRequest} on ${pullRequest.id} = ${taskPullRequest.pullRequestId} where ${pullRequest.owner} = ${owner} and ${pullRequest.name} = ${name} and ${pullRequest.number} = ${number})`,
+  );
+}
+
 function searchCondition(q: string): SQL | undefined {
   const text = sql`${task.title} || ' ' || ${task.description}`;
   const lowered = (value: SQL | string) =>
@@ -1447,6 +1453,7 @@ function searchCondition(q: string): SQL | undefined {
       ? words
       : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
     identifier.success ? refCondition(identifier.data) : undefined,
+    PullRequestUrl.safeParse(q).success ? linksTo(q) : undefined,
   );
 }
 
@@ -1566,6 +1573,9 @@ async function taskPage(
         query.blocked === undefined
           ? undefined
           : sql`${isBlockedColumn} = ${query.blocked}`,
+        query.pullRequest === undefined
+          ? undefined
+          : linksTo(query.pullRequest),
         query.status === undefined
           ? undefined
           : eq(task.statusId, query.status),

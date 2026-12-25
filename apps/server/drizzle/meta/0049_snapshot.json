@@ -1,5 +1,5 @@
 {
-  "id": "0491f413-6b26-492f-a9cd-eb5c60243d7b",
+  "id": "240ee312-ea4b-45e0-8de9-1059a1b8cf2d",
   "prevId": "d4df0c91-cd0d-47a9-b572-a77beb7b7b62",
   "version": "7",
   "dialect": "postgresql",
@@ -5607,7 +5607,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "task_pull_request_pull_request": {
+          "name": "task_pull_request_pull_request",
+          "columns": [
+            {
+              "expression": "pull_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "task_pull_request_task_id_task_id_fk": {
           "name": "task_pull_request_task_id_task_id_fk",
@@ -6219,13 +6235,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "ends_at": {
-          "name": "ends_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now() + interval '30 days'"
         },
         "ip": {
           "name": "ip",

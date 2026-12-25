@@ -289,7 +289,7 @@ async function unreadGroups(
         eq(notification.userId, user.id),
         isNull(notification.emailSkippedAt),
         emailable,
-        visibleTo({ actor: user, authority: "full" }),
+        visibleTo({ account: user.id }),
       ),
     )
     .orderBy(asc(notification.eventSeq));

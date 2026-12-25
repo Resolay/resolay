@@ -1,17 +1,43 @@
 import { randomUUID } from "node:crypto";
+import { ActorSummary, EventsPage, OutcomeId, page } from "@resolay/schema";
+import { and, asc, eq } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { dispatchOnce } from "../src/events/dispatcher.ts";
+import { database } from "../src/db/client.ts";
+import { outcomeVisibility } from "../src/db/outcome-visibility.ts";
+import { event } from "../src/db/schema.ts";
+import { locateCurrentTask } from "../src/db/tasks.ts";
+import { findUser } from "../src/db/users.ts";
+import { dispatchOnce, fanOut } from "../src/events/dispatcher.ts";
+import { toEvent } from "../src/events/log.ts";
+import {
+  matchableColumns,
+  shownTo,
+  subscriptionMatches,
+  type Viewer,
+  visibleCondition,
+} from "../src/events/matching.ts";
+import { viewerOf } from "../src/events/viewer.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { dispatcherFor, send } from "./client.ts";
 import {
+  addAgent,
   addUser,
   adminId,
+  agentToken,
   createProject,
   oauthToken,
   personalToken,
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
-import { newTask } from "./task-fixtures.ts";
+import {
+  act,
+  commentOn,
+  newTask,
+  patchTask,
+  statusIdOf,
+  written,
+} from "./task-fixtures.ts";
 
 const memberScopes = ["read", "tasks:write", "comments:write"];
 
@@ -29,8 +55,10 @@ async function hiddenProject() {
   const { app, admin } = workspace;
   const mia = await addUser(workspace, "mia", "member", "mia@example.test");
   const noah = await addUser(workspace, "noah");
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
   const own = await createProject(workspace, admin, "OWN");
   await setMember(workspace, "OWN", noah.id);
+  await setMember(workspace, "OWN", ada.id);
   const ops = await createProject(workspace, mia.credentials, "OPS");
   const task = await newTask(workspace, mia.credentials, {
     projectId: ops.id,
@@ -179,6 +207,7 @@ async function hiddenProject() {
     workspace,
     app,
     mia,
+    ada,
     own,
     ops,
     task,
@@ -202,14 +231,27 @@ async function hiddenProject() {
       "token with admin": { as: full },
       session: { as: admin },
     } satisfies Record<string, Access>,
+    asAdminNotOwner: {
+      "token with admin of an admin who is not an owner": {
+        as: await personalToken(workspace, ada.credentials, [
+          ...memberScopes,
+          "admin",
+        ]),
+      },
+      "session of an admin who is not an owner": { as: ada.credentials },
+    } satisfies Record<string, Access>,
   };
 }
 
 const accepted = [200, 201, 204];
 
-test("outside joined projects a workspace admin without the admin scope gets a member's answers", async () => {
-  const { app, requests, outsider, asMember, asAdmin } = await hiddenProject();
-  for (const [name, access] of Object.entries(asMember)) {
+test("outside joined projects a workspace admin without the admin scope, and one who is not an owner, gets a member's answers", async () => {
+  const { app, requests, outsider, asMember, asAdmin, asAdminNotOwner } =
+    await hiddenProject();
+  for (const [name, access] of Object.entries({
+    ...asMember,
+    ...asAdminNotOwner,
+  })) {
     for (const [kind, method, path, body] of await requests()) {
       const context = `${name}: ${kind} ${method} ${path}`;
       const sent = await send(app, method, path, { ...access, body });
@@ -228,7 +270,7 @@ test("outside joined projects a workspace admin without the admin scope gets a m
       expect(accepted, context).toContain(sent.status);
     }
   }
-}, 60_000);
+}, 120_000);
 
 test("a workspace admin without the admin scope works in a joined project as a member does", async () => {
   const { workspace, app, mia, requests, limited, rootId } =
@@ -241,7 +283,7 @@ test("a workspace admin without the admin scope works in a joined project as a m
   }
 }, 60_000);
 
-test("lists, totals, related tasks and the inbox leave out projects a workspace admin reaches only with the admin scope", async () => {
+test("lists, totals, related tasks and the inbox leave out projects a workspace admin reaches only as an owner with the admin scope", async () => {
   const setup = await hiddenProject();
   const { workspace, app, mia, own, ops, task, blocked, rootId } = setup;
   const root = { as: workspace.admin };
@@ -287,7 +329,10 @@ test("lists, totals, related tasks and the inbox leave out projects a workspace 
     "/api/v1/notifications",
     graph,
   ];
-  for (const [name, access] of Object.entries(setup.asMember)) {
+  for (const [name, access] of Object.entries({
+    ...setup.asMember,
+    ...setup.asAdminNotOwner,
+  })) {
     for (const path of lists) {
       expect((await read(path, access)).text, `${name}: ${path}`).not.toContain(
         ops.id,
@@ -316,4 +361,344 @@ test("lists, totals, related tasks and the inbox leave out projects a workspace 
       name,
     ).toMatchObject({ leadTeamId: ops.id, taskCounts: { backlog: 2 } });
   }
+}, 60_000);
+
+type Level = "manager" | "member" | "none";
+
+const levelOfAnswers: Record<string, Level> = {
+  "200 200 200": "manager",
+  "200 200 403": "member",
+  "404 404 404": "none",
+};
+
+async function privateTeam() {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const lead = await addUser(workspace, "lead");
+  const mia = await addUser(workspace, "mia");
+  const noah = await addUser(workspace, "noah");
+  const olga = await addUser(workspace, "olga", "admin");
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+  const ben = await adminWhoIsNotAnOwner(workspace, "ben");
+  const bot = await addAgent(workspace, "bot");
+  const idle = await addAgent(workspace, "idle");
+  const ops = await createProject(workspace, lead.credentials, "OPS");
+  for (const { id } of [mia, olga, ben, bot]) {
+    await setMember(workspace, "OPS", id, "member", lead.credentials);
+  }
+  const task = await newTask(workspace, lead.credentials, {
+    projectId: ops.id,
+    title: "Rotate the keys",
+  });
+  const mcp = { "Resolay-Client": "mcp" };
+  const token = async (
+    { credentials }: Pick<typeof lead, "credentials">,
+    scopes = memberScopes,
+  ): Promise<Access> => ({
+    as: await personalToken(workspace, credentials, scopes),
+  });
+  const withAdmin = [...memberScopes, "admin"];
+  const levelOf = async (access: Access): Promise<Level | string> => {
+    const answers = [
+      await send(app, "GET", "/api/v1/teams/OPS", access),
+      await send(app, "GET", `/api/v1/tasks/${task.identifier}`, access),
+      await send(app, "PUT", `/api/v1/teams/OPS/members/${mia.id}`, {
+        ...access,
+        body: { role: "member" },
+      }),
+    ]
+      .map(({ status }) => status)
+      .join(" ");
+    return levelOfAnswers[answers] ?? answers;
+  };
+  const root = { credentials: admin };
+  return {
+    workspace,
+    app,
+    ops,
+    task,
+    lead,
+    mia,
+    noah,
+    olga,
+    ada,
+    ben,
+    bot,
+    idle,
+    root,
+    mcp,
+    token,
+    withAdmin,
+    levelOf,
+  };
+}
+
+test("in a private team each caller has the level of its workspace role, its team role and its credential", async () => {
+  const team = await privateTeam();
+  const { workspace, lead, mia, noah, olga, ada, ben, root } = team;
+  const { mcp, token, withAdmin, levelOf } = team;
+  const session = ({ credentials }: typeof root): Access => ({
+    as: credentials,
+  });
+  const rows: [who: string, access: Access, level: Level][] = [
+    ["an owner's session", session(root), "manager"],
+    ["an owner's token with admin", await token(root, withAdmin), "manager"],
+    ["an owner's token without admin", await token(root), "none"],
+    [
+      "an owner's session through MCP",
+      { ...session(root), headers: mcp },
+      "none",
+    ],
+    ["a joined owner's token without admin", await token(olga), "member"],
+    [
+      "a joined owner's session through MCP",
+      { ...session(olga), headers: mcp },
+      "member",
+    ],
+    ["a joined admin's session", session(ben), "manager"],
+    [
+      "a joined admin's token with admin",
+      await token(ben, withAdmin),
+      "manager",
+    ],
+    ["a joined admin's token without admin", await token(ben), "member"],
+    [
+      "a joined admin's session through MCP",
+      { ...session(ben), headers: mcp },
+      "member",
+    ],
+    ["an admin's session", session(ada), "none"],
+    ["an admin's token with admin", await token(ada, withAdmin), "none"],
+    ["an admin's token without admin", await token(ada), "none"],
+    ["the team owner's session", session(lead), "manager"],
+    ["the team owner's token", await token(lead), "manager"],
+    [
+      "the team owner's session through MCP",
+      { ...session(lead), headers: mcp },
+      "manager",
+    ],
+    ["a member's session", session(mia), "member"],
+    ["a member's token", await token(mia), "member"],
+    ["the session of a person who has not joined", session(noah), "none"],
+    ["the token of a person who has not joined", await token(noah), "none"],
+    ["a joined agent", { as: await agentToken(workspace, team.bot) }, "member"],
+    [
+      "an agent that has not joined",
+      { as: await agentToken(workspace, team.idle) },
+      "none",
+    ],
+  ];
+  for (const [who, access, level] of rows) {
+    expect(await levelOf(access), who).toBe(level);
+  }
+}, 60_000);
+
+test("a workspace admin who is not an owner manages a private team only after joining it", async () => {
+  const { workspace, app, lead, ada, noah } = await privateTeam();
+  const manage: Request[] = [
+    ["team", "PATCH", "/api/v1/teams/OPS", { name: "Operations" }],
+    [
+      "members",
+      "PUT",
+      `/api/v1/teams/OPS/members/${noah.id}`,
+      { role: "member" },
+    ],
+    [
+      "statuses",
+      "POST",
+      "/api/v1/teams/OPS/statuses",
+      { name: "Review", type: "started", color: "#f2994a" },
+    ],
+    [
+      "chat channels",
+      "POST",
+      "/api/v1/teams/OPS/chat-integrations",
+      { target: "discord", url: "http://127.0.0.1/hook" },
+    ],
+    ["chat channels", "GET", "/api/v1/teams/OPS/chat-integrations"],
+  ];
+  const answers = async () => {
+    const statuses: [string, number][] = [];
+    for (const [kind, method, path, body] of manage) {
+      const sent = await send(app, method, path, { as: ada.credentials, body });
+      statuses.push([`${kind} ${method}`, sent.status]);
+    }
+    return statuses;
+  };
+  const before = await answers();
+  expect(before).toEqual(before.map(([request]) => [request, 404]));
+  await setMember(workspace, "OPS", ada.id, "member", lead.credentials);
+  const joined = await answers();
+  for (const [request, status] of joined) {
+    expect(accepted, request).toContain(status);
+  }
+}, 60_000);
+
+test("a subscription follows the person: a workspace owner who has not joined a private team stays a subscriber of its task and is notified, and a member or an admin who is not an owner is neither after leaving", async () => {
+  const { workspace, app, lead, mia, olga, ben, task, root } =
+    await privateTeam();
+  const at = `/api/v1/tasks/${task.id}/subscribers`;
+  for (const { credentials } of [root, mia, olga, ben]) {
+    await act(workspace, credentials, "PUT", `${at}/me`);
+  }
+  await commentOn(workspace, lead.credentials, task.id, "Rotated.");
+  for (const { id } of [mia, olga, ben]) {
+    await act(
+      workspace,
+      lead.credentials,
+      "DELETE",
+      `/api/v1/teams/OPS/members/${id}`,
+    );
+  }
+  const listed = await send(app, "GET", at, { as: lead.credentials });
+  expect(
+    page(ActorSummary)
+      .parse(listed.body)
+      .data.map(({ handle }) => handle)
+      .sort(),
+  ).toEqual(["lead", "olga", "root"]);
+  await fanOut(database(workspace.pool));
+  const notified = await workspace.pool.query(
+    "SELECT a.handle FROM notification n JOIN actor a ON a.id = n.user_id ORDER BY a.handle",
+  );
+  expect(notified.rows).toEqual([{ handle: "olga" }, { handle: "root" }]);
+}, 60_000);
+
+test("a request that began for an admin who is not an owner stays one when it reads the account again", async () => {
+  const { workspace, task } = await privateTeam();
+  const db = database(workspace.pool);
+  const actor = await findUser(db, await adminId(workspace));
+  if (!actor) throw new Error("The first account is missing");
+  const locate = (owner: boolean) =>
+    locateCurrentTask(db, { actor, owner, authority: "full" }, task.id);
+  expect(await locate(true)).toMatchObject({ id: task.id });
+  expect(await locate(false)).toBeNull();
+}, 60_000);
+
+async function teamEvents() {
+  const setup = await hiddenProject();
+  const { workspace, app, mia, ada } = setup;
+  const bot = await addAgent(workspace, "bot");
+  await setMember(workspace, "OPS", bot.id, "member", mia.credentials);
+  await setMember(workspace, "OPS", ada.id, "member", mia.credentials);
+  const removed = await send(
+    app,
+    "DELETE",
+    `/api/v1/teams/OPS/members/${ada.id}`,
+    { as: mia.credentials },
+  );
+  expect(removed.status).toBe(204);
+  written(
+    await patchTask(workspace, mia.credentials, setup.task.id, {
+      statusId: await statusIdOf(workspace, "OPS", "completed"),
+    }),
+  );
+  return { ...setup, bot };
+}
+
+test("the event log shows a workspace admin who is not an owner no event of a private team they have not joined, except their own removal, and an owner without the admin scope none", async () => {
+  const { app, ada, ops, own, bot, asMember, asAdminNotOwner, workspace } =
+    await teamEvents();
+  const read = async (access: Access) => {
+    const sent = await send(app, "GET", "/api/v1/events?limit=500", access);
+    expect(sent.status, sent.text).toBe(200);
+    return EventsPage.parse(sent.body).data;
+  };
+  const all = await read({ as: workspace.admin });
+  const hidden = all.filter(
+    (each) =>
+      each.projectId !== null &&
+      each.projectId !== own.id &&
+      !(
+        each.type === "project.member_removed" &&
+        each.data.object.actor.id === ada.id
+      ),
+  );
+  expect(hidden.length).toBeGreaterThan(5);
+  for (const [name, access] of Object.entries(asAdminNotOwner)) {
+    const shown = await read(access);
+    expect(
+      shown.map(({ id }) => id),
+      name,
+    ).toEqual(all.filter((each) => !hidden.includes(each)).map(({ id }) => id));
+    expect(JSON.stringify(shown), name).not.toContain("Rotate the keys");
+    expect(
+      shown.filter((each) => each.projectId === ops.id),
+      name,
+    ).toMatchObject([
+      {
+        type: "project.member_removed",
+        data: { object: { actor: { id: ada.id }, role: "member" } },
+      },
+    ]);
+    expect(shown, name).toContainEqual(
+      expect.objectContaining({
+        type: "agent.project_access_changed",
+        subject: { type: "actor", id: bot.id },
+        data: { addedProjectIds: [ops.id], removedProjectIds: [] },
+      }),
+    );
+    expect(shown.some((each) => each.projectId === own.id)).toBe(true);
+    expect(shown.some((each) => each.type === "actor.created")).toBe(true);
+  }
+  for (const [name, access] of Object.entries(asMember)) {
+    expect(
+      (await read(access)).filter((each) => each.projectId === ops.id),
+      name,
+    ).toEqual([]);
+  }
+}, 60_000);
+
+test("an older webhook whose creator is a workspace admin and not an owner selects and shows what the event log shows that admin", async () => {
+  const { workspace, ada, ops, task, blocked, outcome, rootId } =
+    await teamEvents();
+  const db = database(workspace.pool);
+  const creator = await viewerOf(db, ada.id);
+  const owner = await viewerOf(db, rootId);
+  const selectedBy = async (viewer: Viewer) => {
+    const rows = await db
+      .select({ ...matchableColumns, id: event.id })
+      .from(event)
+      .orderBy(asc(event.seq));
+    const webhook = {
+      id: randomUUID(),
+      filter: { types: [], projectIds: [] },
+      resource: "legacy" as const,
+      owner: viewer,
+    };
+    return rows.filter((row) => subscriptionMatches(webhook, row));
+  };
+  const selected = await selectedBy(creator);
+  const logged = await db
+    .select({ id: event.id })
+    .from(event)
+    .where(visibleCondition(creator))
+    .orderBy(asc(event.seq));
+  expect(selected.map(({ id }) => id)).toEqual(logged.map(({ id }) => id));
+  expect(
+    selected.filter((row) => row.projectId === ops.id).map((row) => row.type),
+  ).toEqual(["project.member_removed"]);
+  const ofOwner = await selectedBy(owner);
+  expect(
+    ofOwner.filter((row) => row.projectId === ops.id).length,
+  ).toBeGreaterThan(5);
+  const [unblocked] = await db
+    .select()
+    .from(event)
+    .where(and(eq(event.type, "task.unblocked"), eq(event.taskId, blocked.id)));
+  if (!unblocked) throw new Error("The task was not unblocked");
+  const blockersShownTo = (viewer: Viewer) => {
+    const shown = shownTo(viewer, toEvent(unblocked), () => true);
+    if (shown.type !== "task.unblocked") throw new Error(shown.type);
+    return shown.data.blockers;
+  };
+  expect(blockersShownTo(creator)).toEqual([{ id: task.id, hidden: true }]);
+  expect(blockersShownTo(owner)).toMatchObject([
+    { id: task.id, projectId: ops.id },
+  ]);
+  const showsOutcome = async (account: string) =>
+    (await outcomeVisibility(db, { account }))(OutcomeId.parse(outcome));
+  expect(await showsOutcome(ada.id)).toBe(false);
+  expect(await showsOutcome(rootId)).toBe(true);
+  expect(creator).toMatchObject({ isAdmin: true, isOwner: false });
 }, 60_000);

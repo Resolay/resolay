@@ -2,6 +2,7 @@ import {
   AuditRetentionDays,
   EventRetentionDays,
   PasswordSignIn,
+  TeamCreation,
 } from "@resolay/schema";
 import { z } from "zod";
 import type { Queryable } from "./client.ts";
@@ -12,6 +13,7 @@ export const WorkspaceSettings = z.object({
   passwordSignIn: PasswordSignIn.default(true),
   eventRetentionDays: EventRetentionDays.default(90),
   auditRetentionDays: AuditRetentionDays.default(90),
+  teamCreation: TeamCreation.default("everyone").catch("admins"),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettings>;
 
