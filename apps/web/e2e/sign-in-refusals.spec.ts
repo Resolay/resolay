@@ -5,9 +5,12 @@ import {
   sessionCookieName,
   ssoDenyDetail,
 } from "@resolay/schema";
+import { turnOnTwoFactor } from "./authenticator.ts";
+import { withEnabledProvider } from "./enabled-provider.ts";
 import { newReader, workspace } from "./people.ts";
 import {
   failTenSignInsElsewhere,
+  refuseTheCodeStep,
   signIn,
   waitAfterFailedSignIns,
 } from "./sign-in.ts";
@@ -52,6 +55,21 @@ test("while ten failed sign-ins from elsewhere refuse an email, the browser that
   await page.getByLabel("Password").fill(reader.credentials.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert")).toHaveText(waitAfterFailedSignIns);
+});
+
+test("a code that is refused after ten failed sign-ins from elsewhere shows the link of the identity provider with the minutes to wait", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  await turnOnTwoFactor(reader);
+  await withEnabledProvider(async ({ displayName }) => {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(reader.credentials.email);
+    await page.getByLabel("Password").fill(reader.credentials.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await refuseTheCodeStep(page, reader.credentials.email, displayName);
+  });
 });
 
 for (const reason of ["state-mismatch", "session-changed"] as const) {
