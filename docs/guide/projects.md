@@ -8,14 +8,14 @@ Choose **Projects** in the sidebar to see Projects available to you. Filter by t
 
 ## Create and edit
 
-Choose **Create project**, enter a name, and choose a lead team. Add other participating teams and optionally choose a lead, state, dates, and description. The lead must be a member of a participating team. Open the Project to edit its properties or add and remove teams.
+Choose **Create project**, enter a name, and choose a lead team. Add other participating teams and optionally choose a lead, state, dates, and description. The lead must be a member of a participating team, or any active person when a participating team is public. Open the Project to edit its properties or add and remove teams.
 
 After you save a change, you can add and remove teams again when the page has read the Project from the server. If that read fails, choose **Try again**. The other properties stay editable.
 
-A team cannot be removed while any of its tasks are linked to the Project, including archived tasks. Move those tasks out of the Project first. Only members of the lead team, and workspace admins in the web app or with an `admin` key, can archive or restore a Project.
+A team cannot be removed while any of its tasks are linked to the Project, including archived tasks. Move those tasks out of the Project first. Members of the lead team can archive or restore a Project. In the web app or with an `admin` key, so can everyone when the lead team is public, and workspace admins always.
 
 ## Progress and visibility
 
 The Project page shows linked tasks and progress for the teams you can see. Completed tasks count as complete and tasks in progress count as one quarter complete. Backlog and unstarted tasks count toward the total. Archived, triage, and canceled tasks do not count. When no tasks count, progress shows 0%.
 
-You can see a Project when you belong to at least one participating team, when one participating team is public and you use the web app or an `admin` key, or when you are a workspace admin in the web app or with an `admin` key. Seeing a Project through a public team does not let you change it. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.
+You can see a Project when you belong to at least one participating team, when one participating team is public and you use the web app or an `admin` key, or when you are a workspace admin in the web app or with an `admin` key. You can edit every Project that you can see, unless it is archived. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.

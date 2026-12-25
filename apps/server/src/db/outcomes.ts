@@ -413,11 +413,10 @@ async function lockOutcomeWrite(
     ),
   });
   if (!held) return null;
-  const { reached } = held;
-  const current = reached.intersection(new Set(linked.map(({ id }) => id)));
+  const current = held.reached.intersection(new Set(linked.map((at) => at.id)));
   if (id && !current.size) return null;
-  const canNameRequested = wanted.isSubsetOf(reached);
-  const canNameLeadTeam = !leadTeamId || reached.has(leadTeamId);
+  const canNameRequested = wanted.isSubsetOf(held.reached);
+  const canNameLeadTeam = !leadTeamId || held.reached.has(leadTeamId);
   const leadTeams = new Set(
     [...teams].filter(
       (team) =>

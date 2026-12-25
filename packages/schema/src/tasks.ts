@@ -415,11 +415,12 @@ const writableFields = {
   statusId: StatusId,
   priority: Priority,
   assigneeId: z.nullable(ActorId).openapi({
-    description: "An active member of the task's project, or null.",
+    description:
+      "An active member of the task's project, an active person when the project is public, or null.",
   }),
   delegateId: z.nullable(ActorId).openapi({
     description:
-      "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null.",
+      "An active member of the task's project, an active person when the project is public, or null to hand the task back to its assignee. The assignee itself is stored as null.",
   }),
   parentId: z.nullable(TaskRef).openapi({
     description:
@@ -825,7 +826,7 @@ const taskWriteConflict = problemResponse(
   `\`task-tree-cycle\`: the parent is the task itself or one of its descendants. ${dependencyCycle} ${keyInUseRefusal}`,
 );
 const fieldRefusals =
-  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests.";
+  "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests.";
 const keyReusedRefusal =
   "`idempotency-key-reused`: the key came with a different request.";
 const writeRefused = problemResponse(`${fieldRefusals} ${keyReusedRefusal}`);

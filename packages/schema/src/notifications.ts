@@ -363,7 +363,7 @@ export const subscribeToTaskRoute = createRoute({
     403: missingScopeResponse,
     404: taskNotFound,
     422: problemResponse(
-      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the person is not a member of the task's project, and is not the caller.",
+      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor the caller.",
     ),
   },
 });

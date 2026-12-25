@@ -790,8 +790,6 @@ async function saveTaskWrite(
   }
 }
 
-type WriteExtra = Pick<TaskContext, "links" | "visitors">;
-
 async function applyAndSave(
   tx: Transaction,
   target: TaskTarget,
@@ -799,7 +797,7 @@ async function applyAndSave(
   by: Writer,
   members: ReadonlySet<ActorId>,
   context: TaskContext,
-  extra?: WriteExtra,
+  extra?: Pick<TaskContext, "links" | "visitors">,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const write = applyTaskPatch(target, patch, by, members, {
     ...context,
@@ -819,7 +817,7 @@ async function writeTask(
   labels: Placements,
   destination?: TaskPlace,
   linkedOutcome: TaskContext["outcome"] = null,
-  extra?: WriteExtra,
+  extra?: Pick<TaskContext, "links" | "visitors">,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   const projectId = destination?.projectId ?? before.task.projectId;
@@ -961,10 +959,6 @@ function movesInGraph(patch: UpdateTask): boolean {
   return patch.statusId !== undefined || patch.parentId !== undefined;
 }
 
-function namesTasks(edits: DependencyEdits): boolean {
-  return Object.values(edits).some((refs) => refs && refs.length > 0);
-}
-
 export async function createTask(
   tx: Transaction,
   authenticated: Caller,
@@ -977,7 +971,8 @@ export async function createTask(
     team: projectId,
   });
   const edits = { blocks, blockedBy };
-  if (request.outcomeId || movesInGraph(request) || namesTasks(edits)) {
+  const names = Object.values(edits).some((refs) => refs?.length);
+  if (request.outcomeId || movesInGraph(request) || names) {
     await lockTaskGraph(tx);
   }
   const dependencies = await locateDependencyEdits(tx, caller, edits);
@@ -1062,7 +1057,7 @@ export async function updateTask(
     moves ||
     fields.outcomeId !== undefined ||
     movesInGraph(fields) ||
-    namesTasks(edits)
+    Object.values(edits).some((refs) => refs?.length)
   ) {
     await lockTaskGraph(tx);
   }

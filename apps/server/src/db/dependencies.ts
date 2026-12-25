@@ -67,21 +67,24 @@ async function locatePair(
     : null;
 }
 
-export async function holdPair<Caller extends Reader>(
+export async function editPair<Result>(
   tx: Transaction,
-  reader: Caller,
+  reader: Reader,
   ref: TaskRef,
   blockerRef: TaskRef,
-): Promise<Caller | null> {
+  edit: (...pair: Parameters<typeof locatePair>) => Promise<Result>,
+): Promise<Result | { refusal: NotFound }> {
+  const missing: { refusal: NotFound } = { refusal: { problem: "not-found" } };
   const located = await locateTask(tx, reader, ref);
-  if (!located) return null;
+  if (!located) return missing;
   const caller = await holdCallerRole(tx, reader, { team: located.projectId });
   await lockTaskGraph(tx);
   const blocked = await locateTask(tx, caller, ref);
   const blocker = blocked && (await locateTask(tx, caller, blockerRef));
-  if (!blocker) return null;
+  if (!blocker) return missing;
   const teams = [blocked.projectId, blocker.projectId];
-  return (await holdEachTeam(tx, caller, teams)) && caller;
+  const held = await holdEachTeam(tx, caller, teams);
+  return held ? edit(tx, caller, ref, blockerRef) : missing;
 }
 
 async function loadPair(

@@ -150,7 +150,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `actor-not-eligible`         | 422    | The actor does not exist, is deactivated, or cannot take this role           |
 | `invalid-move-target`        | 422    | Tasks can only move to another status of the same project                    |
 | `label-scope-mismatch`       | 422    | A label belongs to the same project as its group                             |
-| `actor-not-member`           | 422    | An assignee, delegate, or subscriber must be an active member of the project |
+| `actor-not-member`           | 422    | An assignee, delegate, or subscriber must be active and able to use the team |
 | `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
 | `outcome-archived`           | 422    | The project is archived                                                      |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
@@ -205,13 +205,13 @@ In API version 1, a Project is an `outcome`, because `project` names a Team. A P
 | `POST /outcomes/{id}/archive` | Hides the project from the default list and prevents edits. Existing task links stay in place.                                                                                                                                 |
 | `POST /outcomes/{id}/restore` | Returns the project to the default list and allows edits again.                                                                                                                                                                |
 
-You can see and edit a project when you belong to at least one participating team. Through a session or a personal token with the `admin` scope you can also see, but not edit, a project in which a public team takes part. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Workspace admins can act across all teams through a session or a personal token with the `admin` scope. With any other token, and over MCP, they act as members.
+You can see and edit a project when you belong to at least one participating team. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Through a session or a personal token with the `admin` scope, a public team counts as one you belong to in all of these. Workspace admins can act across all teams through a session or a personal token with the `admin` scope. With any other token, and over MCP, they act as members.
 
 The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. If your `PATCH` removes the last team you can see, the server saves your changes and returns `204` with no body. Subsequent requests for a project with no visible teams return `404`.
 
 To remove the lead team, choose another participating team as lead first. A team with linked tasks, even closed or archived ones, cannot leave. The `409 outcome-team-has-tasks` response includes `teamId` and `count`.
 
-Set `leadId` to an active person or agent in a participating team you can see, or to `null` to clear it. Leaving a team later does not clear the lead. Projects start in `backlog` by default and can move freely between `backlog`, `planned`, `started`, `paused`, `completed` and `canceled`. Entering `started` without a start date sets it to today in UTC. Dates use `YYYY-MM-DD`. The target date must be on or after the start date when both are set.
+Set `leadId` to an active person or agent in a participating team you can see, to any active person when such a team is public, or to `null` to clear it. Leaving a team later does not clear the lead. Projects start in `backlog` by default and can move freely between `backlog`, `planned`, `started`, `paused`, `completed` and `canceled`. Entering `started` without a start date sets it to today in UTC. Dates use `YYYY-MM-DD`. The target date must be on or after the start date when both are set.
 
 Each project and each team reports `taskCounts` by status type for linked tasks that are visible to you and not archived. Progress is `(completed + 0.25 × started) / (backlog + unstarted + started + completed)`. Triage and canceled tasks appear in the counts and contribute nothing to the formula. When the denominator is zero, `progress` is `null`.
 

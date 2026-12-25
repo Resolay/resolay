@@ -20,7 +20,7 @@ import {
   withTeamId,
 } from "@resolay/schema";
 import { type Database, readSnapshot } from "../../db/client.ts";
-import { holdPair, linkTasks, unlinkTasks } from "../../db/dependencies.ts";
+import { editPair, linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
 import {
   outcomeVisibility,
@@ -293,13 +293,7 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      async (tx) => {
-        const { blockerId } = request;
-        const caller = await holdPair(tx, auth.caller, ref, blockerId);
-        return caller
-          ? linkTasks(tx, caller, ref, blockerId)
-          : { refusal: { problem: "not-found" as const } };
-      },
+      (tx) => editPair(tx, auth.caller, ref, request.blockerId, linkTasks),
       ({ dependency, created }) => ({
         status: created ? 201 : 200,
         body: dependency,
@@ -337,12 +331,7 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         null,
       ),
-      async (tx) => {
-        const caller = await holdPair(tx, auth.caller, ref, blockerRef);
-        return caller
-          ? unlinkTasks(tx, caller, ref, blockerRef)
-          : { refusal: { problem: "not-found" as const } };
-      },
+      (tx) => editPair(tx, auth.caller, ref, blockerRef, unlinkTasks),
       () => ({ status: 204, body: null }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
