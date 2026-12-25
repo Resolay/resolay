@@ -43,6 +43,7 @@ import {
   capAccess,
   parseScope,
   scopeAnswerOf,
+  tokenScopesOf,
   within,
 } from "../../auth/oauth/access.ts";
 import {
@@ -227,15 +228,24 @@ function presentationOf(
 ): ClientPresentation | Refusal {
   const clientId = form.get("client_id");
   const clientSecret = form.get("client_secret");
+  const basic = authorization === undefined ? null : basicClient(authorization);
+  if ([clientId, basic?.clientId].some((id) => id?.includes("\0"))) {
+    return {
+      error: "invalid_request",
+      description: "Send a client_id without a NUL character.",
+    };
+  }
   if (authorization !== undefined) {
-    if (clientId !== undefined || clientSecret !== undefined) {
+    if (
+      clientSecret !== undefined ||
+      (clientId !== undefined && clientId !== basic?.clientId)
+    ) {
       return {
         error: "invalid_request",
         description:
-          "Authenticate with HTTP Basic or with client_id and client_secret, not both.",
+          "Authenticate with HTTP Basic or with client_id and client_secret, not both. With HTTP Basic, client_id must repeat the same client ID.",
       };
     }
-    const basic = basicClient(authorization);
     return basic ? { ...basic, via: "basic" } : { error: "invalid_client" };
   }
   return clientId === undefined
@@ -360,9 +370,13 @@ function requestedScopes(form: Form, entries: string[]): Scope[] | Refusal {
     return { error: "invalid_request", description: "grant_type is missing." };
   }
   if (grantType !== "client_credentials") return onlyClientCredentials;
-  const names = new Set(entries);
+  const names = new Set<string>(
+    (form.has("scope") ? entries : ["write"]).flatMap((name) =>
+      name === "write" ? tokenScopesOf.full : name,
+    ),
+  );
   if (names.size === 0) {
-    return { error: "invalid_request", description: "scope is missing." };
+    return { error: "invalid_request", description: "scope has no entry." };
   }
   const held = scopesHeldBy("agent");
   const known = Scope.options.filter((scope) => names.has(scope));
