@@ -1,6 +1,7 @@
 import type { ActorId } from "@resolay/schema";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { composing } from "../shell-keys.ts";
+import { duplicateNames } from "../team-actors.ts";
 import { MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
 
 type Listed = { id: ActorId; displayName: string; handle: string };
@@ -23,7 +24,8 @@ export function ActorChoices({
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const searchable = actors.length + others.length > limit;
+  const searchable = query !== "" || actors.length + others.length > limit;
+  const duplicates = duplicateNames([...actors, ...others]);
   useEffect(() => {
     if (searchable) inputRef.current?.focus();
   }, [searchable]);
@@ -49,7 +51,7 @@ export function ActorChoices({
         <span className="truncate" title={displayName}>
           {displayName}
         </span>
-        {showHandles && (
+        {(showHandles || duplicates.has(displayName)) && (
           <span
             className="ml-auto max-w-1/2 truncate text-ink-muted text-xs"
             title={`@${handle}`}

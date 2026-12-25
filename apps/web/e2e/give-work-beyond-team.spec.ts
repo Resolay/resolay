@@ -1,6 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import {
   createCommentRoute,
   createTaskRoute,
@@ -14,10 +12,13 @@ import {
   updateTeamRoute,
 } from "@resolay/schema";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { newReader, workspace } from "./people.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, workspace } from "./people.ts";
 import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block" });
 
 const teamKeys: TeamKey[] = [];
 
@@ -67,13 +68,18 @@ test("an unjoined person takes a public task by keyboard and creates one assigne
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
-  await expect(menu.getByText("Not in this team")).toBeVisible();
-  const items = await menu.getByRole("menuitem").allTextContents();
-  expect(items.indexOf(owner.user.displayName)).toBeGreaterThan(0);
-  expect(items.indexOf(outsider.user.displayName)).toBeGreaterThan(
-    items.indexOf(owner.user.displayName),
-  );
+  const filter = menu.getByRole("searchbox", { name: "Filter people" });
+  const hasFilter = await filter.isVisible();
+  if (!hasFilter) {
+    await expect(menu.getByText("Not in this team")).toBeVisible();
+    const items = await menu.getByRole("menuitem").allTextContents();
+    expect(items.indexOf(owner.user.displayName)).toBeGreaterThan(0);
+    expect(items.indexOf(outsider.user.displayName)).toBeGreaterThan(
+      items.indexOf(owner.user.displayName),
+    );
+  }
   await page.keyboard.type(outsider.user.displayName);
+  if (hasFilter) await page.keyboard.press("ArrowDown");
   await expect(
     menu.getByRole("menuitem", {
       name: outsider.user.displayName,
@@ -93,6 +99,10 @@ test("an unjoined person takes a public task by keyboard and creates one assigne
   await dialog.getByLabel("Title").fill("Picked up without joining");
   const chip = propertyChip(dialog, "Assignee");
   const chipMenu = await openChip(chip);
+  const chipFilter = chipMenu.getByRole("searchbox", { name: "Filter people" });
+  if (await chipFilter.isVisible()) {
+    await chipFilter.fill(outsider.user.displayName);
+  }
   await expect(chipMenu.getByText("Not in this team")).toBeVisible();
   await chipMenu
     .getByRole("menuitem", { name: outsider.user.displayName, exact: true })
@@ -271,57 +281,193 @@ test.describe("at 390 pixels", () => {
   });
 });
 
-if (process.env.RESOLAY_CAPTURE_BEYOND_TEAM === "1") {
-  const outDir = join(process.cwd(), "captures", "give-work-beyond-team");
+test("a kept draft keeps an unjoined assignee while workspace people are still loading", async ({
+  page,
+}) => {
+  const { team, outsider } = await setupTeam("public");
+  await signIn(page, outsider.credentials);
+  await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
-  for (const width of [390, 1280] as const) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      test(`capture ${width}px ${colorScheme}`, async ({ browser }) => {
-        mkdirSync(outDir, { recursive: true });
-        const { outsider, task } = await setupTeam("public");
-        const context = await browser.newContext({
-          viewport: { width, height: width === 390 ? 844 : 720 },
-          colorScheme,
-        });
-        const page = await context.newPage();
-        await signIn(page, outsider.credentials);
-        await openTask(page, task.identifier);
-        if (width === 390) {
-          await page.getByRole("button", { name: "Properties" }).click();
-        }
-
-        await page.getByRole("button", { name: /^Assignee: / }).click();
-        await expect(
-          page.getByRole("menu").getByText("Not in this team"),
-        ).toBeVisible();
-        await page.screenshot({
-          path: join(outDir, `assignee-${width}-${colorScheme}.png`),
-          animations: "disabled",
-        });
-        await page.keyboard.press("Escape");
-
-        await page.getByRole("button", { name: "Delegate to…" }).click();
-        const dialog = page.getByRole("dialog", { name: "Delegate to…" });
-        await expect(
-          dialog.locator('optgroup[label="Not in this team"]'),
-        ).toHaveCount(1);
-        await page.screenshot({
-          path: join(outDir, `delegate-${width}-${colorScheme}.png`),
-          animations: "disabled",
-        });
-        await page.keyboard.press("Escape");
-
-        const comment = page.getByLabel("Comment");
-        await comment.scrollIntoViewIfNeeded();
-        await comment.click();
-        await page.keyboard.type("@");
-        await expect(page.getByRole("listbox")).toBeVisible();
-        await page.screenshot({
-          path: join(outDir, `mention-${width}-${colorScheme}.png`),
-          animations: "disabled",
-        });
-        await context.close();
-      });
-    }
+  await page.keyboard.press("c");
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByLabel("Title").fill("Kept outside assignee");
+  const chip = propertyChip(dialog, "Assignee");
+  const chipMenu = await openChip(chip);
+  const chipFilter = chipMenu.getByRole("searchbox", { name: "Filter people" });
+  if (await chipFilter.isVisible()) {
+    await chipFilter.fill(outsider.user.displayName);
   }
-}
+  await chipMenu
+    .getByRole("menuitem", { name: outsider.user.displayName, exact: true })
+    .click();
+  await expect(chip).toHaveAccessibleName(
+    `Assignee: ${outsider.user.displayName}`,
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  let releaseActors!: () => void;
+  const actorsHeld = new Promise<void>((resolve) => {
+    releaseActors = resolve;
+  });
+  let actorsRequested!: () => void;
+  const sawActorsRequest = new Promise<void>((resolve) => {
+    actorsRequested = resolve;
+  });
+  await page.route(/\/api\/v1\/actors/, async (route) => {
+    actorsRequested();
+    await actorsHeld;
+    await route.fallback();
+  });
+
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.keyboard.press("c");
+  const reopened = page.getByRole("dialog", { name: "New task" });
+  await expect(reopened).toBeVisible();
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await sawActorsRequest;
+  await expect(
+    reopened.getByRole("button", { name: "Create task" }),
+  ).toBeDisabled();
+  releaseActors();
+  await expect(propertyChip(reopened, "Assignee")).toHaveAccessibleName(
+    `Assignee: ${outsider.user.displayName}`,
+  );
+  await expect(
+    reopened.getByRole("button", { name: "Create task" }),
+  ).toBeEnabled();
+  await reopened.getByRole("button", { name: "Create task" }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${team.key}-\\d+$`));
+  await expect(page.getByRole("button", { name: /^Assignee: / })).toHaveText(
+    outsider.user.displayName,
+  );
+});
+
+test("assignee picker supports keyboard typeahead for small lists and filter navigation for more than 50 people", async ({
+  page,
+}) => {
+  const { owner, outsider, task, stored } = await setupTeam("public");
+  await signIn(page, owner.credentials);
+
+  const twoActors = [owner.user, outsider.user].map((u) => ({
+    id: u.id,
+    kind: "human",
+    handle: u.handle,
+    displayName: u.displayName,
+    ownerId: null,
+    deactivatedAt: null,
+  }));
+  await page.route(/\/api\/v1\/actors/, (route) =>
+    route.fulfill({ json: { data: twoActors, nextCursor: null } }),
+  );
+  await openTask(page, task.identifier);
+  const assignee = page.getByRole("button", { name: /^Assignee: / });
+  await assignee.focus();
+  await page.keyboard.press("Enter");
+  const smallMenu = page.getByRole("menu");
+  await expect(
+    smallMenu.getByRole("searchbox", { name: "Filter people" }),
+  ).toHaveCount(0);
+  await page.keyboard.type(outsider.user.displayName);
+  await expect(
+    smallMenu.getByRole("menuitem", {
+      name: outsider.user.displayName,
+      exact: true,
+    }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  const manyActors = [
+    ...twoActors,
+    ...Array.from({ length: 55 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      kind: "human",
+      handle: `person-${i + 1}`,
+      displayName: `AAA Person ${String(i + 1).padStart(2, "0")}`,
+      ownerId: null,
+      deactivatedAt: null,
+    })),
+  ];
+  await page.unroute(/\/api\/v1\/actors/);
+  await page.route(/\/api\/v1\/actors/, (route) =>
+    route.fulfill({ json: { data: manyActors, nextCursor: null } }),
+  );
+  const refreshed = page.waitForResponse(/\/api\/v1\/actors/);
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await refreshed;
+
+  await assignee.focus();
+  await page.keyboard.press("Enter");
+  const bigMenu = page.getByRole("menu");
+  const filter = bigMenu.getByRole("searchbox", { name: "Filter people" });
+  await expect(filter).toBeFocused();
+  await page.keyboard.type(outsider.user.displayName);
+  await page.keyboard.press("ArrowDown");
+  const outsiderItem = bigMenu.getByRole("menuitem", {
+    name: outsider.user.displayName,
+    exact: true,
+  });
+  await expect(outsiderItem).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(filter).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(outsiderItem).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(assignee).toHaveText(outsider.user.displayName);
+  await expect
+    .poll(async () => (await stored()).assigneeId)
+    .toBe(outsider.user.id);
+});
+
+test("Delegate resets to the placeholder when the chosen person disappears from the list", async ({
+  page,
+}) => {
+  const { api, team, owner, outsider, task, stored } =
+    await setupTeam("private");
+  const suffix = randomBytes(3).toString("hex");
+  const twin = await joinByInvite(api, {
+    displayName: outsider.user.displayName,
+    handle: `twin-${suffix}`,
+    email: `twin-${suffix}@example.test`,
+    password: passphrases.reader,
+    role: "member",
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: outsider.user.id },
+    body: { role: "member" },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: twin.id },
+    body: { role: "member" },
+  });
+  await signIn(page, owner.credentials);
+  await openTask(page, task.identifier);
+
+  await page.getByRole("button", { name: "Delegate to…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delegate to…" });
+  const select = dialog.getByLabel("Delegate");
+  await expect(
+    select.locator("option", {
+      hasText: `${outsider.user.displayName} (@${outsider.user.handle})`,
+    }),
+  ).toHaveCount(1);
+  await expect(
+    select.locator("option", {
+      hasText: `${twin.displayName} (@${twin.handle})`,
+    }),
+  ).toHaveCount(1);
+  await select.selectOption(outsider.user.id);
+  await expect(select).toHaveValue(outsider.user.id);
+
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: outsider.user.id },
+  });
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await expect(select).toHaveValue("");
+  await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  expect((await stored()).delegateId).toBeNull();
+});

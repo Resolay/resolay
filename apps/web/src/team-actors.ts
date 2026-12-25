@@ -13,17 +13,26 @@ export type EligibleActor = Pick<
   "id" | "kind" | "handle" | "displayName" | "deactivatedAt"
 >;
 
+export function duplicateNames(
+  actors: readonly Pick<EligibleActor, "displayName">[],
+): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { displayName } of actors) {
+    if (seen.has(displayName)) duplicates.add(displayName);
+    else seen.add(displayName);
+  }
+  return duplicates;
+}
+
 export function eligibleActors<A extends EligibleActor>(
   visibility: TeamVisibility,
   members: readonly A[],
   actors: readonly A[],
   meId?: ActorId,
-  excludeIds: readonly (ActorId | null)[] = [],
 ) {
-  const excluded = new Set(excludeIds);
-  const memberIds = new Set(
-    members.filter((a) => !a.deactivatedAt).map((a) => a.id),
-  );
+  const activeMembers = members.filter((a) => !a.deactivatedAt);
+  const memberIds = new Set(activeMembers.map((a) => a.id));
   const byName = (a: A, b: A) =>
     a.id === meId
       ? -1
@@ -33,10 +42,10 @@ export function eligibleActors<A extends EligibleActor>(
           a.handle.localeCompare(b.handle);
   const unique = (list: A[]) =>
     [...new Map(list.map((a) => [a.id, a])).values()].sort(byName);
-  const keep = (a: A) => !a.deactivatedAt && !excluded.has(a.id);
-  const other = (a: A) => keep(a) && a.kind === "human" && !memberIds.has(a.id);
+  const other = (a: A) =>
+    !a.deactivatedAt && a.kind === "human" && !memberIds.has(a.id);
   return {
-    members: unique(members.filter(keep)),
+    members: unique(activeMembers),
     others: visibility === "public" ? unique(actors.filter(other)) : [],
   };
 }
@@ -44,16 +53,9 @@ export function eligibleActors<A extends EligibleActor>(
 export function useTeamActors(
   project: Project | null,
   members: readonly ProjectMember[],
-  excludeIds?: readonly (ActorId | null)[],
 ) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: actors = [] } = useQuery(actorsQuery);
   const team = members.map((m) => m.actor);
-  return eligibleActors(
-    project?.visibility ?? "private",
-    team,
-    actors,
-    me.id,
-    excludeIds,
-  );
+  return eligibleActors(project?.visibility ?? "private", team, actors, me.id);
 }

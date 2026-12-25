@@ -1,6 +1,10 @@
 import type { ActorId, Handle } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { type EligibleActor, eligibleActors } from "./team-actors.ts";
+import {
+  duplicateNames,
+  type EligibleActor,
+  eligibleActors,
+} from "./team-actors.ts";
 
 function person(
   id: string,
@@ -112,15 +116,20 @@ describe("eligibleActors", () => {
     expect(joined.others).toEqual([clara]);
   });
 
-  test("someone already a member is not repeated in others even when excluded", () => {
-    const groups = eligibleActors(
-      "public",
-      [ada, bob],
-      [ada, bob, clara],
-      undefined,
-      [ada.id, null],
-    );
-    expect(groups.members).toEqual([bob]);
+  test("someone already a member is not repeated in others", () => {
+    const groups = eligibleActors("public", [ada, bob], [ada, bob, clara]);
+    expect(groups.members).toEqual([ada, bob]);
     expect(groups.others).toEqual([clara]);
+  });
+});
+
+describe("duplicateNames", () => {
+  test("returns only display names shared by more than one actor", () => {
+    const otherAda = person(
+      "00000000-0000-4000-8000-000000000008",
+      "Ada Member",
+      "ada2",
+    );
+    expect([...duplicateNames([ada, bob, otherAda])]).toEqual(["Ada Member"]);
   });
 });

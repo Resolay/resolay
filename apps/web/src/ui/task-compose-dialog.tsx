@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import {
+  actorsQuery,
   api,
   captureSession,
   discardRefusedOutcome,
@@ -142,9 +143,19 @@ export function TaskComposeDialog({
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
     )?.id ?? null;
+  const actors = useQuery(actorsQuery);
   const assigneeGroups = useTeamActors(project, members?.data ?? []);
+  const assigneeOutsideMembers =
+    draft.assigneeId !== null &&
+    project?.visibility === "public" &&
+    members?.isSuccess === true &&
+    !assigneeGroups.members.some(({ id }) => id === draft.assigneeId);
+  const checkingActors =
+    assigneeOutsideMembers && (actors.isPending || actors.isFetching);
+  const actorsFailed = assigneeOutsideMembers && actors.isError;
   const checkingAssignee =
-    draft.assigneeId !== null && (members?.isPending || members?.isFetching);
+    draft.assigneeId !== null &&
+    (members?.isPending || members?.isFetching || checkingActors);
   const assigneeId =
     members?.isSuccess &&
     !checkingAssignee &&
@@ -176,6 +187,7 @@ export function TaskComposeDialog({
     if (
       !members?.isSuccess ||
       checkingAssignee ||
+      actorsFailed ||
       draft.assigneeId === assigneeId
     )
       return;
@@ -188,6 +200,7 @@ export function TaskComposeDialog({
   }, [
     members?.isSuccess,
     checkingAssignee,
+    actorsFailed,
     draft.projectId,
     draft.assigneeId,
     assigneeId,
@@ -285,11 +298,13 @@ export function TaskComposeDialog({
     create.isPending ||
     checkingOutcomes ||
     checkingAssignee ||
+    actorsFailed ||
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
     !create.isPending &&
     (checkingOutcomes ||
+      checkingActors ||
       members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
@@ -423,9 +438,12 @@ export function TaskComposeDialog({
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}
-              membersError={members?.isError ?? false}
+              membersError={(members?.isError ?? false) || actorsFailed}
               retryStatuses={() => void statuses?.refetch()}
-              retryMembers={() => void members?.refetch()}
+              retryMembers={() => {
+                if (members?.isError) void members.refetch();
+                if (actors.isError) void actors.refetch();
+              }}
             />
             <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
               Due date

@@ -79,7 +79,7 @@ import {
   usePageCommands,
 } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
-import { useTeamActors } from "../team-actors.ts";
+import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
@@ -412,10 +412,8 @@ function Properties({
   const statusName = status?.name ?? "Unknown";
   const priorityLabel = priorityOf(task.priority).label;
   const assigneeGroups = useTeamActors(project, members);
-  const delegateGroups = useTeamActors(project, members, [
-    task.assigneeId,
-    task.delegateId,
-  ]);
+  const canDelegate = (actor: { id: ActorId }) =>
+    actor.id !== task.assigneeId && actor.id !== task.delegateId;
   const actorText = useActorText();
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
@@ -480,7 +478,10 @@ function Properties({
               )}
             </span>
           </MenuTrigger>
-          <MenuContent align="start">
+          <MenuContent
+            align="start"
+            className="max-w-[min(22rem,calc(100vw-2rem))]"
+          >
             <ActorChoices
               actors={assigneeGroups.members}
               others={assigneeGroups.others}
@@ -522,7 +523,10 @@ function Properties({
           task={task}
           mentions={mentions}
           title="Delegate to…"
-          candidates={delegateGroups}
+          candidates={{
+            members: assigneeGroups.members.filter(canDelegate),
+            others: assigneeGroups.others.filter(canDelegate),
+          }}
           isPublic={project.visibility === "public"}
         />
       </div>
@@ -1019,6 +1023,15 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const isPublic = "candidates" in props && props.isPublic;
   const all = candidates ? [...candidates.members, ...candidates.others] : [];
   const empty = candidates !== null && all.length === 0;
+  const duplicates = duplicateNames(all);
+  const [selectedId, setSelectedId] = useState("");
+  const chosenId = all.some((actor) => actor.id === selectedId)
+    ? selectedId
+    : "";
+  const optionLabel = (actor: { displayName: string; handle: string }) =>
+    duplicates.has(actor.displayName)
+      ? `${actor.displayName} (@${actor.handle})`
+      : actor.displayName;
   const formRef = useRef<HTMLFormElement>(null);
   return (
     <DialogContent
@@ -1030,13 +1043,10 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
-          const delegateId =
-            candidates === null
-              ? null
-              : (all.find((actor) => actor.id === textOf(form, "to"))?.id ??
-                null);
+          const delegateId = candidates === null ? null : (chosenId as ActorId);
           write.mutate(
             () => ({
               delegateId,
@@ -1053,20 +1063,26 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
               : "No other active members of this private team can take this task."}
           </p>
         ) : (
-          <SelectField label="Delegate" name="to" required defaultValue="">
+          <SelectField
+            label="Delegate"
+            name="to"
+            required
+            value={chosenId}
+            onChange={(event) => setSelectedId(event.target.value)}
+          >
             <option value="" disabled>
               {isPublic ? "Choose a person" : "Choose a member"}
             </option>
             {candidates.members.map((actor) => (
               <option key={actor.id} value={actor.id}>
-                {actor.displayName}
+                {optionLabel(actor)}
               </option>
             ))}
             {candidates.others.length > 0 && (
               <optgroup label="Not in this team">
                 {candidates.others.map((actor) => (
                   <option key={actor.id} value={actor.id}>
-                    {actor.displayName}
+                    {optionLabel(actor)}
                   </option>
                 ))}
               </optgroup>
