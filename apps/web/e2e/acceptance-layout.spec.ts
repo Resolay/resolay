@@ -353,7 +353,14 @@ test("at 390 pixels Tab visits a task row's priority, status and title in the or
 });
 
 const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
-const teamLinks = ["All", "Active", "Backlog", "Settings", "Projects"];
+const teamLinks = [
+  "All",
+  "Active",
+  "Backlog",
+  "Settings",
+  "Projects",
+  expect.stringMatching(/ actions$/),
+];
 
 for (const width of [1440, 768, 390]) {
   test(`at ${width} pixels the Inbox, My tasks and a team share one header: the same edges and heading, the controls at the right end, New task last, Tab in reading order, and no sideways scrolling`, async ({
@@ -453,7 +460,7 @@ for (const width of [1440, 768, 390]) {
             const gaps = inLinks
               .slice(1)
               .map(({ left }, index) => left - (inLinks[index]?.right ?? 0));
-            expect(gaps).toEqual([4, 4, expect.any(Number), 4]);
+            expect(gaps).toEqual([4, 4, expect.any(Number), 4, 4]);
             expect(gaps[2]).toBeGreaterThanOrEqual(12);
           }
         },

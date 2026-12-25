@@ -1,0 +1,247 @@
+import { randomBytes } from "node:crypto";
+import type { Page } from "@playwright/test";
+import {
+  createLabelRoute,
+  createTeamRoute,
+  listLabelsRoute,
+  listProjectMembersRoute,
+  problemMediaType,
+  problemType,
+  setProjectMemberRoute,
+  type TeamVisibility,
+  updateTeamRoute,
+} from "@resolay/schema";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block" });
+
+async function joinedTeam(visibility: TeamVisibility) {
+  const { api, project } = await workspace();
+  const suffix = randomBytes(4).toString("hex").toUpperCase();
+  const owner = await newReader(api, project);
+  const team = await owner.api.request(createTeamRoute, {
+    body: { key: `L${suffix}`, name: `Meadow ${suffix}`, visibility },
+  });
+  const member = await newReader(api, project);
+  await owner.api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: member.user.id },
+    body: { role: "member" },
+  });
+  return { owner, member, team };
+}
+
+async function hide(
+  owner: Awaited<ReturnType<typeof joinedTeam>>["owner"],
+  key: string,
+) {
+  await owner.api.request(updateTeamRoute, {
+    params: { key },
+    body: { visibility: "private" },
+  });
+}
+
+function leaveDialog(page: Page, name: string) {
+  return page.getByRole("dialog", { name: `Leave ${name}?` });
+}
+
+async function openLeave(page: Page, name: string) {
+  const actions = page
+    .getByRole("main")
+    .getByRole("button", { name: `${name} actions` });
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Leave team…" }).click();
+  return { actions, dialog: leaveDialog(page, name) };
+}
+
+const assigned = "tasks assigned to you stay assigned";
+
+test("leaving a public team from its page keeps the page, offers Join and focuses the team's name, and Join by key keeps it there", async ({
+  page,
+}) => {
+  const { owner, member, team } = await joinedTeam("public");
+  await signIn(page, member.credentials);
+  await page.goto(`/teams/${team.key}`);
+  const main = page.getByRole("main");
+  const sidebar = page.getByRole("navigation", { name: "Main" });
+  const { actions, dialog } = await openLeave(page, team.name);
+  await expect(dialog).toContainText("and join again");
+  await expect(dialog).toContainText(assigned);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(actions).toBeFocused();
+
+  await openLeave(page, team.name);
+  await dialog.getByRole("button", { name: "Leave team" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(`/teams/${team.key}`);
+  const heading = main.getByRole("heading", { name: team.name });
+  await expect(heading).toBeFocused();
+  await expect(actions).toHaveCount(0);
+  await expect(
+    sidebar.getByRole("heading", { name: "Exploring" }),
+  ).toBeVisible();
+  const members = await owner.api.requestAll(listProjectMembersRoute, {
+    params: { key: team.key },
+  });
+  expect(members.map(({ actor }) => actor.id)).not.toContain(member.user.id);
+
+  const join = main.getByRole("button", { name: `Join ${team.name}` });
+  await join.focus();
+  await page.keyboard.press("Enter");
+  await expect(join).toHaveCount(0);
+  await expect(heading).toBeFocused();
+  await hide(owner, team.key);
+});
+
+test("leaving and joining a public team under Teams focuses the team's name in the list it moved to", async ({
+  page,
+}) => {
+  const { owner, member, team } = await joinedTeam("public");
+  await signIn(page, member.credentials);
+  await page.goto("/teams");
+  const yours = page.getByRole("region", { name: "Your teams" });
+  const others = page.getByRole("region", { name: "Teams you can join" });
+  const { dialog } = await openLeave(page, team.name);
+  await dialog.getByRole("button", { name: "Leave team" }).click();
+  await expect(others.getByRole("link", { name: team.name })).toBeFocused();
+  await expect(yours.getByText(team.name)).toHaveCount(0);
+
+  await others.getByRole("button", { name: `Join ${team.name}` }).click();
+  await expect(yours.getByRole("link", { name: team.name })).toBeFocused();
+  await hide(owner, team.key);
+});
+
+test("leaving a private team from its page opens Teams, and the team is gone from the lists", async ({
+  page,
+}) => {
+  const { member, team } = await joinedTeam("private");
+  await signIn(page, member.credentials);
+  await page.goto(`/teams/${team.key}`);
+  const { dialog } = await openLeave(page, team.name);
+  await expect(dialog).toContainText("unless someone adds you");
+  await dialog.getByRole("button", { name: "Leave team" }).click();
+  await expect(page).toHaveURL("/teams");
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Teams", level: 1 }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole("link", { name: team.name, exact: true }),
+  ).toHaveCount(0);
+});
+
+test("a refusal to leave shows in the dialog, and leaving a private team under Teams focuses the page heading", async ({
+  page,
+}) => {
+  const { owner, member, team } = await joinedTeam("private");
+  const other = await owner.api.request(createTeamRoute, {
+    body: {
+      key: `${team.key.slice(0, 8)}B`,
+      name: `${team.name} B`,
+      visibility: "private",
+    },
+  });
+  await owner.api.request(setProjectMemberRoute, {
+    params: { key: other.key, actorId: member.user.id },
+    body: { role: "member" },
+  });
+  await signIn(page, member.credentials);
+  await page.goto("/teams");
+  const { actions, dialog } = await openLeave(page, other.name);
+  const refused = (url: URL) =>
+    url.pathname === `/api/v1/projects/${other.key}/members/${member.user.id}`;
+  await page.route(refused, (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: problemMediaType,
+      json: {
+        type: problemType("not-found"),
+        title: "Not found",
+        status: 404,
+      },
+    }),
+  );
+  await dialog.getByRole("button", { name: "Leave team" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "You are no longer a member of this team.",
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(actions).toBeFocused();
+
+  const again = await openLeave(page, team.name);
+  await again.dialog.getByRole("button", { name: "Leave team" }).click();
+  await expect(again.dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Teams", level: 1 }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole("link", { name: team.name, exact: true }),
+  ).toHaveCount(0);
+});
+
+test("removing a member and deleting a label ask first and keep the focus on the page", async ({
+  page,
+}) => {
+  const { owner, member, team } = await joinedTeam("private");
+  await owner.api.request(createLabelRoute, {
+    body: { name: "Fragile", color: "#5e6ad2", projectId: team.id },
+  });
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings`);
+  for (const { region, button, confirm, says } of [
+    {
+      region: "Members",
+      button: `Remove ${member.user.displayName}`,
+      confirm: "Remove",
+      says: "They can no longer see this team.",
+    },
+    {
+      region: "Labels",
+      button: "Delete label Fragile",
+      confirm: "Delete",
+      says: "archived tasks too",
+    },
+  ]) {
+    const section = page.getByRole("region", { name: region });
+    const opens = section.getByRole("button", { name: button });
+    const dialog = page.getByRole("dialog");
+    await opens.click();
+    await expect(dialog).toContainText(says);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(opens).toBeFocused();
+    await opens.click();
+    await dialog.getByRole("button", { name: confirm, exact: true }).click();
+    await expect(opens).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await expect(section.getByRole("heading", { name: region })).toBeFocused();
+  }
+  const members = await owner.api.requestAll(listProjectMembersRoute, {
+    params: { key: team.key },
+  });
+  expect(members.map(({ actor }) => actor.id)).toEqual([owner.user.id]);
+  const labels = await owner.api.requestAll(listLabelsRoute, {
+    query: { project: team.key },
+  });
+  expect(labels.map(({ name }) => name)).not.toContain("Fragile");
+});
+
+test("at 390 pixels the New label and New status fields use the width of the form", async ({
+  page,
+}) => {
+  const { owner, team } = await joinedTeam("private");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings`);
+  const main = page.getByRole("main");
+  const reference = await main
+    .getByRole("textbox", { name: "Name", exact: true })
+    .boundingBox();
+  for (const name of ["New status", "New label"]) {
+    const field = main.getByRole("textbox", { name, exact: true });
+    await expect
+      .poll(async () => (await field.boundingBox())?.width)
+      .toBe(reference?.width);
+  }
+});
