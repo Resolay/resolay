@@ -167,6 +167,19 @@ const admin = { ...read, scope: "admin" } as const;
 const sessionAdmin = { ...sessionRead, scope: "admin" } as const;
 const manageWebhooks = { ...read, scope: "webhooks:manage" } as const;
 
+export const webhookKeyReach: readonly {
+  scopes: readonly Scope[];
+  reach: "refused" | "own teams" | "every webhook";
+}[] = [
+  { scopes: ["read"], reach: "refused" },
+  { scopes: ["webhooks:manage"], reach: "refused" },
+  { scopes: ["admin"], reach: "refused" },
+  { scopes: ["read", "admin"], reach: "refused" },
+  { scopes: ["webhooks:manage", "admin"], reach: "refused" },
+  { scopes: ["read", "webhooks:manage"], reach: "own teams" },
+  { scopes: ["read", "webhooks:manage", "admin"], reach: "every webhook" },
+];
+
 export const accessContract = defineAccessContract({
   getLiveness: operation("get /healthz", publicAccess(200)),
   getReadiness: operation("get /readyz", publicAccess(200)),
@@ -675,7 +688,10 @@ export const validBodies = {
   },
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,
-  createWebhook: { url: "https://services.example.test/resolay" },
+  createWebhook: {
+    resource: "workspace",
+    url: "https://services.example.test/resolay",
+  },
   getWebhook: undefined,
   updateWebhook: { description: "Renamed" },
   deleteWebhook: undefined,
@@ -972,12 +988,15 @@ async function seedAccessResources(
 
   const webhook = await create(
     "/api/v1/webhooks",
-    { url: receiver.url },
+    { resource: "workspace", url: receiver.url },
     WebhookWithSecret,
   );
   const webhookToDelete = await create(
     "/api/v1/webhooks",
-    { url: new URL("/delete-webhook", receiver.url).href },
+    {
+      resource: "workspace",
+      url: new URL("/delete-webhook", receiver.url).href,
+    },
     WebhookWithSecret,
   );
   for (const agent of [managedAgent, rotatingAgent]) {
@@ -1259,7 +1278,14 @@ export async function accessWorkspace(
   const exact = new Map<Scope, Credentials>();
   const missing = new Map<Scope, Credentials>();
   for (const scope of Scope.options) {
-    exact.set(scope, await personalToken(workspace, workspace.admin, [scope]));
+    exact.set(
+      scope,
+      await personalToken(
+        workspace,
+        workspace.admin,
+        scope === "webhooks:manage" ? ["read", scope, "admin"] : [scope],
+      ),
+    );
     missing.set(
       scope,
       await personalToken(

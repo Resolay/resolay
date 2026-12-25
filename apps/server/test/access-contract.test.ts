@@ -5,10 +5,13 @@ import { serve } from "@hono/node-server";
 import {
   authenticated,
   openApiDocument,
+  page,
   problemType,
   type Scope,
   sessionCookieName,
   sessionOnly,
+  WebhookSubscription,
+  WebhookWithSecret,
 } from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
@@ -24,13 +27,23 @@ import {
   type OperationId,
   type ProbeKind,
   stubAccessDns,
+  validBodies,
+  webhookKeyReach,
 } from "./access-contract.ts";
-import { type Credentials, publicUrl } from "./client.ts";
+import { type Credentials, publicUrl, send } from "./client.ts";
 import {
   type FakeOidcProvider,
   startFakeOidcProvider,
 } from "./fake-oidc-provider.ts";
+import {
+  addAgent,
+  addUser,
+  createProject,
+  personalToken,
+  setUpWorkspace,
+} from "./fixtures.ts";
 import { loopbackTls } from "./loopback-tls.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { startReceiver } from "./receiver.ts";
 
 test("the access contract matches the OpenAPI security and accounts for every published operation", () => {
@@ -182,6 +195,85 @@ test("the checker reports no violations for a correct route", () => {
     results.flatMap((result) => accessViolations(scopedRoute, result)),
   ).toEqual([]);
 });
+
+test.each(webhookKeyReach)(
+  "a workspace owner's key with $scopes on the webhook routes: $reach",
+  async ({ scopes, reach }) => {
+    const workspace = await setUpWorkspace();
+    const { app, admin: owner } = workspace;
+    const mia = await addUser(workspace, "mia");
+    const coder = await addAgent(workspace, "coder");
+    const own = await createProject(workspace, owner, "OWN");
+    const other = await createProject(workspace, mia.credentials, "OPS");
+    const as = await personalToken(workspace, owner, [...scopes]);
+    stubAccessDns();
+    const { url } = validBodies.createWebhook;
+    const answerTo = async (
+      method: string,
+      path: string,
+      body?: unknown,
+      caller: Credentials = as,
+    ) =>
+      send(app, method, `/api/v1/${path}`, {
+        as: caller,
+        ...(body === undefined ? {} : { body }),
+      });
+    const stored = async (method: string, path: string, body: object) =>
+      WebhookWithSecret.parse(
+        (await answerTo(method, path, { url, ...body }, owner)).body,
+      ).id;
+    const ofOwnTeam = { resource: "team", teamId: own.id };
+    const ownHook = await stored("POST", "webhooks", ofOwnTeam);
+    const otherHooks = [
+      await stored("POST", "webhooks", { resource: "team", teamId: other.id }),
+      await stored("POST", "webhooks", { resource: "workspace" }),
+      await stored("PUT", `agents/${coder.id}/webhook`, {}),
+      (await addOlderWebhook(workspace, owner, { url })).id,
+    ];
+
+    const onOther = { refused: 403, "own teams": 404, "every webhook": 200 };
+    const reached = {
+      refused: [],
+      "own teams": [ownHook],
+      "every webhook": [ownHook, ...otherHooks].sort(),
+    };
+    const list = await answerTo("GET", "webhooks");
+    expect(list.status).toBe(reach === "refused" ? 403 : 200);
+    if (reach !== "refused") {
+      const { data } = page(WebhookSubscription).parse(list.body);
+      expect(data.map(({ id }) => id).sort()).toEqual(reached[reach]);
+    }
+    for (const id of otherHooks) {
+      const changed = await answerTo("PATCH", `webhooks/${id}`, {
+        description: "Renamed",
+      });
+      expect(changed.status).toBe(onOther[reach]);
+      const read = await answerTo("GET", `webhooks/${id}`);
+      expect(read.status).toBe(onOther[reach]);
+    }
+    const allowed = (status: number) => (reach === "refused" ? 403 : status);
+    for (const [method, suffix, body, status] of [
+      ["GET", "", undefined, 200],
+      ["PATCH", "", { description: "Renamed" }, 200],
+      ["POST", "/rotate-secret", undefined, 200],
+      ["GET", "/deliveries", undefined, 200],
+      ["POST", "/replay", { fromSeq: 1 }, 202],
+      ["POST", "/ping", undefined, 202],
+      ["DELETE", "", undefined, 204],
+    ] as const) {
+      const sent = await answerTo(method, `webhooks/${ownHook}${suffix}`, body);
+      expect(sent.status, `${method} ${suffix}`).toBe(allowed(status));
+    }
+    for (const [body, status] of [
+      [{ url, ...ofOwnTeam }, allowed(201)],
+      [{ url, resource: "workspace" }, reach === "every webhook" ? 201 : 403],
+      [{ url }, 400],
+    ] as const) {
+      const sent = await answerTo("POST", "webhooks", body);
+      expect(sent.status, JSON.stringify(body)).toBe(status);
+    }
+  },
+);
 
 type RequestParts = {
   params?: Record<string, unknown>;

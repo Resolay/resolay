@@ -94,7 +94,7 @@ describe("a running server", { timeout: 40_000 }, () => {
     const receiver = await startReceiver();
     await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body: { url: receiver.url },
+      body: { resource: "workspace", url: receiver.url },
     });
     const server = await startServer(workspace);
 

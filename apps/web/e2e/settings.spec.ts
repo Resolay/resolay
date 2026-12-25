@@ -74,6 +74,7 @@ test("a member sees only account pages and administered projects, hides Administ
   const webhookName = `Boundary webhook ${suffix()}`;
   const createdWebhook = await api.request(createWebhookRoute, {
     body: {
+      resource: "workspace",
       url: `http://127.0.0.1:9/${randomUUID()}`,
       description: webhookName,
     },
@@ -474,7 +475,11 @@ for (const destination of ["webhook", "filtered audit log"] as const) {
       const { api } = await workspace();
       heading = `Deploys ${suffix()}`;
       const webhook = await api.request(createWebhookRoute, {
-        body: { url: "http://127.0.0.1:9/hooks", description: heading },
+        body: {
+          resource: "workspace",
+          url: "http://127.0.0.1:9/hooks",
+          description: heading,
+        },
       });
       url = `/settings/admin/webhooks/${webhook.id}`;
     }

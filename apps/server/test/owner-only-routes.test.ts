@@ -5,7 +5,6 @@ import {
   SamlIdentityProvider,
   User,
   WebhookSubscription,
-  WebhookWithSecret,
   Workspace as WorkspaceSettings,
 } from "@resolay/schema";
 import { sql } from "drizzle-orm";
@@ -28,21 +27,13 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 
 function expectOwnerRequired(sent: Sent, context?: string) {
   expect([sent.status, sent.body], context).toMatchObject([
     403,
     { type: problemType("workspace-owner-required") },
   ]);
-}
-
-async function createWebhook({ app }: Workspace, as: Credentials) {
-  const sent = await send(app, "POST", "/api/v1/webhooks", {
-    as,
-    body: validBodies.createWebhook,
-  });
-  expect(sent.status).toBe(201);
-  return WebhookWithSecret.parse(sent.body);
 }
 
 async function listedWebhookIds({ app }: Workspace, as: Credentials) {
@@ -52,6 +43,8 @@ async function listedWebhookIds({ app }: Workspace, as: Credentials) {
     .parse(sent.body)
     .data.map((webhook) => webhook.id);
 }
+
+const { url } = validBodies.createWebhook;
 
 const ownerOnly: OperationId[] = [
   "updateWorkspace",
@@ -116,7 +109,7 @@ test("an admin who is not an owner gets 403 workspace-owner-required on every ow
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");
   stubAccessDns();
-  const webhook = await createWebhook(workspace, ada.credentials);
+  const webhook = await addOlderWebhook(workspace, ada.credentials, { url });
   const agentWebhook = await send(
     app,
     "PUT",
@@ -333,13 +326,13 @@ test("an owner who stops being one while a change or a reset of another owner wa
   expect((await olgaStored()).rows).toEqual(before);
 }, 30_000);
 
-test("an admin who is not an owner manages the webhooks they created, and an owner manages every webhook", async () => {
+test("an admin who is not an owner manages the older webhooks they created, and an owner manages every webhook", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin: owner } = workspace;
   const ada = await adminWhoIsNotAnOwner(workspace, "ada");
   stubAccessDns();
-  const ofOwner = await createWebhook(workspace, owner);
-  const ofAdmin = await createWebhook(workspace, ada.credentials);
+  const ofOwner = await addOlderWebhook(workspace, owner, { url });
+  const ofAdmin = await addOlderWebhook(workspace, ada.credentials, { url });
   const moved = { url: "https://services.example.test/moved" };
 
   expect(await listedWebhookIds(workspace, ada.credentials)).toEqual([
@@ -394,7 +387,7 @@ test("an admin who is not an owner and loses the admin role during a request man
   const { app, pool } = workspace;
   const ada = await adminWhoIsNotAnOwner(workspace, "ada");
   stubAccessDns();
-  const webhook = await createWebhook(workspace, ada.credentials);
+  const webhook = await addOlderWebhook(workspace, ada.credentials, { url });
   const whileTheRoleIsTaken = async (path: string) => {
     const sent = await requestDuringChange(workspace, {
       lock: (tx) =>

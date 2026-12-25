@@ -48,6 +48,7 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import { type Received, startReceiver } from "./receiver.ts";
 import { inEvents, newTask, patchTask, written } from "./task-fixtures.ts";
@@ -59,12 +60,7 @@ async function subscribe(
   as: Credentials = workspace.admin,
   projectIds: string[] = [],
 ): Promise<WebhookWithSecret> {
-  const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-    as,
-    body: { url, filter: { types, projectIds } },
-  });
-  expect(sent.status).toBe(201);
-  return WebhookWithSecret.parse(sent.body);
+  return addOlderWebhook(workspace, as, { url, filter: { types, projectIds } });
 }
 
 async function appendNonActorEvent(workspace: Workspace) {
@@ -141,12 +137,12 @@ describe("webhook delivery", () => {
     const submit = (method: string, path: string, filter: unknown) =>
       send(workspace.app, method, path, {
         as: workspace.admin,
-        body: { url, filter },
+        body: { resource: "workspace", url, filter },
       });
     const path = "/api/v1/webhooks";
-    const accepted = await submit("POST", path, { types, projectIds });
-    expect(accepted.status).toBe(201);
-    const hookPath = `${path}/${WebhookWithSecret.parse(accepted.body).id}`;
+    expect((await submit("POST", path, { types })).status).toBe(201);
+    const older = await subscribe(workspace, url);
+    const hookPath = `${path}/${older.id}`;
     expect(
       (await submit("PATCH", hookPath, { types, projectIds })).status,
     ).toBe(200);
@@ -917,7 +913,7 @@ describe("webhook delivery", () => {
     const mia = await addUser(workspace, "mia");
     const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: mia.credentials,
-      body: { url: "https://example.com/hook" },
+      body: { resource: "workspace", url: "https://example.com/hook" },
     });
     expect(sent.status).toBe(403);
   });
@@ -932,7 +928,7 @@ describe("the outbound address rule", () => {
     });
     const refused = await send(strict, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body: { url: receiver.url },
+      body: { resource: "workspace", url: receiver.url },
     });
     expect(refused.status).toBe(422);
     expect(refused.body).toMatchObject({
@@ -940,7 +936,7 @@ describe("the outbound address rule", () => {
     });
     const plainHttp = await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body: { url: "http://example.com/hook" },
+      body: { resource: "workspace", url: "http://example.com/hook" },
     });
     expect(plainHttp.status).toBe(422);
   });
@@ -1020,7 +1016,7 @@ describe("the outbound address rule", () => {
     });
     const refused = await send(strict, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body: { url },
+      body: { resource: "workspace", url },
     });
     expect(refused.status).toBe(422);
     expect(refused.body).toMatchObject({

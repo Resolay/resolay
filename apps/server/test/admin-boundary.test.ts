@@ -35,6 +35,7 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import { storeGitHubApp } from "./github-fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 
 const adminSessionOperations = new Set([
   "connectGitHub",
@@ -152,7 +153,11 @@ test("REST enforces each admin and webhook route's scope, and session-only route
   const mia = await addUser(workspace, "mia", "member", "mia@example.test");
   const coder = await addAgent(workspace, "coder");
   const asAdmin = await personalToken(workspace, admin, ["admin"]);
-  const asWebhooks = await personalToken(workspace, admin, ["webhooks:manage"]);
+  const asWebhooks = await personalToken(workspace, admin, [
+    "read",
+    "webhooks:manage",
+    "admin",
+  ]);
   const readOnly = await personalToken(workspace, admin, ["read"]);
   stubLookup("services.example.test", () => [
     { address: "203.0.113.10", family: 4 },
@@ -260,9 +265,10 @@ test("REST enforces each admin and webhook route's scope, and session-only route
   }
 }, 30_000);
 
-test("a key holding both administrative scopes can use both REST route families", async () => {
+test("a key holding read and both administrative scopes can use both REST route families", async () => {
   const workspace = await setUpWorkspace();
   const as = await personalToken(workspace, workspace.admin, [
+    "read",
     "admin",
     "webhooks:manage",
   ]);
@@ -592,6 +598,7 @@ test.each([
     const { app, admin } = workspace;
     const mia = await addUser(workspace, "mia", "admin", "mia@example.test");
     const as = await personalToken(workspace, mia.credentials, [
+      "read",
       "admin",
       "webhooks:manage",
     ]);
@@ -1284,21 +1291,17 @@ test("an admin's OAuth connection reads only the events of a member from a proje
   expect(events.text).not.toContain(project.id);
 });
 
-test("the webhooks:manage scope alone covers the webhooks of every owner", async () => {
+test("the webhooks:manage scope alone is refused a webhook of another owner", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;
   const noah = await addUser(workspace, "noah", "admin", "noah@example.test");
-  stubLookup("services.example.test", () => [
-    { address: "203.0.113.10", family: 4 },
-  ]);
-  const created = await send(app, "POST", "/api/v1/webhooks", {
-    as: noah.credentials,
-    body: validBodies.createWebhook,
+  const { id } = await addOlderWebhook(workspace, noah.credentials, {
+    url: "https://services.example.test/resolay",
   });
-  const { id } = WebhookWithSecret.parse(created.body);
   const as = await personalToken(workspace, admin, ["webhooks:manage"]);
-  expectSuccess(
+  expectProblem(
     await send(app, "GET", `/api/v1/webhooks/${id}`, { as }),
-    "read another owner's webhook",
+    403,
+    "forbidden",
   );
 });

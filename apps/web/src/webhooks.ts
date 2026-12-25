@@ -92,17 +92,13 @@ export function webhookKindOf(
     : `${kindLabels[resource]}: ${teams.join(", ")}`;
 }
 
+export type WebhookBody = Omit<CreateWebhook, "resource" | "teamId">;
+
 export function webhookBodyOf(
   form: FormData,
   customHeaders?: WebhookCustomHeadersInput,
-): CreateWebhook {
-  const resource = form.get("resource");
+): WebhookBody {
   return {
-    ...(resource === "workspace" && { resource }),
-    ...(resource === "team" && {
-      resource,
-      teamId: ProjectId.parse(form.get("teamId")),
-    }),
     customHeaders,
     description: textOf(form, "description"),
     url: textOf(form, "url"),
@@ -113,6 +109,14 @@ export function webhookBodyOf(
   };
 }
 
+export function webhookKindFrom(
+  form: FormData,
+): Pick<CreateWebhook, "resource" | "teamId"> {
+  return form.get("resource") === "workspace"
+    ? { resource: "workspace" }
+    : { resource: "team", teamId: ProjectId.parse(form.get("teamId")) };
+}
+
 function sameChoice(one: readonly string[], other: readonly string[]) {
   return new Set(one).symmetricDifference(new Set(other)).size === 0;
 }
@@ -120,7 +124,7 @@ function sameChoice(one: readonly string[], other: readonly string[]) {
 export function webhookChangeOf(
   opened: WebhookSubscription,
   current: WebhookSubscription,
-  { description, url, filter, customHeaders }: CreateWebhook,
+  { description, url, filter, customHeaders }: WebhookBody,
 ): UpdateWebhook {
   const keepsHeaders =
     customHeaders === undefined ||

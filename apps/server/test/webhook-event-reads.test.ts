@@ -23,6 +23,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { addOlderWebhook } from "./older-webhooks.ts";
 import { startReceiver } from "./receiver.ts";
 import {
   eventsAfter,
@@ -38,12 +39,11 @@ async function subscribe(
   url: string,
   types: string[],
 ): Promise<string> {
-  const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-    as: workspace.admin,
-    body: { url, filter: { types } },
+  const { id } = await addOlderWebhook(workspace, workspace.admin, {
+    url,
+    filter: { types },
   });
-  expect(sent.status).toBe(201);
-  return (sent.body as { id: string }).id;
+  return id;
 }
 
 async function workspaceOnPersistentConnections(): Promise<Workspace> {

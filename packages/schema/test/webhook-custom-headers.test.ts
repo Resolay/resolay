@@ -10,9 +10,9 @@ const url = "https://hooks.example.test/";
 const value = "header-value-for-schema-tests";
 
 const requests = [
-  ["CreateWebhook", CreateWebhook],
-  ["UpdateWebhook", UpdateWebhook],
-  ["SetAgentWebhook", SetAgentWebhook],
+  ["CreateWebhook", CreateWebhook, { resource: "workspace", url }],
+  ["UpdateWebhook", UpdateWebhook, { url }],
+  ["SetAgentWebhook", SetAgentWebhook, { url }],
 ] as const;
 
 const named = (name: string) => [{ name, value }];
@@ -81,15 +81,18 @@ test("the limits, Authorization, Cookie and names that only resemble reserved on
   expect(WebhookCustomHeadersInput.parse(headers)).toEqual(headers);
 });
 
-describe.each(requests)("customHeaders in %s", (_label, schema) => {
+describe.each(requests)("customHeaders in %s", (_label, schema, body) => {
   test("a reserved name is refused", () => {
-    const { error } = schema.safeParse({ url, customHeaders: named("Host") });
+    const { error } = schema.safeParse({
+      ...body,
+      customHeaders: named("Host"),
+    });
     expect(error?.issues[0]?.path).toEqual(["customHeaders", 0, "name"]);
   });
 
   test("a request without customHeaders differs from one with an empty list", () => {
-    expect(schema.parse({ url })).not.toHaveProperty("customHeaders");
-    expect(schema.parse({ url, customHeaders: [] })).toMatchObject({
+    expect(schema.parse(body)).not.toHaveProperty("customHeaders");
+    expect(schema.parse({ ...body, customHeaders: [] })).toMatchObject({
       customHeaders: [],
     });
   });

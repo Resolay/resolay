@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "baseTag": "v0.7.0",
+    "file": "packages/schema/openapi.json",
+    "id": "request-property-became-required",
+    "at": "POST /api/v1/webhooks",
+    "text": "the request property `resource` became required [e8226acaf953]",
+    "reason": "v0.7.0 marks a create without `resource` as deprecated in the description of the operation, because OpenAPI has no flag for a missing property. The server now answers 400 to it."
+  },
+  {
+    "baseTag": "v0.7.0",
+    "file": "packages/schema/openapi.json",
+    "id": "request-input-property-became-required",
+    "at": "POST /api/v1/webhooks",
+    "text": "the `application/json` request body: the property `resource` became required [f7355b102b0c]",
+    "reason": "v0.7.0 marks a create without `resource` as deprecated in the description of the operation, because OpenAPI has no flag for a missing property. The server now answers 400 to it."
+  }
+]

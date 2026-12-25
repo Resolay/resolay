@@ -473,6 +473,8 @@ test("the first read writes no event, a change writes one with the address, the 
   await setMember(workspace, team.key, member.id);
   const receiver = await startReceiver();
   await act(workspace, workspace.admin, "POST", "/api/v1/webhooks", {
+    resource: "team",
+    teamId: team.id,
     url: receiver.url,
     filter: { types: ["pull_request.updated"] },
   });

@@ -14,6 +14,7 @@ import {
   updateWebhookRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { withDatabase } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -52,13 +53,30 @@ async function startReceiver() {
 
 async function pausedWebhook(
   api: Client,
-  body: Pick<CreateWebhook, "url" | "customHeaders"> & Partial<CreateWebhook>,
+  body: Pick<CreateWebhook, "url"> & Partial<CreateWebhook>,
 ) {
-  const created = await api.request(createWebhookRoute, { body });
+  const created = await api.request(createWebhookRoute, {
+    body: { resource: "workspace", ...body },
+  });
   return api.request(updateWebhookRoute, {
     params: { id: created.id },
     body: { disabledReason: "paused" },
   });
+}
+
+async function pausedOlderWebhook(
+  api: Client,
+  teamId: string,
+  body: Pick<CreateWebhook, "url"> & Partial<CreateWebhook>,
+) {
+  const webhook = await pausedWebhook(api, body);
+  await withDatabase((database) =>
+    database.query(
+      "UPDATE webhook_subscription SET resource = 'legacy', event_filter = jsonb_build_object('types', '[]'::jsonb, 'projectIds', jsonb_build_array($2::text)) WHERE id = $1",
+      [webhook.id, teamId],
+    ),
+  );
+  return webhook;
 }
 
 async function copiedSecret(page: Page) {
@@ -219,10 +237,9 @@ test("the form creates a workspace webhook without a team, and the list names it
 }) => {
   const suffix = randomBytes(3).toString("hex");
   const { api, project } = await workspace();
-  const older = await pausedWebhook(api, {
+  const older = await pausedOlderWebhook(api, project.id, {
     url: `http://127.0.0.1:9/older/${suffix}`,
     description: `Older ${suffix}`,
-    filter: { types: [], projectIds: [project.id] },
   });
   const ofTeam = await pausedWebhook(api, {
     url: `http://127.0.0.1:9/team/${suffix}`,
@@ -359,9 +376,8 @@ test("at 390 pixels a team name of 69 characters without a break widens neither 
     resource: "team",
     teamId: team.id,
   });
-  const older = await pausedWebhook(api, {
+  const older = await pausedOlderWebhook(api, team.id, {
     url: `http://127.0.0.1:9/long-older/${suffix}`,
-    filter: { types: [], projectIds: [team.id] },
   });
   const width = 390;
   const fits = async (kind: string) => {

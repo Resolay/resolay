@@ -26,7 +26,7 @@ function workspaceWebhook(workspace: Workspace): Save {
     }
     const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
-      body,
+      body: { resource: "workspace", ...body },
     });
     path = `/api/v1/webhooks/${WebhookWithSecret.parse(sent.body).id}`;
     return sent;
