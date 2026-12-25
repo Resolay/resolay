@@ -73,3 +73,38 @@ test.each([
   const small = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(78)}`);
   expect(fastest(body) / small).toBeLessThan(16);
 });
+
+test.each([
+  ["a cut inline link", `[Notes](https://example.test/${"a".repeat(100)})`],
+  ["a cut link label", `[Notes ${"a".repeat(100)}](https://example.test)`],
+  ["a cut reference link", `[Notes][ref-${"a".repeat(100)}]`],
+  ["a cut image", `![Chart](https://example.test/${"a".repeat(100)})`],
+  ["a cut code span", `\`code ${"a".repeat(100)}\``],
+  ["a cut star emphasis", `**important ${"a".repeat(100)}**`],
+  ["a cut underscore emphasis", `_important ${"a".repeat(100)}_`],
+  ["a cut strikethrough", `~~removed ${"a".repeat(100)}~~`],
+])("a shortened body drops %s at the end", (_name, tail) => {
+  const link = `[One](https://example.test/${"x".repeat(360)})`;
+  const body = `${link} ${link} ${tail}`;
+  expect(excerpt(body)).toBe("One One…");
+});
+
+test("plain brackets and asterisks stay when the body is not cut", () => {
+  expect(excerpt("Check [open and *plain")).toBe("Check [open and *plain");
+  expect(excerpt("Status [1] is 2 * 3 for foo_bar")).toBe(
+    "Status [1] is 2 * 3 for foo_bar",
+  );
+});
+
+test("one very long link keeps its label within the code point limit without splitting a surrogate pair", () => {
+  expect(excerpt(`[Notes](https://example.test/${"a".repeat(900)})`)).toBe(
+    "Notes…",
+  );
+  expect(
+    excerpt(`[**Bold** Notes](https://example.test/${"a".repeat(900)})`),
+  ).toBe("Bold Notes…");
+  const emojiLabel = `[${"x".repeat(198)}😀${"y".repeat(700)}](https://example.test)`;
+  const result = excerpt(emojiLabel);
+  expect(result).toBe(`${"x".repeat(198)}😀…`);
+  expect([...result]).toHaveLength(200);
+});
