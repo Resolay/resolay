@@ -6,8 +6,9 @@ import type {
 } from "@resolay/schema";
 import { and, asc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
-import type { Transaction } from "./client.ts";
+import type { Queryable, Transaction } from "./client.ts";
 import { holdCallerRole, lockTaskGraph } from "./locks.ts";
+import { type ProjectLookup, projectFor } from "./projects.ts";
 import { actor, project, projectMember } from "./schema.ts";
 import { delegatesNotJoined, locateTask, lockTaskRows } from "./tasks.ts";
 
@@ -22,9 +23,9 @@ export async function lockTeams(tx: Transaction, ...where: SQL[]) {
 }
 
 export async function holdMembership(
-  tx: Transaction,
+  tx: Queryable,
   teamIds: readonly ProjectId[],
-  actorId: string,
+  actorId: string | SQL,
 ): Promise<void> {
   if (teamIds.length === 0) return;
   await tx
@@ -40,22 +41,32 @@ export async function holdMembership(
     .for("share");
 }
 
-async function lockTeamForVisibility(
+async function lockTeam(
   tx: Transaction,
   caller: Reader,
   team: SQL,
+  strength: "no key update" | "update",
 ) {
-  await lockTaskGraph(tx);
   const rows = await tx
     .select({ id: project.id })
     .from(project)
     .where(team)
-    .for("update");
+    .for(strength);
   await holdMembership(
     tx,
     rows.map(({ id }) => id),
     caller.actor.id,
   );
+}
+
+export async function holdManagedTeam(
+  tx: Transaction,
+  caller: Reader,
+  team: SQL,
+  strength: "no key update" | "update",
+): Promise<ProjectLookup> {
+  await lockTeam(tx, caller, team, strength);
+  return projectFor(tx, caller, team, "manage");
 }
 
 class DelegateAdded extends Error {}
@@ -73,7 +84,8 @@ export async function holdTeamForVisibility(
     try {
       return await tx.transaction(async (attempt) => {
         await holdCallerRole(attempt, caller, people);
-        await lockTeamForVisibility(attempt, caller, team);
+        await lockTaskGraph(attempt);
+        await lockTeam(attempt, caller, team, "update");
         const delegates = await outsiders(attempt);
         if (delegates.some(({ id }) => !people.includes(id)))
           throw new DelegateAdded();

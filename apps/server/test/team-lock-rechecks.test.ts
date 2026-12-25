@@ -1,7 +1,7 @@
 import { ChatIntegration, Problem } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { send } from "./client.ts";
+import { type Sent, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
@@ -9,6 +9,7 @@ import {
   createProject,
   setMember,
   setUpWorkspace,
+  type Workspace,
 } from "./fixtures.ts";
 import {
   heldTransaction,
@@ -17,11 +18,13 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import {
+  addStatus,
   newTask,
   patchTask,
   person,
   readTask,
   refused,
+  statusIdOf,
 } from "./task-fixtures.ts";
 
 const hookBody = { url: "http://127.0.0.1/hook" };
@@ -521,3 +524,189 @@ test("a Team change by an agent that manages the Team waits for its suspension a
   );
   expect(rows).toEqual([{ name: eng.name }]);
 }, 30_000);
+
+type TeamChange = [method: string, path: string, body?: unknown];
+
+const teamChanges: [
+  name: string,
+  change: (workspace: Workspace, teamId: string) => Promise<TeamChange>,
+][] = [
+  [
+    "renaming a Team",
+    async () => ["PATCH", "teams/ENG", { name: "Engineering" }],
+  ],
+  [
+    "changing the key of a Team",
+    async () => ["PATCH", "teams/ENG", { key: "CORE" }],
+  ],
+  [
+    "choosing the pull request statuses of a Team",
+    async (workspace) => {
+      const review = await statusIdOf(workspace, "ENG", "started");
+      return ["PATCH", "teams/ENG", { pullRequestStatuses: { review } }];
+    },
+  ],
+  [
+    "changing the visibility of a Team",
+    async () => ["PATCH", "teams/ENG", { visibility: "public" }],
+  ],
+  [
+    "creating a status",
+    async () => [
+      "POST",
+      "teams/ENG/statuses",
+      { name: "Review", type: "started", color: "#f2994a" },
+    ],
+  ],
+  [
+    "changing a status",
+    async (workspace) => {
+      const id = await statusIdOf(workspace, "ENG", "started");
+      return ["PATCH", `statuses/${id}`, { name: "Doing" }];
+    },
+  ],
+  [
+    "ordering the statuses",
+    async (workspace) => {
+      const id = await statusIdOf(workspace, "ENG", "canceled");
+      return ["PATCH", `statuses/${id}`, { position: 0 }];
+    },
+  ],
+  [
+    "deleting a status",
+    async (workspace) => {
+      const { id } = await addStatus(workspace, "ENG", "Review", "started");
+      const moveTo = await statusIdOf(workspace, "ENG", "unstarted");
+      return ["DELETE", `statuses/${id}?moveTo=${moveTo}`];
+    },
+  ],
+  [
+    "creating a label group of a Team",
+    async (_workspace, teamId) => [
+      "POST",
+      "label-groups",
+      { name: "Area", teamId },
+    ],
+  ],
+  [
+    "changing a label group of a Team",
+    async (workspace, teamId) => {
+      const id = await createdLabel(workspace, "label-groups", teamId);
+      return ["PATCH", `label-groups/${id}`, { name: "Area" }];
+    },
+  ],
+  [
+    "creating a label of a Team",
+    async (_workspace, teamId) => [
+      "POST",
+      "labels",
+      { name: "api", color: "#f2994a", teamId },
+    ],
+  ],
+  [
+    "changing a label of a Team",
+    async (workspace, teamId) => {
+      const id = await createdLabel(workspace, "labels", teamId);
+      return ["PATCH", `labels/${id}`, { name: "api" }];
+    },
+  ],
+  [
+    "deleting a label of a Team",
+    async (workspace, teamId) => {
+      const id = await createdLabel(workspace, "labels", teamId);
+      return ["DELETE", `labels/${id}`];
+    },
+  ],
+];
+
+async function createdLabel(
+  workspace: Workspace,
+  kind: "labels" | "label-groups",
+  teamId: string,
+): Promise<string> {
+  const sent = await send(workspace.app, "POST", `/api/v1/${kind}`, {
+    as: workspace.admin,
+    body: {
+      name: "stored",
+      teamId,
+      ...(kind === "labels" && { color: "#f2994a" }),
+    },
+  });
+  expect(sent.status, sent.text).toBe(201);
+  return (sent.body as { id: string }).id;
+}
+
+async function storedTeam({ pool }: Workspace) {
+  const { rows } = await pool.query(
+    `SELECT (SELECT jsonb_agg(to_jsonb(project) ORDER BY id) FROM project) AS teams,
+            (SELECT jsonb_agg(to_jsonb(status) ORDER BY id) FROM status) AS statuses,
+            (SELECT jsonb_agg(to_jsonb(chosen) ORDER BY stage) FROM team_pull_request_status AS chosen) AS chosen,
+            (SELECT jsonb_agg(to_jsonb(label) ORDER BY id) FROM label) AS labels,
+            (SELECT jsonb_agg(to_jsonb(label_group) ORDER BY id) FROM label_group) AS label_groups`,
+  );
+  return rows;
+}
+
+test.each(teamChanges)(
+  "%s waits for a change of the caller's membership, decides by the new one, and holds it until the write",
+  async (_name, changeIn) => {
+    const workspace = await setUpWorkspace();
+    const alice = await person(workspace, "alice");
+    const bob = await person(workspace, "bob");
+    const eng = await createProject(workspace, alice.credentials, "ENG");
+    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+    const [method, path, body] = await changeIn(workspace, eng.id);
+    const before = await storedTeam(workspace);
+    const request = () =>
+      send(workspace.app, method, `/api/v1/${path}`, {
+        as: bob.credentials,
+        ...(body === undefined ? {} : { body }),
+      });
+    const during = async (change: () => Promise<Sent>) => {
+      const head = await heldTransaction(workspace);
+      await head.query("SELECT FROM event_log_head FOR UPDATE");
+      const [changed, sent] = await runInLockOrder(
+        workspace,
+        head,
+        change,
+        request,
+      );
+      expect(changed.status, changed.text).toBeLessThan(300);
+      return sent;
+    };
+    const member = `/api/v1/teams/ENG/members/${bob.id}`;
+
+    const demoted = await during(() =>
+      send(workspace.app, "PUT", member, {
+        as: alice.credentials,
+        body: { role: "member" },
+      }),
+    );
+    refused(demoted, "forbidden");
+    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+    const removed = await during(() =>
+      send(workspace.app, "DELETE", member, { as: alice.credentials }),
+    );
+    refused(removed, "not-found");
+    expect(await storedTeam(workspace)).toEqual(before);
+
+    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`LOCK TABLE project, status, team_pull_request_status, label, label_group IN SHARE MODE`,
+        ),
+      request,
+      beforeCommit: () =>
+        expect(
+          workspace.pool.query(
+            "SELECT FROM project_member WHERE project_id = $1 AND actor_id = $2 FOR NO KEY UPDATE NOWAIT",
+            [eng.id, bob.id],
+          ),
+        ).rejects.toMatchObject({ code: "55P03" }),
+    });
+    expect(sent.status, sent.text).toBeLessThan(300);
+    expect(await storedTeam(workspace)).not.toEqual(before);
+  },
+  30_000,
+);

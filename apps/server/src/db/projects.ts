@@ -229,9 +229,8 @@ export async function projectFor(
   reader: Reader,
   where: SQL,
   need: "read" | "manage",
-  options: { lock?: "no key update" | "update" } = {},
 ): Promise<ProjectLookup> {
-  const query = db
+  const [visible] = await db
     .select({
       row: project,
       myRole: projectMember.role,
@@ -252,9 +251,6 @@ export async function projectFor(
       ),
     )
     .where(where);
-  const [visible] = options.lock
-    ? await query.for(options.lock, { of: project })
-    : await query;
   if (!visible?.reads || (need === "manage" && !visible.active))
     return { problem: "not-found" };
   const manages =

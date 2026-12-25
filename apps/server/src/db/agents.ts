@@ -26,8 +26,9 @@ import {
   type Queryable,
   type Transaction,
 } from "./client.ts";
+import { holdMembership } from "./held-teams.ts";
 import { lockAccountForChange } from "./locks.ts";
-import { readsTeam, type TeamReader } from "./projects.ts";
+import { accountOf, readsTeam, type TeamReader } from "./projects.ts";
 import {
   actor,
   agent,
@@ -146,13 +147,18 @@ export async function managesCredentials<Mode extends "read" | "lock">(
   mode: Mode,
 ): Promise<boolean> {
   if (mode === "lock") {
-    await db
+    const teams = await db
       .select({ id: project.id })
       .from(project)
       .innerJoin(projectMember, eq(projectMember.projectId, project.id))
       .where(eq(projectMember.actorId, agentId))
       .orderBy(asc(project.id))
       .for("key share", { of: project });
+    await holdMembership(
+      db,
+      teams.map(({ id }) => id),
+      accountOf(reader),
+    );
   }
   const { rows } = await db.execute<{ held: boolean }>(
     sql`select ${credentialsOpenTo(reader, agentId)} as held`,
