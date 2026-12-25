@@ -28,11 +28,8 @@ import { pruneOAuthSignIn } from "../auth/oauth/grants.ts";
 import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
-import {
-  type ChatTargetRules,
-  chatTargets,
-  rateLimited,
-} from "../chat/targets.ts";
+import type { ChatTargetRules } from "../chat/targets.ts";
+import { chatTargets, rateLimited } from "../chat/targets.ts";
 import {
   type Database,
   type Queryable,
@@ -998,7 +995,6 @@ async function claimDue(
   const key = queue.keyColumn;
   const state = queue.deliveries.state;
   const limitKey = queue.limitKey ?? sql`${owner}`;
-  const maxPerOwner = queue.waitingOwners ? 1 : maxInFlightPerReceiver;
   const claim = sql`
     WITH due AS (
       SELECT ${owner} AS owner_id, ${key} AS key, next_attempt_at,
@@ -1013,7 +1009,7 @@ async function claimDue(
       SELECT owner_id, key, next_attempt_at, limit_key,
         row_number() OVER (PARTITION BY limit_key ORDER BY key) AS rank
       FROM due
-      WHERE turn <= ${maxPerOwner}
+      WHERE turn <= ${queue.waitingOwners ? 1 : maxInFlightPerReceiver}
     ), chosen AS (
       SELECT ${owner} AS owner_id, ${key} AS key, r.limit_key
       FROM ${queue.deliveries}
