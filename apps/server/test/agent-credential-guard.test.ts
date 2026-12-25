@@ -1,0 +1,326 @@
+import {
+  Agent,
+  AgentOAuthGrant,
+  AgentToken,
+  page,
+  problemType,
+  WebhookSubscription,
+  WebhookWithSecret,
+} from "@resolay/schema";
+import { sql } from "drizzle-orm";
+import { expect, test } from "vitest";
+import { stubAccessDns, validBodies } from "./access-contract.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
+import { appFor, type Credentials, type Sent, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
+import {
+  addAgent,
+  addUser,
+  agentToken,
+  createProject,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+} from "./fixtures.ts";
+import {
+  approvedCode,
+  consentRequest,
+  decide,
+  registered,
+} from "./oauth-flow.ts";
+
+const moved = { url: "https://services.example.test/moved" };
+
+function expectProblem(
+  sent: Sent,
+  status: number,
+  type: Parameters<typeof problemType>[0],
+) {
+  expect([sent.status, sent.body]).toMatchObject([
+    status,
+    { type: problemType(type) },
+  ]);
+}
+
+async function agentInAPrivateAndAPublicTeam() {
+  const workspace = await setUpWorkspace();
+  const { admin: owner, pool } = workspace;
+  const app = appFor(workspace, { oauthClientRegistration: true });
+  const olga = await addUser(workspace, "olga", "admin");
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+  const coder = await addAgent(workspace, "coder");
+  for (const key of ["ENG", "OPS"]) {
+    await createProject(workspace, owner, key);
+    await setMember(workspace, key, coder.id);
+  }
+  const setVisibility = (key: string, visibility: "private" | "public") =>
+    pool.query("UPDATE project SET visibility = $2 WHERE key = $1", [
+      key,
+      visibility,
+    ]);
+  await setVisibility("OPS", "public");
+  stubAccessDns();
+  const onAgent = (
+    as: Credentials,
+    method: string,
+    suffix: string,
+    body?: unknown,
+  ) => send(app, method, `/api/v1/agents/${coder.id}${suffix}`, { as, body });
+  const set = await onAgent(owner, "PUT", "/webhook", {
+    url: validBodies.setAgentWebhook.url,
+  });
+  expect(set.status).toBe(201);
+  const grants = async () =>
+    (await pool.query("SELECT count(*)::int AS count FROM oauth_grant")).rows[0]
+      .count;
+  return {
+    workspace,
+    app,
+    owner,
+    olga: olga.credentials,
+    ada,
+    coder,
+    webhook: WebhookWithSecret.parse(set.body),
+    onAgent,
+    setVisibility,
+    grants,
+    join: (key: string) => setMember(workspace, key, ada.id),
+  };
+}
+
+test("an admin who is not an owner reads and changes no secret and no webhook of an agent on /agents/{id} while the agent is in a private team they have not joined, and still renames it, suspends it and ends its access", async () => {
+  const { workspace, app, owner, olga, ada, coder, onAgent, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  const adaKey = await personalToken(workspace, ada.credentials, ["admin"]);
+  await agentToken(workspace, coder);
+  const client = await registered(app);
+  await approvedCode(app, owner, client.client_id, {}, "full", coder.id);
+  const secretCreatedAt = async () =>
+    Agent.parse((await onAgent(owner, "GET", "")).body).clientSecretCreatedAt;
+  const before = await secretCreatedAt();
+  const refusedOnAll = async () => {
+    for (const refused of [
+      await onAgent(ada.credentials, "POST", "/rotate-secret"),
+      await onAgent(ada.credentials, "GET", "/webhook"),
+      await onAgent(ada.credentials, "PUT", "/webhook", moved),
+      await onAgent(ada.credentials, "DELETE", "/webhook"),
+      await onAgent(adaKey, "GET", "/webhook"),
+      await onAgent(adaKey, "PUT", "/webhook", moved),
+      await onAgent(adaKey, "DELETE", "/webhook"),
+    ]) {
+      expectProblem(refused, 403, "workspace-owner-required");
+    }
+    expect(await secretCreatedAt()).toBe(before);
+    expect((await onAgent(owner, "GET", "/webhook")).body).toMatchObject({
+      id: team.webhook.id,
+      url: team.webhook.url,
+    });
+  };
+  await refusedOnAll();
+
+  expect((await onAgent(olga, "GET", "/webhook")).status).toBe(200);
+  const [token] = page(AgentToken).parse(
+    (await onAgent(ada.credentials, "GET", "/tokens")).body,
+  ).data;
+  const [grant] = page(AgentOAuthGrant).parse(
+    (await onAgent(ada.credentials, "GET", "/oauth-grants")).body,
+  ).data;
+  for (const [method, suffix, body, status] of [
+    ["DELETE", `/tokens/${token?.id}`, undefined, 204],
+    ["DELETE", `/oauth-grants/${grant?.id}`, undefined, 204],
+    ["PATCH", "", { displayName: "Coder" }, 200],
+    ["PATCH", "", { deactivated: true }, 200],
+    ["PATCH", "", { deactivated: false }, 200],
+  ] as const) {
+    const sent = await onAgent(ada.credentials, method, suffix, body);
+    expect(sent.status, `${method} ${suffix}`).toBe(status);
+  }
+
+  await team.join("ENG");
+  for (const [as, method, suffix, body, status] of [
+    [ada.credentials, "GET", "/webhook", undefined, 200],
+    [adaKey, "PUT", "/webhook", moved, 200],
+    [ada.credentials, "POST", "/rotate-secret", undefined, 200],
+    [ada.credentials, "DELETE", "/webhook", undefined, 204],
+    [adaKey, "PUT", "/webhook", moved, 201],
+  ] as const) {
+    const sent = await onAgent(as, method, suffix, body);
+    expect(sent.status, `${method} ${suffix}`).toBe(status);
+  }
+  expect(await secretCreatedAt()).not.toBe(before);
+
+  await team.setVisibility("OPS", "private");
+  for (const refused of [
+    await onAgent(ada.credentials, "POST", "/rotate-secret"),
+    await onAgent(ada.credentials, "GET", "/webhook"),
+    await onAgent(adaKey, "PUT", "/webhook", moved),
+    await onAgent(adaKey, "DELETE", "/webhook"),
+  ]) {
+    expectProblem(refused, 403, "workspace-owner-required");
+  }
+  expect((await onAgent(olga, "POST", "/rotate-secret")).status).toBe(200);
+}, 30_000);
+
+test("an admin who is not an owner connects no app as an agent while the agent is in a private team they have not joined, and an owner connects one without joining", async () => {
+  const { app, olga, ada, coder, grants, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  const client = await registered(app);
+  const answer = async () => {
+    const { request } = await consentRequest(
+      app,
+      ada.credentials,
+      client.client_id,
+    );
+    return decide(app, ada.credentials, {
+      request,
+      access: "full",
+      decision: "approve-as-agent",
+      agent: coder.id,
+    });
+  };
+
+  const refused = await answer();
+  expect(refused.status).toBe(403);
+  expect(refused.headers.get("location")).toBeNull();
+  expect(await grants()).toBe(0);
+
+  await approvedCode(app, olga, client.client_id, {}, "full", coder.id);
+  expect(await grants()).toBe(1);
+
+  await team.join("ENG");
+  expect((await answer()).status).toBe(302);
+  expect(await grants()).toBe(2);
+
+  await team.setVisibility("OPS", "private");
+  expect((await answer()).status).toBe(403);
+  expect(await grants()).toBe(2);
+}, 30_000);
+
+test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} and sees it in the list only after joining every private team of the agent, and only with the admin scope", async () => {
+  const { workspace, app, owner, ada, webhook, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  const manageOnly = await personalToken(workspace, ada.credentials, [
+    "webhooks:manage",
+  ]);
+  const withAdmin = await personalToken(workspace, ada.credentials, [
+    "webhooks:manage",
+    "admin",
+  ]);
+  const ownerManageOnly = await personalToken(workspace, owner, [
+    "webhooks:manage",
+  ]);
+  const onWebhook = (
+    as: Credentials,
+    method: string,
+    suffix = "",
+    body?: unknown,
+  ) =>
+    send(app, method, `/api/v1/webhooks/${webhook.id}${suffix}`, { as, body });
+  const listed = async (as: Credentials) => {
+    const sent = await send(app, "GET", "/api/v1/webhooks", { as });
+    expect(sent.status).toBe(200);
+    return page(WebhookSubscription)
+      .parse(sent.body)
+      .data.map(({ id }) => id);
+  };
+  const hiddenFrom = async (as: Credentials) => {
+    for (const refused of [
+      await onWebhook(as, "GET"),
+      await onWebhook(as, "PATCH", "", moved),
+      await onWebhook(as, "PATCH", "", { disabledReason: "paused" }),
+      await onWebhook(as, "POST", "/rotate-secret"),
+      await onWebhook(as, "GET", "/deliveries"),
+      await onWebhook(as, "POST", "/replay", { fromSeq: 1 }),
+      await onWebhook(as, "POST", "/ping"),
+      await onWebhook(as, "DELETE"),
+    ]) {
+      expectProblem(refused, 404, "not-found");
+    }
+    expect(await listed(as)).toEqual([]);
+    expect((await onWebhook(owner, "GET")).body).toMatchObject({
+      url: webhook.url,
+      disabledReason: null,
+    });
+  };
+
+  await hiddenFrom(ada.credentials);
+  await hiddenFrom(withAdmin);
+  expect(await listed(ownerManageOnly)).toEqual([webhook.id]);
+
+  await team.join("ENG");
+  await hiddenFrom(manageOnly);
+  for (const as of [ada.credentials, withAdmin]) {
+    expect(await listed(as)).toEqual([webhook.id]);
+    for (const [method, suffix, body, status] of [
+      ["GET", "", undefined, 200],
+      ["PATCH", "", { description: "Renamed" }, 200],
+      ["GET", "/deliveries", undefined, 200],
+      ["POST", "/replay", { fromSeq: 1 }, 202],
+      ["POST", "/ping", undefined, 202],
+    ] as const) {
+      const sent = await onWebhook(as, method, suffix, body);
+      expect(sent.status, `${method} ${suffix}`).toBe(status);
+    }
+  }
+
+  await team.setVisibility("OPS", "private");
+  await hiddenFrom(ada.credentials);
+  await hiddenFrom(withAdmin);
+
+  await team.join("OPS");
+  for (const [method, suffix, body, status] of [
+    ["PATCH", "", moved, 200],
+    ["POST", "/rotate-secret", undefined, 200],
+    ["DELETE", "", undefined, 204],
+  ] as const) {
+    const sent = await onWebhook(ada.credentials, method, suffix, body);
+    expect(sent.status, `${method} ${suffix}`).toBe(status);
+  }
+}, 30_000);
+
+test("a change to an agent's secret, webhook or app connections waits for a team of the agent that is becoming private, and is then refused", async () => {
+  const { workspace, app, owner, ada, coder, webhook, onAgent, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  await team.join("ENG");
+  const client = await registered(app);
+  const whileBecomingPrivate = <Result>(request: () => Promise<Result>) =>
+    requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE project SET visibility = 'private' WHERE id IN (SELECT id FROM project WHERE key = 'OPS' FOR UPDATE)`,
+        ),
+      request,
+    }).finally(() => team.setVisibility("OPS", "public"));
+  for (const [method, suffix, body] of [
+    ["POST", "/rotate-secret", undefined],
+    ["PUT", "/webhook", moved],
+    ["DELETE", "/webhook", undefined],
+  ] as const) {
+    const sent = await whileBecomingPrivate(() =>
+      onAgent(ada.credentials, method, suffix, body),
+    );
+    expect([sent.status, sent.body], `${method} ${suffix}`).toMatchObject([
+      403,
+      { type: problemType("workspace-owner-required") },
+    ]);
+  }
+  const { request } = await consentRequest(
+    app,
+    ada.credentials,
+    client.client_id,
+  );
+  const answer = await whileBecomingPrivate(async () =>
+    decide(app, ada.credentials, {
+      request,
+      access: "full",
+      decision: "approve-as-agent",
+      agent: coder.id,
+    }),
+  );
+  expect(answer.status).toBe(403);
+  expect(await team.grants()).toBe(0);
+  expect((await onAgent(owner, "GET", "/webhook")).body).toMatchObject({
+    id: webhook.id,
+    url: webhook.url,
+  });
+}, 30_000);

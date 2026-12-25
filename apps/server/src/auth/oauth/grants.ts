@@ -12,7 +12,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import { findAgent } from "../../db/agents.ts";
+import { findAgent, managesCredentials } from "../../db/agents.ts";
 import {
   type Database,
   one,
@@ -155,7 +155,10 @@ async function lockAgentForApproval(
   if (approver?.role !== "admin") return null;
   await lockActor(tx, agentId, "share");
   const agent = await findAgent(tx, agentId);
-  return agent?.deactivatedAt === null ? agent : null;
+  return agent?.deactivatedAt === null &&
+    (await managesCredentials(tx, { account: approverId }, agentId, "lock"))
+    ? agent
+    : null;
 }
 
 type Issuance =

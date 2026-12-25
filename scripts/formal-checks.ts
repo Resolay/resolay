@@ -17,6 +17,16 @@ export type Inventory = {
 };
 
 export const inventory = {
+  "agent-credentials": {
+    actions: [
+      "lockTeams",
+      "readVisibility",
+      "commitWrite",
+      "beginChange",
+      "commitChange",
+    ],
+    invariants: ["credentialsChangeOnlyWhilePublic"],
+  },
   handoff: {
     actions: [
       "requestPatch",
@@ -509,6 +519,11 @@ export const checks = {
     inventory: inventory.inbox,
     minimumStates: 2000,
     search: { model: "inbox", branch: "beta-beta" },
+    singleWorker: true,
+  },
+  "formal/agent-credentials.tla.ts": {
+    inventory: inventory["agent-credentials"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/oauth-grant.tla.ts": {
@@ -1043,6 +1058,13 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/agent-credentials-read-before-lock.tla.ts": mutant(
+    "agent-credentials",
+    "credentialsChangeOnlyWhilePublic",
+    "readVisibility beginChange commitChange commitWrite",
+    valueIs("visibility", "private"),
+    valueIs("write", true, "open"),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

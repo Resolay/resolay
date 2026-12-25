@@ -15,7 +15,9 @@ import {
   WebhookSubscription,
   type WebhookWithSecret,
 } from "@resolay/schema";
-import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, lte, min, or, sql } from "drizzle-orm";
+import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
+import { credentialsOpenTo } from "../../db/agents.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import {
@@ -126,7 +128,18 @@ function ownedBy(caller: Caller) {
   const { id } = caller.actor;
   return caller.owner
     ? holdsOwnerFlag(id)
-    : and(holdsAdminRole(id), eq(webhookSubscription.ownerId, id));
+    : and(
+        holdsAdminRole(id),
+        or(
+          eq(webhookSubscription.ownerId, id),
+          actsAsWorkspaceAdmin(caller)
+            ? and(
+                eq(webhookSubscription.ownerKind, "agent"),
+                credentialsOpenTo(caller, webhookSubscription.ownerId),
+              )
+            : undefined,
+        ),
+      );
 }
 
 async function findOwned(db: Queryable, caller: Caller, id: string) {
