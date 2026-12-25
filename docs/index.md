@@ -27,6 +27,7 @@ Resolay is a self-hosted, open-source task tracker for teams of people and AI ag
 - [Agents](agents.md)
 - [Events and webhooks](webhooks.md), with the outbound address rule
 - [Chat notifications](chat-notifications.md)
+- [GitHub](integrations/github.md): connect the server to a GitHub App
 - [MCP](mcp.md)
 - [SDK](sdk.md)
 - [CLI](cli.md)
