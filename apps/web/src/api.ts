@@ -533,36 +533,31 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
-const inboxPollMs = 30_000;
-
 export const inboxQuery = queryOptions({
   queryKey: ["notifications", "inbox"],
-  queryFn: async ({ client, signal }) => {
-    const items = await api.requestAll(listNotificationsRoute, {
+  queryFn: ({ signal }) =>
+    api.requestAll(listNotificationsRoute, {
       query: { includeSnoozed: "true", limit: 200 },
       signal,
-    });
-    client.setQueryData(
-      unreadInboxBadgeQuery.queryKey,
-      unreadCountOf(undefined, items),
-    );
-    return items;
-  },
-  refetchInterval: inboxPollMs,
+    }),
 });
 
 export const unreadInboxBadgeQuery = queryOptions({
   queryKey: ["notifications", "unread-count"],
   queryFn: async ({ client, signal }) => {
-    void client.invalidateQueries({ queryKey: inboxQuery.queryKey });
-    return unreadBadgeOf(
+    const badge = unreadBadgeOf(
       await api.request(listNotificationsRoute, {
         query: { unreadOnly: "true", limit: unreadBadgePageSize },
         signal,
       }),
     );
+    const held = client.getQueryData(inboxQuery.queryKey);
+    if (held !== undefined && unreadCountOf(undefined, held) !== badge) {
+      void client.invalidateQueries({ queryKey: inboxQuery.queryKey });
+    }
+    return badge;
   },
-  refetchInterval: inboxPollMs,
+  refetchInterval: 30_000,
 });
 
 export const pushSubscriptionsQuery = queryOptions({

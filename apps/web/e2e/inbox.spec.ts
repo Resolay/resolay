@@ -397,7 +397,7 @@ test("an address such as /inbox?tab=priority marks the shown tab as current", as
   await expect(priority).not.toHaveAttribute("aria-current");
 });
 
-test("on an open Inbox page, the tab counts and the sidebar count update together when a new notification arrives", async ({
+test("on an open Inbox page, the next light poll updates both counts after a new notification and leaves the list alone when nothing changed", async ({
   page,
 }) => {
   const { reader, assign, commentOnTaskOfReader } = await setUp();
@@ -405,6 +405,16 @@ test("on an open Inbox page, the tab counts and the sidebar count update togethe
   await untilInbox(reader, [
     { title: "Sign the lease", type: "taskAssignedToYou" },
   ]);
+
+  let listReads = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "GET" &&
+      request.url().includes("/api/v1/notifications?includeSnoozed=true")
+    ) {
+      listReads++;
+    }
+  });
 
   await page.clock.install();
   await openInbox(page, reader);
@@ -415,6 +425,16 @@ test("on an open Inbox page, the tab counts and the sidebar count update togethe
   await expect(nav.getByRole("link", { name: "Inbox 1 unread" })).toBeVisible();
   await expect(priority).toHaveAccessibleName("Priority 1 unread");
   await expect(other).toHaveAccessibleName("Other");
+  const readsAfterOpen = listReads;
+
+  const unchangedPoll = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      response.url().includes("/api/v1/notifications?unreadOnly=true"),
+  );
+  await page.clock.fastForward(30_000);
+  expect((await unchangedPoll).status()).toBe(200);
+  expect(listReads).toBe(readsAfterOpen);
 
   await commentOnTaskOfReader("Paint the lobby");
   await untilInbox(reader, [
@@ -427,6 +447,7 @@ test("on an open Inbox page, the tab counts and the sidebar count update togethe
   await expect(nav.getByRole("link", { name: "Inbox 2 unread" })).toBeVisible();
   await expect(priority).toHaveAccessibleName("Priority 1 unread");
   await expect(other).toHaveAccessibleName("Other 1 unread");
+  expect(listReads).toBe(readsAfterOpen + 1);
 });
 
 test.describe("while the server's answer names no tab", () => {

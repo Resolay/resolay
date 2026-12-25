@@ -373,10 +373,7 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
   ]);
 });
 
-test("inboxQuery and unreadInboxBadgeQuery share their poll interval and keep each other current", async () => {
-  expect(inboxQuery.refetchInterval).toBe(
-    unreadInboxBadgeQuery.refetchInterval,
-  );
+test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes", async () => {
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
     origin: "https://resolay.example.test",
@@ -409,14 +406,18 @@ test("inboxQuery and unreadInboxBadgeQuery share their poll interval and keep ea
       delegateId: null,
     },
   };
+  let unread = [notice];
   vi.stubGlobal("fetch", async () =>
-    Response.json({ data: [notice], nextCursor: null }),
+    Response.json({ data: unread, nextCursor: null }),
   );
 
   const client = new QueryClient();
   await client.fetchQuery(inboxQuery);
-  expect(client.getQueryData(unreadInboxBadgeQuery.queryKey)).toBe("1");
 
+  await client.fetchQuery(unreadInboxBadgeQuery);
+  expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(false);
+
+  unread = [notice, { ...notice, id: "01960000-0000-7000-8000-000000000005" }];
   await client.fetchQuery(unreadInboxBadgeQuery);
   expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(true);
 });
