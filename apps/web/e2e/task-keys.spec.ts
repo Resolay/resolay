@@ -259,6 +259,10 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   await expect(property(page, "Priority")).toHaveText("High");
   expect((await stored(task)).assigneeId).toBeNull();
 
+  const sent: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") sent.push(request.postDataJSON());
+  });
   await open(page, `/teams/${shed.key}`);
   await expect(page.locator("a[data-row]")).toBeVisible();
   await page.keyboard.press("j");
@@ -269,7 +273,7 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   await expect(property(page, "Priority")).toHaveAccessibleName(
     "Priority: Low",
   );
-  expect((await stored(task)).assigneeId).toBeNull();
+  expect(sent).toEqual([{ priority: 4 }]);
 });
 
 test("on a task page S, P, A and L open their menus and I assigns the task, but not in a field, with a modifier, in a dialog or when single keys are off", async ({
@@ -344,6 +348,10 @@ for (const layout of ["list", "board"] as const)
 
     await page.keyboard.press("l");
     await expect(page.getByRole("menu")).toHaveCount(0);
+    await page.keyboard.press("p");
+    await expect(focusedItem(page)).toHaveText("Urgent");
+    await page.keyboard.press("Escape");
+    await expect(link).toBeFocused();
     await page.keyboard.press("p");
     await expect(focusedItem(page)).toHaveText("Urgent");
     await page.keyboard.press("Enter");
