@@ -6,6 +6,7 @@ import {
   getWebhookRoute,
   listDeliveriesRoute,
   listWebhooksRoute,
+  type ProjectId,
   pingWebhookRoute,
   replayWebhookRoute,
   rotateWebhookSecretRoute,
@@ -22,6 +23,7 @@ import { actsAsWorkspaceAdmin, isWorkspaceAdmin } from "../../auth/scopes.ts";
 import { credentialsOpenTo } from "../../db/agents.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
+import { holdMembership } from "../../db/held-teams.ts";
 import { lockUserAccount } from "../../db/locks.ts";
 import {
   projectFor,
@@ -153,15 +155,32 @@ function authorizeWebhooks(c: Context<AppEnv>) {
   return auth.caller ? authorize(c, "read") : auth;
 }
 
+type WebhookScope = { teamId: ProjectId | null } | { webhookId: string };
+
+async function teamOfWebhook(
+  tx: Transaction,
+  id: string,
+): Promise<ProjectId | null> {
+  const [row] = await tx
+    .select({ teamId: webhookSubscription.teamId })
+    .from(webhookSubscription)
+    .where(eq(webhookSubscription.id, id));
+  return row?.teamId ?? null;
+}
+
 async function holdWebhookCaller(
   tx: Transaction,
   caller: Caller,
+  scope: WebhookScope,
 ): Promise<Caller> {
   await lockUserAccount(tx, caller.actor.id, "share");
   const row = await findUserRow(tx, caller.actor.id);
   if (!row || row.deactivatedAt !== null) {
     throw new HTTPException(403);
   }
+  const teamId =
+    "teamId" in scope ? scope.teamId : await teamOfWebhook(tx, scope.webhookId);
+  if (teamId) await holdMembership(tx, [teamId], caller.actor.id);
   const stillAdmin = isWorkspaceAdmin(caller.actor) && row.role === "admin";
   const user = toUser(row);
   return stillAdmin
@@ -261,7 +280,7 @@ export function registerWebhookRoutes(
     }
     const created = await db.transaction(async (tx) => {
       const held = ofTeam
-        ? await holdWebhookCaller(tx, caller)
+        ? await holdWebhookCaller(tx, caller, { teamId })
         : await holdScope(tx, caller);
       const reader = teamId
         ? { ...held, visits: await visitsPublicTeams(tx, caller) }
@@ -310,7 +329,9 @@ export function registerWebhookRoutes(
     }
     const teams = settings.filter?.projectIds ?? [];
     const row = await db.transaction(async (tx) => {
-      const caller = await holdWebhookCaller(tx, auth.caller);
+      const caller = await holdWebhookCaller(tx, auth.caller, {
+        webhookId: id,
+      });
       if (Object.keys(change).length === 0) {
         return findOwned(tx, caller, id);
       }
@@ -352,15 +373,13 @@ export function registerWebhookRoutes(
     const auth = authorizeWebhooks(c);
     if ("denied" in auth) return auth.denied;
     const deleted = await db.transaction(async (tx) => {
-      const caller = await holdWebhookCaller(tx, auth.caller);
+      const id = c.req.valid("param").id;
+      const caller = await holdWebhookCaller(tx, auth.caller, {
+        webhookId: id,
+      });
       return tx
         .delete(webhookSubscription)
-        .where(
-          and(
-            eq(webhookSubscription.id, c.req.valid("param").id),
-            ownedBy(caller),
-          ),
-        )
+        .where(and(eq(webhookSubscription.id, id), ownedBy(caller)))
         .returning({ id: webhookSubscription.id });
     });
     if (deleted.length === 0) return problem(c, "not-found");
@@ -372,19 +391,17 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const secret = newSecret();
     const row = await db.transaction(async (tx) => {
-      const caller = await holdWebhookCaller(tx, auth.caller);
+      const id = c.req.valid("param").id;
+      const caller = await holdWebhookCaller(tx, auth.caller, {
+        webhookId: id,
+      });
       const [current] = await tx
         .select({
           id: webhookSubscription.id,
           signingSecret: webhookSubscription.signingSecret,
         })
         .from(webhookSubscription)
-        .where(
-          and(
-            eq(webhookSubscription.id, c.req.valid("param").id),
-            ownedBy(caller),
-          ),
-        )
+        .where(and(eq(webhookSubscription.id, id), ownedBy(caller)))
         .for("update");
       if (!current) return null;
       const opens = openedOrNull(secretKey, current.signingSecret) !== null;
@@ -440,7 +457,11 @@ export function registerWebhookRoutes(
     const { id } = c.req.valid("param");
     const { fromSeq, toSeq } = c.req.valid("json");
     const subscription = await db.transaction(async (tx) =>
-      findOwned(tx, await holdWebhookCaller(tx, auth.caller), id),
+      findOwned(
+        tx,
+        await holdWebhookCaller(tx, auth.caller, { webhookId: id }),
+        id,
+      ),
     );
     if (!subscription) return problem(c, "not-found");
     const [oldest] = await db.select({ seq: min(event.seq) }).from(event);
@@ -470,7 +491,9 @@ export function registerWebhookRoutes(
       );
       if (matching.length === 0) continue;
       const replayed = await db.transaction(async (tx) => {
-        const held = await holdWebhookCaller(tx, auth.caller);
+        const held = await holdWebhookCaller(tx, auth.caller, {
+          webhookId: id,
+        });
         const [kept] = await tx
           .select({ id: webhookSubscription.id })
           .from(webhookSubscription)
@@ -513,7 +536,9 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { result, seqs } = await transactWithEvents(db, async (tx) => {
-      const caller = await holdWebhookCaller(tx, auth.caller);
+      const caller = await holdWebhookCaller(tx, auth.caller, {
+        webhookId: id,
+      });
       const subscription = await findOwned(tx, caller, id);
       if (!subscription) return { result: false, events: [] };
       return {

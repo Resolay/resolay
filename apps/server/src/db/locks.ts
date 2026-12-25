@@ -118,11 +118,18 @@ export async function holdCallerRole<Caller extends Reader>(
   people: readonly string[] = [],
 ): Promise<Caller> {
   const me = caller.actor.id;
+  const ids = [me, ...people];
   const held = await tx
     .select({ id: appUser.actorId, role: appUser.role, owner: appUser.owner })
     .from(appUser)
-    .where(inArray(appUser.actorId, [me, ...people]))
+    .where(inArray(appUser.actorId, ids))
     .orderBy(asc(appUser.actorId))
+    .for("share");
+  await tx
+    .select({ id: actor.id })
+    .from(actor)
+    .where(inArray(actor.id, ids))
+    .orderBy(asc(actor.id))
     .for("share");
   return narrowed(
     caller,
