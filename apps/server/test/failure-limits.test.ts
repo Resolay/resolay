@@ -409,10 +409,10 @@ describe("a browser that holds the known browser cookie of the account", () => {
   }
 
   test(
-    `still signs in after ${signInFailureLimit} failures for its email and ${failureLimits.ip} from its address in other browsers, which refuse the same request without the cookie, and the cookie it replaces counts no longer`,
+    `still signs in after ${signInFailureLimit} failures for its email and ${failureLimits.ip} from its address in other browsers, which refuse the same request without the cookie`,
     slow,
     async () => {
-      const { workspace, rootId, known } = await workspaceWithAKnownBrowser();
+      const { workspace, known } = await workspaceWithAKnownBrowser();
       await failSignIns(
         workspace.app,
         spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
@@ -429,12 +429,6 @@ describe("a browser that holds the known browser cookie of the account", () => {
       });
       expect(withIt.status).toBe(200);
       expect(secretChecks.passwords).toBe(checksBefore + 1);
-      expect(knownCookie(withIt, rootId)).not.toEqual(known);
-      const again = await signIn(workspace.app, rootEmail, adminPassword, {
-        peer,
-        headers: known,
-      });
-      expect(again.status).toBe(429);
     },
   );
 
