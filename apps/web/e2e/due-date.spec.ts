@@ -117,6 +117,63 @@ test("the due date is set, changed and cleared by keyboard, and nothing is saved
   ]);
 });
 
+test("a typed date is saved when a status or priority menu is opened", async ({
+  page,
+}) => {
+  const { reader, newTask, stored } = await team();
+  const task = await newTask("Turn the compost", null);
+  await signIn(page, reader.credentials);
+  await open(page, `/tasks/${task.identifier}`);
+
+  for (const [menu, typed, day] of [
+    [/^Status: /, "01152027", "2027-01-15"],
+    [/^Priority: /, "02202027", "2027-02-20"],
+  ] as const) {
+    await dueButton(page).click();
+    await expect(dueInput(page)).toBeFocused();
+    await page.keyboard.type(typed);
+    await page.getByRole("button", { name: menu }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await expect.poll(() => stored(task.id)).toBe(day);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  }
+});
+
+test("a partly typed due date creates no task until it is completed", async ({
+  page,
+}) => {
+  const { project, reader, newTask } = await team();
+  await newTask("Sweep the path", null);
+  await signIn(page, reader.credentials);
+  await open(page, `/teams/${project.key}`);
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const date = dialog.getByLabel("Due date");
+  const posts: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts.push(request.postDataJSON());
+  });
+
+  await page.keyboard.press("c");
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Paint the bench");
+  await date.focus();
+  await page.keyboard.type("0301");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The due date is not complete.",
+  );
+  await expect(date).toBeFocused();
+  expect(posts).toEqual([]);
+
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("2027");
+  await expect(date).toHaveValue("2027-03-01");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dueButton(page)).toHaveText("Mar 1, 2027");
+});
+
 test("a refused due date keeps the saved one and says why", async ({
   page,
 }) => {
