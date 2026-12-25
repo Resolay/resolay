@@ -227,6 +227,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       icon: <Chevron className="-rotate-90" />,
       run: () => closeAndNavigate(() => navigate({ to })),
     });
+    const last = ({ label }: CommandGroup) => Number(label === "Relations");
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
@@ -236,7 +237,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
-    );
+    ).sort((a, b) => last(a) - last(b));
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,
