@@ -448,8 +448,10 @@ export function revokeGrant(
   id: string,
   holder: SQL,
   ending: GrantEnding,
+  holdAdmin?: (tx: Transaction) => Promise<unknown>,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
+    await holdAdmin?.(tx);
     const held = await lockGrant(tx, id, holder);
     const [live] = await tx
       .select({ id: oauthGrant.id })
