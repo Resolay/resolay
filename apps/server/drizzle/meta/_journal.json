@@ -323,6 +323,34 @@
       "when": 1798154329322,
       "tag": "0045_pull_request_links",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798155441525,
+      "tag": "0046_webhook_resource_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798156703161,
+      "tag": "0047_team_view_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798157140122,
+      "tag": "0048_known_browser",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798158485070,
+      "tag": "0049_pull_request_search",
+      "breakpoints": true
     }
   ]
 }

@@ -17,6 +17,11 @@ import {
   clientInfo,
 } from "../caller.ts";
 
+const auditedSettings = [
+  ["auditRetentionDays", "auditRetentionChange"],
+  ["teamCreation", "teamCreationChange"],
+] as const;
+
 async function shownWorkspace(db: Queryable): Promise<Workspace> {
   const row = await readWorkspace(db);
   if (!row) throw new Error("The workspace is not set up");
@@ -26,6 +31,7 @@ async function shownWorkspace(db: Queryable): Promise<Workspace> {
     eventRetentionDays: row.settings.eventRetentionDays,
     auditRetentionDays: row.settings.auditRetentionDays,
     passwordSignIn: row.settings.passwordSignIn,
+    teamCreation: row.settings.teamCreation,
   };
 }
 
@@ -46,7 +52,8 @@ export function registerWorkspaceRoutes(
     );
     const auth = ownerOnly ? authorizeOwner(c) : authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const { eventRetentionDays, auditRetentionDays, ...columns } = change;
+    const { eventRetentionDays, auditRetentionDays, teamCreation, ...columns } =
+      change;
     const updated = await db.transaction(async (tx) => {
       if (Object.keys(columns).length > 0) {
         await tx.update(workspace).set(columns);
@@ -54,20 +61,21 @@ export function registerWorkspaceRoutes(
       if (eventRetentionDays !== undefined) {
         await updateWorkspaceSettings(tx, { eventRetentionDays });
       }
-      if (auditRetentionDays !== undefined) {
+      for (const [setting, action] of auditedSettings) {
+        const to = change[setting];
+        if (to === undefined) continue;
         const current = await readWorkspace(tx, { lock: "update" });
-        const from = current?.settings.auditRetentionDays;
-        if (from !== auditRetentionDays) {
-          await updateWorkspaceSettings(tx, { auditRetentionDays });
-          await audit(tx, {
-            action: "auditRetentionChange",
-            outcome: "success",
-            actorId: auth.user.id,
-            userId: auth.user.id,
-            client: clientInfo(c),
-            detail: { from, to: auditRetentionDays },
-          });
-        }
+        const from = current?.settings[setting];
+        if (from === to) continue;
+        await updateWorkspaceSettings(tx, { [setting]: to });
+        await audit(tx, {
+          action,
+          outcome: "success",
+          actorId: auth.user.id,
+          userId: auth.user.id,
+          client: clientInfo(c),
+          detail: { from, to },
+        });
       }
       return shownWorkspace(tx);
     });

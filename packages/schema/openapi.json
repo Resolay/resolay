@@ -2299,6 +2299,14 @@
           "passwordSignIn": {
             "type": "boolean",
             "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
+          },
+          "teamCreation": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "admins"
+            ],
+            "description": "Who creates teams. `everyone`: any person with the `tasks:write` scope. `admins`: only workspace admins, whose token also needs the `admin` scope."
           }
         },
         "required": [
@@ -2306,7 +2314,8 @@
           "agentGuidance",
           "eventRetentionDays",
           "auditRetentionDays",
-          "passwordSignIn"
+          "passwordSignIn",
+          "teamCreation"
         ]
       },
       "UpdateWorkspace": {
@@ -2336,6 +2345,14 @@
             "minimum": 1,
             "maximum": 3650,
             "description": "Days the server keeps audit entries and the records of changes made through an app connection. A shorter time hides older ones at once, and the next pruning run deletes them."
+          },
+          "teamCreation": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "admins"
+            ],
+            "description": "Who creates teams. `everyone`: any person with the `tasks:write` scope. `admins`: only workspace admins, whose token also needs the `admin` scope."
           }
         },
         "additionalProperties": false
@@ -3129,7 +3146,7 @@
           "replaceProjectLabels": {
             "type": "boolean",
             "default": false,
-            "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
+            "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. The caller must be able to manage each of those projects, or the answer is `403 forbidden`. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
           },
           "teamId": {
             "anyOf": [
@@ -3714,6 +3731,12 @@
           }
         ],
         "description": "Keeps the direct children of this task."
+      },
+      "PullRequestUrl": {
+        "type": "string",
+        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
+        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
+        "example": "https://github.com/acme/web/pull/128"
       },
       "TaskSort": {
         "type": "string",
@@ -4449,12 +4472,6 @@
         ],
         "additionalProperties": false,
         "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
-      },
-      "PullRequestUrl": {
-        "type": "string",
-        "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9_])?)\\/(?!\\.{1,2}\\/|[^/]*\\.[Gg][Ii][Tt]\\/)([A-Za-z0-9._-]{1,100})\\/pull\\/([1-9][0-9]{0,8})(?:[/?#].*)?$",
-        "description": "The full `https` address of a pull request on github.com. It is stored and answered in lower case, without anything after the number.",
-        "example": "https://github.com/acme/web/pull/128"
       },
       "TaskDetail": {
         "allOf": [
@@ -5900,7 +5917,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The project of an `allTasks` view. Null for the other view types."
+            "description": "The project of an `allTasks`, `activeTasks` or `backlog` view. Null for the other view types."
           },
           "preferences": {
             "$ref": "#/components/schemas/ViewPreferencesValues"
@@ -5950,12 +5967,14 @@
         "type": "string",
         "enum": [
           "allTasks",
+          "activeTasks",
+          "backlog",
           "myTasks",
           "myTasksCreatedByMe",
           "myTasksSubscribedTo",
           "myTasksActivity"
         ],
-        "description": "`allTasks` is a project's task view. The others are the tabs of My tasks."
+        "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks."
       },
       "ViewPreferencesValues": {
         "type": "object",
@@ -6027,6 +6046,164 @@
                 "type": "string",
                 "enum": [
                   "allTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
+                  },
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "project": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  {
+                    "description": "A project key, or a key the project used before."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences",
+              "project"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "activeTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
+                  },
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsList": {
+                    "type": "boolean"
+                  },
+                  "showEmptyGroupsBoard": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "project": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  {
+                    "description": "A project key, or a key the project used before."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences",
+              "project"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "backlog"
                 ]
               },
               "preferences": {
@@ -6347,7 +6524,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Each view type takes only its own keys and values. `allTasks` needs `project`, and the other view types take none."
+        "description": "Each view type takes only its own keys and values. `allTasks`, `activeTasks` and `backlog` need `project`, and the other view types take none."
       },
       "UpdateViewPreferences": {
         "type": "object",
@@ -18998,7 +19175,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match. `team-creation-restricted`: the workspace setting `teamCreation` is `admins`, and the caller is not a workspace admin or uses a token without the `admin` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20555,7 +20732,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists them.",
+            "description": "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists those the caller can read, and `hiddenTaskCount` counts the others.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20673,7 +20850,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. When only project labels hold the new name of a workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: some tasks would carry two labels of the label's group, through the move or through the conversion; the problem's `tasks` lists them.",
+            "description": "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. When only project labels hold the new name of a workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: some tasks would carry two labels of the label's group, through the move or through the conversion; the problem's `tasks` lists those the caller can read, and `hiddenTaskCount` counts the others.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21746,6 +21923,15 @@
           },
           {
             "schema": {
+              "$ref": "#/components/schemas/PullRequestUrl"
+            },
+            "required": false,
+            "description": "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
+            "name": "pullRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": [
                 "integer",
                 "null"
@@ -21773,10 +21959,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
+              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it."
             },
             "required": false,
-            "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
+            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it.",
             "name": "q",
             "in": "query"
           },
@@ -24817,7 +25003,7 @@
               "$ref": "#/components/schemas/ViewType"
             },
             "required": true,
-            "description": "`allTasks` is a project's task view. The others are the tabs of My tasks.",
+            "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks.",
             "name": "viewType",
             "in": "query"
           },
@@ -24828,12 +25014,12 @@
                   "$ref": "#/components/schemas/ProjectKey"
                 },
                 {
-                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, `activeTasks` and `backlog`, and refused for the other view types."
                 }
               ]
             },
             "required": false,
-            "description": "For allTasks, provide either project or team. Other views take neither.",
+            "description": "For allTasks, activeTasks and backlog, provide either project or team. Other views take neither.",
             "name": "project",
             "in": "query"
           },
@@ -24844,12 +25030,12 @@
                   "$ref": "#/components/schemas/ProjectKey"
                 },
                 {
-                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, `activeTasks` and `backlog`, and refused for the other view types."
                 }
               ]
             },
             "required": false,
-            "description": "Alias for project. For allTasks, provide either project or team. Other views take neither.",
+            "description": "Alias for project. For allTasks, activeTasks and backlog, provide either project or team. Other views take neither.",
             "name": "team",
             "in": "query"
           }
@@ -27826,7 +28012,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match. `team-creation-restricted`: the workspace setting `teamCreation` is `admins`, and the caller is not a workspace admin or uses a token without the `admin` scope.",
             "content": {
               "application/problem+json": {
                 "schema": {

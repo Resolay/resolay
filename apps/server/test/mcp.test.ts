@@ -974,6 +974,31 @@ describe("list_tasks creator and activity", () => {
   });
 });
 
+describe("list_tasks pullRequest", () => {
+  test("list_tasks finds the linked task by the address in pullRequest and in q", async () => {
+    const { project, mcp } = await team();
+    const url = "https://github.com/acme/web/pull/128";
+    for (const [title, linked] of [
+      ["Linked", url],
+      ["Linked elsewhere", "https://github.com/acme/web/pull/129"],
+    ]) {
+      answered(
+        await call(mcp, "save_task", {
+          teamId: project.id,
+          title,
+          pullRequests: [{ url: linked }],
+        }),
+      );
+    }
+    for (const args of [{ pullRequest: url }, { q: url }]) {
+      expect(answered(await call(mcp, "list_tasks", args))).toMatchObject({
+        data: [{ title: "Linked" }],
+        nextCursor: null,
+      });
+    }
+  });
+});
+
 async function notifiedPerson() {
   const members = await team();
   const { workspace, mia, project, asCoder, url } = members;

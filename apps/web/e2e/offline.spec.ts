@@ -505,6 +505,26 @@ async function signOutLeavingNothingOfThePersonSaved(page: Page) {
   return title;
 }
 
+test("a page whose list is refused because the session ended clears the person's saved data", async ({
+  page,
+}) => {
+  const reader = await readerHolding("Sweep the porch");
+  await page.clock.setFixedTime(Date.now());
+  await signInWithTheWorker(page, reader.credentials);
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toContain("/api/v1/me");
+
+  await page.context().clearCookies();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Sign in again" }),
+  ).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(["/api/v1/instance"]);
+});
+
 test("signing out clears the person's saved data", async ({ page }) => {
   await signOutLeavingNothingOfThePersonSaved(page);
 });
@@ -638,7 +658,7 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
   const middle = rest.slice(0, -1);
   const last = rest.at(-1) ?? "";
   const opened = [
-    `/api/v1/tasks/${first}?include=relay,graph`,
+    `/api/v1/tasks/${first}?include=relay,graph,pullRequests`,
     `/api/v1/tasks/${first}/timeline`,
     `/api/v1/tasks/${first}/subscribers?limit=200`,
     `/api/v1/tasks/${second}`,

@@ -1,0 +1,318 @@
+import { randomBytes } from "node:crypto";
+import {
+  createTaskRoute,
+  instanceRoute,
+  listTasksRoute,
+} from "@resolay/schema";
+import {
+  type FakeOidcProvider,
+  startFakeOidcProvider,
+} from "../../server/test/fake-oidc-provider.ts";
+import { answered } from "./api.ts";
+import { withEnabledProvider } from "./enabled-provider.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
+import { signIn, signInElsewhere } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
+import { openWorkspaceMenu } from "./workspace-menu.ts";
+
+test.use(unrecorded);
+
+const typed = "Typed before the session ended.";
+
+let idp: FakeOidcProvider;
+test.beforeAll(async () => {
+  idp = await startFakeOidcProvider("resolay");
+});
+test.afterAll(() => idp.close());
+
+async function readerWithATask() {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const title = `Oil the hinge ${randomBytes(3).toString("hex")}`;
+  const { task } = await reader.api.request(createTaskRoute, {
+    body: { projectId: project.id, title },
+  });
+  return { api, project, reader, title, path: `/tasks/${task.identifier}` };
+}
+
+const question = (page: Page) =>
+  page.getByRole("dialog", { name: "Sign in again" });
+
+const comment = (page: Page) =>
+  page.getByRole("textbox", { name: "Comment", exact: true });
+
+async function openAndType(page: Page, path: string) {
+  await page.goto(path);
+  await comment(page).click();
+  await page.keyboard.type(typed);
+}
+
+let minutesAhead = 0;
+
+async function readAgain(page: Page) {
+  minutesAhead += 2;
+  await page.clock.setFixedTime(Date.now() + minutesAhead * 60_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+}
+
+const comeBackTo = (
+  page: Page,
+  event: "focus" | "visibilitychange" = "focus",
+) => page.evaluate(`window.dispatchEvent(new Event("${event}"))`);
+
+async function enterPassword(page: Page, { credentials }: Reader) {
+  await question(page).getByLabel("Email").fill(credentials.email);
+  await question(page).getByLabel("Password").fill(credentials.password);
+  await question(page).getByRole("button", { name: "Sign in" }).click();
+}
+
+function loadsOf(page: Page): string[] {
+  const loads: string[] = [];
+  page.on("load", () => loads.push(page.url()));
+  return loads;
+}
+
+test("a page whose session ended asks the same person to sign in with a password, keeps the typed comment, the focus and an open menu, and reads again", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  await openAndType(page, path);
+  const loads = loadsOf(page);
+
+  await page.context().clearCookies();
+  await readAgain(page);
+  await expect(question(page).getByLabel("Email")).toHaveValue(
+    reader.credentials.email,
+  );
+  await expect(question(page).getByLabel("Password")).toBeFocused();
+  await expect(question(page)).toHaveAccessibleDescription(
+    "Your session ended. This page keeps what you typed and goes on when you sign in as the same person.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(question(page)).toBeVisible();
+  const readAfterwards = answered(page, "GET", /^\/api\/v1\/tasks\/[^/]+$/);
+  await enterPassword(page, reader);
+  expect((await readAfterwards).status()).toBe(200);
+  await expect(question(page)).toHaveCount(0);
+  await expect(comment(page)).toHaveText(typed);
+  await expect(comment(page)).toBeFocused();
+
+  const menu = await openWorkspaceMenu(page);
+  await page.context().clearCookies();
+  await readAgain(page);
+  await enterPassword(page, reader);
+  await expect(question(page)).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(comment(page)).toHaveText(typed);
+  await expect(page).toHaveURL(path);
+  expect(loads).toEqual([]);
+});
+
+test("a new task that is refused because the session ended is not sent again by itself, and its draft can be created after the new sign-in", async ({
+  page,
+}) => {
+  const { reader, project } = await readerWithATask();
+  const title = `Paint the fence ${randomBytes(3).toString("hex")}`;
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  const composer = page.getByRole("dialog", { name: "New task" });
+  await composer.getByRole("textbox", { name: "Title" }).fill(title);
+  const answers: number[] = [];
+  page.on("response", (response) => {
+    if (
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === createTaskRoute.path
+    )
+      answers.push(response.status());
+  });
+
+  await page.context().clearCookies();
+  const create = composer.getByRole("button", { name: "Create task" });
+  await create.click();
+  const readAfterwards = answered(page, "GET", /^\/api\/v1\/tasks$/);
+  await enterPassword(page, reader);
+  await expect(question(page)).toHaveCount(0);
+  await expect(composer.getByRole("textbox", { name: "Title" })).toHaveValue(
+    title,
+  );
+  await readAgain(page);
+  await readAfterwards;
+  expect(answers).toEqual([401]);
+  const found = { query: { project: project.key, q: title } };
+  expect(await reader.api.requestAll(listTasksRoute, found)).toEqual([]);
+
+  await create.click();
+  await expect(composer).toHaveCount(0);
+  expect(answers).toEqual([401, 201]);
+  expect(await reader.api.requestAll(listTasksRoute, found)).toHaveLength(1);
+});
+
+test("a provider opens in a new tab, and the page and the person's other tab go on with their text when the page is shown again, and not before the person has signed in", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await withEnabledProvider(async ({ displayName }) => {
+    idp.signInAs({
+      sub: reader.user.id,
+      email: reader.credentials.email,
+      email_verified: true,
+    });
+    await signIn(page, reader.credentials);
+    await page.goto("/settings/account/security");
+    await page.getByRole("button", { name: `Link ${displayName}` }).click();
+    await expect(page.getByText(`Linked ${displayName}.`)).toBeVisible();
+    const otherTab = await page.context().newPage();
+    await openAndType(page, path);
+    await openAndType(otherTab, path);
+    const loads = [page, otherTab].map(loadsOf);
+
+    await page.context().clearCookies();
+    await readAgain(otherTab);
+    await expect(question(otherTab)).toBeVisible();
+    await readAgain(page);
+    const provider = question(page).getByRole("link", {
+      name: `Continue with ${displayName}`,
+    });
+    await expect(provider).toBeVisible();
+    await expect(question(page)).toHaveAccessibleDescription(
+      /Single sign-on opens in a new tab/,
+    );
+    const refused = answered(page, "GET", /^\/api\/v1\/me$/);
+    await comeBackTo(page);
+    expect((await refused).status()).toBe(401);
+    await expect(question(page)).toBeVisible();
+
+    const opened = page.waitForEvent("popup");
+    await provider.click();
+    const providerTab = await opened;
+    await expect(
+      providerTab.getByRole("heading", { name: "My tasks" }),
+    ).toBeVisible();
+    await comeBackTo(page, "visibilitychange");
+    for (const tab of [page, otherTab]) {
+      await expect(question(tab)).toHaveCount(0);
+      await expect(comment(tab)).toHaveText(typed);
+    }
+    expect(loads).toEqual([[], []]);
+  }, idp);
+});
+
+test("a new sign-in closes the question in the person's other tab, which keeps its text without loading again and still starts over when another person signs in", async ({
+  page,
+}) => {
+  const { api, project, reader, path } = await readerWithATask();
+  const next = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  const otherTab = await page.context().newPage();
+  await openAndType(page, path);
+  await openAndType(otherTab, path);
+  const loads = [page, otherTab].map(loadsOf);
+
+  await page.context().clearCookies();
+  await readAgain(otherTab);
+  await expect(question(otherTab)).toBeVisible();
+  await readAgain(page);
+  await enterPassword(page, reader);
+  for (const tab of [page, otherTab]) {
+    await expect(question(tab)).toHaveCount(0);
+    await expect(comment(tab)).toHaveText(typed);
+  }
+  expect(loads).toEqual([[], []]);
+
+  await page.context().clearCookies();
+  await readAgain(page);
+  const loadedAgain = otherTab.waitForEvent("load");
+  await enterPassword(page, next);
+  await loadedAgain;
+  for (const tab of [page, otherTab]) {
+    await expect(comment(tab)).toBeVisible();
+    await expect(comment(tab)).toHaveText("");
+    await expect(await openWorkspaceMenu(tab)).toContainText(
+      next.credentials.email,
+    );
+  }
+});
+
+test("a page that asks for a new sign-in starts over without its text, in memory or in storage, when another person signed in", async ({
+  page,
+}) => {
+  const { api, project, reader, path } = await readerWithATask();
+  const next = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  await openAndType(page, path);
+  await page.context().clearCookies();
+  await readAgain(page);
+  await expect(question(page)).toBeVisible();
+  const stored = () =>
+    page.evaluate(
+      "JSON.stringify([{ ...localStorage }, { ...sessionStorage }])",
+    );
+  expect(await stored()).not.toContain(typed);
+
+  await signInElsewhere(page, next.credentials);
+  const loadedAgain = page.waitForEvent("load");
+  await comeBackTo(page);
+  await loadedAgain;
+  await expect(page).toHaveURL(path);
+  await expect(comment(page)).toHaveText("");
+  await expect(question(page)).toHaveCount(0);
+  expect(await stored()).not.toContain(typed);
+  await expect(await openWorkspaceMenu(page)).toContainText(
+    next.credentials.email,
+  );
+});
+
+test("a link address that is not applied yet stays in its field with the focus", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  await openAndType(page, path);
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+K");
+  const link = page.getByLabel("Link", { exact: true });
+  await link.fill("example.test/typed");
+
+  await page.context().clearCookies();
+  await readAgain(page);
+  await enterPassword(page, reader);
+  await expect(question(page)).toHaveCount(0);
+  await expect(link).toHaveValue("example.test/typed");
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    comment(page).getByRole("link", { name: typed }),
+  ).toHaveAttribute("href", "https://example.test/typed");
+});
+
+test("when there is no way to sign in, the question reads the ways again on request", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  const json = await reader.api.request(instanceRoute);
+  const instance = `**${instanceRoute.path}`;
+  const tryAgain = question(page).getByRole("button", { name: "Try again" });
+  await page.context().route(instance, (route) =>
+    route.fulfill({
+      json: { ...json, passwordSignIn: false, ssoProviders: [] },
+    }),
+  );
+  await openAndType(page, path);
+  await page.context().clearCookies();
+  await readAgain(page);
+  await expect(tryAgain).toBeVisible();
+  await expect(question(page)).toHaveAccessibleDescription(
+    "Your session ended. This page keeps what you typed and goes on when you sign in as the same person.",
+  );
+
+  await page.context().unroute(instance);
+  await tryAgain.click();
+  await enterPassword(page, reader);
+  await expect(question(page)).toHaveCount(0);
+  await expect(comment(page)).toHaveText(typed);
+});

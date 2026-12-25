@@ -23,6 +23,7 @@ import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
 import { auditCutoff } from "../auth/audit.ts";
+import { forgetKnownBrowsers } from "../auth/known-browsers.ts";
 import { pruneOAuthSignIn } from "../auth/oauth/grants.ts";
 import { endSessions, liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
@@ -39,7 +40,10 @@ import {
   holdEmailStartup,
   lockEmailOfPerson,
 } from "../db/locks.ts";
-import { outcomeVisibility } from "../db/outcome-visibility.ts";
+import {
+  outcomeVisibility,
+  outcomeVisibilityOfTeam,
+} from "../db/outcome-visibility.ts";
 import { queryFailure } from "../db/query-failure.ts";
 import {
   actor,
@@ -49,6 +53,7 @@ import {
   chatPing,
   connectionEvent,
   event,
+  knownBrowser,
   notification,
   notificationEmail,
   pushDelivery,
@@ -99,13 +104,14 @@ import {
   chatScopeMatches,
   matchableColumns,
   shownTo,
+  shownToOwnTeam,
   subscriptionMatches,
   type Viewer,
   type VisibleEvent,
   visibleColumns,
   visibleTo,
 } from "./matching.ts";
-import { viewerOf } from "./viewer.ts";
+import { matchableOf, viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
   5, 300, 1800, 7200, 18000, 36000, 50400, 72000, 86400,
@@ -259,9 +265,11 @@ const webhookQueue: EventFedQueue = {
   prevSeqColumn: sql`${webhookDelivery.prevSeq}`,
   sendable: sql`EXISTS (
       SELECT 1 FROM ${webhookSubscription} s
-      JOIN ${actor} owner ON owner.id = s.owner_id
       WHERE s.id = ${webhookDelivery.subscriptionId}
-        AND s.disabled_reason IS NULL AND owner.deactivated_at IS NULL)`,
+        AND s.disabled_reason IS NULL
+        AND (s.resource <> 'legacy' OR EXISTS (
+          SELECT 1 FROM ${actor} owner
+          WHERE owner.id = s.owner_id AND owner.deactivated_at IS NULL)))`,
   prunable: finishedWithPrunedEvent(webhookDelivery),
   retryDelays: retryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
@@ -293,6 +301,7 @@ const webhookQueue: EventFedQueue = {
         .returning({
           id: webhookSubscription.id,
           ownerId: webhookSubscription.ownerId,
+          teamId: webhookSubscription.teamId,
         });
       if (!disabled) return [];
       return [
@@ -307,6 +316,7 @@ const webhookQueue: EventFedQueue = {
               disabledReason: reason,
             },
           },
+          disabled.teamId,
         ),
       ];
     },
@@ -840,6 +850,8 @@ async function fanOutSubscription(
         id: webhookSubscription.id,
         ownerId: webhookSubscription.ownerId,
         filter: webhookSubscription.filter,
+        resource: webhookSubscription.resource,
+        teamId: webhookSubscription.teamId,
         fanoutSeq: webhookSubscription.fanoutSeq,
         lastMatchedSeq: webhookSubscription.lastMatchedSeq,
       })
@@ -860,11 +872,7 @@ async function fanOutSubscription(
       .limit(fanOutBatch);
     const [first] = events;
     if (!first) return 0;
-    const matchable = {
-      id: subscription.id,
-      filter: subscription.filter,
-      owner: await viewerOf(tx, subscription.ownerId),
-    };
+    const matchable = await matchableOf(tx, subscription);
     const skippedPrunedEvents = first.seq > subscription.fanoutSeq + 1;
     let lastMatched = skippedPrunedEvents ? null : subscription.lastMatchedSeq;
     let lastRead = first.seq;
@@ -1104,8 +1112,11 @@ async function sendWebhook(
     return;
   }
   const { row } = queued;
-  const owner = await viewerOf(db, subscription.ownerId);
-  if (hiddenFrom(owner, queued)) {
+  const owner =
+    subscription.resource === "legacy"
+      ? await viewerOf(db, subscription.ownerId)
+      : null;
+  if (owner && hiddenFrom(owner, queued)) {
     await record(deps, webhookQueue, delivery, attempt, notVisible);
     return;
   }
@@ -1141,15 +1152,18 @@ async function sendWebhook(
     );
     return;
   }
+  const occurred = toEvent(row);
   const body = JSON.stringify(
-    shownTo(
-      owner,
-      toEvent(row),
-      await outcomeVisibility(db, {
-        actor: { id: subscription.ownerId },
-        authority: "full",
-      }),
-    ),
+    owner
+      ? shownTo(
+          owner,
+          occurred,
+          await outcomeVisibility(db, { account: subscription.ownerId }),
+        )
+      : shownToOwnTeam(
+          occurred,
+          await outcomeVisibilityOfTeam(db, occurred.projectId),
+        ),
   );
   const sentAt = new Date();
   const previousStillSigns =
@@ -1364,6 +1378,7 @@ export async function pruneExpired(db: Database): Promise<void> {
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
     );
   await endSessions(db, not(liveSession));
+  await forgetKnownBrowsers(db, lte(knownBrowser.expiresAt, sql`now()`));
   await db.delete(samlRequest).where(lte(samlRequest.expiresAt, sql`now()`));
   await db.delete(ssoFlow).where(lte(ssoFlow.expiresAt, sql`now()`));
   await db

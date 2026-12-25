@@ -13,7 +13,7 @@ import type { ProviderBinding } from "../auth/sso/providers.ts";
 import type { SsoClaims } from "../auth/sso/resolve.ts";
 import { completeSso, type FlowIntent } from "../auth/sso/sign-in.ts";
 import type { AppDependencies } from "./app.ts";
-import { type AppEnv, clientInfo, setSessionCookie } from "./caller.ts";
+import { type AppEnv, clientInfo, setSignInCookies } from "./caller.ts";
 import { problem } from "./problem.ts";
 
 export const ReturnPath = z.string().brand<"ReturnPath">();
@@ -125,7 +125,7 @@ export function ssoCompletion({
       case "linked":
         return showLinkResult(c, attempt.slug, "linked");
       case "signed-in":
-        setSessionCookie(c, result.sessionId, publicUrl);
+        setSignInCookies(c, result.session, publicUrl);
         return c.redirect(
           attempt.kind === "sign-in" && attempt.returnTo !== null
             ? new URL(attempt.returnTo, publicUrl).href
