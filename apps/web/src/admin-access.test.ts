@@ -55,6 +55,7 @@ const currentRoleIs = (role: "admin" | "member") => () =>
     role,
     scopes: [],
     projects: [],
+    session: { endsAt: "2026-01-31T00:00:00Z" },
     hasPassword: true,
   });
 const colleague = {

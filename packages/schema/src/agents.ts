@@ -66,6 +66,13 @@ const adminSessionOnlyResponse = problemResponse(
   "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
 );
 
+const privateTeamOfAgent =
+  " `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.";
+
+const credentialsResponse = problemResponse(
+  `The caller is not a workspace admin, lacks the \`admin\` scope, or the origin does not match.${privateTeamOfAgent}`,
+);
+
 export const listAgentsRoute = createRoute({
   method: "get",
   path: "/api/v1/agents",
@@ -142,7 +149,9 @@ export const updateAgentRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: problemResponse(
+      `The caller is not a workspace admin, lacks the \`admin\` scope, or the origin does not match. When the request restores a suspended agent:${privateTeamOfAgent}`,
+    ),
     404: noAgentResponse,
   },
 });
@@ -180,7 +189,9 @@ export const rotateAgentSecretRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminSessionOnlyResponse,
+    403: problemResponse(
+      `The caller is not a workspace admin, used a token instead of a session, or the origin does not match.${privateTeamOfAgent}`,
+    ),
     404: noAgentResponse,
   },
 });
@@ -259,7 +270,7 @@ export const setAgentWebhookRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: credentialsResponse,
     404: noAgentResponse,
     422: egressBlockedResponse,
   },
@@ -278,7 +289,7 @@ export const getAgentWebhookRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: credentialsResponse,
     404: noWebhookResponse,
   },
 });
@@ -293,7 +304,7 @@ export const deleteAgentWebhookRoute = createRoute({
     204: { description: "The webhook and its deliveries are gone." },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: adminOnlyResponse,
+    403: credentialsResponse,
     404: noWebhookResponse,
   },
 });
