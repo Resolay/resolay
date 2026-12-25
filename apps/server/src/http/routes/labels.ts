@@ -100,6 +100,22 @@ async function refusalFor(
   return "problem" in lookup ? lookup : null;
 }
 
+async function groupRefusal(
+  tx: Transaction,
+  caller: Caller,
+  group: Pick<LabelGroupRow, "projectId"> | undefined,
+  projectId: ProjectId | null,
+): Promise<{ problem: "not-found" | "label-scope-mismatch" } | null> {
+  if (!group) return { problem: "not-found" };
+  if (group.projectId === projectId) return null;
+  if (group.projectId === null) return { problem: "label-scope-mismatch" };
+  const where = eq(project.id, group.projectId);
+  const lookup = await projectFor(tx, caller, where, "read");
+  return {
+    problem: "problem" in lookup ? "not-found" : "label-scope-mismatch",
+  };
+}
+
 type SharedGroup = {
   problem: "labels-would-share-group";
   tasks: TaskIdentifier[];
@@ -447,13 +463,13 @@ export function registerLabelRoutes(
             .from(labelGroup)
             .where(eq(labelGroup.id, request.groupId))
             .for("key share");
-          if (!group) return { result: { problem: "not-found" }, events: [] };
-          if (group.projectId !== request.projectId) {
-            return {
-              result: { problem: "label-scope-mismatch" },
-              events: [],
-            };
-          }
+          const refusal = await groupRefusal(
+            tx,
+            caller,
+            group,
+            request.projectId,
+          );
+          if (refusal) return { result: refusal, events: [] };
           if (namesakes.length > 0) {
             const crowded = await tasksCrowdingGroup(
               tx,
@@ -544,10 +560,13 @@ export function registerLabelRoutes(
             .from(labelGroup)
             .where(eq(labelGroup.id, groupId))
             .for("update");
-          if (!group) return { result: { problem: "not-found" }, events: [] };
-          if (group.projectId !== before.projectId) {
-            return { result: { problem: "label-scope-mismatch" }, events: [] };
-          }
+          const refusal = await groupRefusal(
+            tx,
+            caller,
+            group,
+            before.projectId,
+          );
+          if (refusal) return { result: refusal, events: [] };
         }
         if (groupId && (regrouped || namesakes.length > 0)) {
           const crowded = await tasksCrowdingGroup(

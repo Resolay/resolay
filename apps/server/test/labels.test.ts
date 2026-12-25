@@ -202,6 +202,39 @@ describe("labels and label groups", () => {
     expect(unknown.status).toBe(404);
   });
 
+  test("a label group of a team the caller cannot see answers as an unknown group does, on create and on PATCH", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    const ops = await createProject(workspace, mia.credentials, "OPS");
+    const eng = await createProject(workspace, noah.credentials, "ENG");
+    const hidden = await createGroup(workspace, mia.credentials, {
+      name: "Area",
+      projectId: ops.id,
+    });
+    const own = await createLabel(workspace, noah.credentials, {
+      name: "bug",
+      projectId: eng.id,
+    });
+    const answers = async (groupId: string) => {
+      const as = noah.credentials;
+      const body = { name: "new", color: "#eb5757", projectId: eng.id };
+      return [
+        await send(workspace.app, "POST", "/api/v1/labels", {
+          as,
+          body: { ...body, groupId },
+        }),
+        await send(workspace.app, "PATCH", `/api/v1/labels/${own.id}`, {
+          as,
+          body: { groupId },
+        }),
+      ].map((sent) => refused(sent, "not-found"));
+    };
+    expect(await answers(hidden.id)).toEqual(
+      await answers("01938f7e-5d2a-7c4e-9f1a-2b3c4d5e6f70"),
+    );
+  });
+
   const namedPaths = ["/api/v1/labels", "/api/v1/label-groups"] as const;
 
   function poster(workspace: Workspace) {

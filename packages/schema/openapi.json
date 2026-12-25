@@ -26365,7 +26365,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The record is gone, or was already."
+            "description": "The caller's own record is gone, or no record with this ID is visible to the caller."
           },
           "400": {
             "description": "The request failed validation.",
@@ -26398,7 +26398,7 @@
             }
           },
           "404": {
-            "description": "The record is another person's own, or of a project the caller cannot see.",
+            "description": "Answered only by earlier releases, for a record that is not visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

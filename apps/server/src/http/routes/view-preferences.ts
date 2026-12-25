@@ -99,12 +99,11 @@ export function registerViewPreferencesRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const row = await namedViewPreferences(db, id);
-    if (!row) return c.body(null, 204);
-    if (row.type === "user" && row.userId === auth.user.id) {
+    if (row?.type === "user" && row.userId === auth.user.id) {
       await deleteViewPreferences(db, id);
-      return c.body(null, 204);
+    } else if (row && (await visibleTo(db, auth.caller, row))) {
+      return problem(c, "forbidden");
     }
-    if (await visibleTo(db, auth.caller, row)) return problem(c, "forbidden");
-    return problem(c, "not-found");
+    return c.body(null, 204);
   });
 }

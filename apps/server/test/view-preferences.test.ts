@@ -205,7 +205,7 @@ describe("view preferences", () => {
     ).toEqual([emptied.body]);
   });
 
-  test("a person deletes their own record, deleting it again answers 204, and another person's record answers 404 and stays", async () => {
+  test("a person deletes their own record, deleting it again answers 204, and another person's record answers 204 as an unknown one does and stays", async () => {
     const { workspace, ada, bob } = await engWithMember();
     const record = await created(workspace, ada.credentials, {
       type: "user",
@@ -213,7 +213,9 @@ describe("view preferences", () => {
       preferences: { taskGrouping: "activityDate" },
     });
 
-    refused(await remove(workspace, bob.credentials, record.id), "not-found");
+    expect((await remove(workspace, bob.credentials, record.id)).status).toBe(
+      204,
+    );
     refused(
       await patch(workspace, bob.credentials, record.id, {}),
       "not-found",
@@ -293,7 +295,7 @@ describe("view preferences", () => {
     expect(byAda.status).toBe(200);
   });
 
-  test("a project the caller cannot see answers 404 on every route, as an unknown project does", async () => {
+  test("a project the caller cannot see answers as an unknown project or record does on every route, and its shared default stays", async () => {
     const { workspace, ada, bob } = await engWithMember();
     const shared = await created(workspace, ada.credentials, {
       type: "workspace",
@@ -325,7 +327,9 @@ describe("view preferences", () => {
       await patch(workspace, bob.credentials, shared.id, {}),
       "not-found",
     );
-    refused(await remove(workspace, bob.credentials, shared.id), "not-found");
+    expect((await remove(workspace, bob.credentials, shared.id)).status).toBe(
+      204,
+    );
     expect(
       await records(
         workspace,
