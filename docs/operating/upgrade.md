@@ -23,7 +23,7 @@ Stop every replica older than 0.7.0 before an owner changes this setting:
 
 Stop them as well before a workspace owner connects the server to GitHub. A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on an older replica.
 
-From 0.7.0 a browser session ends 30 days after its sign-in, and use no longer extends it. A session from before the upgrade also ends 30 days after its sign-in, but not in the first 7 days after the upgrade unless it would have expired by then. A replica older than 0.7.0 goes on extending the sessions that it serves, so stop it. A session that is past its end is refused as soon as 0.7.0 serves it.
+From 0.7.0 a browser session ends 30 days after its sign-in. Using a session no longer extends it and no longer sets the cookie again, so a script that keeps a session cookie signs in again within 30 days. A sign-in that sends the cookie of a session ends that session. A session from before the upgrade also ends 30 days after its sign-in, but not in the first 7 days after the upgrade unless it would have expired by then. A replica older than 0.7.0 goes on extending the sessions that it serves, so stop it. A session that is past its end is refused as soon as 0.7.0 serves it.
 
 Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, because the task search answers an error on a database with another encoding.
 

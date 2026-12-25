@@ -14,7 +14,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ### The person a page shows
 
-A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route or renewing the session. The header is optional, and it changes nothing for a request with a token or without a live session.
+A request with the session cookie can name a person in `Resolay-Expected-User`, by ID. If the header names another person than the session's, the server answers `409 session-user-changed` for any path under `/api/v1/`, without running the route. The header is optional, and it changes nothing for a request with a token or without a live session.
 
 The web app sends the ID of the person its page shows, on every request once `GET /api/v1/me` has named that person. After this refusal it asks `GET /api/v1/me` without the header, and loads the page again if the answer names another person than the page shows. It sends no header with `POST /api/v1/auth/logout`, so signing out ends the session that the browser holds, whoever it belongs to.
 

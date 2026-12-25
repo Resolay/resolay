@@ -470,6 +470,18 @@ test.each<[string, (session: typeof ada) => Response]>([
   },
 );
 
+test("an answer of /me that the browser saved before answers named a session is read offline, and names no end of the session", async () => {
+  const tab = await openTab();
+  answerOfMe = ({ session, ...savedBefore }) =>
+    Response.json(savedBefore, {
+      headers: { [savedAnswerHeader]: "network" },
+    });
+  await expect(readMe(tab)).resolves.toEqual({ ...grace, session: null });
+  await expect(
+    tab.client.fetchQuery({ ...tab.sessionEndQuery, ...fresh }),
+  ).resolves.toBeNull();
+});
+
 test("signing out names no person, so it ends the session that the browser holds", async () => {
   const tab = await openTab();
   await readMe(tab);

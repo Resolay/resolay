@@ -274,6 +274,13 @@ describe("request", () => {
     ).toEqual([["/api/v1/me", "Bearer rsp_secret"]]);
   });
 
+  test("the answer of /me from a server that names no session is accepted, with no session", async () => {
+    const { session, ...answerWithoutSession } = me;
+    const server = fakeServer(json(answerWithoutSession));
+    const caller = await createClient({ fetch: server.fetch }).request(meRoute);
+    expect(caller.session).toBeNull();
+  });
+
   test("client-wide headers go on every request, under the client's own headers and the call's headers", async () => {
     const server = fakeServer(json(me), json({ task: task(7), change: null }));
     const client = createClient({

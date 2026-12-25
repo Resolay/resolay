@@ -1,5 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   checkTheSession,
   instanceQuery,
@@ -8,11 +14,13 @@ import {
 } from "../api.ts";
 import {
   confirmedPerson,
+  currentSession,
   onSessionChange,
   sessionEnded,
   signedInAgainInEveryTab,
   startOverInEveryTab,
 } from "../session-tabs.ts";
+import { focusPageHeading } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
@@ -39,29 +47,48 @@ export function SessionEndBanner() {
       }),
     [queryClient],
   );
-  return endsAt != null &&
-    dataUpdatedAt >= Date.parse(endsAt) - shownBeforeTheEndMs ? (
-    <SessionEndLine endsAt={endsAt} />
-  ) : null;
+  return (
+    <div role="status">
+      {endsAt != null &&
+      dataUpdatedAt >= Date.parse(endsAt) - shownBeforeTheEndMs ? (
+        <SessionEndLine endsAt={endsAt} />
+      ) : null}
+    </div>
+  );
 }
 
 function SessionEndLine({ endsAt }: { endsAt: string }) {
+  const { data: instance } = useQuery(instanceQuery);
   const ended = useSyncExternalStore(onSessionChange, sessionEnded);
-  const [asked, setAsked] = useState(false);
+  const session = useSyncExternalStore(onSessionChange, currentSession);
+  const [askedIn, setAskedIn] = useState<typeof session | null>(null);
+  const signInNow = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(
+    () => () => {
+      if (document.activeElement === signInNow.current) focusPageHeading();
+    },
+    [],
+  );
   return (
     <>
       <Banner>
-        You will be signed out on {shownTime(endsAt)}.{" "}
-        <button
-          type="button"
-          className="font-medium text-ink underline"
-          onClick={() => setAsked(true)}
-        >
-          Sign in again now
-        </button>
+        You will be signed out on {shownTime(endsAt)}.
+        {instance?.passwordSignIn || instance?.ssoProviders.length ? (
+          <>
+            {" "}
+            <button
+              ref={signInNow}
+              type="button"
+              className="font-medium text-ink underline"
+              onClick={() => setAskedIn(session)}
+            >
+              Sign in again now
+            </button>
+          </>
+        ) : null}
       </Banner>
-      {asked && !ended ? (
-        <SignInAgainDialog onClose={() => setAsked(false)} />
+      {askedIn === session && !ended ? (
+        <SignInAgainDialog onClose={() => setAskedIn(null)} />
       ) : null}
     </>
   );

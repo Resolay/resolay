@@ -112,7 +112,28 @@ test("a page whose session ended asks the same person to sign in with a password
   expect(loads).toEqual([]);
 });
 
-test("from three days before the end of a session a line names the day and time, its question can be closed, and signing in from it keeps the typed comment and takes the line from this tab and the person's other tab", async ({
+const line = (tab: Page) =>
+  tab.getByRole("status").filter({ hasText: /^You will be signed out on / });
+
+const signInNow = (tab: Page) =>
+  tab.getByRole("button", { name: "Sign in again now" });
+
+async function endSessionsInTwoDays(page: Page, applies = () => true) {
+  const inTwoDays = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+  await page.context().route(`**${meRoute.path}`, async (route) => {
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const me = await response.json();
+    await route.fulfill({
+      response,
+      json: applies()
+        ? { ...me, session: { endsAt: inTwoDays.toISOString() } }
+        : me,
+    });
+  });
+  return inTwoDays;
+}
+
+test("from three days before the end of a session a line names the day and time, its question can be closed and closes after a sign-in while the line stays, and a sign-in that moves the end keeps the typed comment, takes the line from this tab and the person's other tab, and puts the focus on the page's heading", async ({
   page,
 }) => {
   const { reader, path } = await readerWithATask();
@@ -121,23 +142,9 @@ test("from three days before the end of a session a line names the day and time,
   await openAndType(page, path);
   await otherTab.goto(path);
   const loads = [page, otherTab].map(loadsOf);
-  const line = (tab: Page) => tab.getByText(/^You will be signed out on /);
-  const signInNow = page.getByRole("button", { name: "Sign in again now" });
 
-  const inTwoDays = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
-  let endOfTheFirstSession: string | undefined;
-  await page.context().route(`**${meRoute.path}`, async (route) => {
-    const response = await fetchFromItsOwnAddress(route, page.context());
-    const me = await response.json();
-    endOfTheFirstSession ??= me.session?.endsAt;
-    const first = me.session?.endsAt === endOfTheFirstSession;
-    await route.fulfill({
-      response,
-      json: first
-        ? { ...me, session: { endsAt: inTwoDays.toISOString() } }
-        : me,
-    });
-  });
+  let endsSoon = true;
+  const inTwoDays = await endSessionsInTwoDays(page, () => endsSoon);
   for (const tab of [page, otherTab]) {
     await readAgain(tab);
     await expect(line(tab)).toContainText(
@@ -148,7 +155,7 @@ test("from three days before the end of a session a line names the day and time,
     await expect(line(tab)).toContainText(/\d{1,2}:\d{2}/);
   }
 
-  await signInNow.click();
+  await signInNow(page).click();
   await expect(question(page)).toHaveAccessibleDescription(
     "This page keeps what you typed and goes on when you sign in as the same person.",
   );
@@ -156,14 +163,41 @@ test("from three days before the end of a session a line names the day and time,
   await expect(question(page)).toHaveCount(0);
   await expect(line(page)).toBeVisible();
 
-  await signInNow.click();
+  await signInNow(page).click();
+  await enterPassword(page, reader);
+  await expect(question(page)).toHaveCount(0);
+  await expect(line(page)).toBeVisible();
+  await expect(signInNow(page)).toBeFocused();
+
+  endsSoon = false;
+  await signInNow(page).click();
   await enterPassword(page, reader);
   for (const tab of [page, otherTab]) {
     await expect(line(tab)).toHaveCount(0);
     await expect(question(tab)).toHaveCount(0);
   }
+  await expect(page.locator("main h1")).toBeFocused();
   await expect(comment(page)).toHaveText(typed);
   expect(loads).toEqual([[], []]);
+});
+
+test("the line offers no sign-in while there is no way to sign in", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  const json = await reader.api.request(instanceRoute);
+  await page.context().route(`**${instanceRoute.path}`, (route) =>
+    route.fulfill({
+      json: { ...json, passwordSignIn: false, ssoProviders: [] },
+    }),
+  );
+  await endSessionsInTwoDays(page);
+
+  await page.goto(path);
+
+  await expect(line(page)).toBeVisible();
+  await expect(signInNow(page)).toHaveCount(0);
 });
 
 test("a new task that is refused because the session ended is not sent again by itself, and its draft can be created after the new sign-in", async ({

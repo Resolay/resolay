@@ -771,6 +771,7 @@
                         "format": "date-time"
                       }
                     },
+                    "default": null,
                     "required": [
                       "endsAt"
                     ],
@@ -791,7 +792,6 @@
                 "required": [
                   "scopes",
                   "projects",
-                  "session",
                   "hasPassword"
                 ]
               }
@@ -830,6 +830,7 @@
                         "format": "date-time"
                       }
                     },
+                    "default": null,
                     "required": [
                       "endsAt"
                     ],
@@ -845,8 +846,7 @@
                 },
                 "required": [
                   "scopes",
-                  "projects",
-                  "session"
+                  "projects"
                 ]
               }
             ]
