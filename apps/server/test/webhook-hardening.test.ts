@@ -15,6 +15,7 @@ import {
   maxAttempts,
   maxInFlightPerQueue,
   maxInFlightPerReceiver,
+  pollIntervalMs,
   pruneExpired,
   retryDelaysSeconds,
   sendDue,
@@ -59,10 +60,11 @@ async function subscribe(
   workspace: Workspace,
   url: string,
   as = workspace.admin,
+  types: string[] = [],
 ): Promise<WebhookWithSecret> {
   const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
     as,
-    body: { url },
+    body: { url, filter: { types } },
   });
   expect(sent.status).toBe(201);
   return WebhookWithSecret.parse(sent.body);
@@ -609,6 +611,84 @@ describe("webhook hardening", () => {
     await sendDue(dispatcherFor(workspace));
     expect(quiet.received).toHaveLength(1);
     expect(busy.received).toHaveLength(4);
+  });
+
+  async function backlogWithoutMatches(batches: number) {
+    const workspace = await setUpWorkspace();
+    const behind = await startReceiver();
+    const hook = await subscribe(workspace, behind.url, workspace.admin, [
+      "actor.created",
+    ]);
+    await appendEvents(workspace, batches * 500);
+    return { workspace, behind, hook };
+  }
+
+  test("the running dispatcher reads a backlog without matches to its end before it waits for the next poll", async () => {
+    const { workspace, behind } = await backlogWithoutMatches(3);
+    await addUser(workspace, "mia");
+    const pollWait = Promise.withResolvers<void>();
+    const startTimer = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    timers.mockImplementation(((run: () => void, delay?: number) => {
+      if (delay !== pollIntervalMs) return startTimer(run, delay);
+      pollWait.resolve();
+      return startTimer(() => undefined, 0);
+    }) as typeof setTimeout);
+    onTestFinished(() => timers.mockRestore());
+    const stop = await startDispatcher(
+      workspace.pool,
+      dispatcherFor(workspace),
+    );
+    onTestFinished(stop);
+    await pollWait.promise;
+    const { rows } = await workspace.pool.query(
+      `SELECT fanout_seq = (SELECT max(seq) FROM event) AS "atTheEnd" FROM webhook_subscription`,
+    );
+    expect(rows).toEqual([{ atTheEnd: true }]);
+    await behind.waitFor(1);
+    expect(behind.received).toHaveLength(1);
+  });
+
+  test("a webhook with a long backlog without matches does not hold back another webhook's delivery", async () => {
+    const { workspace, behind, hook } = await backlogWithoutMatches(4);
+    const current = await startReceiver();
+    await subscribe(workspace, current.url);
+    await appendEvents(workspace, 1);
+    const deps = dispatcherFor(workspace);
+    expect(await dispatchOnce(deps)).toBe(true);
+    expect(current.received).toHaveLength(1);
+    const { rows } = await workspace.pool.query(
+      `SELECT (SELECT max(seq) FROM event) - fanout_seq > 500 AS "stillBehind"
+       FROM webhook_subscription WHERE id = $1`,
+      [hook.id],
+    );
+    expect(rows).toEqual([{ stillBehind: true }]);
+    while (await dispatchOnce(deps)) {
+      expect(behind.received).toEqual([]);
+    }
+    expect(await fanOut(deps.db)).toEqual({ queued: 0, more: false });
+  });
+
+  test("a slow webhook has one batch of its backlog queued while another webhook reads its own to the end", async () => {
+    const { workspace, hook } = await backlogWithoutMatches(1);
+    const slow = await subscribe(workspace, (await startReceiver()).url);
+    await appendEvents(workspace, 4 * 500);
+    const deps = dispatcherFor(workspace);
+    const sendsNothingYet = async () => 0;
+    while (await dispatchOnce(deps, sendsNothingYet));
+    const { rows } = await workspace.pool.query(
+      `SELECT s.id, s.fanout_seq = (SELECT max(seq) FROM event) AS "atTheEnd",
+         (SELECT count(*)::integer FROM webhook_delivery WHERE subscription_id = s.id) AS queued
+       FROM webhook_subscription s ORDER BY s.id`,
+    );
+    expect(rows).toEqual([
+      { id: hook.id, atTheEnd: true, queued: 0 },
+      { id: slow.id, atTheEnd: false, queued: 500 },
+    ]);
+    await workspace.pool.query(
+      "UPDATE webhook_delivery SET state = 'succeeded'",
+    );
+    expect(await fanOut(deps.db)).toEqual({ queued: 500, more: true });
   });
 
   test("an empty PATCH returns the subscription unchanged", async () => {

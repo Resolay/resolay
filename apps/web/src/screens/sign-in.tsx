@@ -88,30 +88,38 @@ export function SignInForms({
 
   if (shown.step === "code") {
     return (
-      <CodeForm
-        accepts="totp-or-recovery-code"
-        refusal={error && { kind: "error", error }}
-        pending={signIn.isPending}
-        submit="Sign in"
-        onCode={(code) =>
-          attempt({
-            email: shown.email,
-            password: shown.password,
-            code,
-          })
-        }
-      >
-        <Button
-          variant="ghost"
-          disabled={signIn.isPending}
-          onClick={() => {
-            signIn.reset();
-            setShown({ step: "password", email: shown.email });
-          }}
+      <>
+        {isProblem(error, "too-many-attempts") ? (
+          <SingleSignOnLinks
+            providers={instance.ssoProviders}
+            {...providerLinks}
+          />
+        ) : null}
+        <CodeForm
+          accepts="totp-or-recovery-code"
+          refusal={error && { kind: "error", error }}
+          pending={signIn.isPending}
+          submit="Sign in"
+          onCode={(code) =>
+            attempt({
+              email: shown.email,
+              password: shown.password,
+              code,
+            })
+          }
         >
-          Back
-        </Button>
-      </CodeForm>
+          <Button
+            variant="ghost"
+            disabled={signIn.isPending}
+            onClick={() => {
+              signIn.reset();
+              setShown({ step: "password", email: shown.email });
+            }}
+          >
+            Back
+          </Button>
+        </CodeForm>
+      </>
     );
   }
 

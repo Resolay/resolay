@@ -57,7 +57,12 @@ import {
   userIdentity,
 } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeOwner, clientInfo } from "../caller.ts";
+import {
+  type AppEnv,
+  authorizeOwner,
+  clientInfo,
+  holdScope,
+} from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
 import { urlAllowed } from "./webhooks.ts";
@@ -407,6 +412,8 @@ export function registerIdentityProviderRoutes(
     const { passwordSignIn } = request;
     try {
       const created = await db.transaction(async (tx) => {
+        if (passwordSignIn !== undefined) await lockPasswordSignIn(tx);
+        await holdScope(tx, auth.caller);
         const row = one(
           await tx
             .insert(identityProvider)
@@ -478,6 +485,7 @@ export function registerIdentityProviderRoutes(
     }
     const updated = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
+      await holdScope(tx, auth.caller);
       const [row] = await tx
         .select()
         .from(identityProvider)
@@ -570,6 +578,7 @@ export function registerIdentityProviderRoutes(
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
+      await holdScope(tx, auth.caller);
       if (!row) return "not-found" as const;
       const current = parseProviderRow(row);
       if (current.protocol !== "saml") return "not-found" as const;
@@ -621,10 +630,6 @@ export function registerIdentityProviderRoutes(
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
-      if (!row) return { kind: "not-found" } as const;
-      if (row.enabled && !(await membersCanSignIn(tx, passwordSignIn, id))) {
-        return { kind: "sign-in-lockout" } as const;
-      }
       const linkedUsers = await tx
         .selectDistinct({ id: userIdentity.userId })
         .from(userIdentity)
@@ -632,10 +637,14 @@ export function registerIdentityProviderRoutes(
         .where(
           and(eq(userIdentity.providerId, id), isNull(actor.deactivatedAt)),
         );
-      const paths = await lockSignInPaths(
-        tx,
-        linkedUsers.map((user) => user.id),
-      );
+      const linked = linkedUsers.map((user) => user.id);
+      const paths = await lockSignInPaths(tx, [...linked, auth.user.id]);
+      await holdScope(tx, auth.caller);
+      if (!linked.includes(auth.user.id)) paths.delete(auth.user.id);
+      if (!row) return { kind: "not-found" } as const;
+      if (row.enabled && !(await membersCanSignIn(tx, passwordSignIn, id))) {
+        return { kind: "sign-in-lockout" } as const;
+      }
       const stranded = [...paths.values()].filter(
         (account) =>
           !canSignInWithout(

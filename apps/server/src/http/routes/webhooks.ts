@@ -47,7 +47,7 @@ import {
 import { matchableOf } from "../../events/viewer.ts";
 import { openedOrNull, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, type Caller } from "../caller.ts";
+import { type AppEnv, authorize, type Caller, holdScope } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import { withTeamBody } from "../team-input.ts";
@@ -225,16 +225,17 @@ export function registerWebhookRoutes(
       return problem(c, "egress-blocked");
     }
     const created = await db.transaction(async (tx) => {
+      const held = await holdScope(tx, caller);
       const team =
         teamId &&
-        (await projectFor(tx, caller, eq(project.id, teamId), "manage"));
+        (await projectFor(tx, held, eq(project.id, teamId), "manage"));
       if (team && "problem" in team) return team;
       return insertSubscription(tx, secretKey, {
         ...request,
         resource,
         teamId,
-        ownerId: caller.actor.id,
-        ownerKind: caller.actor.kind,
+        ownerId: held.actor.id,
+        ownerKind: held.actor.kind,
       });
     });
     if ("problem" in created) {
@@ -269,13 +270,28 @@ export function registerWebhookRoutes(
       return problem(c, "egress-blocked");
     }
     const teams = settings.filter?.projectIds ?? [];
-    const kept = teams.length > 0 && (await findOwned(db, auth.caller, id));
-    if (kept === null) return problem(c, "not-found");
-    if (
-      kept &&
-      kept.resource !== "legacy" &&
-      teams.some((team) => team.toLowerCase() !== kept.teamId)
-    ) {
+    const row = await db.transaction(async (tx) => {
+      const held = await holdScope(tx, auth.caller);
+      if (Object.keys(change).length === 0) return findOwned(tx, held, id);
+      const kept = teams.length > 0 && (await findOwned(tx, held, id));
+      if (kept === null) return null;
+      if (kept && kept.resource !== "legacy" && settings.filter) {
+        if (teams.some((team) => team.toLowerCase() !== kept.teamId)) {
+          return "team-filter" as const;
+        }
+        settings.filter.projectIds = [];
+      }
+      const [updated] = await tx
+        .update(webhookSubscription)
+        .set({
+          ...settings,
+          ...(url && destinationUpdate(secretKey, url, customHeaders)),
+        })
+        .where(and(eq(webhookSubscription.id, id), ownedBy(held)))
+        .returning();
+      return updated;
+    });
+    if (row === "team-filter") {
       const sent: { filter: object } = await c.req.json();
       return problem(c, "validation", {
         errors: [
@@ -287,21 +303,6 @@ export function registerWebhookRoutes(
         ],
       });
     }
-    if (kept && kept.resource !== "legacy" && settings.filter)
-      settings.filter.projectIds = [];
-    const [row] =
-      Object.keys(change).length === 0
-        ? [await findOwned(db, auth.caller, id)].filter(
-            (found) => found !== null,
-          )
-        : await db
-            .update(webhookSubscription)
-            .set({
-              ...settings,
-              ...(url && destinationUpdate(secretKey, url, customHeaders)),
-            })
-            .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
-            .returning();
     if (!row) return problem(c, "not-found");
     return c.json(toSubscription(row), 200);
   });
@@ -309,15 +310,18 @@ export function registerWebhookRoutes(
   app.openapi(deleteWebhookRoute, async (c) => {
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
-    const deleted = await db
-      .delete(webhookSubscription)
-      .where(
-        and(
-          eq(webhookSubscription.id, c.req.valid("param").id),
-          ownedBy(auth.caller),
-        ),
-      )
-      .returning({ id: webhookSubscription.id });
+    const deleted = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
+      return tx
+        .delete(webhookSubscription)
+        .where(
+          and(
+            eq(webhookSubscription.id, c.req.valid("param").id),
+            ownedBy(auth.caller),
+          ),
+        )
+        .returning({ id: webhookSubscription.id });
+    });
     if (deleted.length === 0) return problem(c, "not-found");
     return c.body(null, 204);
   });
@@ -327,6 +331,7 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const secret = newSecret();
     const row = await db.transaction(async (tx) => {
+      await holdScope(tx, auth.caller);
       const [current] = await tx
         .select({
           id: webhookSubscription.id,
@@ -422,6 +427,7 @@ export function registerWebhookRoutes(
       );
       if (matching.length === 0) continue;
       await db.transaction(async (tx) => {
+        await holdScope(tx, auth.caller);
         await tx
           .select({ id: webhookSubscription.id })
           .from(webhookSubscription)
@@ -458,6 +464,7 @@ export function registerWebhookRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { result, seqs } = await transactWithEvents(db, async (tx) => {
+      await holdScope(tx, auth.caller);
       const subscription = await findOwned(tx, auth.caller, id);
       if (!subscription) return { result: false, events: [] };
       return {
