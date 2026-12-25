@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import {
+  ActorId,
   ActorSummary,
   ConnectionEvent,
   EventsPage,
   Notification,
+  NotificationId,
   type ProjectId,
   PushPayload,
   page,
@@ -14,8 +16,11 @@ import { asc, eq } from "drizzle-orm";
 import { SMTPServer } from "smtp-server";
 import { expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
+import { shownNotifications } from "../src/db/notifications.ts";
 import { toProjectSnapshot } from "../src/db/projects.ts";
 import { event, project } from "../src/db/schema.ts";
+import { readingSubscribersAfter } from "../src/db/subscriptions.ts";
+import { findUser } from "../src/db/users.ts";
 import { emailDelivery, queueEmailDigests } from "../src/email/digest.ts";
 import { dispatchOnce, fanOut, sendDue } from "../src/events/dispatcher.ts";
 import { newEvent, transactWithEvents } from "../src/events/log.ts";
@@ -809,4 +814,131 @@ test("email, push and personal chat deliver for a public team and stop at the pr
     push_err: "task-not-visible",
     chat_err: "not-visible",
   });
+}, 60_000);
+
+test("visibleCondition returns no events for an inactive viewer, including an inactive owner", async () => {
+  const workspace = await setUpWorkspace();
+  const lead = await addUser(workspace, "lead");
+  const noah = await addUser(workspace, "noah");
+  const ops = await createProject(workspace, lead.credentials, "OPS");
+  await setVisibility(workspace, ops.id, lead.id, "public");
+  await newTask(workspace, lead.credentials, {
+    projectId: ops.id,
+    title: "Visible while active",
+  });
+  const rootId = await adminId(workspace);
+  await workspace.pool.query(
+    "UPDATE actor SET deactivated_at = now() WHERE id IN ($1, $2)",
+    [rootId, noah.id],
+  );
+  const db = database(workspace.pool);
+  const publicTeams = await publicTeamIds(db);
+  for (const viewer of [
+    await viewerOf(db, rootId),
+    await viewerOf(db, noah.id, publicTeams),
+  ]) {
+    expect(viewer.active).toBe(false);
+    const rows = await db
+      .select({ seq: event.seq })
+      .from(event)
+      .where(visibleCondition(viewer));
+    expect(rows).toEqual([]);
+    await assertVisibleParity(workspace, viewer);
+  }
+}, 60_000);
+
+test("shownNotifications omits comment bodies whose task the reader cannot read and keeps empty excerpts for missing comments", async () => {
+  const workspace = await setUpWorkspace();
+  const lead = await addUser(workspace, "lead");
+  const noah = await addUser(workspace, "noah");
+  const own = await createProject(workspace, workspace.admin, "OWN");
+  await setMember(workspace, "OWN", noah.id);
+  const ops = await createProject(workspace, lead.credentials, "OPS");
+  const ownTask = await newTask(workspace, workspace.admin, {
+    projectId: own.id,
+    title: "Readable task",
+  });
+  const privateTask = await newTask(workspace, lead.credentials, {
+    projectId: ops.id,
+    title: "Private task",
+  });
+  const readableComment = await commentOn(
+    workspace,
+    workspace.admin,
+    ownTask.id,
+    "Visible comment body",
+  );
+  const privateComment = await commentOn(
+    workspace,
+    lead.credentials,
+    privateTask.id,
+    "Private comment body",
+  );
+  const db = database(workspace.pool);
+  const noahUser = await findUser(db, noah.id);
+  if (!noahUser) throw new Error("User missing");
+  const reader = {
+    actor: noahUser,
+    owner: false,
+    authority: "full" as const,
+  };
+  const row = (commentId: typeof privateComment.id) => ({
+    id: NotificationId.parse(randomUUID()),
+    type: "taskNewComment" as const,
+    inbox_tab: "other" as const,
+    task_id: ownTask.id,
+    comment_id: commentId,
+    actor_id: ActorId.parse(lead.id),
+    created_at: new Date(),
+    archived_at: null,
+    emailed_at: null,
+    unread: true,
+    last_read_at: null,
+    wakes_at: null,
+  });
+  const groups = await shownNotifications(
+    db,
+    [row(privateComment.id), row(readableComment.id)],
+    reader,
+  );
+  expect(groups[0]?.shown?.comment).toEqual({
+    id: privateComment.id,
+    excerpt: "",
+  });
+  expect(groups[1]?.shown?.comment).toEqual({
+    id: readableComment.id,
+    excerpt: "Visible comment body",
+  });
+}, 60_000);
+
+test("readingSubscribersAfter returns no rows when the reader cannot read the task", async () => {
+  const workspace = await setUpWorkspace();
+  const lead = await addUser(workspace, "lead");
+  const noah = await addUser(workspace, "noah");
+  const ops = await createProject(workspace, lead.credentials, "OPS");
+  const privateTask = await newTask(workspace, lead.credentials, {
+    projectId: ops.id,
+    title: "Subscribed private task",
+  });
+  const db = database(workspace.pool);
+  const noahUser = await findUser(db, noah.id);
+  if (!noahUser) throw new Error("User missing");
+  const reader = {
+    actor: noahUser,
+    owner: false,
+    authority: "full" as const,
+    visits: false,
+  };
+  expect(
+    await readingSubscribersAfter(db, reader, privateTask.id, null, 50),
+  ).toEqual([]);
+  await setVisibility(workspace, ops.id, lead.id, "public");
+  const open = await readingSubscribersAfter(
+    db,
+    { ...reader, visits: true },
+    privateTask.id,
+    null,
+    50,
+  );
+  expect(open.map(({ handle }) => handle)).toEqual(["lead"]);
 }, 60_000);

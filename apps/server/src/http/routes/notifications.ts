@@ -144,6 +144,7 @@ export function registerNotificationRoutes(
     if (!located) return problem(c, "not-found");
     const rows = await readingSubscribersAfter(
       db,
+      auth.caller,
       located.id,
       start.after,
       limit,

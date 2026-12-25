@@ -288,6 +288,7 @@ export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
 }
 
 export function visibleCondition(viewer: Viewer): SQL | undefined {
+  if (!viewer.active) return sql`false`;
   if (viewer.isOwner) return undefined;
   const ownSubject = and(
     eq(event.subjectType, "actor"),
