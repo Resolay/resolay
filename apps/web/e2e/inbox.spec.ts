@@ -107,6 +107,32 @@ test("a notification shows in the Inbox when someone else assigns a task, and th
   await expect(item).toContainText("Unread");
 });
 
+test("a row says that it holds a mention after a later comment, until the mention is read", async ({
+  page,
+}) => {
+  const { api, reader, assign } = await setUp();
+  const task = await assign("Book the venue");
+  const row = await openInbox(page, reader);
+  const label = row("Book the venue").getByText("Mentioned you", {
+    exact: true,
+  });
+  for (const body of [`@${reader.user.handle} which date?`, "Any date works."])
+    await api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body },
+    });
+  await untilInbox(reader, [
+    { title: "Book the venue", type: "taskNewComment" },
+  ]);
+  await page.reload();
+  await expect(row("Book the venue")).toContainText("Any date works.");
+  await expect(label).toBeVisible();
+  await row("Book the venue").focus();
+  await page.keyboard.press("KeyU");
+  await expect(row("Book the venue")).not.toContainText("Unread");
+  await expect(label).toHaveCount(0);
+});
+
 test("U marks the selected notification read, and U again marks it unread", async ({
   page,
 }) => {
