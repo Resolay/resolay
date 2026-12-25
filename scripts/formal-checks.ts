@@ -17,6 +17,10 @@ export type Inventory = {
 };
 
 export const inventory = {
+  "chat-address": {
+    actions: ["replaceAddress", "sendMessage", "recordFailure"],
+    invariants: ["onlyStoredAddressStops", "onlyStoredAddressCounts"],
+  },
   handoff: {
     actions: [
       "requestPatch",
@@ -472,6 +476,11 @@ export const checks = {
     singleWorker: true,
     isolated: true,
   },
+  "formal/chat-address.tla.ts": {
+    inventory: inventory["chat-address"],
+    minimumStates: 100,
+    singleWorker: true,
+  },
   "formal/graph.tla.ts": {
     inventory: inventory.graph,
     minimumStates: 900,
@@ -905,6 +914,20 @@ export const checks = {
     ),
   ),
 
+  "formal/mutants/chat-address-stop-uncompared.tla.ts": mutant(
+    "chat-address",
+    "onlyStoredAddressStops",
+    'sendMessage replaceAddress recordFailure("gone")',
+    valueIs("stopped", 0, "used"),
+    valueIs("stopped", 1, "stored"),
+  ),
+  "formal/mutants/chat-address-count-uncompared.tla.ts": mutant(
+    "chat-address",
+    "onlyStoredAddressCounts",
+    'sendMessage replaceAddress recordFailure("failed")',
+    valueIs("counted", 0, "used"),
+    valueIs("counted", 1, "stored"),
+  ),
   "formal/mutants/headers-compare-url-at-request.tla.ts": mutant(
     "headers",
     "headersMatchRequestUrl",

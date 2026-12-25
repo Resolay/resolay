@@ -166,6 +166,7 @@ type ClaimedDelivery = {
   prev_seq: string | null;
   attempt: number;
   claimed_until: string;
+  destination?: Record<string, unknown>;
 };
 
 export type Outcome =
@@ -242,8 +243,10 @@ const everyPass = async (deps: DispatcherDependencies) => deps;
 
 type EventFedQueue = Queue & {
   receiver: Receiver & { disabledColumn: PgColumn };
-  fanOutOne: (db: Database, ownerId: string) => Promise<number>;
+  fanOutOne: (db: Database, ownerId: string) => Promise<FannedOut>;
 };
+
+type FannedOut = { queued: number; more: boolean };
 
 function integrationIs(id: string): SQL {
   return eq(chatIntegration.id, id as ChatIntegrationId);
@@ -342,6 +345,7 @@ const chatRules = {
   receiver: {
     table: chatIntegration,
     disabledColumn: chatIntegration.disabledReason,
+    destination: { url: chatIntegration.url },
     disable: async (tx, ownerId, reason) => {
       await tx
         .update(chatIntegration)
@@ -828,20 +832,26 @@ async function chatSendersOf(
   return new Map(rows.map(({ id, ...sender }) => [id, sender]));
 }
 
-export async function fanOut(db: Database): Promise<number> {
-  let inserted = await fanOutNotifications(db);
+export async function fanOut(db: Database): Promise<FannedOut> {
+  const total = { queued: await fanOutNotifications(db), more: false };
   for (const queue of eventFedQueues) {
     for (const ownerId of await sendingOwnerIds(db, queue)) {
-      inserted += await queue.fanOutOne(db, ownerId);
+      const { queued, more } = await queue.fanOutOne(db, ownerId);
+      total.queued += queued;
+      total.more ||= more;
     }
   }
-  return inserted;
+  return total;
+}
+
+function fannedOut(read: number, queued: number): FannedOut {
+  return { queued, more: queued === 0 && read === fanOutBatch };
 }
 
 async function fanOutSubscription(
   db: Database,
   subscriptionId: string,
-): Promise<number> {
+): Promise<FannedOut> {
   return db.transaction(async (tx) => {
     const [subscription] = await tx
       .select({
@@ -861,7 +871,7 @@ async function fanOutSubscription(
         ),
       )
       .for("update", { skipLocked: true });
-    if (!subscription) return 0;
+    if (!subscription) return fannedOut(0, 0);
     const events = await tx
       .select(matchableColumns)
       .from(event)
@@ -869,7 +879,7 @@ async function fanOutSubscription(
       .orderBy(asc(event.seq))
       .limit(fanOutBatch);
     const [first] = events;
-    if (!first) return 0;
+    if (!first) return fannedOut(0, 0);
     const matchable = await matchableOf(tx, subscription);
     const skippedPrunedEvents = first.seq > subscription.fanoutSeq + 1;
     let lastMatched = skippedPrunedEvents ? null : subscription.lastMatchedSeq;
@@ -895,14 +905,14 @@ async function fanOutSubscription(
         lastMatchedSeq: lastMatched,
       })
       .where(eq(webhookSubscription.id, subscriptionId));
-    return deliveries.length;
+    return fannedOut(events.length, deliveries.length);
   });
 }
 
 async function fanOutChatIntegration(
   db: Database,
   integrationId: string,
-): Promise<number> {
+): Promise<FannedOut> {
   return db.transaction(async (tx) => {
     const [integration] = await tx
       .select({
@@ -920,7 +930,7 @@ async function fanOutChatIntegration(
         ),
       )
       .for("update", { skipLocked: true });
-    if (!integration) return 0;
+    if (!integration) return fannedOut(0, 0);
     const events = await tx
       .select(chatMatchableColumns)
       .from(event)
@@ -928,7 +938,7 @@ async function fanOutChatIntegration(
       .orderBy(asc(event.seq))
       .limit(fanOutBatch);
     const lastRead = events.at(-1);
-    if (!lastRead) return 0;
+    if (!lastRead) return fannedOut(0, 0);
     const recipient =
       integration.userId === null
         ? null
@@ -946,7 +956,7 @@ async function fanOutChatIntegration(
       .update(chatIntegration)
       .set({ fanoutSeq: lastRead.seq })
       .where(integrationIs(integrationId));
-    return posted.length;
+    return fannedOut(events.length, posted.length);
   });
 }
 
@@ -1118,7 +1128,7 @@ async function sendWebhook(
     await record(deps, webhookQueue, delivery, attempt, notVisible);
     return;
   }
-  const destination = {
+  delivery.destination = {
     url: subscription.url,
     signingSecret: subscription.signingSecret,
     customHeaders: subscription.customHeaders,
@@ -1132,22 +1142,15 @@ async function sendWebhook(
     subscription.customHeaders,
   );
   if (signingSecret === null || customHeaders === null) {
-    await record(
-      deps,
-      webhookQueue,
-      delivery,
-      attempt,
-      {
-        kind: "failed",
-        status: null,
-        error:
-          signingSecret === null
-            ? unreadableSigningSecret
-            : unreadableCustomHeader,
-        retryAfterSeconds: null,
-      },
-      destination,
-    );
+    await record(deps, webhookQueue, delivery, attempt, {
+      kind: "failed",
+      status: null,
+      error:
+        signingSecret === null
+          ? unreadableSigningSecret
+          : unreadableCustomHeader,
+      retryAfterSeconds: null,
+    });
     return;
   }
   const occurred = toEvent(row);
@@ -1223,7 +1226,7 @@ async function sendWebhook(
                 ? result.retryAfterSeconds
                 : null,
             };
-  await record(deps, webhookQueue, delivery, attempt, outcome, destination);
+  await record(deps, webhookQueue, delivery, attempt, outcome);
 }
 
 async function sendChatNotice(
@@ -1252,6 +1255,7 @@ async function postToChat(
   sender: ChatSender,
   messageFor: (target: ChatTargetRules) => object,
 ): Promise<void> {
+  delivery.destination = { url: sender.sealedUrl };
   const canWrite = await renewClaimForSend(deps, queue, delivery);
   if (!canWrite) return;
   const target = chatTargets[sender.target];
@@ -1279,13 +1283,27 @@ async function postToChat(
   );
 }
 
+async function destinationReplaced(
+  db: Queryable,
+  receiver: Receiver,
+  { owner_id, destination }: ClaimedDelivery,
+): Promise<boolean> {
+  const [locked] = await db
+    .select(receiver.destination ?? { id: receiver.table.id })
+    .from(receiver.table)
+    .where(eq(receiver.table.id, owner_id))
+    .for("update");
+  return Boolean(
+    locked && destination && !isDeepStrictEqual(locked, destination),
+  );
+}
+
 async function record(
   deps: { db: Queryable; random: () => number },
   queue: Queue,
   delivery: ClaimedDelivery,
   attempt: number,
   outcome: Outcome,
-  destination?: Record<string, unknown>,
 ): Promise<void> {
   if (outcome.kind === "succeeded") {
     await setDelivery(deps.db, queue, delivery, {
@@ -1296,6 +1314,12 @@ async function record(
     });
     return;
   }
+  const { receiver } = queue;
+  const last = {
+    lastStatus: "status" in outcome ? outcome.status : null,
+    lastError: "error" in outcome ? outcome.error : null,
+  };
+  const uncounted = { attempt: delivery.attempt, ...last };
   if (outcome.kind === "failed") {
     const delay = nextAttemptDelaySeconds(
       attempt,
@@ -1303,14 +1327,22 @@ async function record(
       queue.retryDelays,
     );
     if (delay !== null) {
+      if (
+        queue !== webhookQueue &&
+        receiver &&
+        delivery.destination &&
+        (await destinationReplaced(deps.db, receiver, delivery))
+      ) {
+        await setDelivery(deps.db, queue, delivery, uncounted);
+        return;
+      }
       const wait = Math.max(
         delay,
         Math.min(outcome.retryAfterSeconds ?? 0, queue.retryAfterCapSeconds),
       );
       await setDelivery(deps.db, queue, delivery, {
         attempt,
-        lastStatus: outcome.status,
-        lastError: outcome.error,
+        ...last,
         nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${wait})`,
       });
       return;
@@ -1318,30 +1350,19 @@ async function record(
   }
   const reasonByOutcome: Record<typeof outcome.kind, DisabledReason | null> = {
     gone: "gone",
-    failed: queue.receiver?.disabledColumn ? "failing" : null,
+    failed: receiver?.disabledColumn ? "failing" : null,
     dropped: null,
     rejected: null,
   };
   const reason = reasonByOutcome[outcome.kind];
-  const last = {
-    lastStatus: "status" in outcome ? outcome.status : null,
-    lastError: "error" in outcome ? outcome.error : null,
-  };
   await transactWithEvents(deps.db, async (tx) => {
-    const receiver = queue.receiver;
-    if (reason && receiver) {
-      const [locked] = await tx
-        .select(receiver.destination ?? { id: receiver.table.id })
-        .from(receiver.table)
-        .where(eq(receiver.table.id, delivery.owner_id))
-        .for("update");
-      if (locked && destination && !isDeepStrictEqual(locked, destination)) {
-        await setDelivery(tx, queue, delivery, {
-          attempt: delivery.attempt,
-          ...last,
-        });
-        return { result: undefined, events: [] };
-      }
+    if (
+      reason &&
+      receiver &&
+      (await destinationReplaced(tx, receiver, delivery))
+    ) {
+      await setDelivery(tx, queue, delivery, uncounted);
+      return { result: undefined, events: [] };
     }
     const recorded = await setDelivery(tx, queue, delivery, {
       state: "dead",
@@ -1404,12 +1425,13 @@ export async function pruneExpired(db: Database): Promise<void> {
 export async function dispatchOnce(
   deps: DispatcherDependencies,
   send: (deps: DispatcherDependencies) => Promise<number> = sendDue,
-): Promise<void> {
-  await fanOut(deps.db);
+): Promise<boolean> {
+  let { more } = await fanOut(deps.db);
   if (deps.email) await queueEmailDigests(deps.db, deps.email);
   while ((await send(deps)) > 0) {
-    await fanOut(deps.db);
+    ({ more } = await fanOut(deps.db));
   }
+  return more;
 }
 
 function logFailure(error: unknown): void {
@@ -1460,7 +1482,7 @@ export async function startDispatcher(
           await pruneExpired(deps.db);
           lastPrune = Date.now();
         }
-        await dispatchOnce(deps, startDueNow);
+        if (await dispatchOnce(deps, startDueNow)) notified = true;
       } catch (error) {
         logFailure(error);
       }
