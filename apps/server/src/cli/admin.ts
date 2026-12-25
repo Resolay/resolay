@@ -173,6 +173,7 @@ async function createAdmin(db: Database, values: Values): Promise<void> {
         handle,
         displayName,
         role: "admin",
+        owner: true,
         passwordHash,
         breakGlass: false,
       });
@@ -193,7 +194,7 @@ async function createAdmin(db: Database, values: Values): Promise<void> {
   if (!created.created) {
     throw new UsageError(`Cannot create: ${created.conflict}`);
   }
-  report([`Created the admin ${email}.`, ...shownPassword]);
+  report([`Created the owner ${email}.`, ...shownPassword]);
 }
 
 async function resetPassword(db: Database, values: Values): Promise<void> {
@@ -261,7 +262,7 @@ async function breakGlass(
   values: Values,
 ): Promise<void> {
   const email = parseOption(Email, "email", values.email);
-  const token = await db.transaction(async (tx) => {
+  const link = await db.transaction(async (tx) => {
     const account = await lockAccountByEmail(tx, email);
     if (!account) throw new UsageError(`No user has the email ${email}.`);
     switch (adminRefusal(account)) {
@@ -280,11 +281,12 @@ async function breakGlass(
       userId: account.id,
       detail: { via: "shell" },
     });
-    return token;
+    return { token, owner: account.owner };
   });
   report([
     `Sign-in link for ${email}, valid for ${signInLinkLifetimeMinutes} minutes and usable once:`,
-    signInLinkUrl(publicUrl, token),
+    signInLinkUrl(publicUrl, link.token),
+    ...(link.owner ? [] : [`${email} is an admin and not a workspace owner.`]),
   ]);
 }
 
@@ -371,7 +373,7 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
         .where(eq(appUser.breakGlass, true));
       await tx
         .update(appUser)
-        .set({ breakGlass: true, role: "admin" })
+        .set({ breakGlass: true, role: "admin", owner: true })
         .where(eq(appUser.actorId, target.id));
       await audit(tx, {
         action: "transferBreakGlass",
@@ -424,7 +426,7 @@ async function deactivate(db: Database, values: Values): Promise<void> {
     if (!row) return { result: false, events: [] };
     if (lastOwner) {
       throw new UsageError(
-        `${email} is the last active owner. Make another person an admin first: on Members, or with \`admin transfer-break-glass\` or \`admin create\`.`,
+        `${email} is the last active owner. Make another person an owner first: on Members, or with \`admin transfer-break-glass\` or \`admin create\`.`,
       );
     }
     const before = toUser(row);

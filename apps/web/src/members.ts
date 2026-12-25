@@ -1,6 +1,11 @@
-import type { Invite, ListedUser, User, WorkspaceRole } from "@resolay/schema";
+import type {
+  Invite,
+  ListedUser,
+  User,
+  WorkspaceRoleWithOwner,
+} from "@resolay/schema";
 
-export type Lock = null | "break-glass" | "self";
+export type Lock = null | "break-glass" | "self" | "owner";
 
 export type MemberRow =
   | {
@@ -19,21 +24,26 @@ export const statusLabels: Record<MemberStatus, string> = {
   pending: "Pending invite",
 };
 
-export const roleLabels: Record<WorkspaceRole, string> = {
+export const roleLabels: Record<WorkspaceRoleWithOwner, string> = {
+  owner: "Owner",
   admin: "Admin",
   member: "Member",
 };
 
-function lockOf(user: User, me: Pick<User, "id">): Lock {
+type Me = Pick<User, "id" | "workspaceRole">;
+
+function lockOf(user: User, me: Me): Lock {
   if (user.breakGlass) return "break-glass";
   if (user.id === me.id) return "self";
+  if (user.workspaceRole === "owner" && me.workspaceRole !== "owner")
+    return "owner";
   return null;
 }
 
 export function memberRowsOf(
   users: readonly ListedUser[],
   invites: readonly Invite[],
-  me: Pick<User, "id">,
+  me: Me,
 ): MemberRow[] {
   return [
     ...users.map(
@@ -54,13 +64,13 @@ export function nameOf(row: MemberRow): string {
   return row.kind === "person" ? row.user.displayName : row.invite.email;
 }
 
-export function roleOf(row: MemberRow): WorkspaceRole {
-  return row.kind === "person" ? row.user.role : row.invite.role;
+export function roleOf(row: MemberRow): WorkspaceRoleWithOwner {
+  return row.kind === "person" ? row.user.workspaceRole : row.invite.role;
 }
 
 export type MemberFilter = {
   query: string;
-  role: WorkspaceRole | "any";
+  role: WorkspaceRoleWithOwner | "any";
   status: MemberStatus | "any";
 };
 

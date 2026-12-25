@@ -37,7 +37,7 @@ async function setup() {
       request: () => read(path, credentials),
       beforeCommit: (tx) =>
         tx.execute(
-          sql`UPDATE app_user SET role = ${role} WHERE actor_id = ${id}`,
+          sql`UPDATE app_user SET role = ${role}, owner = ${role === "admin"} WHERE actor_id = ${id}`,
         ),
     });
   return { workspace, app, eve, read, readWhileRoleChanges };

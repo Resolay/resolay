@@ -44,19 +44,39 @@ export const WorkspaceRole = z
   .openapi("WorkspaceRole");
 export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
 
-export const User = z
+export const WorkspaceRoleWithOwner = z
+  .enum(["owner", "admin", "member"])
+  .openapi("WorkspaceRoleWithOwner", {
+    description:
+      "The person's role in the workspace. An owner has `role` `admin`.",
+  });
+export type WorkspaceRoleWithOwner = z.infer<typeof WorkspaceRoleWithOwner>;
+
+const userFields = {
+  id: ActorId,
+  kind: z.literal("human"),
+  handle: Handle,
+  displayName: z.string(),
+  email: Email,
+  role: WorkspaceRole,
+  breakGlass: z.boolean(),
+  createdAt: z.iso.datetime(),
+  deactivatedAt: z.iso.datetime().nullable(),
+};
+
+export const UserSnapshot = z
   .object({
-    id: ActorId,
-    kind: z.literal("human"),
-    handle: Handle,
-    displayName: z.string(),
-    email: Email,
-    role: WorkspaceRole,
-    breakGlass: z.boolean(),
-    createdAt: z.iso.datetime(),
-    deactivatedAt: z.iso.datetime().nullable(),
+    ...userFields,
+    workspaceRole: WorkspaceRoleWithOwner.optional().openapi({
+      description:
+        "Absent only from an event that was stored before owners and admins had different roles.",
+    }),
   })
   .openapi("User");
+
+export const User = z
+  .object({ ...userFields, workspaceRole: WorkspaceRoleWithOwner })
+  .openapi("UserWithWorkspaceRole");
 export type User = z.infer<typeof User>;
 
 export const clientIdPattern = /^[0-9a-f]{32}$/;
@@ -82,7 +102,7 @@ export const Agent = z
 export type Agent = z.infer<typeof Agent>;
 
 export const Actor = z
-  .discriminatedUnion("kind", [User, Agent])
+  .discriminatedUnion("kind", [UserSnapshot, Agent])
   .openapi("Actor");
 export type Actor = z.infer<typeof Actor>;
 

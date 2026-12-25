@@ -17,7 +17,7 @@ function newTeam() {
   return { key: `J${suffix}`, name: `Garden ${suffix}` };
 }
 
-test("a workspace admin finds a private team under Teams, joins it after the notice, and can join it again after leaving it in Settings", async ({
+test("a workspace owner finds a private team under Teams, joins it after the notice, and can join it again after leaving it in Settings", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -26,7 +26,7 @@ test("a workspace admin finds a private team under Teams, joins it after the not
   const admin = await newReader(api, project);
   await api.request(updateUserRoute, {
     params: { id: admin.user.id },
-    body: { role: "admin" },
+    body: { workspaceRole: "owner" },
   });
   await signIn(page, admin.credentials);
   const sidebar = page.getByRole("navigation", { name: "Main" });

@@ -1,12 +1,13 @@
 import type { HttpBindings } from "@hono/node-server";
 import {
-  type Actor,
+  type Agent,
   type McpEndpoint,
   type OAuthError,
   type Scope,
   samlAcsRoute,
   scopesHeldBy,
   sessionCookieName,
+  type User,
 } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -48,7 +49,7 @@ import {
 } from "./rate-limit.ts";
 
 export type Caller = {
-  actor: Actor;
+  actor: User | Agent;
   owner: boolean;
   authority: WorkspaceAuthority;
   scopes: ReadonlySet<Scope>;
@@ -311,6 +312,17 @@ export async function holdScope(
     throw new HTTPException(403);
   }
   return { ...caller, actor: toUser(row), owner: row.owner };
+}
+
+export class NotWorkspaceOwner extends HTTPException {}
+
+export async function holdOwner(
+  tx: Transaction,
+  caller: Caller,
+): Promise<Caller> {
+  const held = await holdScope(tx, caller);
+  if (!held.owner) throw new NotWorkspaceOwner(403);
+  return held;
 }
 
 export function clientInfo(c: Context<AppEnv>): ClientInfo {

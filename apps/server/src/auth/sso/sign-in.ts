@@ -200,6 +200,7 @@ async function createSsoUser(
       ...account,
       handle,
       displayName,
+      owner: false,
       passwordHash: null,
       breakGlass: false,
     });

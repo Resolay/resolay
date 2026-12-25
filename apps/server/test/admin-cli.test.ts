@@ -32,7 +32,7 @@ function printedPassword(output: string): string {
 
 function lastOwner(email: string): UsageError {
   return new UsageError(
-    `${email} is the last active owner. Make another person an admin first: on Members, or with \`admin transfer-break-glass\` or \`admin create\`.`,
+    `${email} is the last active owner. Make another person an owner first: on Members, or with \`admin transfer-break-glass\` or \`admin create\`.`,
   );
 }
 
@@ -84,7 +84,7 @@ describe("resolay-server admin", () => {
     expect(login.body).toMatchObject({ breakGlass: true, role: "admin" });
   });
 
-  test("create after setup makes an ordinary admin", async () => {
+  test("create after setup makes an owner who is not the break-glass admin", async () => {
     const workspace = await setUpWorkspace();
     await run(workspace.url, [
       "create",
@@ -94,11 +94,11 @@ describe("resolay-server admin", () => {
       "ops",
     ]);
     const { rows } = await workspace.pool.query(
-      "SELECT role, break_glass, email_trusted FROM app_user ORDER BY email",
+      "SELECT role, owner, break_glass, email_trusted FROM app_user ORDER BY email",
     );
     expect(rows).toEqual([
-      { role: "admin", break_glass: false, email_trusted: true },
-      { role: "admin", break_glass: true, email_trusted: true },
+      { role: "admin", owner: true, break_glass: false, email_trusted: true },
+      { role: "admin", owner: true, break_glass: true, email_trusted: true },
     ]);
   });
 
@@ -307,7 +307,7 @@ describe("resolay-server admin", () => {
       blockedBy: gate.pid,
     });
     await gate.query(
-      "UPDATE app_user SET role = 'admin' WHERE email = 'mia@example.com'",
+      "UPDATE app_user SET role = 'admin', owner = true WHERE email = 'mia@example.com'",
     );
     await gate.end("COMMIT");
     expect(await waiting).toEqual(lastOwner("root@example.com"));

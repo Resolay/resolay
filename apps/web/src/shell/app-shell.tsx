@@ -460,6 +460,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const managed = projects.filter((project) => managesProject(project, me));
+  const owner = me.workspaceRole === "owner";
   return (
     <nav
       aria-label="Settings"
@@ -505,11 +506,13 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
                 Members
               </Link>
             </li>
-            <li>
-              <Link to="/settings/admin/security" className={sidebarItem}>
-                Security
-              </Link>
-            </li>
+            {owner ? (
+              <li>
+                <Link to="/settings/admin/security" className={sidebarItem}>
+                  Security
+                </Link>
+              </li>
+            ) : null}
             <li>
               <Link to="/settings/admin/agents" className={sidebarItem}>
                 Agents
@@ -525,16 +528,23 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
                 GitHub
               </Link>
             </li>
-            <li>
-              <Link to="/settings/admin/oauth-clients" className={sidebarItem}>
-                OAuth clients
-              </Link>
-            </li>
-            <li>
-              <Link to="/settings/admin/audit-log" className={sidebarItem}>
-                Audit log
-              </Link>
-            </li>
+            {owner ? (
+              <>
+                <li>
+                  <Link
+                    to="/settings/admin/oauth-clients"
+                    className={sidebarItem}
+                  >
+                    OAuth clients
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/settings/admin/audit-log" className={sidebarItem}>
+                    Audit log
+                  </Link>
+                </li>
+              </>
+            ) : null}
           </SettingsSection>
         ) : null}
         {managed.length === 0 ? null : (

@@ -45,11 +45,12 @@ export function refreshRoleWhenForbidden(
   error: unknown,
   readKey?: readonly unknown[],
 ): void {
-  if (
-    !isProblem(error, "forbidden") ||
-    client.getQueryData(meQuery.queryKey)?.role !== "admin"
-  )
-    return;
+  const me = client.getQueryData(meQuery.queryKey);
+  const lostRole = isProblem(error, "forbidden")
+    ? me?.role === "admin"
+    : isProblem(error, "workspace-owner-required") &&
+      me?.workspaceRole === "owner";
+  if (!lostRole) return;
   if (
     readKey !== undefined &&
     (hashKey(readKey) === hashKey(meQuery.queryKey) ||
