@@ -42,7 +42,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
+import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
 import {
   type DependencyEdits,
   type DependencyField,
@@ -82,13 +82,14 @@ import {
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
 import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
-import { type OutcomeReader, shownTaskOutcome } from "./outcome-visibility.ts";
+import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
   projectFor,
   projectKeyIs,
-  reachesEveryTeam,
+  readsTeam,
   statusesOf,
+  type TeamReader,
 } from "./projects.ts";
 import { linksOf, lockPullRequests, saveLinks } from "./pull-requests.ts";
 import {
@@ -157,7 +158,7 @@ const taskColumns = {
 function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
   db: Queryable,
   extra?: Extra,
-  reader?: OutcomeReader,
+  reader?: TeamReader,
 ) {
   return db
     .select({
@@ -236,19 +237,13 @@ function refCondition(ref: TaskRef): SQL {
 }
 
 export function visibleTo(
-  reader: Reader,
+  reader: TeamReader,
   projectId: AnyColumn = task.projectId,
 ): SQL {
-  return or(
-    reachesEveryTeam(reader),
-    inArray(
-      projectId,
-      sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${reader.actor.id})`,
-    ),
-  ) as SQL;
+  return readsTeam(reader, projectId);
 }
 
-export function readableBy(reader: Reader): SQL<boolean> {
+export function readableBy(reader: TeamReader): SQL<boolean> {
   return sql<boolean>`${visibleTo(reader)}`;
 }
 
@@ -635,7 +630,7 @@ async function lockOutcomeAtDestination(
   const reader = await callerInSnapshot(tx, caller);
   if (
     !reader ||
-    (!members.has(reader.actor.id) && !actsAsWorkspaceAdmin(reader))
+    (!members.has(reader.actor.id) && !actsAsWorkspaceOwner(reader))
   )
     return null;
   const [requestedOutcome] =
@@ -1104,7 +1099,7 @@ export async function updateTask(
     const current = await callerInSnapshot(tx, caller);
     if (
       !current ||
-      (!members.has(current.actor.id) && !actsAsWorkspaceAdmin(current))
+      (!members.has(current.actor.id) && !actsAsWorkspaceOwner(current))
     ) {
       return { refusal: { problem: "not-found" } };
     }
@@ -1428,12 +1423,26 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
-function searchCondition(q: string): SQL {
-  const words = sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${q})`;
+function searchCondition(q: string): SQL | undefined {
+  const text = sql`${task.title} || ' ' || ${task.description}`;
+  const lowered = (value: SQL | string) =>
+    sql`lower((${value}) collate pg_c_utf8)`;
+  const terms = q.split(/\s+/);
+  const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+  const patterns = terms
+    .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
+    .join(" ");
+  const words = sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`;
   const identifier = TaskIdentifier.safeParse(q);
-  return identifier.success
-    ? sql`(${words} or ${refCondition(identifier.data)})`
-    : words;
+  return or(
+    wholeWords
+      ? undefined
+      : sql`${lowered(text)} like all (string_to_array(${lowered(patterns)}, ' '))`,
+    wholeWords
+      ? words
+      : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
+    identifier.success ? refCondition(identifier.data) : undefined,
+  );
 }
 
 function descendantsOf(ancestorId: TaskId): SQL {
