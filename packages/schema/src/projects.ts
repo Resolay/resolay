@@ -83,7 +83,7 @@ export const Project = z
     visibility: TeamVisibility,
     myRole: z.nullable(ProjectRole).openapi({
       description:
-        "The caller's role in the project. Null for a workspace admin who has not joined it.",
+        "The caller's role in the project. Null when the caller has not joined it.",
     }),
   })
   .openapi("Project");
@@ -171,7 +171,7 @@ export const listProjectsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The projects the caller belongs to. A workspace admin with the `admin` scope sees every project.",
+        "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. Reading a public project gives no right to change it or its tasks. A workspace admin with the `admin` scope sees every project.",
       ...json(page(Project)),
     },
     400: validationResponse,

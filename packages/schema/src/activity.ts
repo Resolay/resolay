@@ -11,6 +11,7 @@ import { validationResponse } from "./problem.ts";
 import { ProjectId } from "./projects.ts";
 import { Status } from "./statuses.ts";
 import {
+  BooleanQuery,
   CommentId,
   CommentType,
   TaskChanges,
@@ -42,6 +43,12 @@ export const ActivityQuery = PageQuery.extend({
     description:
       "Comma-separated or repeated filters: created, status, assignment, comment, other. An entry matching any selected filter is returned once.",
     example: "status,comment",
+  }),
+  joined: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "`true` keeps only the entries on tasks of teams the caller has joined.",
   }),
 });
 export type ActivityQuery = z.infer<typeof ActivityQuery>;

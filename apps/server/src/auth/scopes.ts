@@ -14,6 +14,7 @@ export type Reader = {
   actor: Actor;
   owner: boolean;
   authority: WorkspaceAuthority;
+  visits?: boolean;
 };
 
 export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {

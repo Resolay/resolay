@@ -32,6 +32,7 @@ import {
 import { findAgent } from "../db/agents.ts";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
 import { lockUserAccount } from "../db/locks.ts";
+import { visitsPublicTeams } from "../db/projects.ts";
 import type { EventConnection } from "../db/schema.ts";
 import { findUserRow, toUser } from "../db/users.ts";
 import { personAsking } from "../events/egress.ts";
@@ -273,6 +274,13 @@ export function authorize(c: Context<AppEnv>, scope: Scope) {
   if (!caller.scopes.has(scope))
     return { denied: problem(c, "forbidden") } as const;
   return { caller } as const;
+}
+
+export async function authorizeVisit(c: Context<AppEnv>, db: Database) {
+  const auth = authorize(c, "read");
+  if (!auth.caller) return auth;
+  const visits = await visitsPublicTeams(db, auth.caller);
+  return { caller: { ...auth.caller, visits } };
 }
 
 export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {

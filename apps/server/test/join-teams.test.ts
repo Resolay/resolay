@@ -128,7 +128,7 @@ test("a browser session joins a team as a member, and a token gets 403 session-r
     ]);
   }
   expect(await roleIn(workspace, ada.credentials, "CLOSED")).toBe(404);
-  expect(await roleIn(workspace, ada.credentials, "OPEN")).toBe(404);
+  expect(await roleIn(workspace, ada.credentials, "OPEN")).toBeNull();
 
   expect((await join(workspace, ada.credentials, "CLOSED", mcp)).status).toBe(
     404,
