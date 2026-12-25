@@ -712,6 +712,17 @@ const markdown = new MarkdownIt("commonmark", { html: false, linkify: true });
 markdown.block.ruler.enable("table");
 markdown.inline.ruler.enable("linkify");
 applyLinkRules(markdown);
+const lazyLineLimit = 10_000;
+markdown.block.ruler.push(
+  "limit_lazy_lines",
+  ({ parentType, env }, _line, _end, silent) => {
+    if (!silent || parentType !== "blockquote") return false;
+    const lazyLines = Number(env.lazyLines ?? 0) + 1;
+    env.lazyLines = lazyLines;
+    return lazyLines > lazyLineLimit;
+  },
+  { alt: ["blockquote"] },
+);
 type Token = ReturnType<typeof markdown.parse>[number];
 const codeTokens = new Set(["code_inline", "code_block", "fence"]);
 
