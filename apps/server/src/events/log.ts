@@ -185,6 +185,14 @@ async function inboxRecipientsPerEvent(
   );
 }
 
+function changesVisibility({ type, data }: NewEvent): boolean {
+  return (
+    type === "project.updated" &&
+    "previous" in data &&
+    "visibility" in data.previous
+  );
+}
+
 async function appendEvents(
   tx: Transaction,
   written: readonly NewEvent[],
@@ -227,6 +235,7 @@ async function appendEvents(
         notifiedActorIds: notified[index],
         notifications: notifications[index],
         teamPublic:
+          changesVisibility(newEvent) ||
           sql<boolean>`coalesce((select ${project.visibility} = 'public' from ${project} where ${project.id} = ${newEvent.projectId}), false)`.inlineParams(),
       })),
     )

@@ -1,8 +1,10 @@
-import type { Event, Task } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import type { Event, Task, TeamVisibility } from "@resolay/schema";
+import { describe, expect, test, vi } from "vitest";
 import { send } from "./client.ts";
 import {
   addAgent,
+  adminId,
+  changeVisibility,
   createProject,
   setMember,
   setUpWorkspace,
@@ -10,6 +12,7 @@ import {
 } from "./fixtures.ts";
 import {
   eventsOf,
+  lastSeq,
   newTask,
   patchTask,
   person,
@@ -220,6 +223,133 @@ describe("deactivating a user", () => {
   });
 });
 
+async function openTeam() {
+  const setup = await team();
+  const { workspace, alice } = setup;
+  const vera = await person(workspace, "vera");
+  const change = async (visibility: TeamVisibility) => {
+    const sent = await changeVisibility(
+      workspace,
+      alice.credentials,
+      "ENG",
+      visibility,
+    );
+    expect(sent.status, sent.text).toBe(200);
+  };
+  await change("public");
+  return { ...setup, vera, change };
+}
+
+describe("making a team private", () => {
+  test("returns every task delegated to a person who has not joined, a workspace owner included, and keeps their assignments, the members' tasks and the other teams", async () => {
+    const { workspace, alice, bob, coder, vera, eng, ops, task, change } =
+      await openTeam();
+    const owner = await adminId(workspace);
+    const lead = alice.id;
+    const open = await task(eng.id, { assigneeId: lead, delegateId: vera.id });
+    const closed = await task(eng.id, {
+      assigneeId: lead,
+      delegateId: vera.id,
+      statusId: await statusIdOf(workspace, "ENG", "completed"),
+    });
+    const unassigned = await task(eng.id, { delegateId: vera.id });
+    const ownersBall = await task(eng.id, {
+      assigneeId: vera.id,
+      delegateId: owner,
+    });
+    const kept = [
+      await task(eng.id, { assigneeId: lead, delegateId: bob.id }),
+      await task(eng.id, { assigneeId: lead, delegateId: coder.id }),
+      await task(eng.id, { assigneeId: vera.id }),
+      await task(ops.id, { assigneeId: lead, delegateId: bob.id }),
+    ];
+    const seq = await lastSeq(workspace);
+
+    await change("private");
+
+    const read = (id: string) => readTask(workspace, workspace.admin, id);
+    const returned = { delegateId: null };
+    expect(await read(open.id)).toMatchObject({
+      ...returned,
+      assigneeId: lead,
+      holderId: lead,
+    });
+    expect(await read(closed.id)).toMatchObject({
+      ...returned,
+      assigneeId: lead,
+      holderId: lead,
+    });
+    expect(await read(unassigned.id)).toMatchObject({
+      ...returned,
+      assigneeId: null,
+      holderId: null,
+    });
+    expect(await read(ownersBall.id)).toMatchObject({
+      ...returned,
+      assigneeId: vera.id,
+      holderId: vera.id,
+    });
+    for (const each of kept) expect(await read(each.id)).toEqual(each);
+
+    const note = (await eventsOf(workspace, open.id)).at(-1);
+    expect(note).toMatchObject({
+      type: "comment.created",
+      actor: { kind: "system" },
+      data: {
+        object: {
+          type: "handoff",
+          body: "@vera left the team, so the task returns to its assignee.",
+        },
+      },
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT type, team_public AS public FROM event WHERE seq > $1 ORDER BY seq",
+      [seq],
+    );
+    const returnedEvents = [
+      "task.updated",
+      "task.delegated",
+      "comment.created",
+    ].map((type) => ({ type, public: false }));
+    expect(rows).toEqual([
+      { type: "project.updated", public: true },
+      ...Array(4).fill(returnedEvents).flat(),
+    ]);
+  });
+
+  test("a change that fails while it returns a task leaves the team public and every task, event and audit entry as they were", async () => {
+    const { workspace, alice, vera, eng, task } = await openTeam();
+    const target = await task(eng.id, {
+      assigneeId: alice.id,
+      delegateId: vera.id,
+    });
+    const stored = async () => {
+      const { rows } = await workspace.pool.query(
+        "SELECT (SELECT visibility FROM project WHERE key = 'ENG'), (SELECT last_seq FROM event_log_head), (SELECT count(*) FROM auth_audit)",
+      );
+      return rows;
+    };
+    const before = await stored();
+    await workspace.pool.query(
+      `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+       CREATE TRIGGER refuse BEFORE INSERT ON comment FOR EACH ROW EXECUTE FUNCTION refuse()`,
+    );
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent = await changeVisibility(
+      workspace,
+      alice.credentials,
+      "ENG",
+      "private",
+    );
+    errors.mockRestore();
+    expect(sent.status).toBe(500);
+    expect(await stored()).toEqual(before);
+    expect(await readTask(workspace, workspace.admin, target.id)).toEqual(
+      target,
+    );
+  });
+});
+
 const rounds = 25;
 
 describe("hand-offs racing a departure", () => {
@@ -291,6 +421,27 @@ describe("hand-offs racing a departure", () => {
         { as: workspace.admin, body: { deactivated: false } },
       );
       expect(back.status).toBe(200);
+    }
+  });
+
+  test("a hand-off to a person who has not joined, racing the change to private, never leaves a task delegated to them", {
+    timeout: 120_000,
+  }, async () => {
+    const { workspace, alice, vera, eng, task, change } = await openTeam();
+    for (let round = 0; round < rounds; round++) {
+      if (round > 0) await change("public");
+      const target = await task(eng.id, { assigneeId: alice.id });
+      const [handOff] = await Promise.all([
+        patchTask(workspace, alice.credentials, target.id, {
+          delegateId: vera.id,
+          handoffNote: "Yours.",
+        }),
+        change("private"),
+      ]);
+      if (handOff.status !== 200) refused(handOff, "actor-not-member");
+      expect(
+        await readTask(workspace, alice.credentials, target.id),
+      ).toMatchObject({ delegateId: null, holderId: alice.id });
     }
   });
 });

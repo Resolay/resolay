@@ -33,6 +33,7 @@ const handoffOptions = {
   wrongAssignment: false,
   dropEmbeddedNote: false,
   useLeaveMessage: false,
+  closeWithoutTeamLock: false,
   ...mutation,
 };
 
@@ -44,8 +45,14 @@ let secondPatch: PatchName | null = null;
 let firstMembers = -1;
 let secondMembers = -1;
 let taskLock: Connection | null = null;
-let membership: "active" | "leaving" | "deactivating" | "left" | "deactivated" =
-  "active";
+let membership:
+  | "active"
+  | "leaving"
+  | "deactivating"
+  | "closing"
+  | "left"
+  | "deactivated"
+  | "closed" = "active";
 let actualPayloadId = -1;
 let expectedPayloadId = -1;
 let noteMismatch = false;
@@ -59,7 +66,7 @@ export const requestPatch = (connection: Connection, name: PatchName) => {
 export const lockPatchMembers = (connection: Connection) => {
   const name = connection === "first" ? firstPatch : secondPatch;
   const members = connection === "first" ? firstMembers : secondMembers;
-  if (name === null || members >= 0) return;
+  if (name === null || members >= 0 || membership === "closing") return;
   const target = targets[name];
   if (
     target >= 2 &&
@@ -169,20 +176,33 @@ export const commitPatch = (connection: Connection) => {
   taskLock = null;
 };
 
-export const beginDeparture = (departure: "left" | "deactivated") => {
-  if (membership !== "active" || firstMembers >= 2 || secondMembers >= 2)
+export const beginDeparture = (
+  departure: "left" | "deactivated" | "closed",
+) => {
+  if (membership !== "active") return;
+  if (departure === "closed") {
+    const teamHeld = firstMembers >= 0 || secondMembers >= 0;
+    if (teamHeld && !handoffOptions.closeWithoutTeamLock) return;
+    membership = "closing";
     return;
+  }
+  if (firstMembers >= 2 || secondMembers >= 2) return;
   membership = departure === "left" ? "leaving" : "deactivating";
 };
 
 export const commitDeparture = () => {
-  if (membership !== "leaving" && membership !== "deactivating") return;
-  const departure = membership === "leaving" ? "left" : "deactivated";
+  if (
+    membership !== "leaving" &&
+    membership !== "deactivating" &&
+    membership !== "closing"
+  )
+    return;
+  const departure = membership === "deactivating" ? "deactivated" : "left";
   if (delegate === 2) {
     if (taskLock !== null) return;
     if (!handoffOptions.skipDeparture) apply(departure, 0);
   }
-  membership = departure;
+  membership = membership === "closing" ? "closed" : departure;
 };
 
 export const holderMatchesAssignment = () => holder === (delegate || assignee);
@@ -191,7 +211,10 @@ export const delegateDiffersFromAssignee = () =>
   delegate === 0 || delegate !== assignee;
 
 export const departedDelegateCleared = () =>
-  (membership !== "left" && membership !== "deactivated") || delegate !== 2;
+  (membership !== "left" &&
+    membership !== "deactivated" &&
+    membership !== "closed") ||
+  delegate !== 2;
 
 export const assignmentEventsMatchChanges = () =>
   actualPayloadId === expectedPayloadId;

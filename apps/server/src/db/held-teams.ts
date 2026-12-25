@@ -2,7 +2,7 @@ import type { ActorId, ProjectId, TaskRef } from "@resolay/schema";
 import { and, asc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
 import type { Transaction } from "./client.ts";
-import { holdCallerRole } from "./locks.ts";
+import { holdCallerRole, lockTaskGraph } from "./locks.ts";
 import { actor, project, projectMember } from "./schema.ts";
 import { locateTask, lockTaskRows } from "./tasks.ts";
 
@@ -14,6 +14,30 @@ export async function lockTeams(tx: Transaction, ...where: SQL[]) {
     .orderBy(asc(project.id))
     .for("key share");
   return new Set(rows.map(({ id }) => id));
+}
+
+export async function lockTeamForVisibility(
+  tx: Transaction,
+  caller: Reader,
+  team: SQL,
+) {
+  await lockTaskGraph(tx);
+  const rows = await tx
+    .select({ id: project.id })
+    .from(project)
+    .where(team)
+    .for("update");
+  const ids = rows.map(({ id }) => id);
+  await tx
+    .select({ role: projectMember.role })
+    .from(projectMember)
+    .where(
+      and(
+        inArray(projectMember.projectId, ids),
+        eq(projectMember.actorId, caller.actor.id),
+      ),
+    )
+    .for("share");
 }
 
 const nobody = { actorIds: [] };
