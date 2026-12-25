@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { problemCatalog, problemMediaType, problemType } from "@resolay/schema";
 import {
+  rsaKeys,
   type ServerWithGitHub,
   startServerWithGitHub,
 } from "../../server/test/fake-github-app.ts";
@@ -13,20 +14,32 @@ import {
 } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { signIn } from "./sign-in.ts";
-import { test as base, expect, type Locator, type Page } from "./test.ts";
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+  type Route,
+} from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
 const pagePath = "/settings/admin/github";
 const connectionPath = "/api/v1/admin/github/connection";
+const unanswered =
+  "The server did not answer, so GitHub may or may not be connected. Try again reads the connection first, and sends GitHub's code again only if there is none.";
 const boundary =
-  "Everyone who can read a task sees the title and state of its pull requests from the repositories you choose, private ones too, and anyone who can edit a task can link any of them.";
+  "Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them.";
 
 type Visit = { method: string; url: URL; manifest: string | null };
 
 type GitHub = ServerWithGitHub & {
   visits: Visit[];
   holdsTheBrowser: boolean;
+  loses: "the request to connect" | "the answer" | null;
   returnAddress: () => string;
+  newKey: () => string;
+  reads: Promise<void>;
+  holdReads: () => () => void;
 };
 
 function env(name: string): string {
@@ -42,15 +55,28 @@ const test = base.extend<{ github: GitHub }>({
       secretKey: env(secretKeyVariable),
       publicUrl: serverUrl,
     });
-    const github: GitHub = {
-      ...server,
+    const github: GitHub = Object.assign(server, {
       visits: [],
       holdsTheBrowser: false,
+      loses: null,
+      reads: Promise.resolve(),
+      holdReads: () => {
+        let release = () => {};
+        github.reads = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return release;
+      },
+      newKey: () => {
+        const { publicKey, pem } = rsaKeys();
+        server.hosted.github.keys = [publicKey];
+        return pem;
+      },
       returnAddress: () => {
         const creation = github.visits.findLast(({ manifest }) => manifest);
         const back = new URL(JSON.parse(creation?.manifest ?? "").redirect_url);
         const code = `code-${randomUUID()}`;
-        server.hosted.unusedCodes.add(code);
+        server.hosted.codes.add(code);
         back.searchParams.set("code", code);
         back.searchParams.set(
           "state",
@@ -58,12 +84,15 @@ const test = base.extend<{ github: GitHub }>({
         );
         return back.href;
       },
-    };
+    });
     await context.route(
       `${serverUrl.origin}/api/v1/admin/github/**`,
       async (route) => {
         const request = route.request();
         const { pathname, search } = new URL(request.url());
+        const connects = request.method() === "POST" && github.loses;
+        if (connects === "the request to connect") return route.abort();
+        if (request.method() === "GET") await github.reads;
         const answer = await server.app.request(
           pathname + search,
           {
@@ -73,6 +102,9 @@ const test = base.extend<{ github: GitHub }>({
           },
           {},
         );
+        if (connects === "the answer") {
+          return route.fulfill({ status: 502, body: "Bad Gateway" });
+        }
         await route.fulfill({
           status: answer.status,
           headers: Object.fromEntries(answer.headers),
@@ -126,6 +158,8 @@ function parts(page: Page) {
     replaceKey: page.getByRole("button", { name: "Replace key" }),
     disconnect: page.getByRole("button", { name: "Disconnect GitHub" }),
     alert: page.getByRole("main").getByRole("alert"),
+    status: page.getByRole("main").getByRole("status"),
+    list: page.getByRole("list", { name: "Repositories" }),
   };
 }
 
@@ -188,6 +222,7 @@ for (const look of looks) {
       await page.keyboard.press("Enter");
 
       await expect(shown.install).toBeVisible();
+      await expect(shown.heading).toBeFocused();
       await expect(page).toHaveURL(pagePath);
       expect(await page.evaluate<number>("history.length")).toBe(entries + 1);
       const [creation] = github.visits;
@@ -213,7 +248,7 @@ for (const look of looks) {
         "https://github.com/apps/resolay-acme/installations/new",
       );
       expect(await onGitHub.evaluate("window.opener")).toBeNull();
-      github.hosted.installed = true;
+      github.install();
       await github.ageList();
       await onGitHub.close();
       await press(page, shown.readAgain);
@@ -227,19 +262,19 @@ for (const look of looks) {
       await expectNoHorizontalScroll(page);
 
       await moveFocusTo(page, "Tab", shown.key);
-      await page.keyboard.insertText(github.hosted.foreignKey());
+      await page.keyboard.insertText(rsaKeys().pem);
       await press(page, shown.replaceKey);
       await expect(shown.alert).toHaveText(
-        "GitHub did not accept the code or the key",
+        "GitHub did not accept this key for the app. Make a new one in the app's settings on GitHub, under Credentials > Key pairs > New key.",
       );
       await expect(shown.key).not.toHaveValue("");
-      await moveFocusTo(page, "Shift+Tab", shown.key);
+      await expect(shown.key).toBeFocused();
       await page.keyboard.press("ControlOrMeta+a");
-      await page.keyboard.insertText(github.hosted.generateKey());
+      await page.keyboard.insertText(github.newKey());
       await press(page, shown.replaceKey);
       await expect(
         page.getByText("The new key is stored. Delete the old key on GitHub."),
-      ).toBeVisible();
+      ).toBeFocused();
       await expect(shown.key).toHaveValue("");
       github.hosted.repositories.pop();
       await github.ageList();
@@ -277,7 +312,10 @@ test("a person who comes back from GitHub signed out reads what to do, and the a
   await expect(page).toHaveURL(/^https:\/\/github\.com\//);
   await context.clearCookies();
 
-  await page.goto(github.returnAddress());
+  const back = new URL(github.returnAddress());
+  await page.goto(back.href);
+  await expect(page).toHaveURL(/\/sign-in\?redirect=/);
+  expect(page.url()).not.toContain(back.searchParams.get("code"));
   await page.getByLabel("Email").fill(admin.email);
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -299,16 +337,19 @@ test("a return while GitHub is down can be tried again, and a used code says so 
   await createTheApp(page);
   await expect(page).toHaveURL(/^https:\/\/github\.com\//);
   const back = github.returnAddress();
-  github.hosted.down = true;
+  github.down = true;
 
   await page.goto(back);
-  await expect(shown.alert).toContainText(
-    "GitHub could not be reached, so nothing was connected yet.",
-  );
+  await expect(
+    page.getByText(
+      "GitHub could not be reached, so nothing was connected yet.",
+    ),
+  ).toBeFocused();
   await expect(page).toHaveURL(pagePath);
-  github.hosted.down = false;
+  github.down = false;
   await shown.alert.getByRole("button", { name: "Try again" }).click();
   await expect(shown.install).toBeVisible();
+  await expect(shown.heading).toBeFocused();
   await expect(shown.alert).toHaveCount(0);
 
   await page.goto(back);
@@ -330,6 +371,143 @@ test("a return while GitHub is down can be tried again, and a used code says so 
   );
   await expect(page).toHaveURL(pagePath);
   await expect(shown.create).toBeVisible();
+});
+
+test("a request to connect that got no answer reads the connection before it sends the code again", async ({
+  page,
+  github,
+}) => {
+  const shown = parts(page);
+  const tryAgain = shown.alert.getByRole("button", { name: "Try again" });
+  const conversions = () => github.hosted.requestsTo("/app-manifests").length;
+  await openAsOwner(page);
+  github.holdsTheBrowser = true;
+  await createTheApp(page);
+  await expect(page).toHaveURL(/^https:\/\/github\.com\//);
+  github.loses = "the request to connect";
+
+  await page.goto(github.returnAddress());
+  await expect(page.getByText(unanswered)).toBeFocused();
+  await expect(page).toHaveURL(pagePath);
+  await expect(shown.create).toBeVisible();
+  expect(conversions()).toBe(0);
+  github.loses = null;
+  await tryAgain.click();
+  await expect(shown.install).toBeVisible();
+  await expect(shown.heading).toBeFocused();
+  await expect(shown.alert).toHaveCount(0);
+  expect(conversions()).toBe(1);
+
+  await shown.disconnect.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Disconnect" })
+    .click();
+  await createTheApp(page);
+  await expect(page).toHaveURL(/^https:\/\/github\.com\//);
+  github.loses = "the answer";
+  await page.goto(github.returnAddress());
+  await expect(page.getByText(unanswered)).toBeFocused();
+  expect(conversions()).toBe(2);
+  github.loses = null;
+  await tryAgain.click();
+  await expect(shown.install).toBeVisible();
+  await expect(shown.heading).toBeFocused();
+  await expect(shown.alert).toHaveCount(0);
+  expect(conversions()).toBe(2);
+});
+
+test("the page says that it is loading, that a read failed and that GitHub did not answer, and a long list scrolls in a box of its own", async ({
+  page,
+  github,
+}) => {
+  const shown = parts(page);
+  const late =
+    "GitHub did not answer the last read, or this server cannot open the stored key. If Read again changes nothing, replace the key below.";
+  await signIn(page, admin);
+  const load = github.holdReads();
+  await page.goto(pagePath);
+  await expect(shown.status).toHaveText("Loading…");
+  load();
+  await createTheApp(page);
+  await expect(shown.install).toBeVisible();
+  await expect(shown.status).toContainText(
+    "The server asks GitHub at most every 30 seconds.",
+  );
+
+  const read = github.holdReads();
+  await shown.readAgain.click();
+  await expect(shown.status).toContainText("Reading…");
+  read();
+  await expect(shown.status).not.toContainText("Reading…");
+
+  const refuse = (route: Route) =>
+    route.fulfill({ status: 502, body: "Bad Gateway" });
+  await page.route(`**${connectionPath}`, refuse);
+  await shown.readAgain.press("Enter");
+  await expect(shown.status).toContainText(
+    /^The last read failed: .+\. The app is not installed on Acme, as of /,
+    { timeout: 15_000 },
+  );
+  await expect(shown.readAgain).toBeFocused();
+  await page.unroute(`**${connectionPath}`, refuse);
+
+  github.down = true;
+  await github.ageList();
+  await github.ageList();
+  await shown.readAgain.click();
+  await expect(shown.status).toContainText(late);
+  await expect(shown.status).toContainText(
+    "The app is not installed on Acme, as of ",
+  );
+  await expect(shown.status).not.toContainText("The last read failed");
+
+  github.down = false;
+  github.install();
+  github.hosted.repositories.push(
+    ...Array.from({ length: 998 }, (_, index) => ({
+      id: 100 + index,
+      name: `service-${index}`,
+      private: false,
+      owner: { login: "Acme" },
+    })),
+  );
+  await shown.readAgain.click();
+  await expect(shown.repositories).toHaveCount(1000);
+  await expect(shown.status).not.toContainText(late);
+  const list = await shown.list.boundingBox();
+  const key = await shown.key.boundingBox();
+  expect(list?.height).toBeLessThanOrEqual(320);
+  expect((key?.y ?? Infinity) - (list?.y ?? 0)).toBeLessThan(600);
+  await shown.repositories.last().scrollIntoViewIfNeeded();
+  await expect(shown.repositories.last()).toBeInViewport();
+});
+
+test("nothing holds a refused key after the owner leaves the page", async ({
+  page,
+  context,
+  github,
+}) => {
+  const shown = parts(page);
+  await openAsOwner(page);
+  await createTheApp(page);
+  await shown.key.fill(rsaKeys().pem);
+  await shown.replaceKey.click();
+  await expect(shown.alert).toBeVisible();
+  expect(github.hosted.requestsTo("/app")).not.toEqual([]);
+  await page.evaluate(
+    "globalThis.keyField = new WeakRef(document.querySelector('textarea'))",
+  );
+
+  await page.getByRole("link", { name: "Webhooks" }).click();
+  await expect(shown.key).toHaveCount(0);
+  const chromium = await context.newCDPSession(page);
+  await expect
+    .poll(async () => {
+      await chromium.send("HeapProfiler.collectGarbage");
+      return page.evaluate<boolean>("keyField.deref() === undefined");
+    })
+    .toBe(true);
 });
 
 test("an admin who is not a workspace owner reads that only an owner manages the connection", async ({

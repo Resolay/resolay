@@ -215,7 +215,7 @@ const connectedGitHub: GitHubConnection = {
   slug: "resolay-acme",
   account: "Acme",
   installed: true,
-  listedAt: new Date(frozenNow.getTime() - 120_000).toISOString(),
+  listedAt: new Date(frozenNow.getTime() - 20_000).toISOString(),
   repositories: [
     { id: 43, owner: "acme", name: "api", private: false },
     { id: 42, owner: "acme", name: "web", private: true },

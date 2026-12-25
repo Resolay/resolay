@@ -187,10 +187,14 @@ const emailUnsubscribeRoute = createRoute({
   },
 });
 
-function signInRedirect(location: ParsedLocation) {
+function signInRedirect({ href, pathname, search }: ParsedLocation) {
+  const back =
+    pathname === "/settings/admin/github" && "code" in search
+      ? `${pathname}?code=unused&state=unused`
+      : href;
   return redirect({
     to: "/sign-in",
-    search: location.href === "/" ? {} : { redirect: location.href },
+    search: back === "/" ? {} : { redirect: back },
   });
 }
 

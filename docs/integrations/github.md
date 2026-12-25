@@ -17,11 +17,14 @@ The connection lists the repositories that the app is installed on. [Linking a p
 2. GitHub shows the name of the app, which must be unique on GitHub. Change it if GitHub asks, and confirm.
 3. GitHub sends you back to Resolay, which stores the app's private key encrypted under `RESOLAY_SECRET_KEY`. Do this within one hour and in the browser session that you started in.
 4. Choose **Install on GitHub**, then **Only select repositories**, pick the repositories, and choose **Install**.
-5. Back in Resolay, choose **Read again**. The page lists the repositories and says when the list is from. The server asks GitHub at most every 30 seconds, so a younger list stays as it is.
+5. If an organization owns the app, decide who may add repositories later. By default, an admin of a repository in the organization can add that repository to the installation. To leave the choice to organization owners, open the organization's **Settings** on GitHub, choose **Member privileges**, and under **GitHub Apps** clear **Allow repository admins to install GitHub Apps for their repositories**. Choose **Save**.
+6. Back in Resolay, choose **Read again**. The page lists the repositories and says when the list is from. The server asks GitHub at most every 30 seconds, so a younger list stays as it is.
+
+When GitHub does not answer a read, the page keeps the last list and its time, and says so. It shows an app whose installation is suspended on GitHub as not installed.
 
 ## Who sees what
 
-Everyone who can read a task sees the title and state of its pull requests from the repositories you choose, private ones too, and anyone who can edit a task can link any of them. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see. To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
+Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them. So choose **Only select repositories**, and pick only repositories whose pull request titles everyone in the workspace may see. In an organization, a repository's admin can add it too, unless an owner turned that off in step 5. To take a repository back, remove it from the app on GitHub. It leaves the list at the next read.
 
 ## What the app may do
 
@@ -29,22 +32,23 @@ The app has read access to four repository permissions: Metadata, Pull requests,
 
 ## When you come back and nothing is connected
 
-| The page says                                                              | Why                                                                                        |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| This setup was started in another browser session or more than an hour ago | You signed in again, used another browser, or took longer than an hour.                    |
-| GitHub did not accept the code                                             | The address held a code that was used before, or that GitHub issued more than an hour ago. |
-| GitHub could not be reached                                                | The server got no answer from `https://api.github.com`. **Try again** sends the same code. |
-| GitHub is already connected                                                | The server has a connection, for example because another owner connected at the same time. |
+| The page says                                                              | Why                                                                                                                                                              |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| This setup was started in another browser session or more than an hour ago | You signed in again, used another browser, or took longer than an hour.                                                                                          |
+| GitHub did not accept the code                                             | The address held a code that was used before, or that GitHub issued more than an hour ago.                                                                       |
+| GitHub could not be reached                                                | The server got no answer from `https://api.github.com`. **Try again** reads the connection and, if there is none, sends the same code.                           |
+| The server did not answer                                                  | The browser got no answer from the server, which may have connected all the same. **Try again** reads the connection and, if there is none, sends the same code. |
+| GitHub is already connected                                                | The server has a connection, for example because another owner connected at the same time.                                                                       |
 
 In the first two cases, start again from step 1. If GitHub already created an app that the server did not store, delete it first: open the app's settings on GitHub, choose **Advanced**, and delete the app. Resolay removes the code from the address as soon as it has read it.
 
 ## Replace the private key
 
-Replace the key when it may have leaked, or when `RESOLAY_SECRET_KEY` changed and the server can no longer open the stored key.
+Replace the key when it may have leaked, or when `RESOLAY_SECRET_KEY` changed and the server can no longer open the stored key. In that case the list stays as old as it is, and the page says that GitHub did not answer the last read or that the server cannot open the stored key.
 
-1. In the app's settings on GitHub, generate a private key. GitHub downloads a `.pem` file.
+1. In the app's settings on GitHub, open **Credentials** and, under **Key pairs**, choose **New key**. GitHub downloads a `.pem` file.
 2. In Resolay, paste the contents of the file into **New private key** and choose **Replace key**. Resolay stores the key only if GitHub confirms that it belongs to this app.
-3. On GitHub, delete the old key.
+3. On GitHub, under **Key pairs**, delete the old key.
 
 ## Disconnect
 

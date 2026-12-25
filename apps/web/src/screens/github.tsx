@@ -12,6 +12,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, githubConnectionQuery, meQuery } from "../api.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
+import { problemMessage } from "../problem-message.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
@@ -31,7 +32,15 @@ const link = "text-ink underline";
 const outside = { target: "_blank", rel: "noopener noreferrer" };
 
 export const boundary =
-  "Everyone who can read a task sees the title and state of its pull requests from the repositories you choose, private ones too, and anyone who can edit a task can link any of them.";
+  "Everyone who can read a task sees the title and state of its pull requests from every repository the app is installed on, private ones too, and anyone who can edit a task can link any of them.";
+const unanswered =
+  "The server did not answer, so GitHub may or may not be connected. Try again reads the connection first, and sends GitHub's code again only if there is none.";
+const keyPlace =
+  "in the app's settings on GitHub, under Credentials > Key pairs > New key";
+const late =
+  "GitHub did not answer the last read, or this server cannot open the stored key. If Read again changes nothing, replace the key below.";
+const title = "text-xl font-semibold tracking-tight";
+const alertRow = "flex flex-wrap items-center gap-x-3 gap-y-2";
 
 const startAgain =
   "Start again here. If GitHub already created an app, delete it there first.";
@@ -57,25 +66,42 @@ export function GitHubScreen({ returned }: { returned: Returned }) {
 function GitHub({ returned: { code, state } }: { returned: Returned }) {
   const navigate = useNavigate();
   const connection = useQuery(githubConnectionQuery);
-  const { mutate, ...connect } = useInvalidatingWrite(
+  const { mutate, reset, ...connect } = useInvalidatingWrite(
     shown,
     (body: Required<Returned>) => api.request(connectGitHubRoute, { body }),
   );
   const [removed, setRemoved] = useState<GitHubConnection | null>(null);
   const sent = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const result = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (code === undefined || state === undefined || sent.current) return;
     sent.current = true;
     void navigate({ to: "/settings/admin/github", search: {}, replace: true });
     mutate({ code, state });
   }, [code, state, navigate, mutate]);
+  useEffect(() => {
+    if (connect.isSuccess) heading.current?.focus();
+    if (connect.isError) result.current?.focus();
+  }, [connect.isSuccess, connect.isError]);
   const refusal = isProblem(connect.error) ? connect.error.slug : null;
   const again =
-    refusal === "github-unavailable" ? connect.variables : undefined;
+    refusal === null || refusal === "github-unavailable"
+      ? connect.variables
+      : undefined;
+  const tryAgain = async (returned: Required<Returned>) => {
+    const read = await connection.refetch();
+    if (read.isError) return;
+    if (read.data === null) return mutate(returned);
+    reset();
+    heading.current?.focus();
+  };
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header className="grid gap-1">
-        <h1 className="text-xl font-semibold tracking-tight">GitHub</h1>
+        <h1 ref={heading} tabIndex={-1} className={title}>
+          GitHub
+        </h1>
         <p className={prose}>
           Resolay connects to GitHub through an app of its own. The app can read
           pull requests, checks and commit statuses, and it can write nothing.
@@ -83,10 +109,12 @@ function GitHub({ returned: { code, state } }: { returned: Returned }) {
       </header>
       {connect.error === null ? null : (
         <FormAlert>
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            {(refusal && refusals[refusal]) ?? connect.error.message}
+          <span ref={result} tabIndex={-1} className={alertRow}>
+            {refusal === null
+              ? unanswered
+              : (refusals[refusal] ?? connect.error.message)}
             {again ? (
-              <Button onClick={() => mutate(again)}>Try again</Button>
+              <Button onClick={() => void tryAgain(again)}>Try again</Button>
             ) : null}
           </span>
         </FormAlert>
@@ -103,7 +131,11 @@ function GitHub({ returned: { code, state } }: { returned: Returned }) {
             error={connection.error}
             onRetry={() => void connection.refetch()}
           />
-        ) : null
+        ) : (
+          <p role="status" className={prose}>
+            Loading…
+          </p>
+        )
       ) : connection.data === null ? (
         <>
           {removed === null ? null : <Removed connection={removed} />}
@@ -132,6 +164,7 @@ function Removed({ connection }: { connection: GitHubConnection }) {
 
 function Connect() {
   const create = useMutation({
+    gcTime: 0,
     mutationFn: (organization: string) =>
       api.request(createGitHubManifestRoute, {
         body: organization === "" ? {} : { organization },
@@ -191,8 +224,9 @@ function Connected({
   connection: GitHubConnection;
   onRemoved: (connection: GitHubConnection) => void;
 }) {
-  const { refetch } = useQuery(githubConnectionQuery);
+  const read = useQuery(githubConnectionQuery);
   const { slug, account, installed, listedAt, repositories } = connection;
+  const age = read.dataUpdatedAt - Date.parse(listedAt ?? "");
   const count = `${repositories.length} ${repositories.length === 1 ? "repository" : "repositories"}`;
   return (
     <>
@@ -213,16 +247,25 @@ function Connected({
           >
             {installed ? "Change repositories on GitHub" : "Install on GitHub"}
           </a>
-          <Button onClick={() => void refetch()}>Read again</Button>
+          <Button onClick={() => void read.refetch()}>Read again</Button>
         </div>
         <p role="status" className={prose}>
+          {read.isFetching
+            ? "Reading… "
+            : read.error &&
+              `The last read failed: ${problemMessage(read.error)}. `}
           {listedAt === null
-            ? "GitHub has not answered with a list yet."
-            : `${installed ? count : `The app is not installed on ${account}`}, as of ${shownTime(listedAt)}.`}{" "}
-          The server asks GitHub at most every 30 seconds.
+            ? null
+            : `${installed ? count : `The app is not installed on ${account}`}, as of ${shownTime(listedAt)}. `}
+          {age <= 90_000
+            ? "The server asks GitHub at most every 30 seconds."
+            : late}
         </p>
         {repositories.length === 0 ? null : (
-          <ul aria-label="Repositories" className={rows}>
+          <ul
+            aria-label="Repositories"
+            className={`${rows} max-h-80 overflow-y-auto`}
+          >
             {repositories.map(({ id, owner, name, private: hidden }) => (
               <li key={id} className={row}>
                 <span className="wrap-anywhere">
@@ -242,20 +285,25 @@ function Connected({
 
 function ReplaceKey() {
   const id = useId();
-  const replace = useMutation({
-    mutationFn: (form: HTMLFormElement) =>
-      api
-        .request(replaceGitHubPrivateKeyRoute, {
-          body: { privateKey: textOf(new FormData(form), "privateKey") },
-        })
-        .then(() => form.reset()),
-  });
+  const field = useRef<HTMLTextAreaElement>(null);
+  const stored = useRef<HTMLParagraphElement>(null);
+  const replace = useInvalidatingWrite(shown, (form: HTMLFormElement) =>
+    api
+      .request(replaceGitHubPrivateKeyRoute, {
+        body: { privateKey: textOf(new FormData(form), "privateKey") },
+      })
+      .then(() => form.reset()),
+  );
+  useEffect(() => {
+    if (replace.isSuccess) stored.current?.focus();
+    if (replace.isError) field.current?.focus();
+  }, [replace.isSuccess, replace.isError]);
   return (
     <Section title="Private key">
       <p className={prose}>
-        To replace the key, generate a private key in the app's settings on
-        GitHub and paste the contents of the file. Resolay stores it only if
-        GitHub confirms that it belongs to this app.
+        To replace the key, make a new one {keyPlace}, and paste the contents of
+        the file. Resolay stores it only if GitHub confirms that it belongs to
+        this app.
       </p>
       <form
         className="grid gap-3"
@@ -270,6 +318,7 @@ function ReplaceKey() {
           </label>
           <textarea
             id={id}
+            ref={field}
             name="privateKey"
             rows={4}
             required
@@ -278,9 +327,16 @@ function ReplaceKey() {
             className="min-w-0 rounded-md border border-field-boundary bg-surface p-2.5 font-mono text-xs"
           />
         </div>
-        <ErrorAlert error={replace.error} />
+        {isProblem(replace.error, "github-refused") ? (
+          <FormAlert>
+            GitHub did not accept this key for the app. Make a new one{" "}
+            {keyPlace}.
+          </FormAlert>
+        ) : (
+          <ErrorAlert error={replace.error} />
+        )}
         {replace.isSuccess ? (
-          <p role="status" className="text-[13px]">
+          <p ref={stored} tabIndex={-1} role="status" className="text-[13px]">
             The new key is stored. Delete the old key on GitHub.
           </p>
         ) : null}
