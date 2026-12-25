@@ -14,7 +14,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -533,6 +533,7 @@ test("a property change waits for the server: two quick changes both save, a cha
     .toBe(2);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 
+  const followAgain = await stopFollowingChanges(page);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { priority: 1 },
@@ -541,6 +542,7 @@ test("a property change waits for the server: two quick changes both save, a cha
   await expect(page.getByRole("alert")).toContainText(
     `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
   );
+  await followAgain();
   await expect(
     properties(page).getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();

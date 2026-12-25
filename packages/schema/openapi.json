@@ -7055,6 +7055,15 @@
           "lastSeq": {
             "type": "integer",
             "minimum": 0
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Only with `changesOnly=true`: whether an event after `after` is one the caller may read, or took a task or a public Team out of the caller's reach."
+          },
+          "newestNotificationSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Only with `changesOnly=true`: the `seq` of the event behind the caller's newest notification, or `0`."
           }
         },
         "required": [
@@ -26458,6 +26467,21 @@
             },
             "required": false,
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "false",
+              "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` and `newestNotificationSeq` say whether to read again. Pruned events count as a change."
+            },
+            "required": false,
+            "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` and `newestNotificationSeq` say whether to read again. Pruned events count as a change.",
+            "name": "changesOnly",
             "in": "query"
           }
         ],

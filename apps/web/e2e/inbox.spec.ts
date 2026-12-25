@@ -7,7 +7,7 @@ import {
   page as pageOf,
   updateTaskRoute,
 } from "@resolay/schema";
-import { answered } from "./api.ts";
+import { answered, stopFollowingChanges } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -426,6 +426,7 @@ test("on an open Inbox page, the next light poll updates both counts after a new
   await expect(priority).toHaveAccessibleName("Priority 1 unread");
   await expect(other).toHaveAccessibleName("Other");
   const readsAfterOpen = listReads;
+  await stopFollowingChanges(page);
 
   const unchangedPoll = page.waitForResponse(
     (response) =>

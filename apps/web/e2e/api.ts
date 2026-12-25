@@ -15,6 +15,13 @@ export function answered(page: Page, method: string, path: RegExp) {
   );
 }
 
+const changesRequest = /\/api\/v1\/events\?.*changesOnly=true/;
+
+export async function stopFollowingChanges(page: Page) {
+  await page.route(changesRequest, () => {});
+  return () => page.unroute(changesRequest);
+}
+
 export async function signedInApi(
   credentials: { email: string; password: string; code?: string },
   address: string = ownAddress(),

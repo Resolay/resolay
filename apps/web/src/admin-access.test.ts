@@ -29,6 +29,7 @@ import {
   handleAuditQueryError,
   refreshRoleWhenForbidden,
 } from "./audit-access.ts";
+import { changesQuery } from "./follow-changes.ts";
 import { createAppRouter } from "./router.tsx";
 import { MembersScreen } from "./screens/members.tsx";
 import { sessionEnded } from "./session-tabs.ts";
@@ -127,6 +128,7 @@ function cachedAsAdmin() {
   queryClient.setQueryData(instanceQuery.queryKey, {
     setupComplete: true,
   } as never);
+  queryClient.setQueryData(changesQuery.queryKey, { data: [], lastSeq: 1 });
   queryClient.setQueryData(projectsQuery.queryKey, []);
   queryClient.setQueryData(usersQuery.queryKey, [admin, colleague] as never);
   queryClient.setQueryData(invitesQuery.queryKey, []);

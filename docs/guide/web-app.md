@@ -42,6 +42,15 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 - `Ctrl+Shift+.` (`⌘⇧.` on a Mac) copies the git branch name on a task page. Copying needs HTTPS or `localhost`.
 - `C`, `J`, and `K` are single-key shortcuts. **Turn off single-key shortcuts** in the command menu turns them off in this browser. Shortcuts never fire while you type in a field or the editor. On a list, `J`, `K`, `↑`, and `↓` move between rows. On the board, they move within the column of the focused card, and `Tab` moves on to the next column. `Enter` opens the focused task.
 
+## Changes by other people
+
+A visible page shows what other people and agents change within 10 seconds, without a reload. This covers task pages, team lists and boards, My tasks, the Inbox and its unread count.
+
+- What you type, the focus, and the scroll position stay as they are. If someone moves the task that has the focus to another group, the focus follows it. If the description that you are editing changes, the page shows the newer version below your text and lets you choose.
+- While a menu or a dialog is open, the page waits. It shows the changes within 5 seconds after you close it.
+- A hidden or offline tab asks for nothing, and catches up when you return to it. If the server does not answer, the page asks less often, at most a minute apart.
+- **Activity**, **Projects**, and the settings outside your teams do not follow changes. They load again when you open them, or when you return to the window after more than 30 seconds.
+
 ## Activity
 
 Open **Activity** in the sidebar to see who created, changed, or commented on tasks of the teams you have joined. The feed shows the newest entries first, grouped by day, and marks activity from agents. Select a task to open it, or **Open comment** to go to the discussion entry.

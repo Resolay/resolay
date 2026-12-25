@@ -15,6 +15,7 @@ import {
   inArray,
   isNotNull,
   lt,
+  max,
   min,
   or,
   sql,
@@ -27,12 +28,14 @@ import {
   connectionEvent,
   event,
   eventLogHead,
+  notification,
   oauthGrant,
   task,
 } from "../../db/schema.ts";
 import { readableBy } from "../../db/tasks.ts";
 import { toEvent } from "../../events/log.ts";
 import {
+  concernsCondition,
   shownTo,
   typePatternCondition,
   visibleCondition,
@@ -59,22 +62,50 @@ export function registerEventRoutes(
   app.openapi(listEventsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { after, types, limit } = c.req.valid("query");
+    const { after, types, limit, changesOnly } = c.req.valid("query");
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
-        const visible = visibleCondition(viewer);
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })
           .from(eventLogHead);
         const [oldest] = await tx.select({ seq: min(event.seq) }).from(event);
+        const headSeq = head?.lastSeq ?? 0;
+        const oldestSeq = oldest?.seq ?? null;
+        if (changesOnly === "true") {
+          const { credential, authority, actor } = auth.caller;
+          const visits = credential.kind === "session" && authority === "full";
+          const [newer] = await tx
+            .select({ seq: event.seq })
+            .from(event)
+            .where(
+              and(
+                gt(event.seq, after),
+                concernsCondition(viewer, visits),
+                typePatternCondition(event.type, types),
+              ),
+            )
+            .orderBy(desc(event.seq))
+            .limit(1);
+          const [inbox] = await tx
+            .select({ seq: max(notification.eventSeq) })
+            .from(notification)
+            .where(eq(notification.userId, actor.id));
+          return {
+            data: [],
+            lastSeq: headSeq,
+            changed:
+              newer !== undefined || prunedPast(after, oldestSeq, headSeq),
+            newestNotificationSeq: inbox?.seq ?? 0,
+          };
+        }
         const rows = await tx
           .select()
           .from(event)
           .where(
             and(
               gt(event.seq, after),
-              visible,
+              visibleCondition(viewer),
               typePatternCondition(event.type, types),
             ),
           )
@@ -98,12 +129,13 @@ export function registerEventRoutes(
         return {
           data: shown((id, teamId) => teamNow.get(id) === teamId),
           lastRow: rows.at(-1),
-          headSeq: head?.lastSeq ?? 0,
-          oldestSeq: oldest?.seq ?? null,
+          headSeq,
+          oldestSeq,
         };
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
+    if (page.changed !== undefined) return c.json(page, 200);
     if (prunedPast(after, page.oldestSeq, page.headSeq)) {
       return problem(c, "events-pruned", { oldestSeq: page.oldestSeq });
     }

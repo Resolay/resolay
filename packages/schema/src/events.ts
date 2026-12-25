@@ -567,10 +567,25 @@ export const EventsQuery = z.object({
       example: "actor.*,webhook.disabled",
     }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  changesOnly: z.enum(["true", "false"]).default("false").openapi({
+    description:
+      "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` and `newestNotificationSeq` say whether to read again. Pruned events count as a change.",
+  }),
 });
 
 export const EventsPage = z
-  .object({ data: z.array(Event), lastSeq: z.number().int().min(0) })
+  .object({
+    data: z.array(Event),
+    lastSeq: z.number().int().min(0),
+    changed: z.boolean().optional().openapi({
+      description:
+        "Only with `changesOnly=true`: whether an event after `after` is one the caller may read, or took a task or a public Team out of the caller's reach.",
+    }),
+    newestNotificationSeq: z.number().int().min(0).optional().openapi({
+      description:
+        "Only with `changesOnly=true`: the `seq` of the event behind the caller's newest notification, or `0`.",
+    }),
+  })
   .openapi("EventsPage");
 export type EventsPage = z.infer<typeof EventsPage>;
 

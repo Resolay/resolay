@@ -29,6 +29,7 @@ import {
 } from "./api.ts";
 import { auditLogSearchOf } from "./audit-log.ts";
 import type { Layout } from "./display-options.ts";
+import { followFromNow } from "./follow-changes.ts";
 import { returnAfterSignIn } from "./forms.ts";
 import {
   type AssignedSearch,
@@ -230,7 +231,10 @@ const oauthConsentRoute = createRoute({
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: signInFirst,
+  beforeLoad: async (options) => {
+    await signInFirst(options);
+    await followFromNow(options.context.queryClient);
+  },
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(projectsQuery),
   component: AppShell,

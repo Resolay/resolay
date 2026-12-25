@@ -17,6 +17,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { contrast } from "../src/color-contrast.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
+import { stopFollowingChanges } from "./api.ts";
 import { serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
@@ -930,6 +931,7 @@ for (const [shape, preferences, message] of [
       name: "Priority: No priority",
     });
     await expect(priority).toBeVisible();
+    const followAgain = await stopFollowingChanges(page);
     await api.request(updateTaskRoute, {
       params: { ref: stone.identifier },
       body: { statusId: status("Done") } as never,
@@ -943,6 +945,7 @@ for (const [shape, preferences, message] of [
     await expect(main(page).getByRole("alert")).toContainText(
       `${stone.identifier} changed since the list loaded`,
     );
+    await followAgain();
     await expect(page.getByText("No active tasks")).toHaveCount(message);
     await expect(teamTab(page, "Active")).toBeFocused();
 
@@ -1274,6 +1277,7 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
   await expect(backlog).toHaveCount(0);
   await expect(page.getByRole("link", { name: loaf.identifier })).toBeFocused();
 
+  const followAgain = await stopFollowingChanges(page);
   await api.request(updateTaskRoute, {
     params: { ref: loaf.identifier },
     body: { priority: 2 },
@@ -1288,6 +1292,7 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
   await expect(page.getByRole("alert")).toContainText(
     `${loaf.identifier} changed since the list loaded`,
   );
+  await followAgain();
   await expect(
     taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
   ).toBeVisible();
