@@ -22,6 +22,7 @@ import {
   soonestDeliveriesRefreshMs,
   webhookBodyOf,
   webhookChangeOf,
+  webhookKindOf,
   webhookStatusOf,
 } from "./webhooks.ts";
 
@@ -115,6 +116,22 @@ describe("webhookBodyOf", () => {
       projectIds: ["0195f3a4-0000-7000-8000-000000000001"],
     });
   });
+
+  test("the create form names the kind, and the team only for a team webhook", () => {
+    const form = new FormData();
+    form.set("url", "https://hooks.example.test/resolay");
+    form.set("teamId", "0195f3a4-0000-7000-8000-000000000001");
+    form.set("resource", "team");
+    expect(webhookBodyOf(form)).toMatchObject({
+      resource: "team",
+      teamId: "0195f3a4-0000-7000-8000-000000000001",
+      filter: { projectIds: [] },
+    });
+    form.set("resource", "workspace");
+    const ofWorkspace = webhookBodyOf(form);
+    expect(ofWorkspace).toMatchObject({ resource: "workspace" });
+    expect(ofWorkspace).not.toHaveProperty("teamId");
+  });
 });
 
 const delivery = (
@@ -205,6 +222,8 @@ describe("webhookChangeOf", () => {
   const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
   const opened: WebhookSubscription = {
     id: WebhookId.parse("0195f3a4-0000-7000-8000-000000000003"),
+    resource: "legacy",
+    teamId: null,
     ownerId: ActorId.parse("0195f3a4-0000-7000-8000-000000000004"),
     url,
     description: "Deploys",
@@ -258,6 +277,39 @@ describe("webhookChangeOf", () => {
       ).toStrictEqual(sent);
     },
   );
+
+  test("the form of a team webhook, which shows no teams, changes the events and keeps the team", () => {
+    const ofTeam = { ...opened, resource: "team" as const, teamId: ownTeam };
+    const entered = { ...untouched, filter: { types: [], projectIds: [] } };
+    expect(webhookChangeOf(ofTeam, ofTeam, untouched)).toStrictEqual({});
+    expect(webhookChangeOf(ofTeam, ofTeam, entered)).toStrictEqual({
+      filter: { types: [], projectIds: [ownTeam] },
+    });
+  });
+
+  test("each kind is named, a team webhook with its team and an older webhook with the teams of its filter", () => {
+    const teams = [
+      { id: ownTeam, name: "Engineering", key: ProjectKey.parse("ENG") },
+      { id: otherTeam, name: "Operations", key: ProjectKey.parse("OPS") },
+    ];
+    const none = { ...opened.filter, projectIds: [] };
+    const both = { ...opened.filter, projectIds: [ownTeam, otherTeam] };
+    expect(
+      [
+        { ...opened, resource: "team" as const, teamId: ownTeam },
+        { ...opened, resource: "workspace" as const, filter: none },
+        { ...opened, resource: "agent" as const, filter: none },
+        { ...opened, filter: none },
+        { ...opened, filter: both },
+      ].map((webhook) => webhookKindOf(webhook, teams)),
+    ).toEqual([
+      "Team webhook: Engineering",
+      "Workspace webhook",
+      "Agent's webhook",
+      "Older webhook",
+      "Older webhook: Engineering, Operations",
+    ]);
+  });
 
   test("an empty header list in a form opened without headers is no change", () => {
     expect(

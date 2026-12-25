@@ -63,11 +63,37 @@ export function projectOptionsWith(
   ];
 }
 
+const kindLabels: Record<WebhookSubscription["resource"], string> = {
+  team: "Team webhook",
+  workspace: "Workspace webhook",
+  agent: "Agent's webhook",
+  legacy: "Older webhook",
+};
+
+export function webhookKindOf(
+  { resource, filter }: WebhookSubscription,
+  projects: readonly Pick<Project, "id" | "name" | "key">[],
+): string {
+  const chosen = new Set<string>(filter.projectIds);
+  const teams = projectOptionsWith(projects, filter.projectIds)
+    .filter(({ id }) => chosen.has(id))
+    .map(({ label }) => label);
+  return teams.length === 0
+    ? kindLabels[resource]
+    : `${kindLabels[resource]}: ${teams.join(", ")}`;
+}
+
 export function webhookBodyOf(
   form: FormData,
   customHeaders?: WebhookCustomHeadersInput,
 ): CreateWebhook {
+  const resource = form.get("resource");
   return {
+    ...(resource === "workspace" && { resource }),
+    ...(resource === "team" && {
+      resource,
+      teamId: ProjectId.parse(form.get("teamId")),
+    }),
     customHeaders,
     description: textOf(form, "description"),
     url: textOf(form, "url"),
@@ -91,7 +117,9 @@ export function webhookChangeOf(
     customHeaders === undefined ||
     (customHeaders.length === 0 && opened.customHeaders.length === 0);
   const keepsTypes = sameChoice(filter.types, opened.filter.types);
-  const keepsProjects = sameChoice(filter.projectIds, opened.filter.projectIds);
+  const keepsProjects =
+    opened.resource !== "legacy" ||
+    sameChoice(filter.projectIds, opened.filter.projectIds);
   return {
     ...(description === opened.description ? {} : { description }),
     ...(url === opened.url && keepsHeaders ? {} : { url }),
