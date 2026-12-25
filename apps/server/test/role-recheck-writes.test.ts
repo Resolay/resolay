@@ -11,12 +11,14 @@ import {
   agentToken,
   createProject,
   personalToken,
+  setMember,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
 import { storeGitHubApp } from "./github-fixtures.ts";
 import {
   heldTransaction,
+  holdQuery,
   runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
@@ -313,6 +315,7 @@ const writes: Write[] = [
     ({ eve }) => `teams/LEAD/members/${eve}`,
     () => ({ role: "member" }),
   ],
+  ["joining a Team", 404, "POST", () => "teams/LEAD/join"],
 ];
 
 function requestOf(
@@ -540,6 +543,15 @@ const administrativeWrites: AdministrativeWrite[] = [
         path: `agents/${agent.id}`,
         body: { displayName: "Robot" },
       };
+    },
+  ],
+  [
+    "restoring a suspended agent",
+    async (administrator) => {
+      const agent = await made(administrator, "POST", "agents", bot);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return { method: "PATCH", path, body: { deactivated: false } };
     },
   ],
   [
@@ -954,6 +966,22 @@ const heldFirst: [
     },
   ],
   [
+    "restoring a suspended agent in a Team",
+    async (administrator) => {
+      const { workspace } = administrator;
+      const agent = await made(administrator, "POST", "agents", bot);
+      const team = await createProject(workspace, workspace.admin, "ENG");
+      await setMember(workspace, "ENG", agent.id);
+      const path = `agents/${agent.id}`;
+      await made(administrator, "PATCH", path, { deactivated: true });
+      return {
+        sent: { method: "PATCH", path, body: { deactivated: false } },
+        gate: "SELECT 1 FROM project WHERE id = $1 FOR UPDATE",
+        row: team.id,
+      };
+    },
+  ],
+  [
     "changing the role of a person",
     async ({ workspace }) => {
       const mia = await addUser(workspace, "mia");
@@ -1135,6 +1163,9 @@ test("a replay checks the role of its caller again for each batch", async () => 
     waiters: [replay],
     blockedBy: gate.pid,
   });
+  const secondBatch = holdQuery(workspace, (text) =>
+    text.includes('from "event"'),
+  );
   const change = await heldTransaction(workspace);
   const demoted = change.query(
     "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
@@ -1146,7 +1177,8 @@ test("a replay checks the role of its caller again for each batch", async () => 
     atLeast: 2,
   });
   await gate.end("ROLLBACK");
-  await demoted;
+  await Promise.all([demoted, secondBatch.queried]);
+  secondBatch.resume();
   await untilWaitingOnALock(workspace, {
     waiters: [replay],
     blockedBy: change.pid,

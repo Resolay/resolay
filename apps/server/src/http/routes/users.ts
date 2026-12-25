@@ -61,6 +61,7 @@ import {
   authorizeOwner,
   clientInfo,
   holdScope,
+  sessionHashOfCaller,
   setSignInCookies,
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -247,6 +248,7 @@ export function registerUserRoutes(
           created.user.id,
           client,
           "password",
+          sessionHashOfCaller(c),
         );
         return {
           result: { outcome: "accepted", user: created.user, session },
@@ -310,12 +312,12 @@ export function registerUserRoutes(
       if (change.deactivated === false) await lockNotificationFanOut(tx);
       const targetFirst = id.toLowerCase() <= auth.user.id;
       if (targetFirst) await lockUserAccount(tx, id, "change");
-      await holdScope(tx, auth.caller);
+      const caller = await holdScope(tx, auth.caller);
       if (!targetFirst) await lockUserAccount(tx, id, "change");
       await lockActor(tx, id, "change");
       const row = await findUserRow(tx, id);
       if (!row) return { result: { outcome: "not-found" }, events: [] };
-      if (row.owner && !auth.caller.owner) {
+      if (row.owner && !caller.owner) {
         return { result: { outcome: "workspace-owner-required" }, events: [] };
       }
       const target = toUser(row);

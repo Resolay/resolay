@@ -81,7 +81,7 @@ export function useComposeProject(projectId: ProjectId) {
   useEffect(() => addComposeProject(projectId), [addComposeProject, projectId]);
 }
 
-function focusPageHeading() {
+export function focusPageHeading() {
   const heading = document.querySelector<HTMLElement>("main h1");
   if (heading === null) return;
   heading.tabIndex = -1;

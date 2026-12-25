@@ -13,6 +13,7 @@ import {
 } from "./offline.ts";
 import {
   inPushOrder,
+  noSubscriptionOfTheSession,
   pushChannelOf,
   pushLocksAvailable,
   registerSubscription,
@@ -179,13 +180,15 @@ async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
 
 function endSession(event: FetchEvent): void {
   session += 1;
-  event.waitUntil(endPushIf(Promise.resolve(true)));
+  event.waitUntil(
+    endPushIf(() => noSubscriptionOfTheSession(fetch).catch(() => true)),
+  );
   event.waitUntil(afterPendingWrites(forgetThePerson));
 }
 
-async function endPushIf(sessionEnded: Promise<boolean>): Promise<void> {
+async function endPushIf(pushEnds: () => Promise<boolean>): Promise<void> {
   const endPush = async () => {
-    if (await sessionEnded) await unsubscribe(self.registration.pushManager);
+    if (await pushEnds()) await unsubscribe(self.registration.pushManager);
   };
   await (pushLocksAvailable() ? inPushOrder(endPush) : endPush()).catch(
     () => {},
@@ -284,7 +287,7 @@ function saveSignedInUser(
   );
   event.waitUntil(saved);
   event.waitUntil(
-    endPushIf(
+    endPushIf(() =>
       saved.then(
         () => anotherPerson,
         () => anotherPerson,
