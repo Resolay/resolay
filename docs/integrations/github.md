@@ -48,7 +48,7 @@ The server reads open pull requests every 5 minutes. With the webhook, GitHub te
 
 1. Let `POST /integrations/github/webhook` through your firewall or access proxy without a sign-in, and no other path.
 2. In Resolay, open **Settings > Administration > GitHub** and choose **New secret**. The server gives GitHub a new secret and the address of the webhook.
-3. In the [app's settings on GitHub](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration), under **Webhook**, select **Active**. Keep the SSL verification on, and save.
+3. In the [app's settings on GitHub](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration), under **Webhook**, select **Active**. Keep the SSL verification on, and save. If version 0.7.0 created the app, also open **Permissions & events**, select **Status** under **Subscribe to events**, and save.
 4. Push to a linked pull request, or close and reopen it. In Resolay, choose **Read again**. The page then says when the last signed delivery came. It can be up to a minute behind.
 
 A delivery only says what to read again. The server reads the pull request or the list of repositories from GitHub and stores nothing else from the delivery. GitHub does not repeat a delivery that failed, and the regular reads bring that change.
@@ -64,7 +64,7 @@ GitHub shows the answer to each delivery under **Advanced** in the app's setting
 | `408`  | The delivery did not arrive completely within 10 seconds.                                                                                                                      |
 | `413`  | The delivery is larger than 2 MiB.                                                                                                                                             |
 | `429`  | The address sent 60 deliveries with a wrong signature, a `408`, a `413` or a broken connection. One more fits each minute. If the signatures are wrong, choose **New secret**. |
-| `503`  | The server is working on four other deliveries, or on two from the same address.                                                                                               |
+| `503`  | The server is busy with other deliveries, and no place became free within 5 seconds.                                                                                           |
 
 ## Replace the webhook secret
 

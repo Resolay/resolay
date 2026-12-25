@@ -20,6 +20,9 @@ export const githubWebhookPath = "/integrations/github/webhook";
 
 const deliveriesAtOnce = 4;
 const deliveriesAtOncePerAddress = 2;
+const waitingAtOnce = 32;
+const waitingAtOncePerAddress = 8;
+const placeDeadlineMs = 5_000;
 const bodyDeadlineMs = 10_000;
 const signaturePattern = /^sha256=([0-9a-f]{64})$/;
 const changesList = /^(repository|installation|installation_repositories)$/;
@@ -50,11 +53,52 @@ const changesPullRequests = new Map<string, z.ZodType<ReadHint>>([
   ["status", StatusDelivery],
 ]);
 
+type Waiting = { address: string; admit: (admitted: boolean) => void };
+
+const ofNetwork = (address: string, all: string[]) =>
+  all.filter((other) => sameNetwork(address, other)).length;
+
 export function registerGitHubWebhook(
   app: OpenAPIHono<AppEnv>,
   { db, secretKey, listRepositories, now }: AppDependencies,
 ): void {
   const inWork: string[] = [];
+  const waiting: Waiting[] = [];
+
+  const fits = (address: string) =>
+    inWork.length < deliveriesAtOnce &&
+    ofNetwork(address, inWork) < deliveriesAtOncePerAddress;
+
+  async function takePlace(address: string): Promise<boolean> {
+    if (fits(address)) {
+      inWork.push(address);
+      return true;
+    }
+    const addresses = waiting.map((delivery) => delivery.address);
+    if (
+      waiting.length >= waitingAtOnce ||
+      ofNetwork(address, addresses) >= waitingAtOncePerAddress
+    ) {
+      return false;
+    }
+    const { promise, resolve: admit } = Promise.withResolvers<boolean>();
+    const delivery = { address, admit };
+    waiting.push(delivery);
+    const deadline = setTimeout(() => {
+      waiting.splice(waiting.indexOf(delivery), 1);
+      admit(false);
+    }, placeDeadlineMs);
+    return promise.finally(() => clearTimeout(deadline));
+  }
+
+  function leavePlace(address: string) {
+    inWork.splice(inWork.indexOf(address), 1);
+    const next = waiting.find((delivery) => fits(delivery.address));
+    if (!next) return;
+    waiting.splice(waiting.indexOf(next), 1);
+    inWork.push(next.address);
+    next.admit(true);
+  }
 
   async function receive(
     c: Context<AppEnv>,
@@ -105,18 +149,11 @@ export function registerGitHubWebhook(
     const signature = signaturePattern.exec(header)?.[1];
     if (!signature) return problem(c, "unauthenticated");
     const address = clientInfo(c).ip ?? "0.0.0.0";
-    const ofAddress = inWork.filter((other) => sameNetwork(address, other));
-    if (
-      inWork.length >= deliveriesAtOnce ||
-      ofAddress.length >= deliveriesAtOncePerAddress
-    ) {
-      return c.body(null, 503);
-    }
-    inWork.push(address);
+    if (!(await takePlace(address))) return c.body(null, 503);
     try {
       return await receive(c, connected, signature);
     } finally {
-      inWork.splice(inWork.indexOf(address), 1);
+      leavePlace(address);
     }
   });
   app.all(githubWebhookPath, (c) => problem(c, "not-found"));

@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { type AddressInfo, connect } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import { AuditEntry, page, problemType } from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -95,6 +96,39 @@ function watchedBody() {
       ),
   };
   return watched;
+}
+
+function watchedPlaces() {
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  onTestFinished(() => {
+    timers.mockRestore();
+  });
+  const waiting = () =>
+    timers.mock.calls.filter(([, delay]) => delay === 5_000).length;
+  return async (...deliveries: Promise<unknown>[]) => {
+    let answered = false;
+    for (const delivery of deliveries) {
+      settledBeforeTeardown(delivery);
+      delivery.finally(() => {
+        answered = true;
+      });
+    }
+    const end = Date.now() + 5_000;
+    while (waiting() < deliveries.length) {
+      if (answered) throw new Error("A delivery did not wait for a place");
+      if (Date.now() > end) throw new Error("No delivery waits for a place");
+      await sleep(5);
+    }
+    expect(answered).toBe(false);
+    expect(waiting()).toBe(deliveries.length);
+  };
+}
+
+function useFakeDeadlines() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
 }
 
 function slowDelivery(
@@ -431,7 +465,7 @@ test.each(byHeadCommit)(
   },
 );
 
-async function relinking(setup: Setup) {
+async function relinking(setup: Setup, held = 7) {
   const { workspace, link, read, pass, statusOf } = setup;
   const { id } = await link(8);
   const urls = [7, 8].map(
@@ -445,7 +479,8 @@ async function relinking(setup: Setup) {
   await workspace.pool.query("UPDATE pull_request SET next_read_at = now()");
   const gate = await heldTransaction(workspace);
   await gate.query(
-    "SELECT FROM pull_request WHERE number = 7 FOR NO KEY UPDATE",
+    "SELECT FROM pull_request WHERE number = $1 FOR NO KEY UPDATE",
+    [held],
   );
   return {
     gate,
@@ -455,6 +490,29 @@ async function relinking(setup: Setup) {
       statusOf({ event: "check_suite", payload: suiteDelivery(sha("c")) }),
   };
 }
+
+test("a check suite changes two pull requests in the order of their IDs", async () => {
+  const setup = await serverWithWebhook();
+  const { pool } = setup.workspace;
+  const { gate, suite } = await relinking(setup, 8);
+  const { rows } = await pool.query(
+    "SELECT number FROM pull_request ORDER BY id",
+  );
+  expect(rows).toEqual([{ number: 8 }, { number: 7 }]);
+
+  const answer = suite();
+  settledBeforeTeardown(answer);
+  await untilWaitingOnALock(setup.workspace, {
+    waiters: [answer],
+    blockedBy: gate.pid,
+  });
+
+  await pool.query(
+    "SELECT FROM pull_request WHERE number = 7 FOR NO KEY UPDATE NOWAIT",
+  );
+  await gate.end("COMMIT");
+  expect(await answer).toBe(202);
+});
 
 test("a check suite that waits for two pull requests which leave a task and come back ends, and so does the change of the task", async () => {
   const setup = await serverWithWebhook();
@@ -706,38 +764,145 @@ test("wrong signatures count for the address that a trusted proxy names, apart f
   expect(statuses.map(({ status }) => status)).toEqual([429, 401, 200]);
 });
 
-test("a fifth delivery beside four in work answers 503 while other requests are answered, and the next one is accepted", async () => {
-  const { workspace, link, statusOf, app, owner } = await serverWithWebhook();
+async function deliveriesInWork(setup: Setup, ...peers: string[]) {
+  const { workspace, link, statusOf } = setup;
   await link(7);
   const gate = await heldTransaction(workspace);
   await gate.query("SELECT FROM pull_request FOR UPDATE");
-  const four = ["192.0.2.1", "192.0.2.1", "192.0.2.2", "192.0.2.2"].map(
-    (peer) => statusOf({ peer }),
-  );
-  four.forEach(settledBeforeTeardown);
-  await untilWaitingOnALock(workspace, { waiters: four, atLeast: 4 });
+  const inWork = peers.map((peer) => statusOf({ peer }));
+  inWork.forEach(settledBeforeTeardown);
+  await untilWaitingOnALock(workspace, {
+    waiters: inWork,
+    atLeast: peers.length,
+  });
+  return { gate, inWork };
+}
 
-  const fifth = statusOf();
-  settledBeforeTeardown(fifth);
-  const waits = untilWaitingOnALock(workspace, {
-    waiters: [fifth],
-    atLeast: 5,
-  }).then(() => "waits");
-  expect(await Promise.race([fifth, waits])).toBe(503);
+test("five valid deliveries at the same time from one address are all taken", async () => {
+  const { workspace, link, statusOf } = await serverWithWebhook();
+  await link(7);
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM pull_request FOR UPDATE");
+  const untilWaitingForAPlace = watchedPlaces();
+
+  const five = Array.from({ length: 5 }, () => statusOf());
+  five.forEach(settledBeforeTeardown);
+  await untilWaitingOnALock(workspace, { waiters: five, atLeast: 2 });
+  await untilWaitingForAPlace(...five.slice(2));
+  await gate.end("COMMIT");
+
+  expect(await Promise.all(five)).toEqual([202, 202, 202, 202, 202]);
+});
+
+test("a delivery that finds no place within 5 seconds answers 503 unread while other requests are answered, and the next one is accepted", async () => {
+  useFakeDeadlines();
+  const setup = await serverWithWebhook();
+  const { app, owner, statusOf } = setup;
+  const { gate, inWork } = await deliveriesInWork(
+    setup,
+    "192.0.2.1",
+    "192.0.2.1",
+    "192.0.2.2",
+    "192.0.2.2",
+  );
+  const untilWaitingForAPlace = watchedPlaces();
+  const unread = watchedBody();
+  let status = 0;
+  const fifth = Promise.resolve(
+    app.request(
+      new Request(`https://resolay.test${webhookPath}`, {
+        method: "POST",
+        headers: { "x-hub-signature-256": signatureOf("") },
+        body: unread.stream(),
+        duplex: "half",
+      } as RequestInit),
+    ),
+  ).then((response) => {
+    status = response.status;
+  });
+  await untilWaitingForAPlace(fifth);
+
+  await vi.advanceTimersByTimeAsync(4_999);
   expect((await send(app, "GET", "/api/v1/me", { as: owner })).status).toBe(
     200,
   );
+  expect(status).toBe(0);
+  await vi.advanceTimersByTimeAsync(1);
+  await fifth;
+  expect([status, unread.pulls]).toEqual([503, 0]);
   await gate.end("COMMIT");
 
-  expect(await Promise.all(four)).toEqual([202, 202, 202, 202]);
+  expect(await Promise.all(inWork)).toEqual([202, 202, 202, 202]);
   expect(await statusOf()).toBe(202);
 });
 
-test("a delivery whose body is not complete after 10 seconds answers 408 and leaves its place to another one", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
+test("a free place goes to the first waiting delivery whose address has fewer than two in work", async () => {
+  const setup = await serverWithWebhook();
+  const { workspace, link, statusOf } = setup;
+  await link(7, 8);
+  const gateOf = async (number: number) => {
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM pull_request WHERE number = $1 FOR UPDATE", [
+      number,
+    ]);
+    return gate;
+  };
+  const [gate7, gate8] = [await gateOf(7), await gateOf(8)];
+  const untilWaitingForAPlace = watchedPlaces();
+  const inWork = [7, 7, 8, 8].map((number) =>
+    statusOf({ peer: `192.0.2.${number}`, payload: pullDelivery(number) }),
+  );
+  inWork.forEach(settledBeforeTeardown);
+  await untilWaitingOnALock(workspace, { waiters: inWork, atLeast: 4 });
+  const ping = (peer: string) => statusOf({ event: "ping", peer });
+  let answered = false;
+  const sameAddress = ping("192.0.2.7").finally(() => {
+    answered = true;
   });
+  await untilWaitingForAPlace(sameAddress);
+  const otherAddress = ping("192.0.2.9");
+  await untilWaitingForAPlace(sameAddress, otherAddress);
+
+  await gate8.end("COMMIT");
+  expect(await otherAddress).toBe(202);
+  expect(await Promise.all(inWork.slice(2))).toEqual([202, 202]);
+  expect(answered).toBe(false);
+  await gate7.end("COMMIT");
+
+  expect(await sameAddress).toBe(202);
+  expect(await Promise.all(inWork)).toEqual([202, 202, 202, 202]);
+});
+
+test("at most eight deliveries of one address and 32 in all wait for a place, and one more answers 503 at once", async () => {
+  useFakeDeadlines();
+  const setup = await serverWithWebhook();
+  const ping = (peer: string) => setup.statusOf({ event: "ping", peer });
+  const { gate, inWork } = await deliveriesInWork(
+    setup,
+    "192.0.2.1",
+    "192.0.2.1",
+    "192.0.2.2",
+    "192.0.2.2",
+  );
+  const untilWaitingForAPlace = watchedPlaces();
+  const waiting = Array.from({ length: 8 }, () => ping("192.0.2.1"));
+  await untilWaitingForAPlace(...waiting);
+
+  expect(await ping("192.0.2.1")).toBe(503);
+  for (const peer of ["192.0.2.2", "192.0.2.3", "192.0.2.4"]) {
+    waiting.push(...Array.from({ length: 8 }, () => ping(peer)));
+  }
+  await untilWaitingForAPlace(...waiting);
+  expect(await ping("192.0.2.5")).toBe(503);
+  await gate.end("COMMIT");
+
+  expect(new Set(await Promise.all([...inWork, ...waiting]))).toEqual(
+    new Set([202]),
+  );
+});
+
+test("a delivery whose body is not complete after 10 seconds answers 408 and leaves its place to a waiting one", async () => {
+  useFakeDeadlines();
   const { app, statusOf } = await serverWithWebhook();
   const four = [
     { "content-length": "16" },
@@ -748,41 +913,40 @@ test("a delivery whose body is not complete after 10 seconds answers 408 and lea
   let answered = 0;
   for (const { status } of four) status.then(() => (answered += 1));
   await Promise.all(four.map(({ waiting }) => waiting));
+  const untilWaitingForAPlace = watchedPlaces();
 
-  expect(await statusOf()).toBe(503);
   await vi.advanceTimersByTimeAsync(9_999);
-  expect([answered, await statusOf()]).toEqual([0, 503]);
+  const fifth = statusOf();
+  await untilWaitingForAPlace(fifth);
+  expect(answered).toBe(0);
   await vi.advanceTimersByTimeAsync(1);
 
   const statuses = await Promise.all(four.map(({ status }) => status));
   expect(statuses).toEqual([408, 408, 408, 408]);
-  expect(await statusOf()).toBe(202);
+  expect(await fifth).toBe(202);
 });
 
 test.each([
   ["an IPv4 address", "192.0.2.1", "::ffff:192.0.2.1", "::ffff:192.0.2.2"],
   ["an IPv6 network", "2001:db8::1", "2001:db8::ffff:1", "2001:db8:0:1::1"],
 ])(
-  "a third delivery beside two in work from %s answers 503, and one from another address is accepted",
+  "a third delivery beside two in work from %s waits for a place, and one from another address does not",
   async (_, peer, samePeer, otherPeer) => {
-    const { workspace, link, statusOf } = await serverWithWebhook();
-    await link(7);
-    const gate = await heldTransaction(workspace);
-    await gate.query("SELECT FROM pull_request FOR UPDATE");
-    const two = [statusOf({ peer }), statusOf({ peer: samePeer })];
-    two.forEach(settledBeforeTeardown);
-    await untilWaitingOnALock(workspace, { waiters: two, atLeast: 2 });
+    const setup = await serverWithWebhook();
+    const ping = (from: string) =>
+      setup.statusOf({ event: "ping", peer: from });
+    const { gate, inWork } = await deliveriesInWork(setup, peer, samePeer);
+    const untilWaitingForAPlace = watchedPlaces();
 
-    const ping = (from: string) => statusOf({ event: "ping", peer: from });
-    expect([
-      await ping(peer),
-      await ping(samePeer),
-      await ping(otherPeer),
-    ]).toEqual([503, 503, 202]);
+    const waiting = [ping(peer), ping(samePeer)];
+    await untilWaitingForAPlace(...waiting);
+    expect(await ping(otherPeer)).toBe(202);
+    await untilWaitingForAPlace(...waiting);
     await gate.end("COMMIT");
 
-    expect(await Promise.all(two)).toEqual([202, 202]);
-    expect(await ping(peer)).toBe(202);
+    expect(await Promise.all([...inWork, ...waiting])).toEqual([
+      202, 202, 202, 202,
+    ]);
   },
 );
 
@@ -797,10 +961,7 @@ test.each(["408", "413", "a broken connection"])(
     expect(await statusOf({ peer })).toBe(202);
 
     if (end === "408") {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
+      useFakeDeadlines();
       const slow = slowDelivery(app, { "content-length": "16" }, peer);
       await slow.waiting;
       await vi.advanceTimersByTimeAsync(10_000);
@@ -1033,11 +1194,11 @@ test("a secret that GitHub confirms after a newer one stays valid beside it unti
   ]).toEqual([401, 401, 202]);
 });
 
-test("an owner who is demoted while the request for a new secret waits gives GitHub none", async () => {
+test("an owner who becomes an admin while the request for a new secret waits gives GitHub none", async () => {
   const { workspace, app, webhooks } = await serverWithWebhook();
   const olga = await addUser(workspace, "olga", "admin");
   const gate = await heldTransaction(workspace);
-  await gate.query("UPDATE app_user SET role = 'member' WHERE actor_id = $1", [
+  await gate.query("UPDATE app_user SET owner = false WHERE actor_id = $1", [
     olga.id,
   ]);
   const replacing = send(app, "POST", secretPath, { as: olga.credentials });
