@@ -111,6 +111,7 @@ import {
   visibleColumns,
   visibleTo,
 } from "./matching.ts";
+import { messageEventsOf } from "./message-events.ts";
 import { matchableOf, viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
@@ -370,14 +371,17 @@ const chatQueue: EventFedQueue = {
   prunable: finishedWithPrunedEvent(chatDelivery),
   fanOutOne: fanOutChatIntegration,
   readBatch: async (deps, claimed) => {
-    const events = await eventsOf(deps.db, claimed);
+    const events = await messageEventsOf(
+      deps.db,
+      claimed.map((delivery) => Number(delivery.key)),
+    );
     const senders = await chatSendersOf(deps.db, claimed);
     const notices = new Map<number, Promise<ChatNotice | null>>();
     const noticeOf = (seq: number): Promise<ChatNotice | null> | undefined => {
-      const row = events.get(seq)?.row;
-      if (!row) return undefined;
+      const queued = events.get(seq);
+      if (!queued) return undefined;
       const notice =
-        notices.get(seq) ?? chatNoticeOf(deps.db, deps.publicUrl, row);
+        notices.get(seq) ?? chatNoticeOf(deps.db, deps.publicUrl, queued);
       notices.set(seq, notice);
       return notice;
     };
