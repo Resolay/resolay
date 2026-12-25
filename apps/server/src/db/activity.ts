@@ -62,8 +62,31 @@ const storedInstant = z.iso
     (at) =>
       !at.startsWith("0000-") && /T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(at),
   );
-const markdown = new MarkdownIt({ html: true });
 const parsedLength = 800;
+const tableTokenLimit = 2_000;
+const quoteLineLimit = 1_000;
+const commentOrTag =
+  /<!--[\s\S]*?-->|<\/?[a-z][a-z0-9-]*(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/iy;
+const markdown = new MarkdownIt({ maxNesting: 20 });
+markdown.inline.ruler.at("html_inline", (state) => {
+  if (state.src[state.pos] !== "<") return false;
+  commentOrTag.lastIndex = state.pos;
+  if (!commentOrTag.test(state.src)) return false;
+  state.pos = commentOrTag.lastIndex;
+  return true;
+});
+markdown.block.ruler.push(
+  "end_table_or_quote",
+  ({ parentType, tokens, env }, _line, _end, silent) => {
+    if (!silent) return false;
+    if (parentType === "table") return tokens.length > tableTokenLimit;
+    if (parentType !== "blockquote") return false;
+    const quoteLines = Number(env.quoteLines ?? 0) + 1;
+    env.quoteLines = quoteLines;
+    return quoteLines > quoteLineLimit;
+  },
+  { alt: ["blockquote"] },
+);
 type Token = ReturnType<typeof markdown.parse>[number];
 const statusChanged = sql`${taskChange.changes} ? 'statusId'`;
 const assignmentChanged = sql`${taskChange.changes} ?| array['assigneeId', 'delegateId']`;
@@ -96,8 +119,6 @@ function blockText(token: Token): string {
     case "fence":
     case "code_block":
       return token.content;
-    case "html_block":
-      return token.content.replace(/<!--[\s\S]*?-->|<[^>]*>/g, " ");
     default:
       return "";
   }
