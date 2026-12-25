@@ -48,6 +48,28 @@ async function events(workspace: Workspace, types: string) {
 }
 
 describe("projects", () => {
+  test("a NUL character in a project name or a task search gets 400 validation that names the body or the query", async () => {
+    const workspace = await setUpWorkspace();
+    const as = workspace.admin;
+    const created = await send(workspace.app, "POST", "/api/v1/projects", {
+      as,
+      body: { key: "ENG", name: "a\0b" },
+    });
+    const searched = await send(workspace.app, "GET", "/api/v1/tasks?q=a%00b", {
+      as,
+    });
+    for (const [sent, part] of [
+      [created, "body"],
+      [searched, "query"],
+    ] as const) {
+      expect(sent.status).toBe(400);
+      expect(sent.body).toMatchObject({
+        type: "urn:resolay:problem:validation",
+        errors: [{ in: part, detail: "Text cannot hold a NUL character." }],
+      });
+    }
+  });
+
   test("any user creates a project, becomes its admin, and gets the default statuses", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");

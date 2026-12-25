@@ -47,6 +47,7 @@ import {
 import { queryFailure } from "../db/query-failure.ts";
 import {
   actor,
+  agent,
   authAudit,
   chatDelivery,
   chatIntegration,
@@ -87,7 +88,7 @@ import {
 import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
 import { open, openedOrNull, type SecretKey } from "../secret-box.ts";
-import type { EgressAllowList } from "./egress.ts";
+import { type EgressAllowList, personAsking } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
 import {
@@ -165,6 +166,7 @@ export function nextAttemptDelaySeconds(
 type ClaimedDelivery = {
   owner_id: string;
   limit_key: string;
+  person: string | null;
   key: string;
   prev_seq: string | null;
   attempt: number;
@@ -218,6 +220,7 @@ function hiddenFrom(reader: Viewer, queued: QueuedEvent): boolean {
 
 type Receiver = {
   table: PgTable & { id: PgColumn };
+  accountColumn: PgColumn;
   disabledColumn: PgColumn | null;
   destination?: Record<string, PgColumn>;
   disable(
@@ -286,6 +289,7 @@ const webhookQueue: EventFedQueue = {
   },
   receiver: {
     table: webhookSubscription,
+    accountColumn: webhookSubscription.ownerId,
     disabledColumn: webhookSubscription.disabledReason,
     destination: {
       url: webhookSubscription.url,
@@ -347,6 +351,7 @@ const chatRules = {
   prepare: everyPass,
   receiver: {
     table: chatIntegration,
+    accountColumn: chatIntegration.createdById,
     disabledColumn: chatIntegration.disabledReason,
     destination: { url: chatIntegration.url },
     disable: async (tx, ownerId, reason) => {
@@ -702,6 +707,7 @@ const pushRules = {
   },
   receiver: {
     table: pushSubscription,
+    accountColumn: pushSubscription.userId,
     disabledColumn: null,
     disable: async (tx, subscriptionId) => {
       await tx
@@ -986,6 +992,13 @@ async function claimDue(
   const key = queue.keyColumn;
   const state = queue.deliveries.state;
   const limitKey = queue.limitKey ?? sql`${owner}`;
+  const { receiver } = queue;
+  const person = receiver
+    ? sql`(SELECT coalesce(${agent.ownerId}, ${receiver.accountColumn})
+        FROM ${receiver.table}
+        LEFT JOIN ${agent} ON ${agent.actorId} = ${receiver.accountColumn}
+        WHERE ${receiver.table.id} = ${owner})`
+    : sql`NULL`;
   const claim = sql`
     WITH ranked AS (
       SELECT ${owner} AS owner_id, ${key} AS key, next_attempt_at,
@@ -1010,6 +1023,7 @@ async function claimDue(
     WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
       AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
     RETURNING ${owner} AS owner_id, ${key} AS key, chosen.limit_key,
+      ${person} AS person,
       ${queue.prevSeqColumn} AS prev_seq, attempt,
       next_attempt_at::text AS claimed_until`;
   const result =
@@ -1075,7 +1089,9 @@ async function startDueOf(
   const batch = queue.readBatch(pass, claimed);
   for (const delivery of claimed) {
     const sent = batch
-      .then((send) => send(delivery))
+      .then((send) =>
+        personAsking.run(delivery.person ?? undefined, () => send(delivery)),
+      )
       .catch(async (error: unknown) => {
         if (queue === webhookQueue) {
           process.stderr.write(
@@ -1447,19 +1463,19 @@ export async function startDispatcher(
     notified = true;
   };
   let listener: pg.PoolClient | null = null;
+  const loseListener = (error: unknown) => {
+    process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+    listener?.off("error", loseListener).release(true);
+    listener = null;
+  };
   const listen = async () => {
     try {
-      const client = await pool.connect();
-      client.on("notification", () => wake());
-      client.on("error", (error) => {
-        process.stderr.write(`dispatcher listener: ${String(error)}\n`);
-        if (listener === client) listener = null;
-        client.release(error);
-      });
-      await client.query(`LISTEN ${eventsChannel}`);
-      listener = client;
+      listener = await pool.connect();
+      listener.on("notification", () => wake());
+      listener.on("error", loseListener);
+      await listener.query(`LISTEN ${eventsChannel}`);
     } catch (error) {
-      process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+      loseListener(error);
     }
   };
   await listen();
@@ -1503,7 +1519,7 @@ export async function startDispatcher(
     running = false;
     wake();
     await loop;
-    listener?.release();
+    listener?.off("error", loseListener).release();
     await Promise.allSettled(inFlight.keys());
   };
 }

@@ -28,7 +28,9 @@ function appSchemeOf(url: URL): string | null {
 }
 
 export function redirectTargetOf(value: string): RedirectTarget | null {
-  if (value.includes("#") || !URL.canParse(value)) return null;
+  if (value.includes("#") || value.includes("\0") || !URL.canParse(value)) {
+    return null;
+  }
   const url = new URL(value);
   const appScheme = appSchemeOf(url);
   const loopback = isLoopback(url);
