@@ -64,6 +64,23 @@ function signatureOf(body: string, secret = firstSecret) {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 }
 
+function watchedBody() {
+  const watched = {
+    pulls: 0,
+    stream: () =>
+      new ReadableStream(
+        {
+          pull: (controller) => {
+            watched.pulls += 1;
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+  };
+  return watched;
+}
+
 async function serverWithWebhook() {
   const workspace = await setUpWorkspace();
   const clock = { ahead: 0 };
@@ -440,13 +457,13 @@ test.each(["repository", "installation", "installation_repositories"])(
 
 test("a request without a connection answers 404, one without a signature in GitHub's form 401, and neither is read", async () => {
   const { workspace, app, statusOf } = await serverWithWebhook();
-  const read = vi.fn();
+  const unread = watchedBody();
   const post = (headers: Record<string, string>) =>
     app.request(
       new Request(`https://resolay.test${webhookPath}`, {
         method: "POST",
         headers,
-        body: new ReadableStream({ pull: read }, { highWaterMark: 0 }),
+        body: unread.stream(),
         duplex: "half",
       } as RequestInit),
     );
@@ -467,7 +484,7 @@ test("a request without a connection answers 404, one without a signature in Git
   const absent = await post({ "x-hub-signature-256": signature });
 
   expect(absent.status).toBe(404);
-  expect(read).not.toHaveBeenCalled();
+  expect(unread.pulls).toBe(0);
   expect(await statusOf()).toBe(404);
 });
 
@@ -517,12 +534,12 @@ test("after 60 wrong signatures in an hour an address gets 429 before its body i
     expect(await statusOf(wrong)).toBe(401);
     if (sent % 20 === 0) expect(await statusOf()).toBe(202);
   }
-  const read = vi.fn();
+  const unread = watchedBody();
   const refused = await app.request(
     new Request(`https://resolay.test${webhookPath}`, {
       method: "POST",
       headers: { "x-hub-signature-256": signatureOf("") },
-      body: new ReadableStream({ pull: read }, { highWaterMark: 0 }),
+      body: unread.stream(),
       duplex: "half",
     } as RequestInit),
     undefined,
@@ -530,7 +547,7 @@ test("after 60 wrong signatures in an hour an address gets 429 before its body i
   );
 
   expect(refused.status).toBe(429);
-  expect(read).not.toHaveBeenCalled();
+  expect(unread.pulls).toBe(0);
   expect(await statusOf()).toBe(429);
   expect(await statusOf({ peer: "140.82.112.10" })).toBe(202);
   clock.ahead += hour;
