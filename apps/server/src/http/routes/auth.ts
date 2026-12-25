@@ -15,7 +15,9 @@ import {
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { audit } from "../../auth/audit.ts";
+import { knownBrowserCookieName } from "../../auth/known-browsers.ts";
 import {
   passwordHashForUnknownUser,
   verifyPassword,
@@ -23,6 +25,7 @@ import {
 import {
   type ClientInfo,
   endSession,
+  type StartedSession,
   startSession,
 } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
@@ -61,7 +64,7 @@ import {
   authorize,
   clearSessionCookie,
   clientInfo,
-  setSessionCookie,
+  setSignInCookies,
 } from "../caller.ts";
 import { problem } from "../problem.ts";
 
@@ -69,7 +72,7 @@ type LoginAttempt =
   | { outcome: "blocked"; blockedFor: number }
   | { outcome: "invalid" }
   | { outcome: "totp-required" }
-  | { outcome: "signed-in"; user: User; sessionId: string };
+  | { outcome: "signed-in"; user: User; session: StartedSession };
 
 type LoginAccount = UserRow & { passwordHash: string | null };
 
@@ -177,7 +180,7 @@ function loginAuditOf(verdict: LoginVerdict) {
 
 type SignInLinkAttempt =
   | { outcome: "unusable" }
-  | { outcome: "signed-in"; user: User; sessionId: string };
+  | { outcome: "signed-in"; user: User; session: StartedSession };
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -228,10 +231,10 @@ export function registerAuthRoutes(
         c.header("retry-after", String(result.blockedFor));
         return problem(c, "too-many-attempts");
       case "complete": {
-        if (result.sessionId === null) {
+        if (result.session === null) {
           throw new Error("Web setup must create a session");
         }
-        setSessionCookie(c, result.sessionId, publicUrl);
+        setSignInCookies(c, result.session, publicUrl);
         return c.json(result.user, 201);
       }
     }
@@ -273,16 +276,22 @@ export function registerAuthRoutes(
       }
       switch (verdict.outcome) {
         case "success": {
-          const sessionId = await startSession(
+          const session = await startSession(
             tx,
             verdict.account.id,
             client,
             "password",
+            {
+              sentCookie: getCookie(
+                c,
+                knownBrowserCookieName(verdict.account.id),
+              ),
+            },
           );
           return {
             outcome: "signed-in",
             user: toUser(verdict.account),
-            sessionId,
+            session,
           };
         }
         case "blocked":
@@ -302,7 +311,7 @@ export function registerAuthRoutes(
       case "totp-required":
         return problem(c, "totp-required");
       case "signed-in":
-        setSessionCookie(c, attempt.sessionId, publicUrl);
+        setSignInCookies(c, attempt.session, publicUrl);
         return c.json(attempt.user, 200);
     }
   });
@@ -326,21 +335,16 @@ export function registerAuthRoutes(
         const used = await useSignInLink(tx, token);
         await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
-        const sessionId = await startSession(
-          tx,
-          used.account.id,
-          client,
-          "link",
-        );
+        const session = await startSession(tx, used.account.id, client, "link");
         return {
           outcome: "signed-in",
           user: toUser(used.account),
-          sessionId,
+          session,
         };
       },
     );
     if (attempt.outcome === "unusable") return problem(c, "not-found");
-    setSessionCookie(c, attempt.sessionId, publicUrl);
+    setSignInCookies(c, attempt.session, publicUrl);
     return c.json(attempt.user, 200);
   };
   app.openapi(signInWithLinkRoute, (c) =>

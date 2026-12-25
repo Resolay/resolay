@@ -18,15 +18,13 @@ import {
   count,
   desc,
   eq,
-  exists,
   inArray,
   isNotNull,
   isNull,
   lt,
-  or,
   sql,
 } from "drizzle-orm";
-import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
+import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
@@ -39,7 +37,7 @@ import {
   type Transaction,
 } from "./client.ts";
 import { lockActor, lockTaskGraph } from "./locks.ts";
-import { projectFor, projectKeyIs, reachesEveryTeam } from "./projects.ts";
+import { projectFor, projectKeyIs, readsTeam } from "./projects.ts";
 import {
   outcome,
   outcomeTeam,
@@ -48,7 +46,7 @@ import {
   status,
   task,
 } from "./schema.ts";
-import { findUser } from "./users.ts";
+import { findUserRow, toUser } from "./users.ts";
 
 type Row = typeof outcome.$inferSelect;
 type AccessRefusal = { problem: "forbidden" | "not-found" };
@@ -66,10 +64,11 @@ export async function callerInSnapshot<C extends Reader>(
   caller: C,
 ): Promise<C | null> {
   const { id, kind } = caller.actor;
+  const user = kind === "human" ? await findUserRow(tx, id) : null;
   const actor =
-    kind === "human" ? await findUser(tx, id) : await findAgent(tx, id);
+    kind === "human" ? user && toUser(user) : await findAgent(tx, id);
   if (!actor || actor.deactivatedAt) return null;
-  return { ...caller, actor };
+  return { ...caller, actor, owner: caller.owner && user?.owner === true };
 }
 
 const zero: TaskCounts = {
@@ -84,27 +83,6 @@ const zero: TaskCounts = {
 function progress({ backlog, unstarted, started, completed }: TaskCounts) {
   const total = backlog + unstarted + started + completed;
   return total === 0 ? null : (completed + started / 4) / total;
-}
-
-function visibleTeams(
-  db: Queryable,
-  caller: Caller,
-  column: typeof outcomeTeam.teamId | typeof project.id,
-  mode: "read" | "lock" = "read",
-) {
-  const membership = db
-    .select({ id: projectMember.projectId })
-    .from(projectMember)
-    .where(
-      and(
-        eq(projectMember.actorId, caller.actor.id),
-        eq(projectMember.projectId, column),
-      ),
-    );
-  return or(
-    reachesEveryTeam(caller),
-    exists(mode === "lock" ? membership.for("key share") : membership),
-  );
 }
 
 async function withTotals(
@@ -139,7 +117,7 @@ async function withTotals(
           outcomeTeam.outcomeId,
           rows.map((row) => row.id),
         ),
-        visibleTeams(db, caller, outcomeTeam.teamId),
+        readsTeam(caller, outcomeTeam.teamId),
       ),
     )
     .groupBy(outcomeTeam.outcomeId, project.id, status.type)
@@ -226,7 +204,7 @@ async function outcomePage(
     );
     if (
       "problem" in lookup ||
-      (!lookup.found.myRole && !actsAsWorkspaceAdmin(caller))
+      (!lookup.found.myRole && !actsAsWorkspaceOwner(caller))
     )
       return { problem: "not-found" } as const;
     teamId = lookup.found.row.id;
@@ -236,7 +214,7 @@ async function outcomePage(
     .from(outcomeTeam)
     .where(
       and(
-        visibleTeams(db, caller, outcomeTeam.teamId),
+        readsTeam(caller, outcomeTeam.teamId),
         teamId && eq(outcomeTeam.teamId, teamId),
       ),
     );
@@ -273,10 +251,7 @@ async function canNameTeams(
     .select({ id: project.id })
     .from(project)
     .where(
-      and(
-        inArray(project.id, [...ids]),
-        visibleTeams(tx, caller, project.id, mode),
-      ),
+      and(inArray(project.id, [...ids]), readsTeam(caller, project.id, mode)),
     );
   return rows.length === ids.size;
 }
@@ -374,7 +349,7 @@ export async function participatingTeams(
     .where(
       and(
         eq(outcomeTeam.outcomeId, id),
-        visibleTeams(tx, caller, outcomeTeam.teamId, mode),
+        readsTeam(caller, outcomeTeam.teamId, mode),
       ),
     );
   return new Set(rows.map((row) => row.id));
@@ -388,7 +363,7 @@ export async function canReplayOutcome(
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
     if (!caller) return false;
-    if (actsAsWorkspaceAdmin(caller)) return true;
+    if (actsAsWorkspaceOwner(caller)) return true;
     const visible = await participatingTeams(tx, caller, created.id, "read");
     if (!visible.size) return false;
     return canNameTeams(

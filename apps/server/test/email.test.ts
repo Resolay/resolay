@@ -40,6 +40,7 @@ import {
 } from "../src/events/dispatcher.ts";
 import { fanOutEventsAfter, inboxCap } from "../src/events/inbox.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
+import { storeAsAdminNotOwner } from "./admin-not-owner.ts";
 import {
   appFor,
   type Credentials,
@@ -837,6 +838,27 @@ describe("a send re-reads the notifications", () => {
       ]);
     },
   );
+
+  test("a digest for a workspace admin who is not an owner and has left the team sends nothing", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    await assignToBob(team, "Alpha");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    await storeAsAdminNotOwner(workspace, bob.id);
+    await act(
+      workspace,
+      workspace.admin,
+      "DELETE",
+      `/api/v1/teams/ENG/members/${bob.id}`,
+    );
+    await sendDue(deps);
+    expect(receiver.dataAttempts()).toBe(0);
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "dead", lastError: "nothing-to-send" },
+    ]);
+  });
 
   test("a digest whose notifications were all read before the send sends nothing, and is not retried", async () => {
     const { workspace, project, ada, bob, receiver, dispatcher } =

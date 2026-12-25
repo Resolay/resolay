@@ -104,6 +104,9 @@ async function setup() {
       })) as { id: string }
     ).id,
   };
+  await act(workspace, workspace.admin, "PATCH", "/api/v1/workspace", {
+    teamCreation: "admins",
+  });
   const stored = async () => {
     const { rows } = await workspace.pool.query(
       writtenTables
@@ -128,6 +131,13 @@ type Write = [
 ];
 
 const writes: Write[] = [
+  [
+    "creating a Team",
+    403,
+    "POST",
+    () => "teams",
+    () => ({ name: "Operations", key: "OPS" }),
+  ],
   [
     "renaming a Team",
     404,

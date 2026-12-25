@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { actsAsWorkspaceAdmin } from "../auth/scopes.ts";
+import { actsAsWorkspaceAdmin, actsAsWorkspaceOwner } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
 import {
   actor,
@@ -17,6 +17,7 @@ export async function viewerOf(
   const [found] = await db
     .select({
       role: appUser.role,
+      owner: appUser.owner,
       kind: actor.kind,
       deactivatedAt: actor.deactivatedAt,
     })
@@ -31,6 +32,7 @@ export async function viewerOf(
     id: actorId,
     active: found !== undefined && found.deactivatedAt === null,
     isAdmin: found?.role === "admin",
+    isOwner: found?.owner === true,
     isAgent: found?.kind === "agent",
     projectIds: new Set(memberships.map((row) => row.projectId)),
   };
@@ -58,5 +60,9 @@ export async function viewerOfCaller(
   caller: Caller,
 ): Promise<Viewer> {
   const viewer = await viewerOf(db, caller.actor.id);
-  return { ...viewer, isAdmin: viewer.isAdmin && actsAsWorkspaceAdmin(caller) };
+  return {
+    ...viewer,
+    isAdmin: viewer.isAdmin && actsAsWorkspaceAdmin(caller),
+    isOwner: viewer.isOwner && actsAsWorkspaceOwner(caller),
+  };
 }
