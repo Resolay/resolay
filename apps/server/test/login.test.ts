@@ -1,7 +1,10 @@
 import { User } from "@resolay/schema";
 import { describe, expect, test, vi } from "vitest";
 import { passwordHashOptions, verifyPassword } from "../src/auth/secrets.ts";
-import { failureLimits } from "../src/auth/throttle.ts";
+import {
+  signInFailureLimit as failureLimit,
+  signInFailureWindowMinutes as windowMinutes,
+} from "../src/auth/throttle.ts";
 import {
   appFor,
   type Credentials,
@@ -28,8 +31,6 @@ vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
     await importOriginal<typeof import("../src/auth/secrets.ts")>();
   return { ...secrets, verifyPassword: vi.fn(secrets.verifyPassword) };
 });
-
-const failureLimit = failureLimits["account-ip"];
 
 const login = (email: string, password: string) => ({
   body: { email, password },
@@ -93,7 +94,7 @@ describe("password sign-in", () => {
     expect(rows[0].n).toBe(failureLimit);
   });
 
-  test(`after ${failureLimit} failures in 15 minutes even the right password is refused with Retry-After`, async () => {
+  test(`after ${failureLimit} failures in ${windowMinutes} minutes even the right password is refused with Retry-After`, async () => {
     const { app } = await setUpWorkspace();
     for (let attempt = 0; attempt < failureLimit; attempt++) {
       const sent = await send(
@@ -112,11 +113,11 @@ describe("password sign-in", () => {
     );
     expect(blocked.status).toBe(429);
     const retryAfter = Number(blocked.headers.get("retry-after"));
-    expect(retryAfter).toBeGreaterThan(14 * 60);
-    expect(retryAfter).toBeLessThanOrEqual(15 * 60);
+    expect(retryAfter).toBeGreaterThan((windowMinutes - 1) * 60);
+    expect(retryAfter).toBeLessThanOrEqual(windowMinutes * 60);
   });
 
-  test("failures older than 15 minutes no longer block", async () => {
+  test(`failures older than ${windowMinutes} minutes no longer block`, async () => {
     const { app, pool } = await setUpWorkspace();
     for (let attempt = 0; attempt < failureLimit; attempt++) {
       await send(
@@ -126,7 +127,10 @@ describe("password sign-in", () => {
         login("root@example.com", "wrong password"),
       );
     }
-    await pool.query("UPDATE auth_audit SET at = at - interval '16 minutes'");
+    await pool.query(
+      "UPDATE auth_audit SET at = at - make_interval(mins => $1)",
+      [windowMinutes + 1],
+    );
     const sent = await send(
       app,
       "POST",

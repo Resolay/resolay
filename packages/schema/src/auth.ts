@@ -150,7 +150,7 @@ export const loginRoute = createRoute({
     ),
     403: problemResponse("The origin does not match."),
     429: retryAfterProblemResponse(
-      "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header.",
+      "Too many failed sign-ins for this email, from this address, or with this known browser cookie. Retry after the `Retry-After` header. `detail` says how many minutes that is.",
     ),
   },
 });

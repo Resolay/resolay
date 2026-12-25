@@ -18,6 +18,8 @@ import {
   failureLimits,
   failureWindowMinutes,
   lockAccountFailureLimit,
+  signInFailureLimit,
+  signInFailureWindowMinutes,
 } from "../src/auth/throttle.ts";
 import {
   base32Decode,
@@ -1530,7 +1532,7 @@ describe("the limit on wrong codes and wrong passwords for one account", () => {
   });
 
   test(
-    "the eleventh wrong code within 15 minutes, each from a different address, answers 429 even when it is right, totp-required answers do not count, and the account signs in again once the window has passed",
+    `the wrong code after ${signInFailureLimit} within ${signInFailureWindowMinutes} minutes at sign-in, each from a different address, answers 429 even when it is right, as does the right password alone, totp-required answers do not count, and the account signs in again once the window has passed`,
     slow,
     async () => {
       const workspace = await clockedWorkspace();
@@ -1543,7 +1545,7 @@ describe("the limit on wrong codes and wrong passwords for one account", () => {
       const wrong = wrongCode(secret, workspace.clock.now);
       const right = codeAt(secret, workspace.clock.now);
 
-      for (let n = 0; n < accountFailureLimit; n++) {
+      for (let n = 0; n < signInFailureLimit; n++) {
         refusedWith(
           await signIn(workspace.app, root, visitor(100 + n)),
           401,
@@ -1559,23 +1561,23 @@ describe("the limit on wrong codes and wrong passwords for one account", () => {
         await signIn(
           workspace.app,
           { ...root, code: right },
-          visitor(accountFailureLimit),
+          visitor(signInFailureLimit),
         ),
       );
       expect(await lastLoginRow(workspace, root.email)).toEqual({
         outcome: "denied",
-        user_id: await adminId(workspace),
+        user_id: null,
         detail: {
           email: root.email,
           reason: "too-many-attempts",
-          limit: "account-totp",
+          limit: "account",
         },
       });
-      refusedWith(await signIn(workspace.app, root), 401, "totp-required");
+      blocked(await signIn(workspace.app, root));
 
       await workspace.pool.query(
         "UPDATE auth_audit SET at = at - make_interval(mins => $1)",
-        [failureWindowMinutes],
+        [signInFailureWindowMinutes],
       );
       const signedIn = await signIn(workspace.app, { ...root, code: right });
       expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
@@ -1583,7 +1585,7 @@ describe("the limit on wrong codes and wrong passwords for one account", () => {
   );
 
   test(
-    "wrong codes at turning off, at regenerating, and at sign-in count toward one limit, which then refuses a right code at each of them",
+    "wrong codes at turning off and at regenerating count toward one limit, which then refuses a right code at each of them, while wrong codes at sign-in do not count toward it and it refuses no sign-in",
     slow,
     async () => {
       const workspace = await clockedWorkspace();
@@ -1605,19 +1607,24 @@ describe("the limit on wrong codes and wrong passwords for one account", () => {
           as: mia.credentials,
           body: { code },
         });
-      const attempts = [
-        turnOff,
-        regenerate,
-        (code: string) => signIn(workspace.app, { ...mias, code }),
-      ];
       const wrong = wrongCode(secret, workspace.clock.now);
+      for (let n = 0; n < signInFailureLimit - 1; n++) {
+        refusedWith(
+          await signIn(workspace.app, { ...mias, code: wrong }),
+          401,
+          "invalid-credentials",
+        );
+      }
       for (let n = 0; n < accountFailureLimit; n++) {
-        const attempt = attempts[n % attempts.length] ?? turnOff;
+        const attempt = n % 2 === 0 ? turnOff : regenerate;
         refusedWith(await attempt(wrong), 401, "invalid-credentials");
       }
 
       const right = codeAt(secret, workspace.clock.now);
-      for (const attempt of attempts) blocked(await attempt(right));
+      for (const attempt of [turnOff, regenerate])
+        blocked(await attempt(right));
+      const signedIn = await signIn(workspace.app, { ...mias, code: right });
+      expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
       expect(await totpStatus(workspace, mia.credentials)).toMatchObject({
         enabled: true,
         recoveryCodesRemaining: recoveryCodeCount,

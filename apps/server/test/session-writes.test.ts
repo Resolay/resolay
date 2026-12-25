@@ -690,8 +690,13 @@ describe("turning password sign-in off ends the sessions that a password opened"
     };
     const register = async (tx: Transaction) =>
       (await registerPushSubscription(tx, secretKey, subscriber, request)).kind;
-    const turnOff = (tx: Transaction) =>
-      applyPasswordSignIn(tx, false, { userId: ona.id, client: noClient });
+    const turnOff = async (tx: Transaction) => {
+      await lockPasswordSignIn(tx);
+      return applyPasswordSignIn(tx, false, {
+        userId: ona.id,
+        client: noClient,
+      });
+    };
     const inItsOwnTransaction = <Result>(
       write: (tx: Transaction) => Promise<Result>,
     ) => database(workspace.pool).transaction(write);
