@@ -129,6 +129,10 @@ export const inventory = {
     actions: ["beginPass", "claimDue", "finishSend"],
     invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
   },
+  "inbox-restore": {
+    actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
+    invariants: ["restoreMatchesArchive"],
+  },
   inbox: {
     actions: [
       "appendEvent",
@@ -568,6 +572,11 @@ export const checks = {
   "formal/in-flight.tla.ts": {
     inventory: inventory["in-flight"],
     minimumStates: 170,
+    singleWorker: true,
+  },
+  "formal/inbox-restore.tla.ts": {
+    inventory: inventory["inbox-restore"],
+    minimumStates: 330,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
@@ -1083,6 +1092,12 @@ export const checks = {
     'beginPass claimDue finishSend("quiet") beginPass claimDue',
     valueIs("sending", 2, "slow"),
     valueIs("sending", 2, "quiet"),
+  ),
+  "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
+    "inbox-restore",
+    "restoreMatchesArchive",
+    "arrive arrive viewGroup archiveViewed restore(0)",
+    valueIs("wrongRestore", true),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
