@@ -11,7 +11,7 @@ import {
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import { isUniqueViolation, one, type Transaction } from "../../db/client.ts";
-import { lockTaskGraph } from "../../db/locks.ts";
+import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   type ProjectRefusal,
   projectFor,
@@ -164,6 +164,7 @@ export function registerStatusRoutes(
         const { result } = await transactWithEvents<ProjectRefusal | Status>(
           db,
           async (tx) => {
+            await holdCallerRole(tx, auth.caller);
             const lookup = await projectFor(
               tx,
               auth.caller,
@@ -212,6 +213,7 @@ export function registerStatusRoutes(
       const { result } = await transactWithEvents<ProjectRefusal | Status>(
         db,
         async (tx) => {
+          await holdCallerRole(tx, auth.caller);
           const found = await lockedStatuses(tx, auth.caller, id);
           if ("problem" in found) return { result: found, events: [] };
           const { target, all } = found;
@@ -252,6 +254,7 @@ export function registerStatusRoutes(
       | { problem: "invalid-move-target" | "last-status-of-type" }
       | null
     >(db, async (tx) => {
+      await holdCallerRole(tx, auth.caller);
       await lockTaskGraph(tx);
       const found = await lockedStatuses(tx, auth.caller, id);
       if ("problem" in found) return { result: found, events: [] };

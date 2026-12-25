@@ -20,6 +20,7 @@ import {
 } from "../domain/comments.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Queryable, Transaction } from "./client.ts";
+import { holdCallerRole } from "./locks.ts";
 import { comment, task } from "./schema.ts";
 import { locateTask, resolveMentions, visibleTo } from "./tasks.ts";
 
@@ -84,6 +85,7 @@ export async function addComment(
   request: CreateComment,
 ): Promise<Refusable<CommentWrite, CommentRefusal | NotFound>> {
   const by = caller.actor;
+  await holdCallerRole(tx, caller);
   const located = await locateTask(tx, caller, ref, "share");
   if (!located) return { refusal: { problem: "not-found" } };
   const [parent] =
@@ -119,6 +121,7 @@ async function lockVisibleComment(
   reader: Reader,
   id: CommentId,
 ): Promise<{ stored: Comment; projectId: ProjectId } | null> {
+  await holdCallerRole(tx, reader);
   const [row] = await tx
     .select({ comment, projectId: task.projectId })
     .from(comment)
