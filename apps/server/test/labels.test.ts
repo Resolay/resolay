@@ -5,8 +5,8 @@ import {
   page,
   TimelineItem,
 } from "@resolay/schema";
-import { describe, expect, test, vi } from "vitest";
-import { readAsAdminNotOwner } from "./admin-not-owner.ts";
+import { describe, expect, test } from "vitest";
+import { storeAsAdminNotOwner } from "./admin-not-owner.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addUser,
@@ -26,12 +26,6 @@ import {
   storedRows,
   taskAction,
 } from "./task-fixtures.ts";
-
-vi.mock("../src/db/users.ts", async (importOriginal) =>
-  (await import("./admin-not-owner.ts")).withoutOwnerFlag(
-    await importOriginal(),
-  ),
-);
 
 async function createGroup(
   workspace: Workspace,
@@ -802,7 +796,7 @@ describe("converting project labels into a workspace-wide label", () => {
 
   test("labels-would-share-group names the tasks the caller can read and counts the others", async () => {
     const { workspace, ada, eng, ops, task } = await twoProjects();
-    readAsAdminNotOwner(ada.id);
+    await storeAsAdminNotOwner(workspace, ada.id);
     await setMember(workspace, "ENG", ada.id);
     const size = await createGroup(workspace, workspace.admin, {
       name: "Size",
@@ -837,7 +831,7 @@ describe("converting project labels into a workspace-wide label", () => {
   test("replaceProjectLabels is refused until the caller can manage each team whose label it converts", async () => {
     const { workspace, ada, eng, ops, projectLabel, createWide, labelIdsOf } =
       await twoProjects();
-    readAsAdminNotOwner(ada.id);
+    await storeAsAdminNotOwner(workspace, ada.id);
     await setMember(workspace, "ENG", ada.id);
     const engBug = await projectLabel(eng.id, "bug");
     const opsBug = await projectLabel(ops.id, "bug");

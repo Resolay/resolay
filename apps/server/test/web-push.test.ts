@@ -22,6 +22,7 @@ import {
 import { pushPayloadJson } from "../src/push/send.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
+import { storeAsAdminNotOwner } from "./admin-not-owner.ts";
 import { dispatcherFor, publicUrl } from "./client.ts";
 import {
   expectExpiredClaimIgnored,
@@ -393,6 +394,19 @@ describe("a send re-reads the notification", () => {
           await patchTask(workspace, workspace.admin, "ENG-1", {
             projectId: ops.id,
           }),
+        );
+      },
+      "task-not-visible",
+    ],
+    [
+      "of a workspace admin who is not an owner and has left the team",
+      async ({ workspace, bob }) => {
+        await storeAsAdminNotOwner(workspace, bob.id);
+        await act(
+          workspace,
+          workspace.admin,
+          "DELETE",
+          `/api/v1/teams/ENG/members/${bob.id}`,
         );
       },
       "task-not-visible",

@@ -1,17 +1,23 @@
-import type * as Users from "../src/db/users.ts";
+import { addUser, type Workspace } from "./fixtures.ts";
 
-const notOwners = new Set<string>();
-
-export function readAsAdminNotOwner(...ids: string[]): void {
-  for (const id of ids) notOwners.add(id);
+export async function storeAsAdminNotOwner(
+  { pool }: Workspace,
+  id: string,
+): Promise<void> {
+  for (const change of ["DROP EXPRESSION IF EXISTS", "SET DEFAULT false"]) {
+    await pool.query(`ALTER TABLE app_user ALTER COLUMN owner ${change}`);
+  }
+  await pool.query(
+    "UPDATE app_user SET role = 'admin', owner = false WHERE actor_id = $1",
+    [id],
+  );
 }
 
-export function withoutOwnerFlag(users: typeof Users): typeof Users {
-  return {
-    ...users,
-    findUserRow: async (db, id) => {
-      const row = await users.findUserRow(db, id);
-      return row && notOwners.has(id) ? { ...row, owner: false } : row;
-    },
-  };
+export async function adminWhoIsNotAnOwner(
+  workspace: Workspace,
+  handle: string,
+) {
+  const admin = await addUser(workspace, handle, "admin");
+  await storeAsAdminNotOwner(workspace, admin.id);
+  return admin;
 }

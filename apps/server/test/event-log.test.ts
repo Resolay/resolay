@@ -5,7 +5,7 @@ import {
   page,
   TaskWriteResult,
 } from "@resolay/schema";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { dispatchOnce, pruneExpired } from "../src/events/dispatcher.ts";
 import {
@@ -14,7 +14,7 @@ import {
   transactWithEvents,
 } from "../src/events/log.ts";
 import { unknownCursor } from "../src/http/pagination.ts";
-import { readAsAdminNotOwner } from "./admin-not-owner.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
@@ -40,12 +40,6 @@ import {
   person,
   refused,
 } from "./task-fixtures.ts";
-
-vi.mock("../src/db/users.ts", async (importOriginal) =>
-  (await import("./admin-not-owner.ts")).withoutOwnerFlag(
-    await importOriginal(),
-  ),
-);
 
 async function appendPings(workspace: Workspace, count: number) {
   const db = database(workspace.pool);
@@ -572,8 +566,7 @@ describe("GET /connection-events", () => {
 
   test("an admin who is not an owner lists only the events of tasks they can read, and an owner lists every event", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
-    const ada = await addUser(workspace, "ada", "admin");
-    readAsAdminNotOwner(ada.id);
+    const ada = await adminWhoIsNotAnOwner(workspace, "ada");
     await setMember(workspace, "ENG", ada.id);
     const ops = await createProject(workspace, mia.credentials, "OPS");
     const save = async (projectId: string, title: string) =>
