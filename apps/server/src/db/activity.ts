@@ -124,16 +124,24 @@ function blockText(token: Token): string {
   }
 }
 
+const cutLink = /!?\[([^[\]]*)(?:\](?:\([^)]*|\[[^\]]*)?)?$/u;
+const cutMark =
+  /(?<![\p{L}\p{N}*_~`])(\*+|_+|~~+|`+)(?=[\p{L}\p{N}])(?!.*\1)/gu;
+
 export function excerpt(body: string): string {
   const start = [...body.slice(0, 2 * parsedLength)]
     .slice(0, parsedLength)
     .join("");
-  const text = markdown
+  const raw = markdown
     .parse(start, {})
     .map(blockText)
     .join(" ")
     .replace(/\s+/gu, " ")
     .trim();
+  const text =
+    start.length < body.length
+      ? raw.replace(cutLink, "$1").replace(cutMark, "").trim()
+      : raw;
   const points = [...text];
   return start.length === body.length && points.length <= activityExcerptLength
     ? text

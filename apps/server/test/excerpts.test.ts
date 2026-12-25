@@ -61,6 +61,9 @@ test("the excerpt of a table with many columns starts with its cells", () => {
 test.each([
   ["wide spaces in a tag", `<a b=${"\u3000".repeat(795)}`],
   ["a table with many columns", wideTable],
+  ["800 open brackets", "[".repeat(801)],
+  ["800 empty links", "[](".repeat(268)],
+  ["800 repeated star markers", "*a ".repeat(268)],
 ])("the work for %s is close to that for a small table", (_name, body) => {
   const fastest = (text: string) =>
     Math.min(
@@ -72,4 +75,75 @@ test.each([
     );
   const small = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(78)}`);
   expect(fastest(body) / small).toBeLessThan(16);
+});
+
+test.each([
+  [
+    "a cut inline link",
+    `[Notes](https://example.test/${"a".repeat(100)})`,
+    "One One Notes…",
+  ],
+  [
+    "a cut link label",
+    `[Notes ${"a".repeat(100)}](https://example.test)`,
+    `One One Notes ${"a".repeat(15)}…`,
+  ],
+  ["a cut reference link", `[Notes][ref-${"a".repeat(100)}]`, "One One Notes…"],
+  [
+    "a cut image",
+    `![Chart](https://example.test/${"a".repeat(100)})`,
+    "One One Chart…",
+  ],
+  [
+    "a cut code span",
+    `\`code ${"a".repeat(100)}\``,
+    `One One code ${"a".repeat(16)}…`,
+  ],
+  [
+    "a cut star emphasis",
+    `**important ${"a".repeat(100)}**`,
+    `One One important ${"a".repeat(10)}…`,
+  ],
+  [
+    "a cut underscore emphasis",
+    `_important ${"a".repeat(100)}_`,
+    `One One important ${"a".repeat(11)}…`,
+  ],
+  [
+    "a cut strikethrough",
+    `~~removed ${"a".repeat(100)}~~`,
+    `One One removed ${"a".repeat(12)}…`,
+  ],
+])(
+  "a shortened body keeps the text of %s without cut markers",
+  (_name, tail, expected) => {
+    const link = `[One](https://example.test/${"x".repeat(360)})`;
+    const body = `${link} ${link} ${tail}`;
+    expect(excerpt(body)).toBe(expected);
+  },
+);
+
+test("plain brackets and asterisks stay when the body is not cut", () => {
+  expect(excerpt("Check [open and *plain")).toBe("Check [open and *plain");
+  expect(excerpt("Status [1] is 2 * 3 for foo_bar")).toBe(
+    "Status [1] is 2 * 3 for foo_bar",
+  );
+});
+
+test("a cut body keeps plain brackets, glob stars, spaced stars and underscores in its first 199 code points", () => {
+  const body = `Use [x] and *.md files for 2 * 3 and foo_bar ${"a".repeat(800)}`;
+  expect(excerpt(body)).toBe(`${body.slice(0, 199)}…`);
+});
+
+test("one very long link keeps its label within the code point limit without splitting a surrogate pair", () => {
+  expect(excerpt(`[Notes](https://example.test/${"a".repeat(900)})`)).toBe(
+    "Notes…",
+  );
+  expect(
+    excerpt(`[**Bold** Notes](https://example.test/${"a".repeat(900)})`),
+  ).toBe("Bold Notes…");
+  const emojiLabel = `[${"x".repeat(198)}😀${"y".repeat(700)}](https://example.test)`;
+  const result = excerpt(emojiLabel);
+  expect(result).toBe(`${"x".repeat(198)}😀…`);
+  expect([...result]).toHaveLength(200);
 });
