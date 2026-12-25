@@ -640,12 +640,16 @@ function PropertyRow({
         problem={problems.statusId}
         retry={statusError ? retryStatuses : undefined}
       >
-        <MenuItem onSelect={() => edit({ statusId: null })}>
+        <MenuItem
+          current={draft.statusId === null}
+          onSelect={() => edit({ statusId: null })}
+        >
           <StatusDot status={fallback ?? undefined} />
           <span className="truncate">{defaultLabel}</span>
         </MenuItem>
         <StatusChoices
           statuses={statuses}
+          current={draft.statusId}
           onChoose={(statusId) => edit({ statusId })}
         />
       </PropertyChip>
@@ -656,7 +660,10 @@ function PropertyRow({
         value={priorityOf(draft.priority).label}
         problem={problems.priority}
       >
-        <PriorityChoices onChoose={(priority) => edit({ priority })} />
+        <PriorityChoices
+          current={draft.priority}
+          onChoose={(priority) => edit({ priority })}
+        />
       </PropertyChip>
       <PropertyChip
         field="assigneeId"
@@ -687,6 +694,7 @@ function PropertyRow({
         <ActorChoices
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
+          current={draft.assigneeId}
           emptyLabel="No assignee"
           emptyMessage="No active people can be assigned here."
           onChoose={(assigneeId) => edit({ assigneeId })}

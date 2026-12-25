@@ -212,6 +212,10 @@ export function MarkdownEditor({
   });
 
   useImperativeHandle(ref, () => ({
+    focus: () => {
+      view.current?.focus();
+      view.current?.dom.scrollIntoView({ block: "center" });
+    },
     setMarkdown: (markdown) => {
       const current = view.current;
       if (current === null) return;

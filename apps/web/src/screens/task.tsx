@@ -83,6 +83,7 @@ import {
   useComposeProject,
   usePageCommands,
 } from "../shell/command-host.tsx";
+import type { TaskKey } from "../shell-keys.ts";
 import { inTurn } from "../task-writes.ts";
 import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
@@ -109,6 +110,7 @@ import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { useOnline } from "../ui/use-online.ts";
+import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { When } from "../ui/when.tsx";
 import { CommentThread } from "./comment-thread.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -388,6 +390,8 @@ function TaskHeader({
   );
 }
 
+type Picker = Exclude<TaskKey, "take"> | "due" | "delegate";
+
 function Properties({
   task,
   project,
@@ -398,27 +402,9 @@ function Properties({
   mentions: MentionSource;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [picker, setPicker] = useState<"status" | "priority" | "due" | null>(
-    null,
-  );
+  const [picker, setPicker] = useState<Picker | null>(null);
   const write = useTaskWrite(task, project);
-  usePageCommands(task.identifier, () =>
-    (
-      [
-        ["status", "Change status…"],
-        ["priority", "Change priority…"],
-        ["due", "Change due date…"],
-      ] as const
-    ).map(([name, label]) => ({
-      id: `change-${name}`,
-      label,
-      run: () => {
-        setExpanded(true);
-        setPicker(name);
-      },
-    })),
-  );
-  const pickerState = (name: "status" | "priority" | "due") => ({
+  const pickerState = (name: Picker) => ({
     open: picker === name,
     onOpenChange: (open: boolean) => {
       if (open) (document.activeElement as HTMLElement).blur();
@@ -434,6 +420,42 @@ function Properties({
   const assigneeGroups = useTeamActors(project, members);
   const canDelegate = (actor: { id: ActorId }) =>
     actor.id !== task.assigneeId && actor.id !== task.delegateId;
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const people = [...assigneeGroups.members, ...assigneeGroups.others];
+  const canTake =
+    task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
+  const take = () => write.mutate(() => ({ assigneeId: me.id }));
+  const openPicker = (name: Picker) => {
+    flushSync(() => setExpanded(true));
+    document
+      .querySelector(`[data-property^="${name}" i]`)
+      ?.scrollIntoView({ block: "nearest" });
+    setPicker(name);
+  };
+  const choices: [Picker, string, boolean][] = [
+    ["status", "Change status…", true],
+    ["priority", "Change priority…", true],
+    ["due", "Change due date…", true],
+    ["assignee", "Change assignee…", people.length > 0],
+    ["labels", "Change labels…", labels.length > 0],
+    ["delegate", "Delegate to…", people.some(canDelegate)],
+  ];
+  usePageCommands(task.identifier, () => [
+    ...choices
+      .filter(([, , offered]) => offered)
+      .map(([name, label]) => ({
+        id: `change-${name}`,
+        label,
+        run: () => openPicker(name),
+      })),
+    ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
+  ]);
+  useTaskKeys((key, event) => {
+    event.preventDefault();
+    if (key !== "take") openPicker(key);
+    else if (canTake) take();
+  });
   const actorText = useActorText();
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
@@ -456,6 +478,7 @@ function Properties({
           <MenuContent align="start">
             <StatusChoices
               statuses={statuses}
+              current={task.statusId}
               onChoose={(statusId) => write.mutate(() => ({ statusId }))}
             />
           </MenuContent>
@@ -472,6 +495,7 @@ function Properties({
           </MenuTrigger>
           <MenuContent align="start">
             <PriorityChoices
+              current={task.priority}
               onChoose={(priority) => write.mutate(() => ({ priority }))}
             />
           </MenuContent>
@@ -485,7 +509,7 @@ function Properties({
         />
       </Property>
       <Property label="Assignee">
-        <Menu>
+        <Menu {...pickerState("assignee")}>
           <MenuTrigger
             className={pickerTrigger}
             aria-label={`Assignee: ${assignee}`}
@@ -505,6 +529,7 @@ function Properties({
             <ActorChoices
               actors={assigneeGroups.members}
               others={assigneeGroups.others}
+              current={task.assigneeId}
               emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
               onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
@@ -533,7 +558,12 @@ function Properties({
         </div>
       </Property>
       <Property label="Labels">
-        <LabelPicker task={task} project={project} write={write} />
+        <LabelPicker
+          task={task}
+          project={project}
+          write={write}
+          menu={pickerState("labels")}
+        />
       </Property>
       <Property label="Project">
         <OutcomePicker task={task} project={project} write={write} />
@@ -547,6 +577,7 @@ function Properties({
             members: assigneeGroups.members.filter(canDelegate),
             others: assigneeGroups.others.filter(canDelegate),
           }}
+          dialog={pickerState("delegate")}
           isPublic={project.visibility === "public"}
         />
       </div>
@@ -933,14 +964,18 @@ function MoveTaskForm({
   );
 }
 
+type OpenState = { open: boolean; onOpenChange: (open: boolean) => void };
+
 function LabelPicker({
   task,
   project,
   write,
+  menu,
 }: {
   task: TaskDetail;
   project: Project;
   write: TaskWrite;
+  menu: OpenState;
 }) {
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const applied = labels.filter((label) => task.labelIds.includes(label.id));
@@ -965,7 +1000,7 @@ function LabelPicker({
       ? "No labels"
       : applied.map(({ name }) => name).join(", ");
   return (
-    <Menu>
+    <Menu {...menu}>
       <MenuTrigger className={pickerTrigger} aria-label={`Labels: ${shown}`}>
         {applied.length === 0 ? (
           <span className="text-ink-muted">No labels</span>
@@ -982,14 +1017,17 @@ function LabelPicker({
           <MenuItem disabled>No labels in this team</MenuItem>
         ) : (
           labels.map((label) => (
-            <MenuItem key={label.id} onSelect={() => toggle(label)}>
+            <MenuItem
+              key={label.id}
+              current={task.labelIds.includes(label.id)}
+              onSelect={() => toggle(label)}
+            >
               <span
                 aria-hidden
                 className="size-2.5 rounded-full"
                 style={{ backgroundColor: label.color }}
               />
               <span className="flex-1">{label.name}</span>
-              {task.labelIds.includes(label.id) ? <span>✓</span> : null}
             </MenuItem>
           ))
         )}
@@ -1023,19 +1061,24 @@ type HandoffProps = {
   | {
       candidates: ReturnType<typeof useTeamActors>;
       isPublic: boolean;
+      dialog: OpenState;
     }
 );
 
 function Handoff(props: HandoffProps) {
   const [open, setOpen] = useState(false);
+  const dialog =
+    "dialog" in props ? props.dialog : { open, onOpenChange: setOpen };
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog {...dialog}>
       <DialogTrigger asChild>
         <Button variant={"candidates" in props ? "secondary" : "ghost"}>
           {props.title}
         </Button>
       </DialogTrigger>
-      {open ? <HandoffForm {...props} onDone={() => setOpen(false)} /> : null}
+      {dialog.open ? (
+        <HandoffForm {...props} onDone={() => dialog.onOpenChange(false)} />
+      ) : null}
     </Dialog>
   );
 }
@@ -1744,6 +1787,17 @@ export function CommentForm({
       if (typed.current === "") reply?.onClose();
     },
   });
+  usePageCommands(identifier, () =>
+    reply
+      ? []
+      : [
+          {
+            id: "comment",
+            label: "Write a comment",
+            run: () => editor.current?.focus(),
+          },
+        ],
+  );
   const online = useOnline();
   const forgetOfflineFailure = useEffectEvent(() => {
     if (comment.error?.message === offlineMessage) comment.reset();

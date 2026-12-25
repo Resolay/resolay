@@ -24,10 +24,21 @@ export const menuItem =
 
 export function MenuItem({
   className = "",
+  current = false,
+  children,
   ...props
-}: ComponentProps<typeof DropdownMenu.Item>) {
+}: ComponentProps<typeof DropdownMenu.Item> & { current?: boolean }) {
   return (
-    <DropdownMenu.Item className={`${menuItem} ${className}`} {...props} />
+    <DropdownMenu.Item className={`${menuItem} ${className}`} {...props}>
+      {current ? (
+        <>
+          {children}
+          <span className="ml-auto pl-2">✓</span>
+        </>
+      ) : (
+        children
+      )}
+    </DropdownMenu.Item>
   );
 }
 

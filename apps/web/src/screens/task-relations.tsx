@@ -216,6 +216,10 @@ function AddSubtask({ task }: { task: TaskDetail }) {
     } else flushSync(() => setDraft({ title: "" }));
     field.current?.focus();
   };
+  const add = () => (draft ? field.current?.focus() : press());
+  usePageCommands(task.identifier, () =>
+    editable ? [{ id: "add-sub-task", label: "Add sub-task", run: add }] : [],
+  );
   return (
     <div className="grid gap-2">
       {draft && (

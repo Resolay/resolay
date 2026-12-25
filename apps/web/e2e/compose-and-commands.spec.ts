@@ -1004,11 +1004,16 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   ).toHaveText([
     "Rename task",
     "Archive task",
+    "Add sub-task",
     "Change status…",
     "Change priority…",
     "Change due date…",
+    "Change assignee…",
+    "Delegate to…",
+    "Assign to me",
     "Link pull request…",
     "Subscribe",
+    "Write a comment",
     "Copy git branch name",
   ]);
   await pressInTheMenu(page, "status", "Change status…");

@@ -10,6 +10,7 @@ const limit = 50;
 export function ActorChoices({
   actors,
   others = [],
+  current,
   emptyLabel,
   emptyMessage,
   onChoose,
@@ -17,6 +18,7 @@ export function ActorChoices({
 }: {
   actors: readonly Listed[];
   others?: readonly Listed[];
+  current?: ActorId | null;
   emptyLabel: string;
   emptyMessage?: string;
   onChoose: (id: ActorId | null) => void;
@@ -24,10 +26,16 @@ export function ActorChoices({
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const startRef = useRef<HTMLDivElement>(null);
   const searchable = query !== "" || actors.length + others.length > limit;
   const duplicates = duplicateNames([...actors, ...others]);
   useEffect(() => {
-    if (searchable) inputRef.current?.focus();
+    if (searchable) return inputRef.current?.focus();
+    startRef.current?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(() =>
+      startRef.current?.scrollIntoView({ block: "nearest" }),
+    );
+    return () => cancelAnimationFrame(frame);
   }, [searchable]);
   const q = query.trim().toLowerCase();
   const hit = (a: Listed) =>
@@ -35,6 +43,11 @@ export function ActorChoices({
   const shown = actors.filter(hit).slice(0, limit);
   const extra = others.filter(hit).slice(0, limit - shown.length);
   const firstId = q ? (shown[0]?.id ?? extra[0]?.id) : undefined;
+  const listed = [...shown, ...extra];
+  const start =
+    current === undefined
+      ? undefined
+      : (listed.find(({ id }) => id === current) ?? listed[0]);
   const up = (e: KeyboardEvent) => {
     if (searchable && e.key === "ArrowUp") {
       e.preventDefault();
@@ -45,6 +58,8 @@ export function ActorChoices({
     list.map(({ id, displayName, handle }) => (
       <MenuItem
         key={id}
+        current={id === current}
+        ref={id === start?.id ? startRef : undefined}
         onSelect={() => onChoose(id)}
         onKeyDown={id === firstId ? up : undefined}
       >
@@ -86,7 +101,11 @@ export function ActorChoices({
         />
       )}
       {!q && (
-        <MenuItem onSelect={() => onChoose(null)} onKeyDown={up}>
+        <MenuItem
+          current={current === null}
+          onSelect={() => onChoose(null)}
+          onKeyDown={up}
+        >
           {emptyLabel}
         </MenuItem>
       )}

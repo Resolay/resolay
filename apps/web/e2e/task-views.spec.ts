@@ -839,7 +839,7 @@ test("a tab opened from the keyboard keeps the focus and loads no tasks again, J
   const statusMenu = page.getByRole("menu", { name: "Status" });
   await expect(statusMenu.getByRole("menuitem")).toHaveText([
     "Backlog",
-    "Todo",
+    "Todo✓",
     "In Progress",
     "Done",
     "Canceled",
@@ -1009,7 +1009,7 @@ test("a status that Active or a board column gave a new task does not stay for t
   await teamTab(page, "Active").click();
   await newTaskButton.click();
   await expect(chosen).toHaveAccessibleName("Status: Todo");
-  await chooseFromChip(chosen, "Todo");
+  await chooseFromChip(chosen, "Todo ✓");
   await closeAndPressC("Backlog");
   await expect(chosen).toHaveAccessibleName("Status: Todo");
 });

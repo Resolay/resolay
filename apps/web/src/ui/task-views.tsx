@@ -40,6 +40,7 @@ import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
+import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
@@ -50,7 +51,7 @@ export type TaskPresentation = {
   holder: "name" | "role";
 };
 
-type TaskWrite = {
+export type TaskWrite = {
   available: boolean;
   change: (task: ListedTask, body: UpdateTask) => Promise<void>;
   problem: string | null;
@@ -189,6 +190,7 @@ function StatusPicker({
         >
           <StatusChoices
             statuses={statusChoices}
+            current={task.statusId}
             onChoose={(statusId) => {
               if (statusId !== task.statusId) {
                 write.change(task, { statusId });
@@ -225,6 +227,7 @@ function PriorityPicker({
           onCloseAutoFocus={() => write.followFocus(task)}
         >
           <PriorityChoices
+            current={task.priority}
             onChoose={(priority) => {
               if (priority !== task.priority) {
                 write.change(task, { priority });
@@ -597,6 +600,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
       }
     >
       <WriteProblem write={write} />
+      <TaskKeyMenu groups={groups} write={write} />
       {groups.length === 0 ? empty : null}
       {groups.map((group) =>
         group.heading === null ? (
@@ -687,6 +691,7 @@ export function TaskBoard({
   return (
     <div className="mt-4 grid grid-cols-1 gap-3">
       <WriteProblem write={write} />
+      <TaskKeyMenu groups={groups} write={write} />
       {groups.length === 0 ? empty : null}
       <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
