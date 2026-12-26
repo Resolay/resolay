@@ -113,8 +113,9 @@ import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
-import { When } from "../ui/when.tsx";
+import { ShortWhen } from "../ui/when.tsx";
 import { CommentThread } from "./comment-thread.tsx";
+import { OpenedNotification } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
@@ -386,6 +387,7 @@ function TaskHeader({
         </div>
       )}
       <ErrorAlert error={archive.error} />
+      <OpenedNotification taskId={task.id} />
     </header>
   );
 }
@@ -1236,7 +1238,7 @@ function ChangeLine({
           </>
         )}
       </span>{" "}
-      <When at={item.change.createdAt} />
+      <ShortWhen at={item.change.createdAt} />
     </p>
   );
 }
@@ -1379,7 +1381,7 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
               <p>
                 <span className="font-medium">{nameOf(actor.id)}</span>{" "}
                 <code className="font-mono text-xs">{type}</code>{" "}
-                <When at={occurredAt} />
+                <ShortWhen at={occurredAt} />
               </p>
               <p>
                 {connection.clientName}
@@ -1484,7 +1486,7 @@ export function CommentCard({
   const head = (
     <p className="flex flex-wrap items-baseline gap-x-2">
       <span className="font-medium">{names.actor(comment.authorId)}</span>
-      <When at={comment.createdAt} />
+      <ShortWhen at={comment.createdAt} />
       {live && comment.editedAt ? (
         <span className="text-xs text-ink-muted">Edited</span>
       ) : null}
@@ -1654,7 +1656,7 @@ function ProgressRun({
             ? "a progress update"
             : `${comments.length} progress updates`}
         </span>
-        <When at={latest.createdAt} />
+        <ShortWhen at={latest.createdAt} />
       </summary>
       <ol className="mt-2 grid gap-2">
         {comments.map((comment) => (
@@ -1781,6 +1783,19 @@ export function CommentForm({
           },
         ],
   );
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    let before = Number.POSITIVE_INFINITY;
+    const page = new ResizeObserver(() => {
+      const offset = (form.current?.getBoundingClientRect().top ?? 0) + scrollY;
+      const typing = form.current?.contains(document.activeElement);
+      if (typing && scrollY === 0 && before < innerHeight)
+        scrollBy(0, offset - before);
+      before = offset;
+    });
+    page.observe(document.body);
+    return () => page.disconnect();
+  }, []);
   const online = useOnline();
   const forgetOfflineFailure = useEffectEvent(() => {
     if (comment.error?.message === offlineMessage) comment.reset();
@@ -1794,6 +1809,7 @@ export function CommentForm({
   };
   return (
     <form
+      ref={form}
       className={reply ? "grid gap-2" : "mt-6 grid gap-2"}
       onSubmit={(event) => {
         event.preventDefault();
