@@ -30,6 +30,7 @@ import {
 import type { AnyPgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { Reader } from "../auth/scopes.ts";
+import { lineExcerpt } from "../domain/excerpt.ts";
 import {
   asksForEmail,
   categoriesGainingEmail,
@@ -42,10 +43,13 @@ import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
 import {
   comment,
+  event,
   notification,
   notificationEmail,
   notificationSettings,
+  status,
   task,
+  taskChange,
 } from "./schema.ts";
 import { actorRefs, readableBy, visibleTo } from "./tasks.ts";
 
@@ -61,6 +65,7 @@ const InboxRow = z.object({
   archived_at: z.coerce.date().nullable(),
   emailed_at: z.coerce.date().nullable(),
   unread: z.boolean(),
+  unread_mention: z.boolean(),
   last_read_at: z.coerce.date().nullable(),
   wakes_at: z.coerce.date().nullable(),
 });
@@ -68,6 +73,10 @@ type InboxRow = z.infer<typeof InboxRow>;
 
 const priorityTypes = NotificationType.options.filter(
   (type) => inboxTabOf[type] === "priority",
+);
+
+const mentionTypes = NotificationType.options.filter(
+  (type) => notificationCategoryOf[type] === "mentions",
 );
 
 export const awake = (snoozedUntilAt: SQL | AnyPgColumn) =>
@@ -133,7 +142,7 @@ export async function skipEmailNotYetSent(
   );
 }
 
-export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
+export const archivedNow = { archivedAt: sql`now()` };
 
 export type InboxFilter = {
   unreadOnly: boolean;
@@ -163,6 +172,7 @@ export async function inboxGroups(
         min(a.snoozed_until_at) AS wakes_at,
         bool_or(a.read_at IS NULL AND ${awake(sql.raw("a.snoozed_until_at"))}) AS unread_awake,
         bool_or(a.read_at IS NULL) AS unread_any,
+        bool_or(a.read_at IS NULL AND ${inArray(sql.raw("a.type"), mentionTypes)}) AS unread_mention,
         max(a.read_at) AS last_read_at,
         CASE WHEN bool_or(${inArray(sql.raw("a.type"), priorityTypes)}) THEN 'priority' ELSE 'other' END AS inbox_tab
       FROM active a GROUP BY a.task_id
@@ -171,7 +181,7 @@ export async function inboxGroups(
       FROM grouped g
     )
     SELECT a.id, a.type, s.inbox_tab, a.task_id, a.comment_id, a.actor_id, a.pull_request_url, a.created_at,
-      a.archived_at, a.emailed_at, s.unread, s.last_read_at,
+      a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.last_read_at,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
     WHERE ${filter.includeSnoozed ? sql`true` : sql`NOT s.snoozed`}
@@ -190,6 +200,47 @@ export async function inboxGroups(
   );
 }
 
+async function pullRequestMoves(
+  db: Queryable,
+  rows: readonly InboxRow[],
+  reader: Reader,
+) {
+  const ids = rows.flatMap((row) =>
+    row.type === "taskStatusChanged" && !row.actor_id ? [row.id] : [],
+  );
+  if (ids.length === 0) return new Map<NotificationId, never>();
+  const { changes, createdAt } = taskChange;
+  const { id, name, type, color } = status;
+  const moves = await db
+    .select({
+      id: notification.id,
+      url: sql<string>`${changes} -> 'pullRequest' ->> 'to'`,
+      status: { id, name, type, color },
+    })
+    .from(notification)
+    .innerJoin(task, eq(task.id, notification.taskId))
+    .innerJoin(event, eq(event.seq, notification.eventSeq))
+    .innerJoin(
+      taskChange,
+      and(
+        eq(taskChange.taskId, task.id),
+        sql`${createdAt} = (${event.data} -> 'object' ->> 'updatedAt')::timestamptz`,
+        sql`${changes} ?& array['statusId', 'pullRequest']`,
+      ),
+    )
+    .leftJoin(
+      status,
+      and(
+        sql`${status.id} = (${changes} -> 'statusId' ->> 'to')::uuid`,
+        visibleTo(reader, status.projectId),
+      ),
+    )
+    .where(and(inArray(notification.id, ids), visibleTo(reader)));
+  return new Map(moves.map(({ id, ...move }) => [id, move]));
+}
+
+const noExcerpt = { excerpt: "", text: "" };
+
 export async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
@@ -198,7 +249,7 @@ export async function shownNotifications(
   const commentIds = rows.flatMap((row) =>
     row.comment_id ? [row.comment_id] : [],
   );
-  const [tasks, actors, comments] = await Promise.all([
+  const [tasks, actors, moves, comments] = await Promise.all([
     summaries(
       db,
       rows.map((row) => row.task_id),
@@ -208,6 +259,7 @@ export async function shownNotifications(
       db,
       rows.map((row) => row.actor_id),
     ),
+    pullRequestMoves(db, rows, reader),
     commentIds.length === 0
       ? []
       : db
@@ -221,14 +273,21 @@ export async function shownNotifications(
           .where(and(inArray(comment.id, commentIds), visibleTo(reader))),
   ]);
   const excerpts = new Map(
-    comments.map((each) => [
-      each.id,
-      each.deletedAt ? "" : each.body.slice(0, commentExcerptLength),
+    comments.map(({ id, body, deletedAt }) => [
+      id,
+      deletedAt
+        ? noExcerpt
+        : {
+            excerpt: body.slice(0, commentExcerptLength),
+            text: lineExcerpt(body),
+          },
     ]),
   );
   return rows.map((row) => {
     const task = tasks.get(row.task_id);
     if (!task) return { id: row.id, shown: null };
+    const move = moves.get(row.id);
+    const url = row.pull_request_url ?? move?.url;
     const notice = Notification.parse({
       id: row.id,
       type: row.type,
@@ -236,21 +295,26 @@ export async function shownNotifications(
       inboxTab: row.inbox_tab,
       createdAt: row.created_at.toISOString(),
       readAt: row.unread ? null : (row.last_read_at?.toISOString() ?? null),
+      unreadMention: row.unread_mention,
       snoozedUntilAt: row.wakes_at?.toISOString() ?? null,
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,
       actor: (row.actor_id && actors.get(row.actor_id)) ?? null,
       task,
       comment: row.comment_id
-        ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
+        ? {
+            id: row.comment_id,
+            ...(excerpts.get(row.comment_id) ?? noExcerpt),
+          }
         : null,
-      pullRequest: row.pull_request_url
+      pullRequest: url
         ? (({ owner, name, number }) => ({
-            url: row.pull_request_url,
+            url,
             repository: `${owner}/${name}`,
             number,
-          }))(addressOf(row.pull_request_url))
+          }))(addressOf(url))
         : null,
+      status: move?.status ?? null,
     });
     return { id: row.id, shown: { ...notice, task: withTeamId(notice.task) } };
   });
@@ -329,6 +393,21 @@ export async function archiveGroup(
   named: NamedNotification,
 ): Promise<void> {
   await updateInIdOrder(db, groupUpTo(reader, named), archivedNow);
+}
+
+export async function restoreGroup(
+  db: Queryable,
+  reader: Actor,
+  id: NotificationId,
+): Promise<void> {
+  await updateInIdOrder(
+    db,
+    and(
+      eq(notification.userId, reader.id as ActorId),
+      sql`(${notification.taskId}, ${notification.archivedAt}) = (SELECT named.task_id, named.archived_at FROM ${notification} named WHERE named.id = ${id})`,
+    ),
+    { archivedAt: null },
+  );
 }
 
 function inTab(tab: InboxTab, eventSeq: number): SQL {

@@ -33,19 +33,27 @@ async function serveMcp(env: NodeJS.ProcessEnv): Promise<void> {
   await createMcpServer(client).connect(new StdioServerTransport());
 }
 
+const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
+
 async function main(argv: readonly string[]): Promise<void> {
-  switch (argv.length === 1 ? argv[0] : undefined) {
-    case "mcp":
-      return serveMcp(process.env);
-    case "--help":
-      process.stdout.write(usage);
-      return;
-    case "--version":
-      process.stdout.write(`${version()}\n`);
-      return;
-    default:
-      throw new UsageError(usage.trimEnd());
+  const [first, second] = argv;
+  if (first === undefined) throw new UsageError(usage.trimEnd());
+  if (
+    (argv.length === 1 && isHelp(first)) ||
+    (argv.length === 2 && first === "mcp" && isHelp(second))
+  ) {
+    process.stdout.write(usage);
+    return;
   }
+  if (first === "mcp" && argv.length === 1) return serveMcp(process.env);
+  if (first === "--version" && argv.length === 1) {
+    process.stdout.write(`${version()}\n`);
+    return;
+  }
+  const known = first === "mcp" || first === "--version" || isHelp(first);
+  const bad = known ? (second ?? "") : first;
+  const kind = bad.startsWith("-") ? "option" : known ? "argument" : "command";
+  throw new UsageError(`Unknown ${kind}: ${bad || '""'}\n\n${usage.trimEnd()}`);
 }
 
 try {

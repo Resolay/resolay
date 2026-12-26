@@ -164,6 +164,7 @@ describe("the context of a hand-off", () => {
     expect(identifiers(context.graph.blockers)).toEqual([blocker.identifier]);
     expect(identifiers(context.graph.blocking)).toEqual([waiting.identifier]);
     expect(context.comments.map((each) => each.body)).toEqual(bodies.slice(2));
+    expect(context.hasOlderComments).toBe(true);
     expect(context.comments.map((each) => each.type)).toEqual(
       bodies
         .slice(2)
@@ -211,6 +212,7 @@ describe("the context of a hand-off", () => {
     for (const event of [assigned, delegated]) {
       const context = contextOf(event);
       expect(context.task).toEqual(inEvents(task));
+      expect(context.hasOlderComments).toBe(false);
       expect(context.relayTrail).toHaveLength(1);
       expect(context.relayTrail[0]?.handoff?.body).toBe("Start here.");
     }
@@ -401,6 +403,7 @@ describe("the context cap", () => {
     );
     const kept = context.comments.length;
     expect(context.truncated).toBe(true);
+    expect(context.hasOlderComments).toBe(true);
     expect(kept).toBeGreaterThan(0);
     expect(kept).toBeLessThan(plain.length);
     expect(context.comments).toEqual(plain.slice(-kept));

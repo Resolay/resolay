@@ -340,7 +340,15 @@ export function registerMcpRoutes(
       if ("refused" in body) return body.refused;
       const needed = readOnly ? null : writeScopeOfCall(body.message);
       if (needed !== null && !caller.scopes.has(needed)) {
-        c.header("www-authenticate", insufficientScopeChallenge);
+        const { credential } = caller;
+        const readAtMost =
+          credential.kind === "oauth" && credential.maximumAccess === "read";
+        c.header(
+          "www-authenticate",
+          readAtMost
+            ? `${insufficientScopeChallenge}, error_description="The maximum access of this OAuth client is read only."`
+            : insufficientScopeChallenge,
+        );
         return problem(c, "forbidden");
       }
       const client = createClient({

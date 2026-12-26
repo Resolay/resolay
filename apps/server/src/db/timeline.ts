@@ -13,7 +13,7 @@ import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
 import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
-import { comment, task, taskChange } from "./schema.ts";
+import { actor, comment, task, taskChange } from "./schema.ts";
 import { visibleTo } from "./tasks.ts";
 
 export async function changeItemsOf(
@@ -34,7 +34,7 @@ export async function changeItemsOf(
   reader?: TeamReader,
 ): Promise<ChangeTimelineItem[] | null> {
   const rows = await db
-    .select({ change: taskChange, handoff: comment })
+    .select({ change: taskChange, handoff: comment, by: actor.kind })
     .from(task)
     .leftJoin(
       taskChange,
@@ -43,21 +43,23 @@ export async function changeItemsOf(
         relayOnly ? eq(taskChange.relay, true) : undefined,
       ),
     )
+    .leftJoin(actor, eq(actor.id, taskChange.actorId))
     .leftJoin(comment, eq(comment.changeId, taskChange.id))
     .where(and(eq(task.id, taskId), reader && visibleTo(reader)))
     .orderBy(asc(taskChange.createdAt), asc(taskChange.id));
   if (reader && rows.length === 0) return null;
-  const changes = rows.flatMap(({ change, handoff }) =>
-    change ? [{ change, handoff }] : [],
+  const changes = rows.flatMap(({ change, handoff, by }) =>
+    change ? [{ change, handoff, by }] : [],
   );
   const visible =
     reader && changes.some(({ change }) => change.changes.outcomeId)
       ? await outcomeVisibility(db, reader)
       : undefined;
-  return changes.map(({ change, handoff }) => {
+  return changes.map(({ change, handoff, by }) => {
     const stored = TaskChange.parse({
       ...change,
       createdAt: change.createdAt.toISOString(),
+      ...(by === "system" && { byServer: true }),
     });
     return {
       kind: "change",
@@ -78,28 +80,37 @@ function discussionRows(db: Queryable, taskId: TaskId, reader?: TeamReader) {
     .where(and(eq(task.id, taskId), reader && visibleTo(reader)));
 }
 
+export type LatestDiscussion = {
+  comments: DiscussionComment[];
+  hasOlderComments: boolean;
+};
+
 export async function latestDiscussion(
   db: Queryable,
   taskId: TaskId,
-): Promise<DiscussionComment[]>;
+): Promise<LatestDiscussion>;
 export async function latestDiscussion(
   db: Queryable,
   taskId: TaskId,
   reader: TeamReader,
-): Promise<DiscussionComment[] | null>;
+): Promise<LatestDiscussion | null>;
 export async function latestDiscussion(
   db: Queryable,
   taskId: TaskId,
   reader?: TeamReader,
-): Promise<DiscussionComment[] | null> {
+): Promise<LatestDiscussion | null> {
   const rows = await discussionRows(db, taskId, reader)
     .orderBy(desc(comment.createdAt), desc(comment.id))
-    .limit(latestCommentsShown);
+    .limit(latestCommentsShown + 1);
   if (reader && rows.length === 0) return null;
-  return rows
-    .flatMap(({ comment: row }) => (row ? [row] : []))
-    .reverse()
-    .map((row) => DiscussionComment.parse(shownRow(row)));
+  const comments = rows.flatMap(({ comment: row }) => (row ? [row] : []));
+  return {
+    comments: comments
+      .slice(0, latestCommentsShown)
+      .reverse()
+      .map((row) => DiscussionComment.parse(shownRow(row))),
+    hasOlderComments: comments.length > latestCommentsShown,
+  };
 }
 
 function timeOf(item: TimelineItem): string {

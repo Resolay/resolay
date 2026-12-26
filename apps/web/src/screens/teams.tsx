@@ -8,13 +8,14 @@ import {
   membersQuery,
   projectsQuery,
 } from "../api.ts";
-import { focusPageHeading } from "../shell/command-host.tsx";
+import { focusTeam } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { PrivateTeamIcon, TeamTile } from "../ui/icons.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
+import { LeaveTeam } from "./leave-team.tsx";
 
 type ListedTeam = Pick<JoinableTeam, "key" | "name" | "visibility">;
 
@@ -29,6 +30,16 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
     ],
     () => api.request(joinTeamRoute, { params: { key: team.key } }),
   );
+  const joined = useRef(false);
+  const submit = () =>
+    join.mutateAsync().then(
+      () => {
+        joined.current = true;
+        setConfirming(false);
+        focusTeam(team.key, trigger.current);
+      },
+      () => {},
+    );
   const asksFirst = team.visibility === "private";
   const open = confirming || join.isError;
   return (
@@ -44,7 +55,7 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
         ref={trigger}
         aria-label={`Join ${team.name}`}
         disabled={join.isPending}
-        onClick={() => (asksFirst ? setConfirming(true) : join.mutate())}
+        onClick={() => (asksFirst ? setConfirming(true) : void submit())}
       >
         Join
       </Button>
@@ -54,9 +65,10 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
           {...(asksFirst
             ? { description: "Members will see that you joined." }
             : {})}
-          onCloseAutoFocus={() => {
-            if (trigger.current) trigger.current.focus();
-            else focusPageHeading();
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (joined.current) focusTeam(team.key, trigger.current);
+            else trigger.current?.focus();
           }}
         >
           <ErrorAlert error={join.error} />
@@ -69,11 +81,7 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
             <Button
               variant="primary"
               disabled={join.isPending}
-              onClick={() =>
-                join.mutate(undefined, {
-                  onSuccess: () => setConfirming(false),
-                })
-              }
+              onClick={() => void submit()}
             >
               Join
             </Button>
@@ -92,6 +100,7 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
         <Link
           to="/teams/$key"
           params={{ key: team.key }}
+          data-team={team.key}
           className="min-w-0 wrap-anywhere font-medium hover:underline"
         >
           {team.name}
@@ -122,6 +131,9 @@ export function TeamsScreen() {
             {joined.map((team) => (
               <li key={team.id} className={row}>
                 <TeamName team={team} opens />
+                <span className="ml-auto">
+                  <LeaveTeam team={team} />
+                </span>
               </li>
             ))}
           </ul>

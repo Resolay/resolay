@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type pg from "pg";
 import { onTestFinished, vi } from "vitest";
 import type { Workspace } from "./fixtures.ts";
 
@@ -142,11 +143,12 @@ export function holdTaskSummary(workspace: Workspace) {
 export function holdQuery(
   workspace: Workspace,
   matches: (sql: string) => boolean,
+  on: Pick<pg.ClientBase, "query"> = workspace.pool as never,
 ) {
   const queried = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
-  const original = workspace.pool.query;
-  const query = vi.spyOn(workspace.pool, "query").mockImplementation(
+  const original = on.query;
+  const query = vi.spyOn(on, "query").mockImplementation(
     new Proxy(original, {
       apply(target, receiver, args) {
         const [config] = args;

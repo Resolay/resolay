@@ -6,23 +6,30 @@ import {
   type NotificationId,
   type NotificationsUpTo,
   readAllNotificationsRoute,
+  restoreNotificationRoute,
+  type TaskId,
   type UpdateNotification,
   updateNotificationRoute,
 } from "@resolay/schema";
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
+  createContext,
+  type Dispatch,
   type MouseEvent,
+  type SetStateAction,
+  useContext,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
 } from "react";
-import { api, inboxQuery } from "../api.ts";
+import { api, inboxQuery, offlineMessage } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
   everyItemHasATab,
@@ -34,50 +41,108 @@ import {
   snoozeChoices,
   unreadCountOf,
 } from "../inbox.ts";
+import { problemMessage } from "../problem-message.ts";
+import { currentSession, onSessionChange } from "../session-tabs.ts";
 import { focusPageHeading } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
+import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { NotificationIcon } from "../ui/icons.tsx";
-import { Menu, MenuContent } from "../ui/menu.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { useOnline } from "../ui/use-online.ts";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
-import { When } from "../ui/when.tsx";
+import { ShortWhen, When } from "../ui/when.tsx";
 
-function useInboxChanges() {
+type Undo = {
+  done: string;
+  task: Notification["task"];
+  request: () => Promise<unknown>;
+  sent?: boolean;
+  waiting?: "pending" | "refused" | undefined;
+};
+
+type Opened = { id: NotificationId; tab: InboxTab };
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    opened?: Opened;
+  }
+}
+
+type Restore = { identifier: string; ready: () => boolean; clear: () => void };
+type Notice = {
+  steps: Undo[];
+  show: (undo: Undo) => void;
+  restored: Restore | null;
+};
+export const UndoNotice = createContext<Notice | null>(null);
+type Change = { send: () => Promise<unknown>; undo?: Undo };
+
+const scope = { id: "notifications" };
+const notifications = { queryKey: [scope.id] };
+
+function useInboxChanges(onDone?: (undo: Undo) => void) {
+  const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const change = useMutation({
-    mutationFn: (send: () => Promise<unknown>) => send(),
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["notifications"] }),
-    scope: { id: "notifications" },
+    mutationFn: ({ send }: Change) => send(),
+    onSettled: async (_answer, error, { undo }) => {
+      await queryClient.invalidateQueries(notifications);
+      if (undo === undefined) return;
+      undo.waiting = error === null ? undefined : "refused";
+      if (error === null && !undo.sent) {
+        notice?.show(undo);
+        onDone?.(undo);
+      }
+    },
+    scope,
   });
+  const send = (request: Change["send"], undo?: Undo) => {
+    if (undo) {
+      undo.waiting = "pending";
+      notice?.steps.push(undo);
+    }
+    change.mutate({ send: request, ...(undo && { undo }) });
+  };
+  const update = (id: NotificationId, body: UpdateNotification) =>
+    api.request(updateNotificationRoute, { params: { id }, body });
   return {
     error: change.error,
-    update: (id: NotificationId, body: UpdateNotification) => {
-      if (body.read !== undefined) {
-        const readAt = body.read ? new Date().toISOString() : null;
-        queryClient.setQueryData(inboxQuery.queryKey, (items) =>
-          items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
-        );
-      }
-      change.mutate(() =>
-        api.request(updateNotificationRoute, { params: { id }, body }),
+    pending: change.isPending,
+    markRead: (id: NotificationId, read: boolean) => {
+      const readAt = read ? new Date().toISOString() : null;
+      queryClient.setQueryData(inboxQuery.queryKey, (items) =>
+        items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
       );
+      send(() => update(id, { read }));
     },
-    archive: (id: NotificationId) =>
-      change.mutate(() =>
-        api.request(archiveNotificationRoute, { params: { id } }),
-      ),
+    snooze: (
+      { id, task, snoozedUntilAt }: Notification,
+      until: string | null,
+    ) =>
+      send(() => update(id, { snoozedUntilAt: until }), {
+        done: `${until === null ? "Unsnoozed" : "Snoozed"} ${task.identifier}`,
+        task,
+        request: () => update(id, { snoozedUntilAt }),
+      }),
+    archive: ({ id, task }: Notification) =>
+      send(() => api.request(archiveNotificationRoute, { params: { id } }), {
+        done: `Archived ${task.identifier}`,
+        task,
+        request: () =>
+          api.request(restoreNotificationRoute, { params: { id } }),
+      }),
     readAll: (body: NotificationsUpTo) =>
-      change.mutate(() => api.request(readAllNotificationsRoute, { body })),
+      send(() => api.request(readAllNotificationsRoute, { body })),
     archiveRead: (body: NotificationsUpTo) =>
-      change.mutate(() => api.request(archiveReadNotificationsRoute, { body })),
+      send(() => api.request(archiveReadNotificationsRoute, { body })),
   };
 }
 
@@ -93,6 +158,14 @@ function useReloadWhenASnoozeEnds(wakeAt: number | null) {
     );
     return () => clearTimeout(timer);
   }, [wakeAt, queryClient]);
+}
+
+function useKeyDown(handle: (event: KeyboardEvent) => void) {
+  const onKeyDown = useEffectEvent(handle);
+  useEffect(() => {
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
 }
 
 type Focused = {
@@ -145,6 +218,18 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
   const rememberOpened = useReturnFocus(listRef);
+  const restored = useContext(UndoNotice)?.restored;
+  useEffect(() => {
+    if (!restored) return;
+    const target =
+      restored.ready() &&
+      listRef.current?.querySelector<HTMLElement>(
+        `a[data-row][href="/tasks/${restored.identifier}"]`,
+      );
+    if (target == null) return;
+    restored.clear();
+    if (target) target.focus();
+  });
   const inbox = useInboxChanges();
   useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
   const [snoozing, setSnoozing] = useState<Focused | null>(null);
@@ -174,7 +259,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
     toggleRead: (focused) => {
       if (focused === null) return;
-      inbox.update(focused.item.id, { read: focused.item.readAt === null });
+      inbox.markRead(focused.item.id, focused.item.readAt === null);
     },
     readAll: () => upToNewestShown(inbox.readAll),
     snooze: (focused) => {
@@ -185,25 +270,21 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
     archive: (focused) => {
       if (focused === null) return;
       focusAfterLeaving(focused.neighbor);
-      inbox.archive(focused.item.id);
+      inbox.archive(focused.item);
     },
     archiveRead: () => upToNewestShown(inbox.archiveRead),
   };
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+  useKeyDown((event) => {
     const command = inboxCommandOf(event);
     if (command === null) return;
-    event.preventDefault();
     commands[command](focusedRow());
+    event.preventDefault();
   });
-  useEffect(() => {
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   function snooze({ item, neighbor }: Focused, until: string | null) {
     if (until !== null && !showSnoozed) focusAfterSnooze.current = neighbor;
-    inbox.update(item.id, { snoozedUntilAt: until });
+    inbox.snooze(item, until);
     setSnoozing(null);
   }
 
@@ -280,8 +361,9 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
               item={item}
               onOpen={(click) => {
                 rememberOpened(item.task.identifier, click);
-                if (item.readAt === null) inbox.update(item.id, { read: true });
+                if (item.readAt === null) inbox.markRead(item.id, true);
               }}
+              onCommand={(command) => commands[command](focusedRow())}
             />
           ))}
         </ul>
@@ -310,19 +392,38 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
 function InboxRow({
   item,
   onOpen,
+  onCommand,
 }: {
   item: Notification;
   onOpen: (click: MouseEvent) => void;
+  onCommand: (command: InboxCommand) => void;
 }) {
+  const link = useRef<HTMLAnchorElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const chosen = useRef<InboxCommand | null>(null);
   const unread = item.readAt === null;
+  const commentText = item.comment?.text ?? item.comment?.excerpt;
+  const actions = [
+    ["toggleRead", unread ? "Mark as read" : "Mark as unread", "U"],
+    ["snooze", "Snooze…", "H"],
+    ["archive", "Archive", "Backspace"],
+  ] as const;
   return (
-    <li className="border-line border-b last:border-b-0">
+    <li
+      className="group flex border-line border-b last:border-b-0 hover:bg-hover has-focus-visible:bg-hover"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+    >
       <Link
+        ref={link}
         to="/tasks/$identifier"
         params={{ identifier: item.task.identifier }}
+        state={{ opened: { id: item.id, tab: item.inboxTab ?? "priority" } }}
         data-row
         onClick={onOpen}
-        className="flex items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover"
+        className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
       >
         <span className="mt-1.5 size-2 shrink-0">
           {unread ? (
@@ -342,9 +443,12 @@ function InboxRow({
           </span>
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
             <span>{inboxSentence(item)}</span>
-            {item.comment?.excerpt ? (
+            {unread && item.unreadMention && item.category !== "mentions" ? (
+              <span className="font-medium text-ink">Mentioned you</span>
+            ) : null}
+            {commentText ? (
               <span className="min-w-0 grow basis-32 truncate">
-                {item.comment.excerpt}
+                {commentText}
               </span>
             ) : null}
             {item.snoozedUntilAt === null ? null : (
@@ -357,10 +461,42 @@ function InboxRow({
             <span className="font-mono text-xs text-ink-muted">
               {item.task.identifier}
             </span>
-            <When at={item.createdAt} />
+            <ShortWhen at={item.createdAt} />
           </span>
         </span>
       </Link>
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+        <MenuTrigger
+          aria-label={`Actions for ${item.task.title}`}
+          className="grid w-8 shrink-0 place-items-center text-base text-ink-muted opacity-0 outline-offset-[-2px] hover:text-ink group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 any-pointer-coarse:min-h-11 any-pointer-coarse:w-11 any-pointer-coarse:opacity-100"
+        >
+          <span aria-hidden>⋯</span>
+        </MenuTrigger>
+        <MenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            link.current?.focus();
+            if (chosen.current !== null) onCommand(chosen.current);
+            chosen.current = null;
+          }}
+        >
+          {actions.map(([command, label, key]) => (
+            <MenuItem
+              key={command}
+              className="any-pointer-coarse:h-11"
+              onSelect={() => {
+                chosen.current = command;
+              }}
+            >
+              {label}
+              <kbd aria-hidden className="ml-auto text-xs text-ink-muted">
+                {key}
+              </kbd>
+            </MenuItem>
+          ))}
+        </MenuContent>
+      </Menu>
     </li>
   );
 }
@@ -411,5 +547,169 @@ function SnoozeForm({
         </Button>
       )}
     </DialogContent>
+  );
+}
+
+export type CommandNotice = string | { step: Undo; error?: string };
+export function useInboxUndo(
+  message: CommandNotice | null,
+  setMessage: Dispatch<SetStateAction<CommandNotice | null>>,
+) {
+  const shown = typeof message === "string" ? null : message;
+  const [restored, setRestored] = useState<Restore | null>(null);
+  const steps = useRef<Undo[]>([]).current;
+  const online = useOnline();
+  const queryClient = useQueryClient();
+  const undoing = useMutation({
+    scope,
+    onMutate: () => ({
+      session: currentSession(),
+      active: document.activeElement,
+      entry: history.state?.__TSR_key,
+    }),
+    mutationFn: async (step: Undo) => {
+      if (step.waiting !== "refused") await step.request();
+    },
+    onSettled: async (_, error, step, start) => {
+      if (step.waiting === "refused") return;
+      await queryClient.invalidateQueries(notifications);
+      if (error) step.sent = false;
+      if (start?.session !== currentSession()) return;
+      if (error) return setMessage({ step, error: problemMessage(error) });
+      setMessage((value) =>
+        typeof value === "object" && value?.step === step ? null : value,
+      );
+      if (location.pathname === "/inbox")
+        setRestored({
+          identifier: step.task.identifier,
+          ready: () =>
+            start.session === currentSession() &&
+            start.entry === history.state?.__TSR_key &&
+            [
+              start.active,
+              start.active?.isConnected ? null : document.body,
+            ].includes(document.activeElement),
+          clear: () => setRestored(null),
+        });
+    },
+  });
+  useEffect(() => onSessionChange(() => setMessage(null)), [setMessage]);
+  useEffect(() => {
+    if (online)
+      setMessage((shown) =>
+        typeof shown === "object" && shown?.error === offlineMessage
+          ? null
+          : shown,
+      );
+  }, [online, setMessage]);
+  function takeBack(step: Undo) {
+    if (step.sent) return;
+    step.sent = true;
+    undoing.mutate(step);
+  }
+  useKeyDown((event) => {
+    if (event.defaultPrevented) return;
+    const undoKey =
+      event.key.toLowerCase() === "z" &&
+      event.metaKey !== event.ctrlKey &&
+      !event.shiftKey &&
+      !(event.altKey || event.repeat || insideKeyOwner(event.target));
+    if (!undoKey) return;
+    const step =
+      shown?.error && !shown.step.sent
+        ? shown.step
+        : steps.findLast(
+            (step) =>
+              !step.sent &&
+              step.waiting !== "refused" &&
+              (location.pathname === "/inbox" ||
+                step === shown?.step ||
+                step.waiting === "pending"),
+          );
+    if (!step) return;
+    takeBack(step);
+    event.preventDefault();
+  });
+  return {
+    takeBack,
+    context: { steps, restored, show: (step: Undo) => setMessage({ step }) },
+  };
+}
+
+export function OpenedNotification({ taskId }: { taskId: TaskId }) {
+  const opened = useLocation({ select: ({ state }) => state.opened });
+  return opened && <NotificationKeys {...opened} taskId={taskId} />;
+}
+
+function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
+  const { data = [] } = useQuery(inboxQuery);
+  const item = data.find(({ task }) => task.id === taskId);
+  const next = data.find(
+    ({ id: other, inboxTab = tab, snoozedUntilAt }) =>
+      other < id && inboxTab === tab && snoozedUntilAt === null,
+  );
+  const from = useRef<HTMLElement | null>(null);
+  const navigate = useNavigate();
+  const [snoozing, setSnoozing] = useState(false);
+  const here = () => location.pathname === `/tasks/${item?.task.identifier}`;
+  const inbox = useInboxChanges(async ({ done }) => {
+    if (!here() || done.startsWith("Unsnoozed ")) return;
+    if (next?.readAt === null) inbox.markRead(next.id, true);
+    const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
+    await navigate({
+      href: next ? `/tasks/${next.task.identifier}` : inboxHref,
+      state: next ? { opened: { id: next.id, tab } } : {},
+      replace: true,
+    });
+    focusPageHeading();
+  });
+  useKeyDown((event) => {
+    const command = here() && singleKeyShortcutsOn() && inboxCommandOf(event);
+    if (!item || (command !== "archive" && command !== "snooze")) return;
+    if (getSelection()?.isCollapsed === false) return;
+    event.preventDefault();
+    from.current = document.activeElement as HTMLElement;
+    if (command === "snooze") setSnoozing(true);
+    else if (!inbox.pending) inbox.archive({ ...item, id });
+  });
+  if (!item) return null;
+  const shortcuts = singleKeyShortcutsOn();
+  return (
+    <>
+      <fieldset
+        aria-label="Notification actions"
+        className="flex flex-wrap gap-2 any-pointer-coarse:[&_button]:h-11"
+        disabled={inbox.pending}
+      >
+        <Button
+          title={shortcuts ? "Archive notification (Backspace)" : undefined}
+          aria-keyshortcuts={shortcuts ? "Backspace" : undefined}
+          onClick={() => inbox.archive({ ...item, id })}
+        >
+          Archive notification
+        </Button>
+        <Button
+          title={shortcuts ? "Snooze notification (H)" : undefined}
+          aria-keyshortcuts={shortcuts ? "H" : undefined}
+          onClick={(event) => {
+            from.current = event.currentTarget;
+            setSnoozing(true);
+          }}
+        >
+          Snooze…
+        </Button>
+      </fieldset>
+      <ErrorAlert error={inbox.error} />
+      <Dialog open={snoozing} onOpenChange={setSnoozing}>
+        <SnoozeForm
+          item={item}
+          onChoose={(until) => {
+            setSnoozing(false);
+            inbox.snooze({ ...item, id }, until);
+          }}
+          onCloseAutoFocus={() => from.current?.focus({ preventScroll: true })}
+        />
+      </Dialog>
+    </>
   );
 }

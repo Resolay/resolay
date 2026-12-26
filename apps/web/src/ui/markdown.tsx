@@ -9,6 +9,7 @@ import {
 } from "../api.ts";
 import type { Person, TaskOption } from "../markdown/suggest.ts";
 import { usePersonNames } from "../names.ts";
+import { useTeamActors } from "../team-actors.ts";
 
 export type MentionSource = {
   people: readonly Person[];
@@ -40,11 +41,12 @@ function useMentionsOf(
 
 export function useMentionSource(project: Project): MentionSource {
   const { data: members = [] } = useQuery(membersQuery(project.key));
+  const { members: team, others } = useTeamActors(project, members);
   const { data: tasks = [] } = useQuery(
     projectTasksQuery(project.key, "priority"),
   );
   return useMentionsOf(
-    members.map(({ actor }) => actor),
+    [...team, ...others],
     tasks.map(({ identifier, title }) => ({ identifier, title })),
   );
 }
@@ -55,7 +57,9 @@ export function useWorkspaceMentionSource(): MentionSource {
 }
 
 export type MarkdownEditorHandle = {
+  hasFocus: () => boolean;
   setMarkdown: (markdown: string) => void;
+  focus: () => void;
 };
 
 export type MarkdownEditorProps = {
@@ -65,10 +69,12 @@ export type MarkdownEditorProps = {
   placeholder?: string;
   variant?: "field" | "bare";
   invalid?: boolean;
+  readOnly?: boolean;
   onChange?: (markdown: string) => void;
   onBlur?: () => void;
   onSubmit?: () => void;
   taskEnter?: boolean;
+  focusOnMount?: boolean;
   footer?: ReactNode;
   ref?: Ref<MarkdownEditorHandle>;
 };

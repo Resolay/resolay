@@ -112,7 +112,7 @@ afterEach(() => {
 const lists = [
   {
     list: "My tasks",
-    query: myTasksQuery("holder", displayViews.myTasks.builtIn),
+    query: myTasksQuery("subscribed", displayViews.myTasks.builtIn),
   },
   {
     list: "a team's list",

@@ -9,6 +9,7 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { sql } from "drizzle-orm";
+import pg from "pg";
 import { expect, test } from "vitest";
 import { stubAccessDns, validBodies } from "./access-contract.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
@@ -23,6 +24,13 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
+import {
+  heldTransaction,
+  holdQuery,
+  runInLockOrder,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import {
   approvedCode,
   consentRequest,
@@ -320,64 +328,95 @@ test("an admin who is not an owner manages an agent's webhook on /webhooks/{id} 
   }
 }, 30_000);
 
-test("a change to an agent's secret, webhook or app connections and the restoring of the agent wait for a team of the agent that is becoming private, and are then refused", async () => {
-  const { workspace, app, owner, ada, coder, webhook, onAgent, ...team } =
-    await agentInAPrivateAndAPublicTeam();
-  await team.join("ENG");
-  const client = await registered(app);
-  const whileBecomingPrivate = <Result>(request: () => Promise<Result>) =>
-    requestDuringChange(workspace, {
-      lock: (tx) =>
-        tx.execute(
-          sql`UPDATE project SET visibility = 'private' WHERE id IN (SELECT id FROM project WHERE key = 'OPS' FOR UPDATE)`,
-        ),
-      request,
-    }).finally(() => team.setVisibility("OPS", "public"));
-  for (const [method, suffix, body] of [
-    ["POST", "/rotate-secret", undefined],
-    ["PUT", "/webhook", moved],
-    ["DELETE", "/webhook", undefined],
-  ] as const) {
-    const sent = await whileBecomingPrivate(() =>
-      onAgent(ada.credentials, method, suffix, body),
+test.each([
+  [
+    "a team of the agent that is becoming private",
+    sql`UPDATE project SET visibility = 'private' WHERE id IN (SELECT id FROM project WHERE key = 'OPS' FOR UPDATE)`,
+  ],
+  [
+    "the removal of the caller from a private team of the agent",
+    sql`DELETE FROM project_member USING actor, project WHERE actor.id = actor_id AND actor.handle = 'ada' AND project.id = project_id AND project.key = 'ENG'`,
+  ],
+])(
+  "a change to an agent's secret, webhook or app connections and the restoring of the agent wait for %s, and are then refused",
+  async (_name, change) => {
+    const { workspace, app, owner, ada, coder, webhook, onAgent, ...team } =
+      await agentInAPrivateAndAPublicTeam();
+    await team.join("ENG");
+    const client = await registered(app);
+    const duringChange = <Result>(request: () => Promise<Result>) =>
+      requestDuringChange(workspace, {
+        lock: (tx) => tx.execute(change),
+        request,
+      }).finally(async () => {
+        await team.setVisibility("OPS", "public");
+        await team.join("ENG");
+      });
+    for (const [method, suffix, body] of [
+      ["POST", "/rotate-secret", undefined],
+      ["PUT", "/webhook", moved],
+      ["DELETE", "/webhook", undefined],
+    ] as const) {
+      const sent = await duringChange(() =>
+        onAgent(ada.credentials, method, suffix, body),
+      );
+      expect([sent.status, sent.body], `${method} ${suffix}`).toMatchObject([
+        403,
+        { type: problemType("workspace-owner-required") },
+      ]);
+    }
+    for (const [method, suffix, body] of [
+      ["PATCH", "", moved],
+      ["POST", "/rotate-secret", undefined],
+      ["POST", "/replay", { fromSeq: 1 }],
+      ["POST", "/ping", undefined],
+      ["DELETE", "", undefined],
+    ] as const) {
+      const sent = await duringChange(() =>
+        send(app, method, `/api/v1/webhooks/${webhook.id}${suffix}`, {
+          as: ada.credentials,
+          body,
+        }),
+      );
+      expect([sent.status, sent.body], `${method} ${suffix}`).toMatchObject([
+        404,
+        { type: problemType("not-found") },
+      ]);
+    }
+    const { request } = await consentRequest(
+      app,
+      ada.credentials,
+      client.client_id,
     );
-    expect([sent.status, sent.body], `${method} ${suffix}`).toMatchObject([
+    const answer = await duringChange(async () =>
+      decide(app, ada.credentials, {
+        request,
+        access: "full",
+        decision: "approve-as-agent",
+        agent: coder.id,
+      }),
+    );
+    expect(answer.status).toBe(403);
+    expect(await team.grants()).toBe(0);
+    const suspend = await onAgent(owner, "PATCH", "", { deactivated: true });
+    const restore = await duringChange(() =>
+      onAgent(ada.credentials, "PATCH", "", { deactivated: false }),
+    );
+    expect([suspend.status, restore.status, restore.body]).toMatchObject([
+      200,
       403,
       { type: problemType("workspace-owner-required") },
     ]);
-  }
-  const { request } = await consentRequest(
-    app,
-    ada.credentials,
-    client.client_id,
-  );
-  const answer = await whileBecomingPrivate(async () =>
-    decide(app, ada.credentials, {
-      request,
-      access: "full",
-      decision: "approve-as-agent",
-      agent: coder.id,
-    }),
-  );
-  expect(answer.status).toBe(403);
-  expect(await team.grants()).toBe(0);
-  const suspend = await onAgent(owner, "PATCH", "", { deactivated: true });
-  const restore = await whileBecomingPrivate(() =>
-    onAgent(ada.credentials, "PATCH", "", { deactivated: false }),
-  );
-  expect([suspend.status, restore.status, restore.body]).toMatchObject([
-    200,
-    403,
-    { type: problemType("workspace-owner-required") },
-  ]);
-  expect((await onAgent(owner, "GET", "")).body).toMatchObject({
-    deactivatedAt: expect.any(String),
-  });
-  expect((await onAgent(owner, "GET", "/webhook")).body).toMatchObject({
-    id: webhook.id,
-    url: webhook.url,
-  });
-}, 30_000);
+    expect((await onAgent(owner, "GET", "")).body).toMatchObject({
+      deactivatedAt: expect.any(String),
+    });
+    expect((await onAgent(owner, "GET", "/webhook")).body).toMatchObject({
+      id: webhook.id,
+      url: webhook.url,
+    });
+  },
+  30_000,
+);
 
 test("a change that waits while its caller becomes a workspace owner is decided for an owner", async () => {
   const { workspace, app, owner, ada, webhook, onAgent } =
@@ -429,4 +468,108 @@ test("a change that waits while its caller becomes a workspace owner is decided 
     200,
     { deactivatedAt: null },
   ]);
+}, 30_000);
+
+test("a member and a workspace owner get their answer on an agent's webhook without waiting for the agent's teams", async () => {
+  const { workspace, app, owner, webhook } =
+    await agentInAPrivateAndAPublicTeam();
+  const mia = await addUser(workspace, "mia", "member");
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM project FOR UPDATE");
+  for (const [as, status] of [
+    [mia.credentials, 404],
+    [owner, 200],
+  ] as const) {
+    const pending = send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+      as,
+      body: { description: "Renamed" },
+    });
+    settledBeforeTeardown(pending);
+    const waiting = untilWaitingOnALock(workspace, {
+      waiters: [pending],
+      blockedBy: gate.pid,
+    }).then(() => ({ status: "waits for the teams" }));
+    expect((await Promise.race([pending, waiting])).status).toBe(status);
+  }
+}, 30_000);
+
+test.each([
+  ["a change to its webhook", 200],
+  ["the approval of an app connection as the agent", 302],
+  ["the deletion of its webhook", 204],
+])(
+  "adding an agent to a team waits for %s",
+  async (_name, status) => {
+    const { workspace, app, owner, ada, coder, webhook, onAgent, ...team } =
+      await agentInAPrivateAndAPublicTeam();
+    await team.join("ENG");
+    await createProject(workspace, owner, "LAB");
+    const client = await registered(app);
+    const { request } = await consentRequest(
+      app,
+      ada.credentials,
+      client.client_id,
+    );
+    const change = async (): Promise<{ status: number }> => {
+      if (status === 204) return onAgent(ada.credentials, "DELETE", "/webhook");
+      if (status === 200)
+        return send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+          as: ada.credentials,
+          body: { description: "Renamed" },
+        });
+      return decide(app, ada.credentials, {
+        request,
+        access: "full",
+        decision: "approve-as-agent",
+        agent: coder.id,
+      });
+    };
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM project WHERE key = 'ENG' FOR UPDATE");
+    const [changed, added] = await runInLockOrder(workspace, gate, change, () =>
+      send(app, "PUT", `/api/v1/teams/LAB/members/${coder.id}`, {
+        as: owner,
+        body: { role: "member" },
+      }),
+    );
+    expect([changed.status, added.status]).toEqual([status, 201]);
+  },
+  30_000,
+);
+
+test("an admin who joins a private team of the agent after their memberships were held gets not-found on its webhook", async () => {
+  const { workspace, app, ada, webhook, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  const decision = holdQuery(
+    workspace,
+    (text) => text.endsWith(" as held"),
+    pg.Client.prototype,
+  );
+  const pending = send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+    as: ada.credentials,
+    body: { description: "Renamed" },
+  });
+  settledBeforeTeardown(pending);
+  await decision.queried;
+  await team.join("ENG");
+  decision.resume();
+  expectProblem(await pending, 404, "not-found");
+}, 30_000);
+
+test("an admin's membership in a public team of the agent does not hold up their request on its webhook", async () => {
+  const { workspace, app, ada, webhook, ...team } =
+    await agentInAPrivateAndAPublicTeam();
+  await team.join("OPS");
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM project_member FOR UPDATE");
+  const pending = send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
+    as: ada.credentials,
+    body: { description: "Renamed" },
+  });
+  settledBeforeTeardown(pending);
+  const waiting = untilWaitingOnALock(workspace, {
+    waiters: [pending],
+    blockedBy: gate.pid,
+  }).then(() => ({ status: "waits for the membership" }));
+  expect((await Promise.race([pending, waiting])).status).toBe(404);
 }, 30_000);

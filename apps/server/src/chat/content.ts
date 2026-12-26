@@ -1,4 +1,9 @@
-import type { ChatEventType, Event } from "@resolay/schema";
+import {
+  type ChatEventType,
+  commentExcerptLength,
+  type Event,
+} from "@resolay/schema";
+import { excerpt } from "../domain/excerpt.ts";
 
 export type ChatEvent = Extract<Event, { type: ChatEventType }>;
 type EventOf<Type extends ChatEventType> = Extract<ChatEvent, { type: Type }>;
@@ -109,20 +114,13 @@ const phrasings: { [Type in ChatEventType]: Phrasing<Type> } = {
   }),
 };
 
-const excerptCodePoints = 500;
-
-function excerptOf(body: string, taskUrl: string): Segment[] {
-  if (body.length <= excerptCodePoints) return [{ text: body }];
-  let kept = 0;
-  let end = 0;
-  for (const codePoint of body) {
-    if (kept === excerptCodePoints) {
-      return [{ text: body.slice(0, end) }, { text: "…", href: taskUrl }];
-    }
-    kept += 1;
-    end += codePoint.length;
-  }
-  return [{ text: body }];
+function excerptOf(body: string, taskUrl: string): Segment[] | null {
+  const { text, cut } = excerpt(body, {
+    length: commentExcerptLength,
+    separator: "\n",
+  });
+  if (!cut) return text ? [{ text }] : null;
+  return [{ text }, { text: "…", href: taskUrl }];
 }
 
 export function phrasedContent(
@@ -135,7 +133,7 @@ export function phrasedContent(
       { text: task.identifier, href: taskUrl },
       { text: ` ${task.title}${after}` },
     ],
-    excerpt: body?.trim() ? excerptOf(body, taskUrl) : null,
+    excerpt: body === null ? null : excerptOf(body, taskUrl),
   };
 }
 

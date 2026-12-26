@@ -1,6 +1,6 @@
 import type { ProjectId } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -15,10 +15,16 @@ import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext } from "../compose-draft.ts";
 import {
+  type CommandNotice,
+  UndoNotice,
+  useInboxUndo,
+} from "../screens/inbox.tsx";
+import {
   setSingleKeyShortcuts,
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -76,9 +82,9 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
   );
 }
 
-export function useComposeProject(projectId: ProjectId) {
+export function useComposeProject(id?: ProjectId) {
   const { addComposeProject } = useCommandHost();
-  useEffect(() => addComposeProject(projectId), [addComposeProject, projectId]);
+  useEffect(() => id && addComposeProject(id), [addComposeProject, id]);
 }
 
 export function focusPageHeading() {
@@ -86,6 +92,17 @@ export function focusPageHeading() {
   if (heading === null) return;
   heading.tabIndex = -1;
   heading.focus();
+}
+
+export function focusTeam(key: string, fallback?: HTMLElement | null) {
+  setTimeout(() => {
+    const name = document.querySelector<HTMLElement>(
+      `main [data-team="${key}"]`,
+    );
+    if (name) name.focus();
+    else if (fallback?.isConnected) fallback.focus();
+    else focusPageHeading();
+  });
 }
 
 function focusAfterDismissal(invoker: HTMLElement | null) {
@@ -110,6 +127,18 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: !isAdmin,
   });
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
+  const [message, setMessage] = useState<CommandNotice | null>(null);
+  const notice = useRef<HTMLDivElement>(null);
+  const undo = useInboxUndo(message, setMessage);
+  useEffect(() => {
+    if (!message) return;
+    const timer = setInterval(() => {
+      const held =
+        typeof message === "string" ? ":hover, :focus-within" : ":focus-within";
+      if (!notice.current?.matches(held)) setMessage(null);
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [message]);
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing>(dismissed);
@@ -191,7 +220,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     function onKeyDown(event: KeyboardEvent) {
       if (current.current.kind !== "closed") return;
       const key = shellKeyOf(event, singleKeyShortcutsOn);
-      if (key === null) return;
+      if (key !== "commandMenu" && key !== "createTask") return;
       if (key === "createTask" && !canCreate) return;
       event.preventDefault();
       if (key === "commandMenu") host.openCommandMenu();
@@ -216,6 +245,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       icon: <Chevron className="-rotate-90" />,
       run: () => closeAndNavigate(() => navigate({ to })),
     });
+    const last = ({ label }: CommandGroup) => Number(label === "Relations");
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
@@ -225,7 +255,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
-    );
+    ).sort((a, b) => last(a) - last(b));
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,
@@ -314,7 +344,44 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   return (
     <HostContext value={value}>
-      {children}
+      <UndoNotice value={undo.context}>
+        {children}
+        <div
+          ref={notice}
+          role="status"
+          className="fixed top-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg"
+        >
+          {message &&
+            (typeof message === "string"
+              ? `${message} created`
+              : `${message.step.done}${message.error ? `. ${message.error}` : ""}`)}
+          {typeof message === "string" ? (
+            <Link
+              className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
+              to="/tasks/$identifier"
+              params={{ identifier: message }}
+              onClick={async (e) => {
+                if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                setMessage(null);
+                await navigate({ href: e.currentTarget.pathname });
+                whenNothingHasFocus(focusPageHeading);
+              }}
+            >
+              Open
+            </Link>
+          ) : message ? (
+            <Button
+              variant="ghost"
+              className="any-pointer-coarse:h-11"
+              disabled={message.step.sent}
+              onClick={() => undo.takeBack(message.step)}
+            >
+              Undo
+            </Button>
+          ) : null}
+        </div>
+      </UndoNotice>
       <Dialog
         open={overlay.kind !== "closed"}
         onOpenChange={(open) => {
@@ -351,9 +418,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <TaskComposeDialog
             context={overlay.context}
             onCreated={(identifier) =>
-              closeAndNavigate(() =>
-                navigate({ to: "/tasks/$identifier", params: { identifier } }),
-              )
+              close({
+                kind: "ranPageCommand",
+                run: () => setMessage(identifier),
+              })
             }
             onDiscard={() => close()}
             onCloseAutoFocus={settleFocus}
