@@ -238,6 +238,15 @@ describe("the kept draft", () => {
     expect(keptComposeDraft(ada)).toBe(emptyDraft);
   });
 
+  test("fills missing fields of an incomplete stored draft from emptyDraft", () => {
+    const data = installMemoryStorage();
+    data.set(
+      "resolay-compose-draft",
+      JSON.stringify({ userId: ada, drafts: { projectId: garden } }),
+    );
+    expect(keptComposeDraft(ada)).toEqual({ ...emptyDraft, projectId: garden });
+  });
+
   test("treats unparseable or malformed stored data as empty", () => {
     const data = installMemoryStorage();
     data.set("resolay-compose-draft", "{not json");

@@ -119,6 +119,54 @@ test("reloading the tab keeps the started new task draft without reopening the d
   await expect(dialog.getByLabel("Project")).toHaveValue(outcome.id);
 });
 
+test("a draft begun in a board column keeps its status after reload in another team and from another column", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "BoardTeam");
+  const otherTeam = await newProject(api, "OtherTeam");
+  const reader = await newReader(api, team);
+  await api.request(setProjectMemberRoute, {
+    params: { key: otherTeam.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${team.key}?view=board`);
+  await page.getByRole("button", { name: "New task in In Progress" }).click();
+  const dialog = composer(page);
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: In Progress",
+  );
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Column draft");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await page.reload();
+  await visit(page, `/teams/${otherTeam.key}`);
+  await page.keyboard.press("c");
+  await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+    "Column draft",
+  );
+  await expect(dialog.getByRole("combobox", { name: "Team" })).toHaveValue(
+    team.id,
+  );
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: In Progress",
+  );
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await visit(page, `/teams/${team.key}?view=board`);
+  await page.getByRole("button", { name: "New task in Todo" }).click();
+  await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+    "Column draft",
+  );
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: In Progress",
+  );
+});
+
 test("discard and create clear the draft, and retrying after a lost answer and reload does not create twice", async ({
   page,
   context,

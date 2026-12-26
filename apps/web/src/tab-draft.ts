@@ -55,6 +55,7 @@ export function createTabDraftStore<T>(
           return;
         }
       } catch {
+        if (!fallback) return;
         clear();
       }
       if (fallback) memory = next;

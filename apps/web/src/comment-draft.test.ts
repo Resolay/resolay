@@ -136,6 +136,35 @@ describe("comment draft store", () => {
     expect(keptCommentDraft(ada, firstTask)).toBe("");
   });
 
+  test("leaves previously saved drafts intact when a later write is refused", () => {
+    const data = new Map<string, string>();
+    let limit = Number.POSITIVE_INFINITY;
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (value.length > limit)
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        data.set(key, value);
+      },
+      removeItem: (key: string) => {
+        data.delete(key);
+      },
+    });
+    const thirdTask = TaskId.parse("01938f3e-0000-7000-8000-000000000033");
+    keepCommentDraft(ada, firstTask, "First saved");
+    keepCommentDraft(ada, secondTask, "Second saved");
+    const savedBefore = data.get("resolay-comment-drafts");
+    limit = (savedBefore?.length ?? 0) + 10;
+
+    expect(() =>
+      keepCommentDraft(ada, thirdTask, "Too large ".repeat(20)),
+    ).not.toThrow();
+    expect(data.get("resolay-comment-drafts")).toBe(savedBefore);
+    expect(keptCommentDraft(ada, firstTask)).toBe("First saved");
+    expect(keptCommentDraft(ada, secondTask)).toBe("Second saved");
+    expect(keptCommentDraft(ada, thirdTask)).toBe("");
+  });
+
   test("does not throw when storage is refused or sessionStorage is blocked", () => {
     installRefusingStorage();
     expect(() =>

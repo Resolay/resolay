@@ -56,8 +56,15 @@ const store = createTabDraftStore<ComposeDraft>("resolay-compose-draft", true);
 
 export function keptComposeDraft(userId: ActorId): ComposeDraft {
   const draft = store.read(userId);
-  if (!draft || typeof draft !== "object") return emptyDraft;
-  return draft;
+  if (!draft || typeof draft !== "object" || Array.isArray(draft))
+    return emptyDraft;
+  return {
+    ...emptyDraft,
+    ...draft,
+    title: typeof draft.title === "string" ? draft.title : "",
+    description: typeof draft.description === "string" ? draft.description : "",
+    labelIds: Array.isArray(draft.labelIds) ? draft.labelIds : [],
+  };
 }
 
 export function keepComposeDraft(userId: ActorId, draft: ComposeDraft): void {

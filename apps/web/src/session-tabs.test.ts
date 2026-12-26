@@ -342,6 +342,12 @@ for (const [query, read] of [
     const tab = await openTab();
     await expect(readMe(tab)).resolves.toEqual(grace);
     await expect(readMe(tab)).resolves.toEqual(grace);
+    tab.keepComposeDraft(grace.id as never, {
+      ...tab.emptyDraft,
+      title: "Unsaved",
+    });
+    expect(draftTitle(tab, grace)).toBe("Unsaved");
+    expect(sessionStorage.getItem("resolay-compose-draft")).not.toBeNull();
     expect(reload).not.toHaveBeenCalled();
     expect(tab.unmount).not.toHaveBeenCalled();
     signedIn = ada;
@@ -350,7 +356,8 @@ for (const [query, read] of [
     expect(replace).not.toHaveBeenCalled();
     expect(tab.unmount).toHaveBeenCalledTimes(1);
     expect(tab.client.getQueryCache().getAll()).toEqual([]);
-    expect(draftTitle(tab)).toBe("");
+    expect(sessionStorage.getItem("resolay-compose-draft")).toBeNull();
+    expect(draftTitle(tab, grace)).toBe("");
     expect(staysOpen(tab)).toBe(false);
     await expect(write(tab)).rejects.toMatchObject(aborted);
     expect(requested).toEqual(Array(4).fill("GET /api/v1/me"));
@@ -370,6 +377,12 @@ test("a request names the person once /me has named one", async () => {
 test("a write and a read refused for another person start the page over once without its page, data and compose draft", async () => {
   const tab = await openTab();
   await readMe(tab);
+  tab.keepComposeDraft(grace.id as never, {
+    ...tab.emptyDraft,
+    title: "Unsaved",
+  });
+  expect(draftTitle(tab, grace)).toBe("Unsaved");
+  expect(sessionStorage.getItem("resolay-compose-draft")).not.toBeNull();
   signedIn = ada;
   const release = holdAnswers();
   const dropped = Promise.all([
@@ -383,7 +396,8 @@ test("a write and a read refused for another person start the page over once wit
   expect(replace).not.toHaveBeenCalled();
   expect(tab.unmount).toHaveBeenCalledTimes(1);
   expect(tab.client.getQueryCache().getAll()).toEqual([]);
-  expect(draftTitle(tab)).toBe("");
+  expect(sessionStorage.getItem("resolay-compose-draft")).toBeNull();
+  expect(draftTitle(tab, grace)).toBe("");
   expect(staysOpen(tab)).toBe(false);
   await expect(write(tab)).rejects.toMatchObject(aborted);
   expect(requested).toEqual([
