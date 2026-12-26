@@ -1,13 +1,18 @@
 import { randomBytes } from "node:crypto";
 import {
+  createAgentRoute,
   createCommentRoute,
   createTaskRoute,
   listStatusesRoute,
+  type Priority,
   type Project,
   type StatusType,
+  setProjectMemberRoute,
+  type Task,
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -54,66 +59,134 @@ async function expectTab(page: Page, label: string, path: string) {
   ).toHaveAttribute("aria-current", "page");
 }
 
-test("Assigned shows the open tasks the person holds as assignee or delegate under the Holder is me filter; removing it adds the tasks assigned to them that a delegate holds, and Back restores it", async ({
+test("Assigned shows every open task whose assignee or delegate the person is and says who works on a delegated one, Only what I hold narrows it by keyboard and back, and older addresses show everything", async ({
   page,
 }) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
   const other = await newReader(api, project);
   const done = await statusOfType(api, project, "completed");
-  const create = async (title: string, body: object) =>
+  const create = async (title: string, priority: Priority, body: object) =>
     (
       await api.request(createTaskRoute, {
-        body: { projectId: project.id, title, ...body },
+        body: { projectId: project.id, title, priority, ...body },
       })
     ).task;
-  const assigned = await create(`Mend the fence ${suffix()}`, {
-    assigneeId: reader.user.id,
-  });
-  const delegated = await create(`Paint the shed ${suffix()}`, {
-    assigneeId: other.user.id,
-    delegateId: reader.user.id,
-  });
-  const handedOn = await create(`Oil the gate ${suffix()}`, {
+  const handedOn = await create(`Oil the gate ${suffix()}`, 1, {
     assigneeId: reader.user.id,
     delegateId: other.user.id,
   });
-  const finished = await create(`Sweep the yard ${suffix()}`, {
+  const delegated = await create(`Paint the shed ${suffix()}`, 2, {
+    assigneeId: other.user.id,
+    delegateId: reader.user.id,
+  });
+  const assigned = await create(`Mend the fence ${suffix()}`, 3, {
+    assigneeId: reader.user.id,
+  });
+  await create(`Sweep the yard ${suffix()}`, 1, {
     assigneeId: reader.user.id,
     statusId: done.id,
   });
   await signIn(page, reader.credentials);
   await expectTab(page, "Assigned", "/my-tasks/assigned");
 
-  const chip = page.getByRole("group", { name: "Filters" });
-  await expect(chip).toHaveText("Holder is me");
-  const row = (identifier: string) =>
-    page
-      .getByRole("listitem")
-      .filter({ has: page.getByRole("link", { name: identifier }) });
-  await expect(row(assigned.identifier)).toContainText("Assignee");
-  await expect(row(delegated.identifier)).toContainText("Delegate");
-  await expect(row(handedOn.identifier)).toHaveCount(0);
-  await expect(row(finished.identifier)).toHaveCount(0);
+  const onlyHeld = page.getByRole("switch", { name: "Only what I hold" });
+  const everything = [handedOn, delegated, assigned].map((t) => t.title);
+  const held = [delegated, assigned].map((t) => t.title);
+  const row = ({ identifier }: Task) =>
+    page.getByRole("link", { name: identifier });
+  const item = (task: Task) =>
+    page.getByRole("listitem").filter({ has: row(task) });
+  await expect(onlyHeld).not.toBeChecked();
+  await expect(rows(page)).toContainText(everything);
+  const toOther = `Delegated to ${other.user.displayName}`;
+  await expect(item(handedOn)).toContainText(toOther);
+  await expect(row(handedOn)).toHaveAccessibleDescription(
+    new RegExp(`${toOther}$`),
+  );
+  await expect(item(delegated)).toContainText("Delegated to you");
+  await expect(row(delegated)).toHaveAccessibleDescription(/Delegated to you$/);
+  await expect(item(assigned)).not.toContainText(/Delegate|Assignee/);
+  await expect(row(assigned)).not.toHaveAccessibleDescription(
+    /Delegate|Assignee/,
+  );
 
-  await chip
-    .getByRole("button", { name: "Remove filter Holder is me" })
-    .click();
-  await expect(page).toHaveURL("/my-tasks/assigned?holder=any");
-  await expect(chip).toHaveCount(0);
-  await expect(row(handedOn.identifier)).toContainText("Assignee");
-  await expect(row(assigned.identifier)).toContainText("Assignee");
-  await expect(row(delegated.identifier)).toContainText("Delegate");
-  await expect(row(finished.identifier)).toHaveCount(0);
-  await expect(
-    tabs(page).getByRole("link", { name: "Assigned" }),
-  ).toHaveAttribute("aria-current", "page");
+  await tabs(page).getByRole("link", { name: "Activity" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(onlyHeld).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(page).toHaveURL("/my-tasks/assigned?holder=me");
+  await expect(onlyHeld).toBeChecked();
+  await expect(onlyHeld).toBeFocused();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toContainText(held);
+  await page.reload();
+  await expect(onlyHeld).toBeChecked();
+  await expect(rows(page)).toHaveCount(2);
+
+  await onlyHeld.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/my-tasks/assigned");
+  await expect(onlyHeld).not.toBeChecked();
+  await expect(onlyHeld).toBeFocused();
+  await expect(rows(page)).toHaveCount(3);
+  await page.goBack();
+  await expect(onlyHeld).toBeChecked();
+  await expect(rows(page)).toHaveCount(2);
+
+  await page.goto("/my-tasks/assigned?holder=any");
+  await expect(onlyHeld).not.toBeChecked();
+  await expect(rows(page)).toHaveCount(3);
+});
+
+test("at 390 pixels a task that the person delegates to an agent on its page stays in Assigned with the agent's name under its title", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: "Atlas", handle: `atlas-${suffix()}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: `Prune the hedge along the whole northern path ${suffix()}`,
+      assigneeId: reader.user.id,
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  const row = page.getByRole("link", { name: task.identifier });
+  await row.click();
+  await page.getByRole("button", { name: "Properties" }).click();
+  await page.getByRole("button", { name: "Delegate to…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delegate to…" });
+  await dialog.getByLabel("Delegate").selectOption(agent.id);
+  await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 
   await page.goBack();
   await expect(page).toHaveURL("/my-tasks/assigned");
-  await expect(chip).toHaveText("Holder is me");
-  await expect(row(handedOn.identifier)).toHaveCount(0);
-  await expect(row(delegated.identifier)).toBeVisible();
+  const words = page
+    .getByRole("listitem")
+    .filter({ has: row })
+    .getByText("Delegated to Atlas", { exact: true });
+  await expect(words).toBeInViewport({ ratio: 1 });
+  const title = await row.boundingBox();
+  const below = await words.boundingBox();
+  if (title === null || below === null) throw new Error("The row is not shown");
+  expect(below.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+  const onlyHeld = page.getByRole("switch", { name: "Only what I hold" });
+  await expect(onlyHeld).toBeInViewport({ ratio: 1 });
+  await expectNoHorizontalScroll(page);
+  await onlyHeld.click();
+  await expect(page.getByText("No open tasks you hold")).toBeVisible();
+  await onlyHeld.click();
+  await expect(words).toBeVisible();
 });
 
 test("Created lists the tasks the person created, newest first and without groups, completed ones included", async ({
@@ -253,11 +326,6 @@ test("Activity groups the tasks the person created, commented on or holds a chan
     created.identifier,
   ]);
   await expect(
-    group
-      .getByRole("listitem")
-      .filter({ has: page.getByRole("link", { name: held.identifier }) }),
-  ).toContainText("Assignee");
-  await expect(
     page.getByRole("link", { name: untouched.identifier }),
   ).toHaveCount(0);
 });
@@ -269,7 +337,9 @@ test("the tabs are links in tab order: Tab and Shift+Tab move between them, Ente
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
   await expectTab(page, "Assigned", "/my-tasks/assigned");
-  await expect(page.getByText("No open tasks you hold")).toBeVisible();
+  await expect(
+    page.getByText("No open tasks assigned or delegated to you"),
+  ).toBeVisible();
 
   await tabs(page).getByRole("link", { name: "Assigned" }).focus();
   const steps = [
@@ -298,10 +368,6 @@ test("the tabs are links in tab order: Tab and Shift+Tab move between them, Ente
   await page.keyboard.press("Enter");
   await expectTab(page, "Assigned", "/my-tasks/assigned");
 
-  await page
-    .getByRole("button", { name: "Remove filter Holder is me" })
-    .click();
-  await expect(
-    page.getByText("No open tasks assigned or delegated to you"),
-  ).toBeVisible();
+  await page.getByRole("switch", { name: "Only what I hold" }).click();
+  await expect(page.getByText("No open tasks you hold")).toBeVisible();
 });
