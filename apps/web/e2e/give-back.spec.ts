@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
+  type CommentId,
   type CreateTask,
   createAgentRoute,
   createProjectRoute,
   createTaskRoute,
+  deleteCommentRoute,
   getTaskRoute,
   getTaskTimelineRoute,
   listStatusesRoute,
@@ -93,6 +95,24 @@ const giveBack = (page: Page) =>
   dialog(page).getByRole("button", { name: "Give back" });
 const commentBox = (page: Page) =>
   page.getByRole("textbox", { name: "Comment", exact: true });
+const over =
+  "This task was closed, archived or handed on, so you cannot give it back. Your note is not kept when you close this.";
+const refused = "your change was not saved";
+
+async function holdWrite(page: Page, identifier: string) {
+  const asked = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${identifier}`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      asked.resolve();
+      await held.promise;
+    }
+    await route.fallback();
+  });
+  return { asked: asked.promise, release: () => held.resolve() };
+}
+const keptDrafts = (page: Page) =>
+  page.evaluate(() => sessionStorage.getItem("resolay-comment-drafts") ?? "");
 const hint = "Cobalt does not get this comment unless you mention it.";
 
 for (const width of [1280, 390])
@@ -274,7 +294,7 @@ test("Give back is in the command menu, goes on after someone changed the title,
   expect(notes).toHaveLength(1);
 });
 
-test("a task that left and came back while the note was written is not given back, and the note stays", async ({
+test("a task that the same agent hands back a second time while the note is written is not given back, and the next note starts empty", async ({
   page,
 }) => {
   const seeded = await seed();
@@ -295,15 +315,28 @@ test("a task that left and came back while the note was written is not given bac
   await expect(dialog(page).getByRole("alert")).toContainText(
     "your change was not saved",
   );
+  await expect(dialog(page)).toHaveAccessibleDescription(over);
+  await expect(giveBack(page)).toBeDisabled();
   await expect(note(page)).toHaveText("Oak.");
   expect((await task.stored()).delegateId).toBeNull();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(handed(page)).toContainText("Done.");
+  expect(await keptDrafts(page)).not.toContain("Oak.");
+  await handed(page)
+    .getByRole("button", { name: "Give back to Cobalt…" })
+    .click();
+  await expect(note(page)).toHaveText("");
+  await note(page).fill("Pine.");
+  await giveBack(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await task.stored()).delegateId).toBe(agent.id);
 });
 
 for (const [how, change] of [
   ["closed", "Done"],
   ["archived", null],
 ] as const)
-  test(`a task that is ${how} while the note is written cannot be given back, and the note stays`, async ({
+  test(`a task that is ${how} while the note is written cannot be given back, and the dialog says that the note goes`, async ({
     page,
   }) => {
     const seeded = await seed();
@@ -319,12 +352,87 @@ for (const [how, change] of [
     else
       await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
     await giveBack(page).click();
-    await expect(dialog(page)).toHaveAccessibleDescription(
-      "This task was closed or archived, so it cannot be given back. Your note is kept.",
-    );
+    await expect(dialog(page)).toHaveAccessibleDescription(over);
     await expect(giveBack(page)).toBeDisabled();
     await expect(note(page)).toHaveText("Oak.");
     expect((await task.stored()).delegateId).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await keptDrafts(page)).not.toContain("Oak.");
+  });
+
+for (const [name, press] of [
+  ["Give back to Cobalt…", "Give back"],
+  ["Delegate to…", "Delegate"],
+  ["Hand back", "Hand back"],
+] as const)
+  test(`the note of ${name} cannot be changed while it is sent`, async ({
+    page,
+  }) => {
+    const seeded = await seed();
+    const { agent, newTask } = seeded;
+    const task = await newTask();
+    if (press !== "Hand back")
+      await task.change(agent.api, { delegateId: null, handoffNote: "Look." });
+    await open(page, seeded, task.identifier);
+    await page.getByRole("button", { name }).click();
+    const form = page.getByRole("dialog", { name });
+    const text = form.getByRole("textbox", { name: "Hand-off note" });
+    if (press === "Delegate")
+      await form.getByLabel("Delegate").selectOption(agent.id);
+    await text.fill("Oak.");
+    const write = await holdWrite(page, task.identifier);
+    await text.press("ControlOrMeta+Enter");
+    await write.asked;
+    await expect(text).toHaveAttribute("contenteditable", "false");
+    await text.focus();
+    await page.keyboard.type(" Only the north pier.");
+    await expect(text).toHaveText("Oak.");
+    write.release();
+    await expect(form).toHaveCount(0);
+    const last = (await task.timeline()).at(-1);
+    expect(last?.kind === "change" && last.handoff?.body).toBe("Oak.");
+    expect(await keptDrafts(page)).toBe("");
+  });
+
+for (const name of ["Delegate to…", "Hand back"])
+  test(`${name} does not replace what somebody else chose in between`, async ({
+    page,
+  }) => {
+    const seeded = await seed();
+    const { api, newAgent, newTask } = seeded;
+    const drift = await newAgent("Drift");
+    const other = (await newAgent("Ember")).id;
+    const task = await newTask();
+    await open(page, seeded, task.identifier);
+    const form = page.getByRole("dialog", { name });
+    const text = form.getByRole("textbox", { name: "Hand-off note" });
+    const send = form.getByRole("button", { name: /^(Delegate|Hand back)$/ });
+    await page.getByRole("button", { name }).click();
+    if (name === "Delegate to…")
+      await form.getByLabel("Delegate").selectOption(drift.id);
+    await text.fill("Oak.");
+    await task.change(api, { delegateId: other });
+    for (const _ of ["first", "again"]) {
+      const answer = page.waitForResponse(
+        (each) => each.request().method() === "PATCH",
+      );
+      await send.click();
+      expect((await answer).status()).toBe(412);
+      await expect(send).toBeEnabled();
+      await expect(form.getByRole("alert")).toContainText(refused);
+    }
+    await expect(text).toHaveText("Oak.");
+    expect((await task.stored()).delegateId).toBe(other);
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await expect(form).toHaveCount(0);
+    await page.getByRole("button", { name }).click();
+    await expect(text).toHaveText("Oak.");
+    await send.click();
+    await expect(form).toHaveCount(0);
+    expect((await task.stored()).delegateId).toBe(
+      name === "Hand back" ? null : drift.id,
+    );
   });
 
 test("a kept note comes back for the same hand-off and not for the next agent", async ({
@@ -390,6 +498,16 @@ test("the box is whole the first time the page shows, also when the note loads l
   });
   await page.goto(`/tasks/${task.identifier}`, { waitUntil: "commit" });
   await asked.promise;
+  await expect(page.getByRole("link", { name: "Inbox" })).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let frames = 30;
+        const next = () => (frames-- ? requestAnimationFrame(next) : done());
+        next();
+      }),
+  );
+  expect(await page.evaluate("window.boxHeights")).toEqual([]);
   held.resolve();
   await expect(
     page.getByRole("textbox", { name: "Description" }),
@@ -397,4 +515,34 @@ test("the box is whole the first time the page shows, also when the note loads l
   await expect(handed(page)).toContainText("Oak or pine?");
   const heights = await page.evaluate<(number | null)[]>("window.boxHeights");
   expect(heights).toEqual([(await handed(page).boundingBox())?.height]);
+});
+
+test("a deleted note does not wait for the Markdown file, and a file that cannot be read leaves the note as plain text", async ({
+  page,
+}) => {
+  const seeded = await seed();
+  const { agent, newTask, reader } = seeded;
+  const [kept, deleted] = [await newTask(), await newTask()];
+  for (const task of [kept, deleted])
+    await task.change(agent.api, {
+      delegateId: null,
+      handoffNote: "**Oak** or pine?",
+    });
+  const last = (await deleted.timeline()).at(-1);
+  const id = (last?.kind === "change" && last.handoff?.id) as CommentId;
+  await agent.api.request(deleteCommentRoute, { params: { id } });
+  await signIn(page, reader.credentials);
+  const held = Promise.withResolvers<void>();
+  await page.route(/\/assets\/markdown-view-/, async (route) => {
+    await held.promise;
+    await route.abort();
+  });
+  await page.goto(`/tasks/${deleted.identifier}`);
+  await expect(handed(page)).toContainText("The note was deleted.");
+  held.resolve();
+  await page.goto(`/tasks/${kept.identifier}`);
+  await expect(handed(page)).toContainText("**Oak** or pine?");
+  await expect(page.getByRole("region", { name: "Activity" })).toContainText(
+    "**Oak** or pine?",
+  );
 });

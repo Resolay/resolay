@@ -201,6 +201,10 @@ describe("handOffOnce", () => {
     expect(sent[1]).toEqual(sent[0]);
     await save(opened, UpdateTask.parse({ ...change, handoffNote: "Blue." }));
     expect(sent[2]?.key).not.toBe(sent[0]?.key);
+    expect(sent[2]).toMatchObject({
+      version: '"7"',
+      body: JSON.stringify({ ...change, handoffNote: "Blue." }),
+    });
   });
 
   test("a refused request is not repeated with its key", async () => {
@@ -233,7 +237,7 @@ describe("handOffOnce", () => {
     ["was canceled", { canceledAt: at(9) }],
     ["was archived", { archivedAt: at(9) }],
   ])(
-    "a task that %s is not given back, whether the page has read it or not",
+    "a task that %s is not handed off, whether the page has read it or not",
     async (_, fields) => {
       for (const seen of [opened, task({ version: 9, ...fields })]) {
         const sent = answering(stale, latest(fields));
@@ -244,10 +248,4 @@ describe("handOffOnce", () => {
       }
     },
   );
-
-  test("Delegate to… does not look at how long the reader has the task", async () => {
-    const sent = answering(stale, latest({ holderSince: at(9) }), saved);
-    await handOffOnce()(opened, change);
-    expect(sent).toHaveLength(2);
-  });
 });

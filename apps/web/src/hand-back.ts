@@ -34,9 +34,9 @@ export function handedBack(
 const holding = (task: TaskDetail) =>
   `${task.holderSince} ${task.assigneeId} ${task.delegateId} ${isFinished(task)}`;
 
-export function handOffOnce(opened?: TaskDetail): typeof saveChange {
+export function handOffOnce(opened: TaskDetail): typeof saveChange {
   let last: { seen: TaskDetail; text: string; key: string } | null = null;
-  return async (seen, change) => {
+  return async (_, change) => {
     const text = JSON.stringify(change);
     const keyOf = (from: TaskDetail) => {
       if (last?.seen !== from || last.text !== text)
@@ -44,9 +44,9 @@ export function handOffOnce(opened?: TaskDetail): typeof saveChange {
       return last.key;
     };
     const changeOf = (now: TaskDetail) =>
-      opened && holding(now) !== holding(opened) ? null : change;
+      holding(now) === holding(opened) ? change : null;
     try {
-      const again = last?.text === text ? last.seen : (opened ?? seen);
+      const again = last?.text === text ? last.seen : opened;
       return await saveChange(again, change, changeOf, keyOf);
     } catch (error) {
       if (!unconfirmed(error)) last = null;

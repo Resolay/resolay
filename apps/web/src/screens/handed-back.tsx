@@ -2,16 +2,16 @@ import type { Project, TaskDetail, TimelineItem } from "@resolay/schema";
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { membersQuery, meQuery } from "../api.ts";
-import { handedBack, isFinished } from "../hand-back.ts";
+import { handedBack } from "../hand-back.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { useActorLookup } from "../ui/actor-name.tsx";
-import type { MentionSource } from "../ui/markdown.tsx";
+import { loadMarkdownView, type MentionSource } from "../ui/markdown.tsx";
 import { ShortWhen } from "../ui/when.tsx";
 import { Handoff } from "./task.tsx";
 
 export const markdownViewQuery = queryOptions({
   queryKey: ["markdown-view"],
-  queryFn: () => import("../ui/markdown-view.tsx"),
+  queryFn: loadMarkdownView,
   staleTime: Number.POSITIVE_INFINITY,
 });
 
@@ -63,8 +63,9 @@ export function HandedBackBox({ task, mentions, returned }: Props) {
   const { name, item } = shown;
   const { id, actorId, createdAt } = item.change;
   const assigned = task.assigneeId === actorId;
-  const description = isFinished(task)
-    ? "This task was closed or archived, so it cannot be given back. Your note is kept."
+  const over = returned?.item.change.id !== id;
+  const description = over
+    ? "This task was closed, archived or handed on, so you cannot give it back. Your note is not kept when you close this."
     : `${name} gets this task back.${assigned ? " Write a note, so that it hears of this." : ""}`;
   const onOpenChange = (open: boolean) => setGiving(open ? shown : null);
   return (
@@ -76,13 +77,13 @@ export function HandedBackBox({ task, mentions, returned }: Props) {
       <h2 id={headingId} className="font-medium">
         {name} handed this to you · <ShortWhen at={createdAt} />
       </h2>
-      {item.handoff && (
-        <Note source={item.handoff.body || "The note was deleted."} />
-      )}
+      {item.handoff?.deletedAt
+        ? "The note was deleted."
+        : item.handoff && <Note source={item.handoff.body} />}
       {shown.hint ? (
         <div>
           <Handoff
-            {...{ task, mentions, title, description, returned: id }}
+            {...{ task, mentions, title, description, returned: id, over }}
             delegateId={assigned ? null : actorId}
             dialog={{ open: giving !== null, onOpenChange }}
           />
