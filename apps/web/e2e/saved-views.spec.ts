@@ -360,7 +360,11 @@ for (const [look, viewport] of [
     await expectWholeText(page);
     for (const action of ["Rename", "Delete…"]) {
       await choose(page, name, action);
-      await expect(page.getByRole("dialog")).toContainText(name);
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText(name);
+      expect(
+        await dialog.evaluate((at) => at.scrollWidth - at.clientWidth),
+      ).toBe(0);
       await expectWholeText(page);
       await page.keyboard.press("Escape");
       await expect(actions(page, name)).toBeFocused();
