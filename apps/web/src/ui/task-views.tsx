@@ -358,7 +358,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:shrink-0 max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
       >
         {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
       </span>
@@ -389,16 +389,16 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   const { row, labels, presentation } = item;
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
-  const size = inRow ? "w-28 shrink-[16] md:w-48 lg:w-64" : "";
-  const names = inRow ? "text-[0px] @min-[6rem]:text-xs" : "";
+  const size = inRow ? "w-28 min-w-0 shrink-[999] md:w-48 lg:w-64" : "min-w-12";
+  const names = inRow ? "text-[0px] @min-[10rem]:text-xs" : "";
   return (
-    <span id={id} className={`@container h-4 min-w-12 text-xs ${size}`}>
+    <span id={id} className={`@container h-4 text-xs ${size}`}>
       <span className="sr-only">
         {labels.map(({ name }) => name).join(", ")}
       </span>
       <span
         aria-hidden
-        className={`flex gap-1 ${inRow ? "md:justify-end" : ""}`}
+        className={`flex gap-1 ${inRow ? "@max-[3rem]:hidden md:justify-end" : ""}`}
       >
         {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
@@ -446,7 +446,7 @@ function TaskRow(item: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-40 md:flex-1 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-16 md:flex-1 ${stretchedLink}`}
       >
         <span
           id={ids.title}

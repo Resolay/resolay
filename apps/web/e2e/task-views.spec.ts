@@ -130,60 +130,100 @@ function board(page: Page) {
   return page.getByRole("region", { name: "Board" });
 }
 
-test("a crowded row at 768 pixels makes room for the title before label names", async ({
+test("crowded project and My tasks rows keep the date, pull requests and holder inside the list", async ({
   page,
-}) => {
+}, testInfo) => {
   const { api } = await workspace();
   const project = await newProject(api, "Maintenance");
-  const reader = await newReader(api, project, "Delegated to Morgan");
+  const holder = "Alexandra Montgomery of the North Workshop";
+  const reader = await newReader(api, project, holder);
+  const assignee = await newReader(api, project, "Morgan Vale");
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: "Prepare the north workshop", leadTeamId: project.id },
+  });
   const blocker = await newTask(api, project, "Approve the parts order");
   const status = await statusesOf(api, project);
-  const long = "W".repeat(50);
-  const { id } = await api.request(createLabelRoute, {
-    body: { projectId: project.id, name: long, color: "#3445a6" },
-  });
-  const second = await api.request(createLabelRoute, {
-    body: { projectId: project.id, name: "Workshop", color: "#a33e75" },
-  });
-  await reader.api.request(createViewPreferencesRoute, {
-    body: {
-      viewType: "allTasks",
-      project: project.key,
-      type: "user",
-      preferences: { taskGrouping: "none" },
-    },
-  });
+  const labels = [];
+  for (const name of [
+    "W".repeat(50),
+    "Workshop",
+    "Design",
+    "Review",
+    "Materials",
+  ]) {
+    labels.push(
+      await api.request(createLabelRoute, {
+        body: { projectId: project.id, name, color: "#3445a6" },
+      }),
+    );
+  }
   const { task } = await api.request(createTaskRoute, {
     body: {
       projectId: project.id,
+      outcomeId: outcome.id,
       title: "Maintenance schedule for the north workshop",
-      assigneeId: reader.user.id,
+      assigneeId: assignee.user.id,
+      delegateId: reader.user.id,
       priority: 1,
       statusId: status("In Progress"),
       dueOn: "2030-12-31",
       blockedBy: [blocker.id],
-      labelIds: [id, second.id],
+      labelIds: labels.map(({ id }) => id),
       pullRequests: [1, 2, 3].map((number) => ({
         url: `https://github.com/example/workshop/pull/${number}`,
       })),
     },
   });
-  await page.setViewportSize({ width: 768, height: 844 });
   await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
-  const item = taskItem(page, task);
-  await expect(item.getByRole("link")).toHaveAccessibleDescription(
-    /W{50}.*Workshop/,
-  );
-  expect(
-    (await item.getByText(task.title, { exact: true }).boundingBox())?.width,
-  ).toBeGreaterThanOrEqual(160);
-  await expect(item.getByTitle(long, { exact: true })).toHaveCSS(
-    "font-size",
-    "0px",
-  );
-  await expect(item.getByText("+1", { exact: true })).toBeVisible();
-  await expectNoHorizontalScroll(page);
+  const results = [];
+  const measure = (element: Locator) =>
+    element.evaluate((node) => {
+      const { left, right, width } = node.getBoundingClientRect();
+      return { left, right, width };
+    });
+  for (const [view, path, holderName] of [
+    ["Project", `/project/${outcome.id}`, holder],
+    ["My tasks", "/my-tasks/assigned", "Delegate"],
+  ] as const) {
+    await page.goto(path);
+    const item = taskItem(page, task);
+    await expect(item.getByRole("link")).toHaveAccessibleDescription(
+      /W{50}.*Materials/,
+    );
+    await expect(item.getByTitle("Blocked", { exact: true })).toBeVisible();
+    for (const viewport of [375, 390, 768, 800, 1023, 1024, 1280]) {
+      await page.setViewportSize({ width: viewport, height: 844 });
+      const [list, title, date, pulls, person] = await Promise.all([
+        measure(item.locator("..")),
+        measure(item.getByText(task.title, { exact: true })),
+        measure(item.locator("time").locator("..")),
+        measure(item.getByText(/pull requests/).locator("..")),
+        measure(item.getByText(holderName, { exact: true })),
+      ]);
+      const overflow = Math.max(
+        0,
+        ...[date, pulls, person].map(({ right }) => right - list.right),
+      );
+      results.push({
+        view,
+        viewport,
+        title: title.width,
+        holder: person.width,
+        overflow,
+      });
+      await expectNoHorizontalScroll(page);
+    }
+  }
+  await testInfo.attach("crowded row widths", {
+    body: JSON.stringify(results),
+    contentType: "application/json",
+  });
+  for (const { view, viewport, title, holder, overflow } of results) {
+    const at = `${view} at ${viewport} px`;
+    expect.soft(overflow, `${at} detail overflow`).toBeLessThanOrEqual(1);
+    expect.soft(title, `${at} title width`).toBeGreaterThan(0);
+    expect.soft(holder, `${at} holder width`).toBeGreaterThan(0);
+  }
 });
 
 test.describe("labels arriving after tasks", () => {
