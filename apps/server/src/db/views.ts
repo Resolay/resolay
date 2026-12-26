@@ -47,9 +47,8 @@ type AccessRefusal = { problem: "not-found" | "forbidden" };
 type InputRefusal =
   | AccessRefusal
   | { problem: "validation"; errors: ValidationIssue[] };
-type EditRefusal =
-  | InputRefusal
-  | { problem: "precondition-failed"; version: number };
+type StaleRefusal = { problem: "precondition-failed"; version: number };
+type EditRefusal = InputRefusal | StaleRefusal;
 
 const notFound = { refusal: { problem: "not-found" } } as const;
 const forbidden = { refusal: { problem: "forbidden" } } as const;
@@ -275,7 +274,8 @@ export async function deleteView(
   tx: Transaction,
   authenticated: Caller,
   id: ViewId,
-): Promise<Refusable<null, AccessRefusal>> {
+  expectedVersion: number | null,
+): Promise<Refusable<null, AccessRefusal | StaleRefusal>> {
   const held = await holdView(tx, authenticated, id);
   if (!held) return notFound;
   const { caller, row, isMember, isOwn } = held;
@@ -284,6 +284,9 @@ export async function deleteView(
     const managed = await projectFor(tx, caller, team, "manage");
     if ("problem" in managed) return forbidden;
   }
+  const { version } = row;
+  if (expectedVersion !== null && expectedVersion !== version)
+    return { refusal: { problem: "precondition-failed", version } };
   await tx.delete(savedView).where(eq(savedView.id, id));
   return { result: null, events: [] };
 }

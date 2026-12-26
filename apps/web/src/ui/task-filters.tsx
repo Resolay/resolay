@@ -1,7 +1,7 @@
 import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
@@ -44,6 +44,7 @@ type Props = {
   filters: TaskFilters;
   statuses: readonly Status[];
   onChange: (next: TaskFilters) => void;
+  children?: ReactNode;
 };
 
 export const focusFilterButton = () =>
@@ -188,8 +189,8 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
   const labels = useLabels(key);
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const dupes = duplicateNames(actors);
-  const nameOf: Record<FilterKey, (v: string) => string> = {
-    status: (v) => statuses.find((s) => s.id === v)?.name ?? "Unknown status",
+  const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
+    status: (v) => statuses.find((s) => s.id === v)?.name,
     assignee: (v) =>
       v === "me"
         ? "Me"
@@ -204,12 +205,12 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
       v === "none"
         ? "No label"
         : labels
-          ? (labels.find((l) => l.id === v)?.name ?? "Unknown label")
+          ? labels.find((l) => l.id === v)?.name
           : "…",
     due: (v) => dueText[v] ?? v,
   };
   const valuesOf = (f: TaskFilters, k: FilterKey) =>
-    f[k].map(nameOf[k]).join(", ");
+    f[k].map((v) => nameOf[k](v) ?? `Unknown ${k}`).join(", ");
   const conditionsOf = (f: TaskFilters) =>
     fields
       .filter(([k]) => f[k].length > 0)
@@ -217,7 +218,11 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
         ([k, label]) =>
           `${label} ${f.not.includes(k) ? "is not" : "is"} ${valuesOf(f, k)}`,
       );
-  return { valuesOf, conditionsOf };
+  const goneIn = (f: TaskFilters) =>
+    fields.flatMap(([k]) =>
+      f[k].some((v) => nameOf[k](v) === undefined) ? `Unknown ${k}` : [],
+    );
+  return { valuesOf, conditionsOf, goneIn };
 }
 
 export function TaskFilterChips(p: Props & { count: number | undefined }) {
@@ -268,6 +273,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       >
         Clear filters
       </Button>
+      {p.children}
       {count === undefined ? null : (
         <span role="status" className="sr-only">
           {`${count} ${count === 1 ? "task" : "tasks"}`}
