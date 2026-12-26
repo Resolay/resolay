@@ -287,7 +287,6 @@ test("by mouse a row's button or a right click opens its actions, and Undo bring
 test.describe("on a touch screen", () => {
   test.use({
     hasTouch: true,
-    serviceWorkers: "block",
     viewport: { width: 390, height: 844 },
   });
 
@@ -321,48 +320,54 @@ test.describe("on a touch screen", () => {
     });
   }
 
-  test("Comment focuses the editor without leaving the notification on a phone", async ({
-    page,
-  }) => {
-    const { reader, assign } = await setUp();
-    const task = await assign("Order the desks");
-    for (let index = 0; index < 8; index++) {
-      await reader.api.request(createCommentRoute, {
-        params: { ref: task.identifier },
-        body: { body: `Delivery update ${index}` },
+  test.describe(() => {
+    test.use({ serviceWorkers: "block" });
+    test("Comment focuses the editor without leaving the notification on a phone", async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      const task = await assign("Order the desks");
+      for (let index = 0; index < 8; index++) {
+        await reader.api.request(createCommentRoute, {
+          params: { ref: task.identifier },
+          body: { body: `Delivery update ${index}` },
+        });
+      }
+      await untilInbox(reader, [
+        { title: "Order the desks", type: "taskAssignedToYou" },
+      ]);
+      const chunk = Promise.withResolvers<void>();
+      await page.route(/\/markdown-editor-[^/]+\.js$/, async (route) => {
+        await chunk.promise;
+        await route.continue();
       });
-    }
-    await untilInbox(reader, [
-      { title: "Order the desks", type: "taskAssignedToYou" },
-    ]);
-    const chunk = Promise.withResolvers<void>();
-    await page.route(/\/markdown-editor-[^/]+\.js$/, async (route) => {
-      await chunk.promise;
-      await route.continue();
+      const row = await openInbox(page, reader);
+      await row("Order the desks").tap();
+      const editor = page.getByRole("textbox", {
+        name: "Comment",
+        exact: true,
+      });
+      const placeholder = page.getByText("Leave a comment…", { exact: true });
+      try {
+        await expect(page.getByText("Delivery update 7")).toBeAttached();
+        await expect(placeholder).toBeAttached();
+        await expect(placeholder).not.toBeInViewport();
+        await page
+          .locator("main header")
+          .getByRole("button", { name: "Write a comment", exact: true })
+          .tap();
+        await expect(placeholder).toBeInViewport();
+      } finally {
+        chunk.resolve();
+      }
+      await expect(editor).toBeFocused();
+      await expect(editor).toBeInViewport();
+      await expect(
+        page.getByRole("group", { name: "Notification actions" }),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL("/inbox");
     });
-    const row = await openInbox(page, reader);
-    await row("Order the desks").tap();
-    const editor = page.getByRole("textbox", { name: "Comment", exact: true });
-    const placeholder = page.getByText("Leave a comment…", { exact: true });
-    try {
-      await expect(page.getByText("Delivery update 7")).toBeAttached();
-      await expect(placeholder).toBeAttached();
-      await expect(placeholder).not.toBeInViewport();
-      await page
-        .locator("main header")
-        .getByRole("button", { name: "Comment", exact: true })
-        .tap();
-      await expect(placeholder).toBeInViewport();
-    } finally {
-      chunk.resolve();
-    }
-    await expect(editor).toBeFocused();
-    await expect(editor).toBeInViewport();
-    await expect(
-      page.getByRole("group", { name: "Notification actions" }),
-    ).toBeVisible();
-    await page.goBack();
-    await expect(page).toHaveURL("/inbox");
   });
 
   test("at 390 pixels every row shows a 44 pixel button, and each action and Undo work by touch", async ({
@@ -604,6 +609,94 @@ test("archiving near the end of a long Inbox shows Undo without moving the rows"
   await page.clock.fastForward(8_001);
   await expect(undo).toHaveCount(0);
   expect(await position()).toEqual(before);
+});
+
+for (const width of [390, 1280]) {
+  test.describe(() => {
+    test.use({ hasTouch: width === 390 });
+    test(`an archive replaces the creation notice at ${width} pixels`, async ({
+      page,
+    }) => {
+      const { reader, assign, project } = await setUp();
+      const lamps = await assign("Order lamps");
+      await assign("Order desks");
+      await untilInbox(reader, [
+        { title: "Order desks", type: "taskAssignedToYou" },
+        { title: "Order lamps", type: "taskAssignedToYou" },
+      ]);
+      await page.setViewportSize({ width, height: 844 });
+      const row = await openInbox(page, reader);
+      await row("Order desks").click();
+      await page.keyboard.press("c");
+      const composer = page.getByRole("dialog", { name: "New task" });
+      await composer
+        .getByRole("combobox", { name: "Team" })
+        .selectOption(project.id);
+      await composer
+        .getByRole("textbox", { name: "Title" })
+        .fill("Check delivery");
+      await composer.getByRole("button", { name: "Create task" }).click();
+      const open = page.getByRole("link", { name: "Open", exact: true });
+      await expect(open).toBeVisible();
+      await page.getByRole("button", { name: "Archive notification" }).click();
+      await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
+      await expect(rowActions(page).undo).toBeVisible();
+      await expect(open).toHaveCount(0);
+      const title = page.getByRole("textbox", { name: "Task title" });
+      await title.click();
+      await expect(title).toBeFocused();
+      if (width === 390) {
+        await page.getByRole("button", { name: "Write a comment" }).tap();
+      } else {
+        await page
+          .getByRole("textbox", { name: "Comment", exact: true })
+          .click();
+      }
+      await expect(
+        page.getByRole("textbox", { name: "Comment", exact: true }),
+      ).toBeFocused();
+    });
+  });
+}
+
+test.describe(() => {
+  test.use({ serviceWorkers: "block" });
+  test("three delayed undos focus each restored Inbox row", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    const titles = [
+      "Order desks",
+      "Order lamps",
+      "Order chairs",
+      "Order tables",
+    ];
+    for (const title of titles) await assign(title);
+    await untilInbox(
+      reader,
+      titles.toReversed().map((title) => ({
+        title,
+        type: "taskAssignedToYou",
+      })),
+    );
+    await page.route("**/api/v1/notifications/*/restore", async (route) => {
+      const response = await route.fetch();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      await route.fulfill({ response });
+    });
+    const row = await openInbox(page, reader);
+    await row("Order tables").focus();
+    for (const title of titles.slice(1).toReversed()) {
+      await page.keyboard.press("Backspace");
+      await expect(row(title)).toHaveCount(0);
+    }
+    for (const title of titles.slice(1)) {
+      await page.keyboard.press("Control+z");
+      await expect(row(title)).toBeFocused();
+    }
+    await page.keyboard.press("Backspace");
+    await expect(row("Order tables")).toHaveCount(0);
+  });
 });
 
 test("the Undo message leaves the focus alone, stays while its button has the focus and goes away by itself", async ({
