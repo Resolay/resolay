@@ -425,7 +425,10 @@ async function clickBeside(page: Page, chip: Locator, field: Locator) {
   const box = await field.boundingBox();
   if (!box) throw new Error("The field has no box");
   await chip.press("Enter");
-  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(
+    page.locator('[role^="menuitem"]:focus, [role="menu"]:focus'),
+  ).toHaveCount(1);
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await page.mouse.click(box.x + box.width - 20, box.y + box.height / 2);
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(chip).toBeFocused();

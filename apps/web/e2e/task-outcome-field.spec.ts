@@ -392,7 +392,7 @@ test("compose waits to create during a team switch and omits the incompatible pr
   ]);
 });
 
-test("a reopened draft keeps a shared project in the destination team and clears it after archive", async ({
+test("a draft reopened from another team keeps its team and shared project and clears the project after archive", async ({
   page,
 }) => {
   const { api, team, other, shared } = await setup();
@@ -412,13 +412,16 @@ test("a reopened draft keeps a shared project in the destination team and clears
   await expect(
     page.getByRole("heading", { name: other.name, exact: true }),
   ).toBeVisible();
-  const destination = projectsAnswered(page, other.key);
+  const reopened = projectsAnswered(page, team.key);
   await open.click();
-  expect((await destination).status()).toBe(200);
+  expect((await reopened).status()).toBe(200);
+  await expect(dialog.getByRole("combobox", { name: "Team" })).toHaveValue(
+    team.id,
+  );
   await expect(project).toHaveValue(shared.id);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await api.request(archiveOutcomeRoute, { params: { id: shared.id } });
-  const refreshed = projectsAnswered(page, other.key);
+  const refreshed = projectsAnswered(page, team.key);
   await open.click();
   expect((await refreshed).status()).toBe(200);
   await expect(project).toBeEnabled();
@@ -435,7 +438,7 @@ test("a reopened draft keeps a shared project in the destination team and clears
   const creation = await created;
   expect(creation.status()).toBe(201);
   expect(creation.request().postDataJSON()).toMatchObject({
-    projectId: other.id,
+    projectId: team.id,
   });
   expect(creation.request().postDataJSON()).not.toHaveProperty("outcomeId");
 });
