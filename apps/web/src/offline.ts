@@ -3,6 +3,18 @@ export const apiCacheName = "resolay-api-2";
 export const offlineTaskLimit = 50;
 
 export const liveOnlyHeader = "resolay-live-only";
+export const rowContextValue = "row-context";
+
+export function previousTaskListAddress(url: string): string | undefined {
+  const address = new URL(url);
+  if (
+    address.pathname !== "/api/v1/tasks" ||
+    address.searchParams.get("rowContext") !== "true"
+  )
+    return;
+  address.searchParams.delete("rowContext");
+  return address.href;
+}
 
 export type OfflineRule =
   | { kind: "owner" }
@@ -55,7 +67,8 @@ const savedRoutes: readonly SavedRoute[] = [
 export function offlineRuleFor(request: OfflineRequest): OfflineRule | null {
   if (
     request.method !== "GET" ||
-    request.headers.has(liveOnlyHeader) ||
+    (request.headers.has(liveOnlyHeader) &&
+      request.headers.get(liveOnlyHeader) !== rowContextValue) ||
     request.headers.has("authorization")
   ) {
     return null;
@@ -134,11 +147,23 @@ function withoutGitHubValues(key: string, value: unknown) {
     : value;
 }
 
-export async function withoutPullRequestDetails(response: Response) {
+export async function withoutPullRequestDetails(
+  response: Response,
+  stripRowContext = false,
+) {
   const answer = await response.clone().text();
-  return answer.includes('"pullRequest')
+  return stripRowContext || answer.includes('"pullRequest')
     ? new Response(
-        JSON.stringify(JSON.parse(answer, withoutGitHubValues)),
+        JSON.stringify(
+          JSON.parse(answer, (key, value) => {
+            if (stripRowContext && key === "parentIdentifier") return undefined;
+            if (stripRowContext && key === "childCounts")
+              return Object.fromEntries(
+                Object.keys(value).map((status) => [status, 0]),
+              );
+            return withoutGitHubValues(key, value);
+          }),
+        ),
         response,
       )
     : response;

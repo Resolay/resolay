@@ -45,7 +45,7 @@ import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
 import { HolderTime, heldSince, StatusTime } from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
-import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
+import { BlockedIcon, DueIcon, MenuIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
@@ -345,6 +345,7 @@ function useRowIds() {
     priority: `${base}priority`,
     status: `${base}status`,
     summary: `${base}summary`,
+    context: `${base}context`,
     holder: `${base}holder`,
     held: `${base}held`,
     since: `${base}since`,
@@ -370,6 +371,7 @@ function describedBy(
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
+    ids.context,
     fields.fieldLabels ? ids.labels : null,
     holderShown ? ids.holder : null,
     ids.held,
@@ -504,6 +506,44 @@ const heldInRow =
 const sinceInRow =
   "ml-auto justify-end md:order-1 @min-[44rem]/rows:min-w-14 md:@max-[28rem]/rows:-ml-2 md:@max-[28rem]/rows:w-0 md:@max-[28rem]/rows:overflow-hidden";
 
+function rowContext(
+  id: string,
+  { row, presentation }: ItemProps,
+  inRow = false,
+) {
+  const { task } = row;
+  const { fields } = presentation;
+  if (task.parentIdentifier === undefined) return null;
+  const parent = fields.fieldParent && task.parentIdentifier;
+  const { completed, canceled } = task.childCounts;
+  const total = Object.values(task.childCounts).reduce(
+    (sum, count) => sum + count,
+    0,
+  );
+  const finished = completed + canceled;
+  const ratio = `${finished}/${total}`;
+  const words = `${finished} of ${total} sub-tasks done${canceled ? `, ${canceled} canceled` : ""}`;
+  if (!parent && (!fields.fieldSubTasks || !total)) return null;
+  return (
+    <span
+      id={id}
+      className={`flex min-w-0 gap-2 whitespace-nowrap text-xs text-ink-muted ${inRow ? "md:order-1 md:@max-[44rem]/rows:sr-only shrink-[20] md:shrink-[999] overflow-hidden" : "flex-wrap"}`}
+    >
+      {parent && <span>Parent {parent}</span>}
+      {fields.fieldSubTasks && total > 0 && (
+        <span
+          className="flex items-center gap-0.5 pointer-fine:relative pointer-fine:z-10"
+          title={words}
+        >
+          <MenuIcon />
+          <span aria-hidden>{ratio}</span>
+          <span className="sr-only">{words}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function HeldTime({
   id,
   row,
@@ -591,6 +631,7 @@ function TaskRow(item: ItemProps) {
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
+  const context = rowContext(ids.context, item, true);
   return (
     <li
       data-selected={selected || undefined}
@@ -634,7 +675,7 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
+        className={`flex min-w-0 grow items-center ${context ? "basis-0 max-md:mr-7" : "w-full md:w-auto"} ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:basis-60 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -648,7 +689,9 @@ function TaskRow(item: ItemProps) {
         peek={item.peek}
         className="absolute top-2 right-2 max-xl:bg-surface"
       />
-      <div className="flex w-full min-w-0 items-center gap-2 md:contents">
+      <div
+        className={`flex w-full min-w-0 items-center gap-2 md:contents ${context ? "max-md:[&>[id$=holder]]:max-w-24" : ""}`}
+      >
         <Holder id={ids.holder} row={row} presentation={presentation} inRow />
         <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
         {taskLabels(ids.labels, item, true)}
@@ -657,6 +700,7 @@ function TaskRow(item: ItemProps) {
           row={row}
           presentation={presentation}
         />
+        {context}
         {presentation.fields.fieldTimeInStatus && (
           <StatusTime id={ids.since} row={row} className={sinceInRow} />
         )}
@@ -744,6 +788,7 @@ function TaskCard(
           <StatusTime id={ids.since} row={row} className="max-md:ml-auto" />
         )}
       </div>
+      {rowContext(ids.context, props)}
     </li>
   );
 }

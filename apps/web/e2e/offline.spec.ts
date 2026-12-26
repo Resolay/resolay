@@ -473,6 +473,77 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
   }
 });
 
+test("My tasks opens offline from either task list address without showing saved relationships", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const title = `Check the packing list ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  const { api, project } = await workspace();
+  const [task] = await reader.api.requestAll(listTasksRoute, {
+    query: { assignee: "me" },
+  });
+  if (!task) throw new Error("Expected an assigned task");
+  const { task: parent } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Prepare for departure" },
+  });
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { parentId: parent.id },
+  });
+  await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Find the map", parentId: task.id },
+  });
+  const unsaved = savingOf(page);
+  await signInWithTheWorker(page, reader.credentials);
+  const shown = page.getByRole("link", { name: title });
+  await expect(shown).toHaveAccessibleDescription(
+    new RegExp(`Parent ${parent.identifier} 0 of 1 sub-tasks done`),
+  );
+  await untilTheWorkerHasSaved(page, unsaved, ["/api/v1/tasks", "/api/v1/me"]);
+  const savedRow = (await savedApiAnswersInFull(page))
+    .filter(({ key }) => key.includes("rowContext=true"))
+    .flatMap(({ body }) => JSON.parse(body).data)
+    .find(({ id }) => id === task.id);
+  expect(savedRow).toBeDefined();
+  expect(savedRow).not.toHaveProperty("parentIdentifier");
+  expect(
+    Object.values(savedRow.childCounts).every((count) => count === 0),
+  ).toBe(true);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(shown).toBeVisible();
+  await expect(shown).not.toHaveAccessibleDescription(/Parent |sub-tasks done/);
+
+  const legacy = await page.evaluate(async (taskId) => {
+    const cache = await caches.open("resolay-api-2");
+    let lists = 0;
+    for (const request of await cache.keys()) {
+      const address = new URL(request.url);
+      if (address.searchParams.get("rowContext") !== "true") continue;
+      const response = await cache.match(request);
+      if (!response) continue;
+      const answer = await response.json();
+      const row = answer.data.find(({ id }: { id: string }) => id === taskId);
+      if (row) row.childCounts.started = 1;
+      address.searchParams.delete("rowContext");
+      await cache.put(address.href, Response.json(answer));
+      await cache.delete(request);
+      lists += 1;
+    }
+    return lists;
+  }, task.id);
+  expect(legacy).toBeGreaterThan(0);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(shown).toBeVisible();
+  await expect(shown).not.toHaveAccessibleDescription(/Parent |sub-tasks done/);
+});
+
 test("a recently opened task page opens offline with its comments", async ({
   page,
   context,

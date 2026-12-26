@@ -6786,6 +6786,12 @@
           "orderByTimeInStatus": {
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+          },
+          "fieldParent": {
+            "type": "boolean"
+          },
+          "fieldSubTasks": {
+            "type": "boolean"
           }
         },
         "description": "The keys and values the record's view type takes. A stored key or value the view type no longer takes is left out."
@@ -6862,6 +6868,12 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -6955,6 +6967,12 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -7048,6 +7066,12 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -7134,6 +7158,12 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -7209,6 +7239,12 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -7284,6 +7320,12 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -7361,6 +7403,12 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -7447,6 +7495,12 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false,
@@ -7622,6 +7676,12 @@
           "orderByTimeInStatus": {
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+          },
+          "fieldParent": {
+            "type": "boolean"
+          },
+          "fieldSubTasks": {
+            "type": "boolean"
           }
         },
         "description": "How the view shows its tasks. A later version can leave out an option."
@@ -7707,6 +7767,12 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
               }
             },
             "default": {
@@ -7819,6 +7885,12 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false,

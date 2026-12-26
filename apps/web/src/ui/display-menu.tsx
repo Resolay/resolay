@@ -92,6 +92,8 @@ const fields: readonly {
   { key: "fieldLabels", label: "Labels" },
   { key: "fieldTimeInStatus", label: "Time in status" },
   { key: "fieldTimeWithHolder", label: "Time with holder" },
+  { key: "fieldParent", label: "Parent" },
+  { key: "fieldSubTasks", label: "Sub-tasks" },
 ];
 
 const timeInStatus = "timeInStatus";
