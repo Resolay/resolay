@@ -30,21 +30,36 @@ export function focusMenuStart(item: HTMLElement | null) {
 export const menuSurface =
   "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
 
+let typed = { menu: null as Element | null, text: "", at: 0 };
+
+function entryNamed(text: string, items: HTMLElement[], at: number) {
+  const name = (/^(.)\1+$/.test(text) ? text.slice(0, 1) : text).toLowerCase();
+  const start = Math.max(name.length === 1 ? at + 1 : at, 0);
+  return [...items.slice(start), ...items.slice(0, start)].find((item) =>
+    item.textContent.trim().toLowerCase().startsWith(name),
+  );
+}
+
 function moveAtOnce(event: KeyboardEvent) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const { key, timeStamp } = event;
   const from = event.target as HTMLElement;
-  const entries = from
-    .closest('[role="menu"]')
-    ?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([data-disabled])');
-  const items = [...(entries ?? [])];
+  const menu = from.closest('[role="menu"]');
+  if (!menu || event.ctrlKey || event.metaKey || event.altKey) return;
+  const entries = '[role^="menuitem"]:not([data-disabled])';
+  const items = [...menu.querySelectorAll<HTMLElement>(entries)];
   const at = items.indexOf(from);
-  if (at < 0) return;
-  const to = {
-    ArrowUp: items[at - 1],
-    ArrowDown: items[at + 1],
-    Home: items[0],
-    End: items.at(-1),
-  }[event.key];
+  if (at < 0 && from !== menu) return;
+  const typing = typed.menu === menu && timeStamp - typed.at < 1000;
+  let to: HTMLElement | undefined;
+  if (key.length === 1 && (key !== " " || typing)) {
+    event.preventDefault();
+    typed = { menu, text: (typing ? typed.text : "") + key, at: timeStamp };
+    to = entryNamed(typed.text, items, at);
+  } else if (at >= 0 && !event.shiftKey) {
+    const [up, down] = [items[at - 1], items[at + 1]];
+    const moves = { ArrowUp: up, ArrowDown: down, Home: items[0] };
+    to = { ...moves, End: items.at(-1) }[key];
+  }
   if (!to) return;
   event.preventDefault();
   to.focus();

@@ -370,3 +370,34 @@ test("arrows and enter at once choose a person below the filter field", async ({
     await expect(chip).toBeFocused();
   }
 });
+
+for (const [field, names] of [
+  ["Priority", ["Low", "No priority", "Urgent"]],
+  ["Status", ["In Progress", "Done", "Todo"]],
+] as const) {
+  test(`a typed name and enter at once choose that entry of the ${field} menu`, async ({
+    page,
+  }) => {
+    const { api, project, reader } = await newTeam();
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title: "Sort mail" },
+    });
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    const chip = page.getByRole("button", { name: new RegExp(`^${field}: `) });
+    const menu = page.getByRole("menu");
+    await chip.focus();
+    await slowDown(page);
+    for (const round of rounds) {
+      const name = names[round % 3] ?? "";
+      await page.keyboard.press("Enter");
+      await expect(menu.locator(":focus")).toHaveCount(1);
+      await atOnce(page, [...name, "Enter"]);
+      await expect(menu).toHaveCount(0);
+      await expect(chip, `round ${round}`).toHaveAccessibleName(
+        `${field}: ${name}`,
+      );
+      await expect(chip).toBeFocused();
+    }
+  });
+}
