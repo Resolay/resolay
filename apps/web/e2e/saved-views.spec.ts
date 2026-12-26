@@ -1062,6 +1062,9 @@ test("a failed save keeps the name and says why, and sending again makes one vie
   }
   expect(await names()).toEqual(["Kept", "Lost"]);
   await page.keyboard.press("Escape");
+  await expect(
+    main(page).getByRole("button", { name: "Save view" }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.type("Changed");
   await page.keyboard.press("Enter");
@@ -2031,7 +2034,7 @@ test("the question names the conditions it would replace, and is asked anew when
   await page.keyboard.press("Enter");
   await expect(bar(page)).toHaveCount(0);
   expect(versions).toEqual(['"1"', '"1"', '"3"']);
-  expect((await storedView(ada, id)).version).toBe(4);
+  await expect.poll(async () => (await storedView(ada, id)).version).toBe(4);
 });
 
 test("Save goes away for someone who has left the team, and a link that cannot be copied wraps at 390 px", async ({
