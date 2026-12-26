@@ -7,6 +7,7 @@ import {
   getTaskRoute,
   getTaskTimelineRoute,
   listNotificationsRoute,
+  listStatusesRoute,
   listTasksRoute,
   listViewPreferencesRoute,
   loginRoute,
@@ -473,6 +474,71 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
     await expect(page.getByRole("link", { name: title })).toBeVisible();
     await expect(page.getByText("Not available offline")).toHaveCount(0);
   }
+});
+
+test("offline, Assigned ordered by time in status starts with Waiting for you, and a list saved without its fields shows the task and no such group", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const { api, project } = await workspace();
+  const title = `Water the seedlings ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const todo = statuses.find(({ type }) => type === "unstarted");
+  const { data: held } = await reader.api.request(listTasksRoute, {
+    query: { assignee: "me" },
+  });
+  if (!todo || !held[0]) throw new Error("The task or its status is missing");
+  await api.request(updateTaskRoute, {
+    params: { ref: held[0].identifier },
+    body: { statusId: todo.id },
+  });
+  await reader.api.request(createViewPreferencesRoute, {
+    body: {
+      type: "user",
+      viewType: "myTasks",
+      preferences: { orderByTimeInStatus: true },
+    },
+  });
+  const unsaved = savingOf(page);
+  await signInWithTheWorker(page, reader.credentials);
+  const group = page.getByRole("region", { name: "Waiting for you" });
+  await expect(group.getByRole("link", { name: title })).toBeVisible();
+  await untilTheWorkerHasSaved(page, unsaved, ["/api/v1/me", "/api/v1/tasks"]);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(group.getByRole("link", { name: title })).toBeVisible();
+
+  await page.evaluate(`(async () => {
+    const cache = await caches.open("resolay-api-2");
+    for (const request of await cache.keys()) {
+      if (new URL(request.url).pathname !== "/api/v1/tasks") continue;
+      const saved = await cache.match(request);
+      const page = await saved.json();
+      for (const task of page.data) {
+        delete task.isWaiting;
+        delete task.holderSince;
+        delete task.statusSince;
+      }
+      await cache.put(
+        request,
+        new Response(JSON.stringify(page), {
+          status: saved.status,
+          headers: saved.headers,
+        }),
+      );
+    }
+  })()`);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await expect(group).toHaveCount(0);
 });
 
 test("a recently opened task page opens offline with its comments", async ({
@@ -1022,7 +1088,7 @@ test.describe("when the worker's own requests fail", () => {
       menu.getByRole("menuitem", { name: "Reset to default" }),
     ).toBeDisabled();
     await expect(
-      menu.getByRole("menuitemradio", { name: "Status" }),
+      menu.getByRole("menuitemradio", { name: "Status", exact: true }),
     ).toBeChecked();
     expect(
       await reader.api.request(listViewPreferencesRoute, { query: options }),

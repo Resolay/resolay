@@ -14,11 +14,13 @@ import {
   cardDropWrite,
   groupRows,
   identifierWidth,
+  inDisplayOrder,
   inTeamView,
   mergeInSortOrder,
   type TaskGroup,
   taskRows,
   uniqueById,
+  waitingFirst,
   withoutEmptyGroups,
 } from "./task-list.ts";
 
@@ -58,6 +60,8 @@ function task(
     myActivityAt?: string;
     updatedAt?: string;
     holderSince?: string;
+    statusSince?: string;
+    isWaiting?: boolean;
   } = {},
 ): ListedTask {
   return ListedTask.parse({
@@ -328,6 +332,65 @@ test("lists merged by the time with the holder put the longest first, as the ser
 
   expect(order("holderSince")).toEqual(["ENG-2", "ENG-3", "ENG-1"]);
   expect(order("-holderSince")).toEqual(["ENG-1", "ENG-3", "ENG-2"]);
+});
+
+test("time in status puts the longest first and a task without the time last, and the other orderings stay as loaded", () => {
+  const since = (day: number) => ({
+    statusSince: `2026-12-0${day}T10:00:00.000Z`,
+  });
+  const tasks = [
+    task(1, todo, mine),
+    task(2, todo, mine, since(3)),
+    task(3, todo, mine, since(1)),
+  ];
+  const order = (orderByTimeInStatus: boolean) =>
+    inDisplayOrder(tasks, { orderByTimeInStatus }).map(
+      ({ identifier }) => identifier,
+    );
+  expect(order(true)).toEqual(["ENG-3", "ENG-2", "ENG-1"]);
+  expect(order(false)).toEqual(["ENG-1", "ENG-2", "ENG-3"]);
+});
+
+const waitsSince = (day: number) => ({
+  isWaiting: true,
+  holderSince: `2026-12-0${day}T10:00:00.000Z`,
+});
+
+test.each([
+  "status",
+  "statusType",
+  "priority",
+  "activityDate",
+  "none",
+] as const)(
+  "the tasks that wait for the person come first, the oldest first, and only once when grouped by %s",
+  (grouping) => {
+    const rows = rowsOf([
+      task(1, todo, mine, { ...waitsSince(3), priority: 1 }),
+      task(2, todo, mine, { isWaiting: false, holderSince: at }),
+      task(3, inProgress, handedToMe, { ...waitsSince(1), priority: 4 }),
+      task(4, inProgress, handedOn, waitsSince(1)),
+      task(5, todo, mine, waitsSince(2)),
+    ]);
+    const [first, ...others] = waitingFirst(rows, me, (some) =>
+      groupRows(some, grouping, context),
+    );
+    expect(first).toMatchObject({
+      heading: { label: "Waiting for you", oldest: waitsSince(1).holderSince },
+      rows: [3, 5, 1].map((n) => ({ task: { number: n } })),
+    });
+    const below = others.flatMap((group) => group.rows);
+    expect(below.map(({ task }) => task.number).sort()).toEqual([2, 4]);
+  },
+);
+
+test("with nothing waiting, and with an answer without the fields, there is no group for it", () => {
+  const rows = rowsOf([
+    task(1, todo, mine),
+    task(2, inProgress, handedOn, waitsSince(1)),
+  ]);
+  const group = (some: typeof rows) => groupRows(some, "statusType", context);
+  expect(waitingFirst(rows, me, group)).toEqual(group(rows));
 });
 
 test("a task listed twice across pages is kept once, where it first appeared", () => {

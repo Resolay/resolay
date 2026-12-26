@@ -132,8 +132,14 @@ function focusAfterDismissal(invoker: HTMLElement | null) {
 }
 
 export function whenNothingHasFocus(focus = focusPageHeading) {
+  let moved = false;
+  const onFocus = () => {
+    moved = true;
+  };
+  document.addEventListener("focusin", onFocus, { once: true });
   requestAnimationFrame(() => {
-    if (document.activeElement === document.body) focus();
+    document.removeEventListener("focusin", onFocus);
+    if (!moved && document.activeElement === document.body) focus();
   });
 }
 

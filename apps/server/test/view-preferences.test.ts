@@ -565,7 +565,7 @@ describe("view preferences", () => {
     ).toEqual(project);
   });
 
-  test("a project's task view stores whether empty groups show for the list and for the board, on create and on PATCH, and leaves out what was not sent", async () => {
+  test("a project's task view stores whether empty groups show for the list and for the board, and the time options, on create and on PATCH, and leaves out what was not sent", async () => {
     const { workspace, ada } = await engWithMember();
     const record = await created(workspace, ada.credentials, {
       type: "user",
@@ -583,7 +583,13 @@ describe("view preferences", () => {
       ).map(({ preferences }) => preferences);
     expect(await stored()).toEqual([{ showEmptyGroupsList: true }]);
 
-    const both = { showEmptyGroupsList: true, showEmptyGroupsBoard: false };
+    const both = {
+      showEmptyGroupsList: true,
+      showEmptyGroupsBoard: false,
+      fieldTimeInStatus: false,
+      fieldTimeWithHolder: false,
+      orderByTimeInStatus: true,
+    };
     const patched = await patch(workspace, ada.credentials, record.id, both);
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
     expect(await stored()).toEqual([both]);

@@ -6862,6 +6862,16 @@
           },
           "showEmptyGroupsBoard": {
             "type": "boolean"
+          },
+          "fieldTimeInStatus": {
+            "type": "boolean"
+          },
+          "fieldTimeWithHolder": {
+            "type": "boolean"
+          },
+          "orderByTimeInStatus": {
+            "type": "boolean",
+            "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
           }
         },
         "description": "The keys and values the record's view type takes. A stored key or value the view type no longer takes is left out."
@@ -6928,6 +6938,16 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   }
                 },
                 "additionalProperties": false
@@ -7011,6 +7031,16 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   }
                 },
                 "additionalProperties": false
@@ -7094,6 +7124,16 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   }
                 },
                 "additionalProperties": false
@@ -7170,6 +7210,16 @@
                   },
                   "fieldLabels": {
                     "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   }
                 },
                 "additionalProperties": false
@@ -7235,6 +7285,16 @@
                   },
                   "fieldLabels": {
                     "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   }
                 },
                 "additionalProperties": false
@@ -7300,6 +7360,16 @@
                   },
                   "fieldLabels": {
                     "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   }
                 },
                 "additionalProperties": false
@@ -7367,6 +7437,16 @@
                   },
                   "fieldLabels": {
                     "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   }
                 },
                 "additionalProperties": false
@@ -7443,6 +7523,16 @@
               },
               "showEmptyGroupsBoard": {
                 "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
               }
             },
             "additionalProperties": false,
@@ -7608,6 +7698,16 @@
           "showEmptyGroupsBoard": {
             "type": "boolean",
             "default": true
+          },
+          "fieldTimeInStatus": {
+            "type": "boolean"
+          },
+          "fieldTimeWithHolder": {
+            "type": "boolean"
+          },
+          "orderByTimeInStatus": {
+            "type": "boolean",
+            "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
           }
         },
         "description": "How the view shows its tasks. A later version can leave out an option."
@@ -7683,6 +7783,16 @@
               "showEmptyGroupsBoard": {
                 "type": "boolean",
                 "default": true
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
               }
             },
             "default": {
@@ -7785,6 +7895,16 @@
               "showEmptyGroupsBoard": {
                 "type": "boolean",
                 "default": true
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
               }
             },
             "additionalProperties": false,

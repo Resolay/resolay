@@ -61,6 +61,11 @@ export const isKnownDraft = (at: unknown): at is ViewDraft | undefined =>
 export const displayOf = ({ viewType, display }: SavedView) =>
   ({ ...displayViews[viewType].builtIn, ...display }) as Display;
 
+const shownDisplay = (view: SavedView) => {
+  const { viewOrdering, ...shown } = displayOf(view);
+  return JSON.stringify([shown, shown.orderByTimeInStatus || viewOrdering]);
+};
+
 const comparable = (filter: readonly ViewCondition[]) =>
   `${filter.map((c) => [c.field, c.operator, c.values.toSorted()].join()).toSorted()}`;
 
@@ -69,5 +74,4 @@ export const sameFilter = (a: SavedView, b: SavedView | ViewDraft) =>
 
 export const isChanged = (view: SavedView, draft: ViewDraft) =>
   !sameFilter(view, draft) ||
-  JSON.stringify(displayOf(view)) !==
-    JSON.stringify(displayOf({ ...view, ...draft }));
+  shownDisplay(view) !== shownDisplay({ ...view, ...draft });

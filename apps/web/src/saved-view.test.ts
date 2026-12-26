@@ -200,4 +200,13 @@ describe("a change of an open view", () => {
     const plain = { ...draft.display, fieldLabels: false };
     expect(isChanged(saved, { ...draft, display: plain })).toBe(true);
   });
+
+  test("is none when Time in status is chosen again after another ordering", () => {
+    const own = { ...draft.display, orderByTimeInStatus: true };
+    const again = { ...own, viewOrdering: "dateUpdated" } as typeof own;
+    const ordered = { ...saved, display: own } as typeof saved;
+    expect(isChanged(ordered, { ...draft, display: again })).toBe(false);
+    const other = { ...again, orderByTimeInStatus: false };
+    expect(isChanged(ordered, { ...draft, display: other })).toBe(true);
+  });
 });
