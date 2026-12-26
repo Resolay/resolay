@@ -7,7 +7,7 @@ import {
   TaskId,
 } from "@resolay/schema";
 import { beforeAll, describe, expect, test } from "vitest";
-import { postComment } from "../src/domain/comments.ts";
+import { editComment, postComment } from "../src/domain/comments.ts";
 import { type Credentials, type Sent, send } from "./client.ts";
 import {
   personalToken,
@@ -77,12 +77,21 @@ async function posted(
   return Comment.parse(sent.body);
 }
 
-function edit(id: string, body: unknown, as: Credentials = alice.credentials) {
+function edit(
+  id: string,
+  body: unknown,
+  as: Credentials = alice.credentials,
+  ifMatch?: string,
+) {
   return send(workspace.app, "PATCH", `/api/v1/comments/${id}`, {
     as,
     body,
+    headers: ifMatch === undefined ? {} : { "if-match": ifMatch },
   });
 }
+
+const tagOf = ({ createdAt, editedAt }: Comment) =>
+  `"${editedAt ?? createdAt}"`;
 
 function remove(id: string, as: Credentials = alice.credentials) {
   return send(workspace.app, "DELETE", `/api/v1/comments/${id}`, { as });
@@ -272,6 +281,98 @@ describe("comments", () => {
     ]) {
       refused(await edit(original.id, body), "validation");
     }
+  });
+
+  test("an edit with If-Match is saved only over the text it names, and a refusal carries the current comment and changes nothing", async () => {
+    const { task } = await taskWithTeam();
+    const original = await posted(task.id, { body: "One box on Monday." });
+    const save = (body: string, ifMatch?: string) =>
+      edit(original.id, { body }, alice.credentials, ifMatch);
+    const saved = await save("One box on Friday.", tagOf(original));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const friday = Comment.parse(saved.body);
+
+    const from = await lastSeq(workspace);
+    const stale = await save("Two boxes on Monday.", tagOf(original));
+    expect(refused(stale, "precondition-failed")).toMatchObject({
+      status: 412,
+      title: "The comment changed since the edit in If-Match",
+      comment: friday,
+    });
+    for (const malformed of [
+      '"1"',
+      tagOf(friday).slice(1, -1),
+      `W/${tagOf(friday)}`,
+      '"2026-01-01"',
+    ])
+      expect(
+        refused(await save("Malformed.", malformed), "validation"),
+      ).toMatchObject({ errors: [{ in: "header", pointer: "/if-match" }] });
+    expect(await listed(task.id)).toEqual([friday]);
+
+    const repeated = await save("One box on Friday.", tagOf(original));
+    expect(repeated.status).toBe(200);
+    expect(repeated.body).toEqual(friday);
+    expect(await eventsAfter(workspace, from, "comment.*")).toEqual([]);
+
+    const again = await save("Two boxes on Friday.", tagOf(friday));
+    expect(again.status).toBe(200);
+    for (const ifMatch of [undefined, "*"])
+      expect((await save(`Over ${ifMatch}.`, ifMatch)).status).toBe(200);
+  });
+
+  test("two edits at the same moment have different editedAt, also after a clock that ran ahead", async () => {
+    const { project, task } = await taskWithTeam();
+    const original = await posted(task.id, { body: "First." });
+    const at = original.createdAt;
+    const actor = { id: original.authorId, kind: "human" as const };
+    const next = (stored: Comment, body: string) => {
+      const written = editComment(stored, project.id, actor, body, null, {
+        at,
+        mentions: [],
+      });
+      if ("problem" in written) throw new Error(written.problem);
+      return written.comment;
+    };
+    const second = next(original, "Second.");
+    const third = next(second, "Third.");
+    expect(new Set([original, second, third].map(tagOf)).size).toBe(3);
+
+    await workspace.pool.query(
+      "UPDATE comment SET edited_at = now() + interval '1 hour' WHERE id = $1",
+      [original.id],
+    );
+    const [ahead] = await listed(task.id);
+    if (!ahead) throw new Error("The comment is listed");
+    const sent = await Promise.all(
+      ["Mine.", "Also mine."].map((body) =>
+        edit(original.id, { body }, alice.credentials, tagOf(ahead)),
+      ),
+    );
+    expect(sent.map(({ status }) => status).sort()).toEqual([200, 412]);
+    const [stored] = await listed(task.id);
+    expect(Date.parse(stored?.editedAt ?? "")).toBeGreaterThan(
+      Date.parse(ahead.editedAt ?? ""),
+    );
+  });
+
+  test("If-Match changes no answer about a comment that is deleted, unreadable or someone else's", async () => {
+    const { task } = await taskWithTeam();
+    const mine = await posted(task.id, { body: "Mine." });
+    const current = Comment.parse((await edit(mine.id, { body: "New." })).body);
+    const outsider = (await person(workspace, `match${projects}`)).credentials;
+    for (const ifMatch of [undefined, "*", tagOf(mine), tagOf(current)]) {
+      const save = (as: Credentials) =>
+        edit(mine.id, { body: "Yours." }, as, ifMatch);
+      refused(await save(bob.credentials), "forbidden");
+      refused(await save(outsider), "not-found");
+    }
+    expect((await remove(mine.id)).status).toBe(204);
+    for (const ifMatch of [undefined, "*", tagOf(mine), tagOf(current)])
+      refused(
+        await edit(mine.id, { body: "Back." }, alice.credentials, ifMatch),
+        "comment-deleted",
+      );
   });
 
   test("a hand-off note's author edits its body, and the note keeps its type and its change", async () => {

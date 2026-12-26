@@ -25269,6 +25269,17 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z\")$",
+              "description": "The `editedAt` of the comment the client last saw, or its `createdAt` when `editedAt` is null, in double quotes. A comment edited since answers 412."
+            },
+            "required": false,
+            "description": "The `editedAt` of the comment the client last saw, or its `createdAt` when `editedAt` is null, in double quotes. A comment edited since answers 412.",
+            "name": "if-match",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -25283,7 +25294,7 @@
         },
         "responses": {
           "200": {
-            "description": "The edited comment, with `editedAt` set. The same body again changes nothing.",
+            "description": "The edited comment, with a later `editedAt`. The same body again changes nothing, whatever `If-Match` names.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25334,6 +25345,16 @@
           },
           "409": {
             "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`If-Match` named an earlier text. The problem carries the current `comment`.",
             "content": {
               "application/problem+json": {
                 "schema": {

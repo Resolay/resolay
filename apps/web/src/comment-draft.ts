@@ -1,8 +1,10 @@
 import type { ActorId, CommentId, TaskId } from "@resolay/schema";
 
-export type DraftSlot = TaskId | `${TaskId}/${CommentId | "to" | "back"}`;
+export type DraftSlot =
+  | TaskId
+  | `${TaskId}/${CommentId | `${CommentId}/edit` | "to" | "back"}`;
 
-type Draft = string | [note: string, recipient: string];
+type Draft = string | [text: string, detail: string];
 type Stored = { userId: string; drafts: Record<string, string> };
 const key = "resolay-comment-drafts";
 
@@ -34,8 +36,8 @@ export function keptCommentDraft(user: ActorId, slot: DraftSlot): string {
   return draftsOf(user)[slot] ?? "";
 }
 
-export const keptRecipient = (user: ActorId, slot: DraftSlot) =>
-  draftsOf(user)[`recipient/${slot}`] ?? "";
+export const keptDetail = (user: ActorId, slot: DraftSlot) =>
+  draftsOf(user)[`detail/${slot}`] ?? "";
 export function keptTaskDrafts(user: ActorId, task: TaskId) {
   return Object.entries(draftsOf(user)).filter(([slot]) =>
     slot.startsWith(task),
@@ -43,10 +45,10 @@ export function keptTaskDrafts(user: ActorId, task: TaskId) {
 }
 
 export function keepCommentDraft(user: ActorId, slot: DraftSlot, draft: Draft) {
-  const [text, recipient] = typeof draft === "string" ? [draft] : draft;
+  const [text, detail] = typeof draft === "string" ? [draft] : draft;
   const drafts = { ...draftsOf(user) };
-  if (recipient && text.trim()) drafts[`recipient/${slot}`] = recipient;
-  else delete drafts[`recipient/${slot}`];
+  if (detail && text.trim()) drafts[`detail/${slot}`] = detail;
+  else delete drafts[`detail/${slot}`];
   if (text.trim() === "") delete drafts[slot];
   else drafts[slot] = text;
   write({ userId: user, drafts });
