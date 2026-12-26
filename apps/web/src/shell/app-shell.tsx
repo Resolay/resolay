@@ -640,6 +640,9 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
           <KeystoneMark className="size-4.5 shrink-0" />
           Resolay
         </MenuLabel>
+        <MenuLabel className="truncate px-2 pt-1.5 text-xs font-medium text-ink">
+          {me.displayName}
+        </MenuLabel>
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
         <MenuItem asChild>

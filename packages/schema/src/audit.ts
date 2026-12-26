@@ -25,7 +25,7 @@ export const auditEntryTypes = {
   breakGlass: "The server CLI printed a one-time sign-in link for an admin.",
   deactivate: "The server CLI deactivated a person and ended their access.",
   userUpdate:
-    "An admin changed a person's role, or deactivated or reactivated them.",
+    "An admin changed a person's role, or deactivated or reactivated them, or a person changed their own display name.",
   ssoLogin:
     "A person signed in through single sign-on, or the attempt failed or was refused.",
   ssoLink:
