@@ -28,13 +28,34 @@ function listDifference<Id>(change: ListChange<Id>) {
   };
 }
 
+const stageReasons = {
+  draft: "is a draft",
+  opened: "is open",
+  review: "is in review",
+  merged: "was merged",
+};
+
+function pullRequestName(url: string | null): string {
+  const [, owner, name, number] = pullRequestUrlPattern.exec(url ?? "") ?? [];
+  return owner ? `${owner}/${name}#${number}` : "a pull request";
+}
+
+const movedByPullRequest = ({ statusId, pullRequest }: TaskChanges) =>
+  statusId !== undefined && pullRequest?.from === pullRequest?.to;
+
+export function moveReason(changes: TaskChanges) {
+  const { to, stage } = changes.pullRequest ?? {};
+  if (!movedByPullRequest(changes) || !to) return null;
+  const words = stage ? stageReasons[stage] : "";
+  const lead = stage ? "because" : "because of";
+  return { url: to, name: pullRequestName(to), lead, words };
+}
+
 export function pullRequestSentence({
   from,
   to,
 }: NonNullable<TaskChanges["pullRequest"]>): string {
-  const [, owner, name, number] =
-    pullRequestUrlPattern.exec(to ?? from ?? "") ?? [];
-  const linked = owner ? `${owner}/${name}#${number}` : "a pull request";
+  const linked = pullRequestName(to ?? from);
   if (from === to) return `followed ${linked}`;
   return `${to === null ? "unlinked" : "linked"} ${linked}`;
 }
@@ -133,7 +154,7 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
         : "archived the task",
     );
   }
-  if (changes.pullRequest) {
+  if (changes.pullRequest && !movedByPullRequest(changes)) {
     sentences.push(pullRequestSentence(changes.pullRequest));
   }
   const blockers = listDifference(changes.blockerIds);

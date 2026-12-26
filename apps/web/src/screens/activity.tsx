@@ -22,6 +22,7 @@ import {
   relativeActivityTime,
 } from "../activity.ts";
 import { activityQuery, actorsQuery, meQuery } from "../api.ts";
+import { serverName } from "../inbox.ts";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
@@ -338,6 +339,7 @@ function TeamFilter({
 
 function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
   const { actor, task } = entry;
+  const actorName = actor.kind === "system" ? serverName : actor.name;
   const note = entry.kind === "comment" ? undefined : entry.handoff?.excerpt;
   const params = { identifier: task.identifier };
   return (
@@ -346,12 +348,12 @@ function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
         aria-hidden
         className="grid size-7 shrink-0 place-items-center rounded-full bg-tint font-semibold text-ink"
       >
-        {[...actor.name][0]?.toLocaleUpperCase()}
+        {[...actorName][0]?.toLocaleUpperCase()}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <p className="min-w-0 flex-1 basis-52 wrap-anywhere">
-            <span className="font-semibold">{actor.name}</span>{" "}
+            <span className="font-semibold">{actorName}</span>{" "}
             {actor.kind === "agent" && (
               <>
                 <span className="rounded bg-hover px-1 py-0.5 text-ink-muted text-xs">
