@@ -285,7 +285,7 @@ export const deleteViewPreferencesRoute = createRoute({
       "`forbidden`: the record is a shared default, or the credentials lack the `tasks:write` scope. `humans-only`: the caller is an agent.",
     ),
     404: problemResponse(
-      "The record is another person's own, or of a project the caller cannot see.",
+      "Deprecated: a later release answers `204` instead. The record is another person's own, or of a project the caller cannot see.",
     ),
   },
 });
