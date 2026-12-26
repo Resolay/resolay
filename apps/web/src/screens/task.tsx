@@ -20,7 +20,7 @@ import {
   updateCommentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { isHiddenTask, isProblem } from "@resolay/sdk";
+import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useInfiniteQuery,
@@ -53,6 +53,7 @@ import {
   labelsQuery,
   membersQuery,
   meQuery,
+  offlineMessage,
   outcomeQuery,
   outcomesQuery,
   projectById,
@@ -64,7 +65,7 @@ import {
   timelineQuery,
   usersQuery,
 } from "../api.ts";
-import { describeChange, type Names } from "../changes.ts";
+import { describeChange, moveReason, type Names } from "../changes.ts";
 import {
   keepCommentDraft,
   keptCommentDraft,
@@ -72,6 +73,7 @@ import {
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { textOf } from "../forms.ts";
+import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import {
   focusPageHeading,
@@ -79,10 +81,12 @@ import {
   usePageCommands,
 } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
+import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
+import { CopyButton } from "../ui/copy-button.tsx";
 import {
   DetailDisclosure,
   Property,
@@ -90,7 +94,7 @@ import {
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import {
   Markdown,
   type MarkdownEditorHandle,
@@ -101,6 +105,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
+import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
@@ -137,7 +142,13 @@ export function TaskScreen({ identifier }: { identifier: string }) {
   const { data: task } = useSuspenseQuery(taskQuery(identifier));
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project = projectById(projects, task.projectId);
-  if (!project) return <NotFound />;
+  if (!project)
+    return (
+      <>
+        <NotFound />
+        <UnsentComment taskId={task.id} />
+      </>
+    );
   return <TaskDetailView key={task.id} task={task} project={project} />;
 }
 
@@ -416,9 +427,9 @@ function Properties({
   const status = statuses.find((each) => each.id === task.statusId);
   const statusName = status?.name ?? "Unknown";
   const priorityLabel = priorityOf(task.priority).label;
-  const activeMembers = members.filter(
-    ({ actor }) => actor.deactivatedAt === null,
-  );
+  const assigneeGroups = useTeamActors(project, members);
+  const canDelegate = (actor: { id: ActorId }) =>
+    actor.id !== task.assigneeId && actor.id !== task.delegateId;
   const actorText = useActorText();
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
@@ -483,10 +494,15 @@ function Properties({
               )}
             </span>
           </MenuTrigger>
-          <MenuContent align="start">
+          <MenuContent
+            align="start"
+            className="max-w-[min(22rem,calc(100vw-2rem))]"
+          >
             <ActorChoices
-              actors={activeMembers.map(({ actor }) => actor)}
+              actors={assigneeGroups.members}
+              others={assigneeGroups.others}
               emptyLabel="No assignee"
+              emptyMessage="No active people can be assigned here."
               onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
             />
           </MenuContent>
@@ -523,12 +539,11 @@ function Properties({
           task={task}
           mentions={mentions}
           title="Delegate to…"
-          candidates={activeMembers
-            .map(({ actor }) => actor)
-            .filter(
-              (actor) =>
-                actor.id !== task.assigneeId && actor.id !== task.delegateId,
-            )}
+          candidates={{
+            members: assigneeGroups.members.filter(canDelegate),
+            others: assigneeGroups.others.filter(canDelegate),
+          }}
+          isPublic={project.visibility === "public"}
         />
       </div>
     </DetailDisclosure>
@@ -1002,7 +1017,8 @@ type HandoffProps = {
       description: string;
     }
   | {
-      candidates: { id: ActorId; displayName: string }[];
+      candidates: ReturnType<typeof useTeamActors>;
+      isPublic: boolean;
     }
 );
 
@@ -1023,6 +1039,21 @@ function Handoff(props: HandoffProps) {
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const write = useTaskWrite(props.task);
   const candidates = "candidates" in props ? props.candidates : null;
+  const isPublic = "candidates" in props && props.isPublic;
+  const all = candidates ? [...candidates.members, ...candidates.others] : [];
+  const empty = candidates !== null && all.length === 0;
+  const duplicates = duplicateNames(all);
+  const [selectedId, setSelectedId] = useState("");
+  const chosenId = all.some((actor) => actor.id === selectedId)
+    ? selectedId
+    : "";
+  useEffect(() => {
+    if (selectedId !== "" && chosenId === "") setSelectedId("");
+  }, [selectedId, chosenId]);
+  const optionLabel = (actor: { displayName: string; handle: string }) =>
+    duplicates.has(actor.displayName)
+      ? `${actor.displayName} (@${actor.handle})`
+      : actor.displayName;
   const formRef = useRef<HTMLFormElement>(null);
   return (
     <DialogContent
@@ -1034,13 +1065,10 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
-          const delegateId =
-            candidates === null
-              ? null
-              : (candidates.find((actor) => actor.id === textOf(form, "to"))
-                  ?.id ?? null);
+          const delegateId = candidates === null ? null : (chosenId as ActorId);
           write.mutate(
             () => ({
               delegateId,
@@ -1050,21 +1078,42 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           );
         }}
       >
-        {candidates === null ? null : (
-          <SelectField label="Delegate" name="to" required defaultValue="">
+        {candidates === null ? null : empty ? (
+          <p className="text-[13px] text-ink-muted">
+            {isPublic
+              ? "No other active people can take this task."
+              : "No other active members of this private team can take this task."}
+          </p>
+        ) : (
+          <SelectField
+            label="Delegate"
+            name="to"
+            required
+            value={chosenId}
+            onChange={(event) => setSelectedId(event.target.value)}
+          >
             <option value="" disabled>
-              Choose a member
+              {isPublic ? "Choose a person" : "Choose a member"}
             </option>
-            {candidates.map((actor) => (
+            {candidates.members.map((actor) => (
               <option key={actor.id} value={actor.id}>
-                {actor.displayName}
+                {optionLabel(actor)}
               </option>
             ))}
+            {candidates.others.length > 0 && (
+              <optgroup label="Not in this team">
+                {candidates.others.map((actor) => (
+                  <option key={actor.id} value={actor.id}>
+                    {optionLabel(actor)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </SelectField>
         )}
         <MarkdownField
           onSubmit={() => {
-            if (!write.isPending) formRef.current?.requestSubmit();
+            if (!write.isPending && !empty) formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
           name="note"
@@ -1072,7 +1121,11 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           mentions={props.mentions}
         />
         <ErrorAlert error={write.error} />
-        <Button type="submit" variant="primary" disabled={write.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={write.isPending || empty}
+        >
           {candidates === null ? "Hand back" : "Delegate"}
         </Button>
       </form>
@@ -1128,11 +1181,29 @@ function ChangeLine({
   item: ChangeTimelineItem;
   names: Names;
 }) {
+  const { byServer, actorId, changes } = item.change;
+  const reason = moveReason(changes);
   return (
     <p>
-      <span className="font-medium">{names.actor(item.change.actorId)}</span>{" "}
+      <span className="font-medium">
+        {byServer ? serverName : names.actor(actorId)}
+      </span>{" "}
       <span className="text-ink-muted">
-        {describeChange(item.change.changes, names).join(", ")}
+        {describeChange(changes, names).join(", ")}
+        {reason && (
+          <>
+            {` ${reason.lead} `}
+            <a
+              href={reason.url}
+              target="_blank"
+              rel="noreferrer"
+              className="underline hover:text-ink"
+            >
+              {reason.name}
+            </a>{" "}
+            {reason.words}
+          </>
+        )}
       </span>{" "}
       <When at={item.change.createdAt} />
     </p>
@@ -1240,11 +1311,13 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
     ...connectionEventsQuery(task),
     enabled: open,
   });
-  const { data: users = [] } = useQuery({ ...usersQuery, enabled: open });
-  const { data: agents = [] } = useQuery({ ...agentsQuery, enabled: open });
+  const users = useQuery({ ...usersQuery, enabled: open });
+  const agents = useQuery({ ...agentsQuery, enabled: open });
+  const bothRead = users.data !== undefined && agents.data !== undefined;
   const nameOf = (id: ActorId) =>
-    [...users, ...agents].find((actor) => actor.id === id)?.displayName ??
-    names.actor(id);
+    [...(users.data ?? []), ...(agents.data ?? [])].find(
+      (actor) => actor.id === id,
+    )?.displayName ?? names.actor(id, bothRead ? undefined : id);
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);
@@ -1256,7 +1329,7 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
       <summary className="cursor-pointer text-ink-muted">
         App connections
       </summary>
-      <ErrorAlert error={list.error} />
+      <ErrorAlert error={list.error ?? users.error ?? agents.error} />
       {list.isLoading && (
         <p role="status" className="mt-2 text-ink-muted">
           Loading…
@@ -1565,6 +1638,40 @@ function keyOf(row: TimelineRow): string {
   return `progress-${row.comments[0].id}`;
 }
 
+const lostTask =
+  "This task cannot be found, or you no longer have access to it. Your comment was not sent.";
+
+function commentProblem(error: Error | null): Error | null {
+  if (error?.message === offlineMessage)
+    return new Error(
+      "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.",
+    );
+  return isProblem(error, "not-found") ? new Error(lostTask) : error;
+}
+
+function UnsentComment({ taskId }: { taskId: TaskId }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const text = keptCommentDraft(me.id, taskId);
+  if (text === "") return null;
+  return (
+    <div className="mx-auto -mt-16 mb-8 grid max-w-xl gap-2 px-6">
+      <FormAlert>{lostTask}</FormAlert>
+      <textarea
+        readOnly
+        aria-label="Unsent comment"
+        rows={6}
+        value={text}
+        className="min-w-0 rounded-md border border-field-boundary bg-surface p-2.5 text-sm"
+      />
+      <div className="justify-self-end">
+        <CopyButton label="Copy unsent comment" value={text} />
+      </div>
+    </div>
+  );
+}
+
+const sendKeys = new Map<string, string>();
+
 function CommentForm({
   taskId,
   identifier,
@@ -1586,11 +1693,15 @@ function CommentForm({
     keepCommentDraft(me.id, taskId, markdown);
   };
   const comment = useMutation({
-    mutationFn: (text: string) =>
-      api.request(createCommentRoute, {
+    mutationFn: (text: string) => {
+      const key = sendKeys.get(taskId + text) ?? idempotencyKey();
+      sendKeys.set(taskId + text, key);
+      return api.request(createCommentRoute, {
         params: { ref: identifier },
         body: { body: text },
-      }),
+        headers: { "idempotency-key": key },
+      });
+    },
     onMutate: () => {
       keepCommentDraft(me.id, taskId, "");
     },
@@ -1598,6 +1709,9 @@ function CommentForm({
       restoreCommentDraft(me.id, taskId, sent);
     },
     onSuccess: async (_, sent) => {
+      sendKeys.delete(taskId + sent);
+      if (keptCommentDraft(me.id, taskId) === sent)
+        keepCommentDraft(me.id, taskId, "");
       if (typed.current === sent) {
         editor.current?.setMarkdown("");
         typed.current = "";
@@ -1606,6 +1720,13 @@ function CommentForm({
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
     },
   });
+  const online = useOnline();
+  const forgetOfflineFailure = useEffectEvent(() => {
+    if (comment.error?.message === offlineMessage) comment.reset();
+  });
+  useEffect(() => {
+    if (online) forgetOfflineFailure();
+  }, [online]);
   const send = () => {
     const text = typed.current;
     if (!comment.isPending && text.trim() !== "") comment.mutate(text);
@@ -1638,7 +1759,7 @@ function CommentForm({
           </div>
         }
       />
-      <ErrorAlert error={comment.error} />
+      <ErrorAlert error={commentProblem(comment.error)} />
     </form>
   );
 }

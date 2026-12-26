@@ -367,6 +367,24 @@ test("every input that receives both names points to the second name in request 
   });
 }, 30_000);
 
+test("a Team sent for a view that takes none is refused by the name the caller used", async () => {
+  const { app, admin } = await setUpWorkspace();
+  for (const [fields, pointer, detail] of [
+    [{ team: "ENG" }, "/team", 'Unrecognized key: "team"'],
+    [{ project: "ENG" }, "", 'Unrecognized key: "project"'],
+    [{ team: "ENG", other: 1 }, "", 'Unrecognized keys: "other", "team"'],
+  ] as const) {
+    const response = await send(app, "POST", "/api/v1/view-preferences", {
+      as: admin,
+      body: { type: "user", viewType: "myTasks", preferences: {}, ...fields },
+    });
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      errors: [{ in: "body", pointer, detail }],
+    });
+  }
+});
+
 test("validation points to the Team field sent by the caller, including nested filter items", async () => {
   const { app, admin } = await setUpWorkspace();
   for (const field of ["projectId", "teamId"]) {

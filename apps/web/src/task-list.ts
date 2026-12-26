@@ -7,6 +7,7 @@ import type {
   Task,
   TaskSort,
   TeamViewType,
+  UpdateTask,
 } from "@resolay/schema";
 import type { Grouping } from "./display-options.ts";
 import { priorities } from "./ui/priority.tsx";
@@ -58,8 +59,27 @@ export function mergeInSortOrder<Listed extends ListedTask>(
 
 export type GroupHeading =
   | { kind: "status"; status: Status }
+  | { kind: "statusType"; type: StatusType; label: string }
   | { kind: "priority"; priority: Priority; label: string }
   | { kind: "text"; label: string };
+
+export type CardDrop = UpdateTask | "same" | "refused";
+
+export function cardDropWrite(
+  { task, statusChoices }: Pick<TaskRowData, "task" | "statusChoices">,
+  h: GroupHeading | null,
+): CardDrop {
+  if (!h || h.kind === "text") return "refused";
+  if (h.kind === "priority")
+    return h.priority === task.priority ? "same" : { priority: h.priority };
+  const hit = statusChoices.filter(
+    (s) =>
+      s.projectId === task.projectId &&
+      (h.kind === "status" ? s.id === h.status.id : s.type === h.type),
+  );
+  if (hit.some((s) => s.id === task.statusId)) return "same";
+  return hit.length === 1 && hit[0] ? { statusId: hit[0].id } : "refused";
+}
 
 export type TaskGroup<Row> = {
   key: string;
@@ -183,7 +203,7 @@ export function groupRows<Row extends GroupedRow>(
       return [
         ...statusTypeGroups.map(({ type, label }) => ({
           key: type,
-          heading: { kind: "text", label } as const,
+          heading: { kind: "statusType", type, label } as const,
           rows: rows.filter((row) => row.status?.type === type),
         })),
         {

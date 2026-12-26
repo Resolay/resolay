@@ -10,6 +10,8 @@ export const serverUrl = new URL(
   `http://127.0.0.1:${process.env.RESOLAY_E2E_PORT ?? "4319"}`,
 );
 
+export const pushServiceAddress = "203.0.113.7";
+
 export const trustedProxy = serverUrl.hostname;
 
 export const forwardedFor = "x-forwarded-for";
