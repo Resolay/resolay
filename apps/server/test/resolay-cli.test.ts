@@ -160,22 +160,25 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
     expect(errors).toEqual([]);
   });
 
-  test("resolay --help prints the usage", () => {
-    const ran = run(["--help"]);
-    expect(ran.status).toBe(0);
-    for (const word of [
-      "resolay mcp",
-      "--help",
-      "--version",
-      "RESOLAY_URL",
-      "RESOLAY_TOKEN",
-      "RESOLAY_CLIENT_ID",
-      "RESOLAY_CLIENT_SECRET",
-    ]) {
-      expect(ran.stdout).toContain(word);
-    }
-    expect(ran.stderr).toBe("");
-  });
+  test.each([["--help"], ["-h"], ["mcp", "--help"], ["mcp", "-h"]])(
+    "resolay %s prints the usage on stdout and exits 0 without env",
+    (...args) => {
+      const ran = run(args);
+      expect(ran.status).toBe(0);
+      for (const word of [
+        "resolay mcp",
+        "--help",
+        "--version",
+        "RESOLAY_URL",
+        "RESOLAY_TOKEN",
+        "RESOLAY_CLIENT_ID",
+        "RESOLAY_CLIENT_SECRET",
+      ]) {
+        expect(ran.stdout).toContain(word);
+      }
+      expect(ran.stderr).toBe("");
+    },
+  );
 
   test("resolay --version prints the package version", () => {
     const { version } = JSON.parse(
@@ -215,10 +218,19 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
     },
   );
 
-  test("an unknown command prints the usage on stderr and exits non-zero", () => {
-    const ran = run(["serve"]);
-    expect(ran.status).not.toBe(0);
-    expect(ran.stdout).toBe("");
-    expect(ran.stderr).toContain("resolay mcp");
-  });
+  test.each([
+    [["serve"], "serve"],
+    [["--unknown"], "--unknown"],
+    [["mcp", "--unknown"], "--unknown"],
+    [["mcp", "extra"], "extra"],
+  ])(
+    "an unknown command or option %j names %s on stderr with the usage and exits 2",
+    (args, named) => {
+      const ran = run(args);
+      expect(ran.status).toBe(2);
+      expect(ran.stdout).toBe("");
+      expect(ran.stderr).toContain(named);
+      expect(ran.stderr).toContain("resolay mcp");
+    },
+  );
 });
