@@ -213,6 +213,36 @@ test("the status, priority and assignee menus mark the present value and no othe
   await expectMarks(row);
 });
 
+test("Escape in a menu opened by a command focuses its button when the next frame comes late", async ({
+  page,
+}) => {
+  const { me, newTask } = await team();
+  const { identifier } = await newTask("Check the winch");
+  await signIn(page, me.credentials);
+  await open(page, `/tasks/${identifier}`);
+  await property(page, "Priority").focus();
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame;
+    const late: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (callback) => late.push(callback);
+    let opened = false;
+    const observer = new MutationObserver(() => {
+      const menu = document.querySelector('[role="menu"]');
+      opened ||= menu !== null;
+      if (!opened || menu) return;
+      observer.disconnect();
+      window.requestAnimationFrame = frame;
+      for (const callback of late) callback(performance.now());
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await runCommand(page, "Change assignee…");
+  await expect(focusedItem(page)).toHaveText("No assignee");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(property(page, "Assignee")).toBeFocused();
+});
+
 test("the command menu of a task assigns, labels, delegates, adds a sub-task and goes to the comment field, and leaves out what the person cannot use", async ({
   page,
 }) => {
