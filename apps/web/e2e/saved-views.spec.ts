@@ -1064,6 +1064,9 @@ test("a failed save keeps the name and says why, and sending again makes one vie
   }
   expect(await names()).toEqual(["Kept", "Lost"]);
   await page.keyboard.press("Escape");
+  await expect(
+    main(page).getByRole("button", { name: "Save view" }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.type("Changed");
   await page.keyboard.press("Enter");

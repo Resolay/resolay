@@ -85,14 +85,14 @@ export function registerProjectRoutes(
   app.openapi(listActorsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { limit, cursor } = c.req.valid("query");
+    const { limit, cursor, includeDeactivated } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const rows = await actorSummaries(db)
       .where(
         and(
           ne(actor.kind, "system"),
-          isNull(actor.deactivatedAt),
+          includeDeactivated ? undefined : isNull(actor.deactivatedAt),
           start.after ? gt(actor.id, start.after) : undefined,
         ),
       )
