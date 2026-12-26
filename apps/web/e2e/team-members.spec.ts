@@ -87,7 +87,7 @@ test("a member opens the list from the team's page by key and finds people befor
   await expect(manage).toHaveCount(0);
 });
 
-test("a visitor of a public team opens the same list from the team's page and from the command menu", async ({
+test("a visitor of a public team opens the same list from the team's page", async ({
   page,
 }) => {
   const { api, project, team, member, agent } = await teamWithAgent("public");
@@ -100,18 +100,6 @@ test("a visitor of a public team opens the same list from the team's page and fr
   await expect(people.last()).toContainText(member.user.displayName);
   await expect(agents).toContainText([agent.displayName]);
   await expect(manage).toHaveCount(0);
-
-  await page.goto("/inbox");
-  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-  await page.keyboard.press("Control+k");
-  const menu = page.getByRole("dialog", { name: "Command menu" });
-  await menu.getByRole("combobox").fill(`members ${team.name}`);
-  await expect(menu.getByRole("option").first()).toHaveText(
-    `Go to members of ${team.name}`,
-  );
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(`/teams/${team.key}/members`);
-  await expect(people).toHaveCount(2);
   await api.request(updateTeamRoute, {
     params: { key: team.key },
     body: { visibility: "private" },

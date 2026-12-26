@@ -331,9 +331,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
               ),
           })),
           goTo("settings", "Settings", "/settings/account/notifications"),
-          ...projects.map(({ id, key, name }) =>
-            goTo(id, `members of ${name}`, `/teams/${key}/members`),
-          ),
         ],
       },
       {
