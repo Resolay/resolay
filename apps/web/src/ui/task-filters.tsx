@@ -184,11 +184,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   );
 }
 
-export function TaskFilterChips(p: Props & { count: number | undefined }) {
-  const { projectKey, filters, statuses, count, onChange } = p;
-  const labels = useLabels(projectKey);
+export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
+  const labels = useLabels(key);
   const { data: actors } = useSuspenseQuery(actorsQuery);
-  if (!hasFilters(filters)) return null;
   const dupes = duplicateNames(actors);
   const nameOf: Record<FilterKey, (v: string) => string> = {
     status: (v) => statuses.find((s) => s.id === v)?.name ?? "Unknown status",
@@ -210,6 +208,22 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
           : "…",
     due: (v) => dueText[v] ?? v,
   };
+  const valuesOf = (f: TaskFilters, k: FilterKey) =>
+    f[k].map(nameOf[k]).join(", ");
+  const conditionsOf = (f: TaskFilters) =>
+    fields
+      .filter(([k]) => f[k].length > 0)
+      .map(
+        ([k, label]) =>
+          `${label} ${f.not.includes(k) ? "is not" : "is"} ${valuesOf(f, k)}`,
+      );
+  return { valuesOf, conditionsOf };
+}
+
+export function TaskFilterChips(p: Props & { count: number | undefined }) {
+  const { projectKey, filters, statuses, count, onChange } = p;
+  const { valuesOf } = useFilterWords(projectKey, statuses);
+  if (!hasFilters(filters)) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
     focusFilterButton();
@@ -236,9 +250,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
             >
               {isNot(k) ? "is not" : "is"}
             </button>{" "}
-            <span className="min-w-0 truncate">
-              {filters[k].map(nameOf[k]).join(", ")}
-            </span>
+            <span className="min-w-0 truncate">{valuesOf(filters, k)}</span>
             <button
               type="button"
               aria-label={`Remove ${label} filter`}

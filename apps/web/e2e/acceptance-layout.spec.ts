@@ -359,6 +359,7 @@ const teamLinks = [
   "All",
   "Active",
   "Backlog",
+  "Views",
   "Settings",
   "Projects",
   expect.stringMatching(/ actions$/),

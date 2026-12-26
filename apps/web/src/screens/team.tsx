@@ -5,7 +5,7 @@ import {
   type Status,
   TeamViewType,
 } from "@resolay/schema";
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
@@ -20,7 +20,7 @@ import {
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
-import type { ComposeContext } from "../compose-draft.ts";
+import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
 import {
   boardGrouping,
   type Display,
@@ -74,6 +74,13 @@ type TeamView = { project: Project; viewType: TeamViewType };
 
 let switchedFromTab = false;
 
+export const loadTeam = (queryClient: QueryClient, { key }: Project) =>
+  Promise.all([
+    queryClient.ensureQueryData(statusesQuery(key)),
+    queryClient.ensureQueryData(actorsQuery),
+    queryClient.ensureQueryData(membersQuery(key)),
+  ]);
+
 export async function loadProject(
   queryClient: QueryClient,
   project: Project,
@@ -92,9 +99,7 @@ export async function loadProject(
           .ensureQueryData(projectTasksQuery(project.key, sortOf[viewOrdering]))
           .catch(() => {});
       }),
-    queryClient.ensureQueryData(statusesQuery(project.key)),
-    queryClient.ensureQueryData(actorsQuery),
-    queryClient.ensureQueryData(membersQuery(project.key)),
+    loadTeam(queryClient, project),
   ]);
 }
 
@@ -119,9 +124,6 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const layout = search.view;
   const { data: me } = useSuspenseQuery(meQuery);
   const filters = filtersFromSearch(search);
-  const resolved = forReader(filters, me.id);
-  const start = startOf(resolved);
-  useComposeProject(project.id, start);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
     layout === undefined ? {} : { layout },
@@ -152,6 +154,67 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const tasks = useQuery(
     projectTasksQuery(project.key, sortOf[options.display.viewOrdering]),
   );
+  return (
+    <TeamTasks
+      {...view}
+      tasks={tasks}
+      filters={filters}
+      start={startOf(forReader(filters, me.id))}
+      display={options.display}
+      onClearFilters={hasFilters(filters) ? clearFilters : undefined}
+      controls={(statuses) => (
+        <>
+          <LayoutSwitch options={options} />
+          <TaskFilterMenu
+            projectKey={project.key}
+            filters={filters}
+            statuses={statuses}
+            tasks={tasks.data ?? []}
+            onChange={setFilters}
+          />
+          <DisplayMenu options={options} />
+        </>
+      )}
+      conditions={(statuses, count) => (
+        <TaskFilterChips
+          projectKey={project.key}
+          filters={filters}
+          statuses={statuses}
+          count={count}
+          onChange={setFilters}
+        />
+      )}
+    />
+  );
+}
+
+type Results = {
+  display: Display;
+  onClearFilters?: (() => void) | undefined;
+  noMatch?: ReactNode;
+  timeZone?: string;
+};
+
+export function TeamTasks({
+  title,
+  tasks,
+  filters,
+  start = {},
+  controls,
+  conditions,
+  ...results
+}: TeamView &
+  Results & {
+    title?: string;
+    tasks: UseQueryResult<ListedTask[]>;
+    filters: TaskFilters;
+    start?: ComposeStart;
+    controls?: (statuses: readonly Status[]) => ReactNode;
+    conditions: (statuses: readonly Status[], count?: number) => ReactNode;
+  }) {
+  const { project, viewType, timeZone } = results;
+  const { data: me } = useSuspenseQuery(meQuery);
+  useComposeProject(project.id, start);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const status =
     viewType === "activeTasks" &&
@@ -165,42 +228,27 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);
   const filtered = filterTasks(
     shown.tasks,
-    resolved,
+    forReader(filters, me.id),
     statuses,
-    calendarDay(new Date()),
+    calendarDay(new Date(), timeZone),
   );
+  const count = tasks.data && filtered.length;
   return (
     <div className="px-4 py-6">
       <ProjectTaskHeader
         project={project}
-        count={tasks.data && filtered.length}
-        options={options}
+        title={title}
+        count={count}
+        controls={controls?.(shown.statuses)}
         newTask={newTask}
-        filterControl={
-          <TaskFilterMenu
-            projectKey={project.key}
-            filters={filters}
-            statuses={shown.statuses}
-            tasks={tasks.data ?? []}
-            onChange={setFilters}
-          />
-        }
       />
-      <TaskFilterChips
-        projectKey={project.key}
-        filters={filters}
-        statuses={statuses}
-        count={tasks.data && filtered.length}
-        onChange={setFilters}
-      />
+      {conditions(statuses, count)}
       {tasks.data !== undefined ? (
         <ProjectTaskResults
-          {...view}
+          {...results}
           tasks={filtered}
           groupStatuses={shown.statuses}
-          display={options.display}
           newTask={newTask}
-          onClearFilters={hasFilters(filters) ? clearFilters : undefined}
         />
       ) : tasks.isError ? (
         <LoadError error={tasks.error} onRetry={() => void tasks.refetch()} />
@@ -243,37 +291,43 @@ function TeamViewTabs({ project }: { project: Project }) {
           {teamViews[each].label}
         </Link>
       ))}
+      <Link
+        to="/teams/$key/views/{-$id}"
+        params={{ key: project.key, id: undefined }}
+        activeOptions={{ includeSearch: false }}
+        className={headerLink}
+      >
+        Views
+      </Link>
     </fieldset>
   );
 }
 
-function ProjectTaskHeader({
+export function ProjectTaskHeader({
   project,
+  title = project.name,
   count,
-  options,
-  newTask,
-  filterControl,
+  newTask = { projectId: project.id },
+  controls,
 }: {
   project: Project;
-  count: number | undefined;
-  options: DisplayOptions;
-  newTask: ComposeContext;
-  filterControl: ReactNode;
+  title?: string | undefined;
+  count?: number | undefined;
+  newTask?: ComposeContext;
+  controls?: ReactNode;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   return (
     <div className="mx-auto max-w-248">
       <ListHeader
-        title={project.name}
+        title={title}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
         note={count}
         newTask={newTask}
         controls={
           <>
             {project.myRole === null ? <JoinTeam team={project} /> : null}
-            <LayoutSwitch options={options} />
-            {filterControl}
-            <DisplayMenu options={options} />
+            {controls}
           </>
         }
         links={
@@ -313,13 +367,14 @@ function ProjectTaskResults({
   display,
   newTask,
   onClearFilters,
-}: TeamView & {
-  tasks: readonly ListedTask[];
-  groupStatuses: readonly Status[];
-  display: Display;
-  newTask: ComposeContext;
-  onClearFilters: (() => void) | undefined;
-}) {
+  noMatch,
+  timeZone,
+}: TeamView &
+  Results & {
+    tasks: readonly ListedTask[];
+    groupStatuses: readonly Status[];
+    newTask: ComposeContext;
+  }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
@@ -328,6 +383,7 @@ function ProjectTaskResults({
   const onBoard = display.layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[display.layout]];
   const { label, types } = teamViews[viewType];
+  if (noMatch && tasks.length === 0) return noMatch;
   if (onClearFilters && tasks.length === 0)
     return (
       <div className="mx-auto max-w-248">
@@ -364,6 +420,7 @@ function ProjectTaskResults({
     fields: display,
     statusInHeading: grouping === "status",
     holder: "name" as const,
+    timeZone,
   };
   if (onBoard) {
     return (
