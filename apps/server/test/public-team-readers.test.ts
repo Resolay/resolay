@@ -939,6 +939,8 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
     unread: true,
     unread_mention: false,
     mention_comment_id: null,
+    holder_mention_id: null,
+    holder_mention_at: null,
     last_read_at: null,
     wakes_at: null,
   });

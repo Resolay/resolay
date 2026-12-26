@@ -11,6 +11,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   apiFetch,
+  holderMentionsQuery,
   inboxQuery,
   offlineMessage,
   outcomeQuery,
@@ -405,7 +406,7 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
   ]);
 });
 
-test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes", async () => {
+test("unreadInboxBadgeQuery invalidates the held inbox list and mentions only when the unread count changes", async () => {
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
     origin: "https://resolay.example.test",
@@ -452,6 +453,20 @@ test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread
   unread = [notice, { ...notice, id: "01960000-0000-7000-8000-000000000005" }];
   await client.fetchQuery(unreadInboxBadgeQuery);
   expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(true);
+
+  const held = holderMentionsQuery.queryKey;
+  client.removeQueries();
+  await client.fetchQuery(holderMentionsQuery);
+  await client.fetchQuery(unreadInboxBadgeQuery);
+  expect(client.getQueryState(held)?.isInvalidated).toBe(false);
+
+  unread = [notice];
+  await client.fetchQuery(unreadInboxBadgeQuery);
+  expect(client.getQueryState(held)?.isInvalidated).toBe(true);
+
+  await client.fetchQuery(holderMentionsQuery);
+  await client.invalidateQueries({ queryKey: inboxQuery.queryKey });
+  expect(client.getQueryState(held)?.isInvalidated).toBe(true);
 });
 
 describe("saveChange", () => {

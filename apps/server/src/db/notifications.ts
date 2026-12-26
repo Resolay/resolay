@@ -68,6 +68,8 @@ const InboxRow = z.object({
   unread: z.boolean(),
   unread_mention: z.boolean(),
   mention_comment_id: CommentId.nullable(),
+  holder_mention_id: CommentId.nullable(),
+  holder_mention_at: z.coerce.date().nullable(),
   last_read_at: z.coerce.date().nullable(),
   wakes_at: z.coerce.date().nullable(),
 });
@@ -184,8 +186,8 @@ export async function inboxGroups(
     ), shown AS (
       SELECT g.*, CASE WHEN g.snoozed THEN g.unread_any ELSE g.unread_awake END AS unread
       FROM grouped g
-    )
-    SELECT a.id, a.type, s.inbox_tab, a.task_id,
+    ), listed AS (
+    SELECT s.newest_seq, a.id, a.type, s.inbox_tab, a.task_id,
       coalesce(a.comment_id, CASE WHEN a.type IN ('taskDelegatedToYou', 'taskReturnedToYou') THEN (SELECT (e.data -> 'handoff' ->> 'id')::uuid FROM ${event} e WHERE e.seq = a.event_seq) END) AS comment_id,
       a.actor_id, a.pull_request_url, a.created_at,
       a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.mention_comment_id, s.last_read_at,
@@ -199,7 +201,20 @@ export async function inboxGroups(
           : sql``
       }
     ORDER BY s.newest_seq DESC
-    LIMIT ${filter.limit}`);
+    LIMIT ${filter.limit}
+    )
+    SELECT listed.*, asked.comment_id AS holder_mention_id, asked.created_at AS holder_mention_at
+    FROM listed LEFT JOIN LATERAL (
+      SELECT n.comment_id, n.created_at FROM ${notification} n
+      JOIN ${task} ON ${task.id} = n.task_id AND ${task.holderId} = n.actor_id
+      JOIN ${actor} ON ${actor.id} = n.actor_id AND ${actor.kind} = 'agent'
+      JOIN ${comment} ON ${comment.id} = n.comment_id AND ${comment.deletedAt} IS NULL
+      WHERE n.user_id = ${reader.id} AND n.task_id = listed.task_id
+        AND n.archived_at IS NULL AND n.read_at IS NULL
+        AND ${inArray(sql.raw("n.type"), mentionTypes)}
+      ORDER BY n.event_seq LIMIT 1
+    ) asked ON true
+    ORDER BY listed.newest_seq DESC`);
   return shownNotifications(
     db,
     rows.map((row) => InboxRow.parse(row)),
@@ -254,7 +269,7 @@ export async function shownNotifications(
   reader: Reader,
 ): Promise<InboxGroup[]> {
   const commentIds = rows.flatMap((row) =>
-    row.comment_id ? [row.comment_id] : [],
+    [row.comment_id, row.holder_mention_id].filter((id) => id !== null),
   );
   const [tasks, actors, moves, comments] = await Promise.all([
     summaries(
@@ -295,6 +310,8 @@ export async function shownNotifications(
     if (!task) return { id: row.id, shown: null };
     const move = moves.get(row.id);
     const url = row.pull_request_url ?? move?.url;
+    const mention =
+      row.holder_mention_id && excerpts.get(row.holder_mention_id);
     const notice = Notification.parse({
       id: row.id,
       type: row.type,
@@ -304,6 +321,13 @@ export async function shownNotifications(
       readAt: row.unread ? null : (row.last_read_at?.toISOString() ?? null),
       unreadMention: row.unread_mention,
       unreadMentionCommentId: row.mention_comment_id,
+      holderMention: mention
+        ? {
+            commentId: row.holder_mention_id,
+            at: row.holder_mention_at?.toISOString(),
+            text: mention.text,
+          }
+        : null,
       snoozedUntilAt: row.wakes_at?.toISOString() ?? null,
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,

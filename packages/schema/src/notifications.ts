@@ -130,6 +130,18 @@ export const Notification = z
       description:
         "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one.",
     }),
+    holderMention: z
+      .object({
+        commentId: CommentId,
+        at: z.iso.datetime(),
+        text: Excerpt,
+      })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "The group's oldest unread mention in a comment by the agent that holds the task now, with the time of the mention and the comment's text on one line. `null` when there is none, when a person or nobody holds the task, and once the comment is deleted.",
+      }),
     snoozedUntilAt: z.iso.datetime().nullable().openapi({
       description:
         "Set while every notification of the group is snoozed. The group shows again at this time, or sooner with new activity.",

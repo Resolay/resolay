@@ -125,6 +125,7 @@ import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { ShortWhen } from "../ui/when.tsx";
+import { AgentMentionBox } from "./agent-mention-box.tsx";
 import { CommentThread } from "./comment-thread.tsx";
 import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -428,6 +429,11 @@ function TaskDetailView({
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
+        <AgentMentionBox
+          key={`mention-${task.id}`}
+          task={task}
+          mentions={mentions}
+        />
         <Activity
           identifier={task.identifier}
           names={names}
@@ -1533,6 +1539,7 @@ function Activity({
         {rowsOf(items).map((row) => (
           <li
             key={keyOf(row)}
+            data-thread={row.kind === "comment" ? "" : undefined}
             className={
               row.kind === "change"
                 ? "flex gap-2.5 px-3 text-xs"
@@ -2115,7 +2122,8 @@ export function CommentForm({
     <form
       ref={form}
       data-new-comment={reply ? undefined : ""}
-      tabIndex={reply ? undefined : -1}
+      data-reply={reply ? "" : undefined}
+      tabIndex={-1}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
         if (editor.current) editor.current.focus();

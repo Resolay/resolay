@@ -96,7 +96,7 @@ type Change = { send: () => Promise<unknown>; undo?: Undo };
 const scope = { id: "notifications" };
 const notifications = { queryKey: [scope.id] };
 
-function useInboxChanges(onDone?: (undo: Undo) => void) {
+export function useInboxChanges(onDone?: (undo: Undo) => void) {
   const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const change = useMutation({

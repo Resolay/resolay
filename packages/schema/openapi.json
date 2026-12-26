@@ -6252,6 +6252,32 @@
             "format": "uuid",
             "description": "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one."
           },
+          "holderMention": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commentId": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "commentId",
+              "at",
+              "text"
+            ],
+            "description": "The group's oldest unread mention in a comment by the agent that holds the task now, with the time of the mention and the comment's text on one line. `null` when there is none, when a person or nobody holds the task, and once the comment is deleted."
+          },
           "snoozedUntilAt": {
             "type": [
               "string",
