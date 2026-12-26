@@ -208,6 +208,17 @@ test.for(temporaryFolders)(
   },
 );
 
+test("a directly started playwright runs through clean-run", async () => {
+  const { home, folders, start } = machine();
+  const playwright = join(root, "node_modules/@playwright/test/cli.js");
+  const { code, output, errors } = await start(
+    [playwright, "test", "--config", "apps/web", "--list", "first-run"],
+    { TMPDIR: home },
+  ).closed;
+  expect(code, output + errors).toBe(0);
+  expect(readdirSync(folders)).toEqual(["place-0"]);
+});
+
 test("a TMPDIR on disk is respected", async () => {
   const { home, start } = machine();
   const { output } = await start(cleaned(printsFolder), { TMPDIR: home })
