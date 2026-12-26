@@ -237,6 +237,10 @@ export const inventory = {
       "titlesAreSavedInTheOrderTyped",
     ],
   },
+  "task-moves": {
+    actions: ["reserve", "commit", "rollback"],
+    invariants: ["aliasesFollowCommitOrder"],
+  },
   "label-writes": {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
@@ -705,6 +709,11 @@ export const checks = {
   "formal/sub-task-queue.tla.ts": {
     inventory: inventory["sub-task-queue"],
     minimumStates: 400,
+    singleWorker: true,
+  },
+  "formal/task-moves.tla.ts": {
+    inventory: inventory["task-moves"],
+    minimumStates: 20,
     singleWorker: true,
   },
   "formal/label-writes.tla.ts": {
@@ -1325,6 +1334,11 @@ export const checks = {
     "unseenChangeStays",
     "send readLatest repeat",
     valueIs("unseenChangeLost", true),
+  ),
+  "formal/mutants/task-moves-no-project-lock.tla.ts": mutant(
+    "task-moves",
+    "aliasesFollowCommitOrder",
+    "reserve(*,*) reserve(*,*) commit(*) commit(*)",
   ),
   "formal/mutants/repeated-writes-no-version.tla.ts": mutant(
     "repeated-writes",
