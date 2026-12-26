@@ -10,18 +10,23 @@ const words = {
   statusId: "status",
   priority: "priority",
   assigneeId: "assignee",
+  dueOn: "due date",
+  labelIds: "labels",
 };
+const fields = Object.keys(words) as (keyof typeof words)[];
 export type Written = { before: ListedTask; saved: Task };
+export type UndoChange = UpdateTask | "labelIds";
 
 export function undoOf(
   client: QueryClient,
-  change: UpdateTask,
+  change: UndoChange,
   sent: Promise<Written[]>,
 ) {
-  const field = (["statusId", "priority", "assigneeId"] as const).find(
-    (key) => key in change,
-  );
+  const field =
+    typeof change === "string" ? change : fields.find((key) => key in change);
   if (!field) return;
+  const value = (task: ListedTask) =>
+    field === "labelIds" ? [...task.labelIds].sort().join() : task[field];
   const session = captureSession(client);
   let left: Written[] = [];
   const takeBack = async ({ before, saved }: Written) => {
@@ -29,8 +34,17 @@ export function undoOf(
       throw new Error("Your session ended before this change was sent.");
     const { delegateId } = before;
     const cleared = field === "assigneeId" && delegateId !== saved.delegateId;
-    const values = { [field]: before[field], ...(cleared && { delegateId }) };
-    const { task } = await saveChange(saved, values);
+    const values = (latest: Task): UpdateTask => {
+      if (field !== "labelIds")
+        return { [field]: before[field], ...(cleared && { delegateId }) };
+      const old = new Set(before.labelIds);
+      const applied = new Set(saved.labelIds);
+      const labelIds = new Set(latest.labelIds)
+        .difference(applied.difference(old))
+        .union(old.difference(applied));
+      return { labelIds: [...labelIds] };
+    };
+    const { task } = await saveChange(saved, values(saved), values);
     showSavedTask(client, task, session, saved);
   };
   const undo: Undo & { settled: Promise<void> } = {
@@ -40,7 +54,7 @@ export function undoOf(
     waiting: "pending",
     settled: sent.then((written) => {
       left = written.filter(
-        ({ before, saved }) => before[field] !== saved[field],
+        ({ before, saved }) => value(before) !== value(saved),
       );
       undo.waiting = left[0] ? undefined : "refused";
       undo.task = left[0]?.saved ?? undo.task;

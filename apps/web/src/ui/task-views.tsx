@@ -65,7 +65,7 @@ export type TaskPresentation = {
 
 export type TaskChange =
   | UpdateTask
-  | ((seen: ListedTask) => UpdateTask | null)
+  | ((seen: ListedTask) => { labelIds: ListedTask["labelIds"] } | null)
   | "archive";
 
 export type TaskWrite = {
@@ -154,11 +154,13 @@ async function send(
   seen: ListedTask,
   body: UpdateTask | "archive",
   change: TaskChange,
-): Promise<Task> {
+) {
   if (body === "archive")
-    return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+    return api
+      .request(archiveTaskRoute, { params: { ref: seen.identifier } })
+      .then((task) => ({ before: seen, task }));
   const changeOf = typeof change === "function" ? change : undefined;
-  return (await saveChange(seen, body, changeOf)).task;
+  return saveChange(seen, body, changeOf);
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
@@ -217,13 +219,13 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const now = typeof body === "function" ? body(seen) : body;
       if (now === null) return void changed.add(task.id);
       const fields = (now === "archive" ? {} : now) as Partial<Task>;
-      const saved = await send(seen, now, body);
+      const { before, task: saved } = await send(seen, now, body);
       const cleared = fields.assigneeId === seen.delegateId;
       const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
       written.current.set(task.id, { ...kept, version: saved.version });
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
-      done.push({ before: seen, saved });
+      done.push({ before, saved });
       showSavedTask(queryClient, saved, session, task);
     };
     const changeOne = (task: ListedTask) =>
@@ -236,8 +238,8 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
           ),
       );
     const writing = Promise.all(tasks.map(changeOne)).then(() => done);
-    if (typeof body === "object")
-      notice?.record(body, writing, tasks.length > 1);
+    const undo = typeof body === "function" ? "labelIds" : body;
+    if (undo !== "archive") notice?.record(undo, writing, tasks.length > 1);
     await writing;
     if (!session?.isCurrent()) return changed;
     const refused = notChanged(tasks, changed, reasons);
@@ -504,11 +506,10 @@ type ItemProps = {
 };
 
 function openOrSelect({ row: { task }, onOpen, selection }: ItemProps) {
-  return (click: MouseEvent) => {
+  return (click: MouseEvent<HTMLAnchorElement>) => {
     if (!click.shiftKey) return onOpen(task.identifier, click);
     click.preventDefault();
-    getSelection()?.removeAllRanges();
-    selection.toggle(task.id);
+    selection.extend(click.currentTarget);
   };
 }
 
@@ -565,7 +566,11 @@ function TaskRow(item: ItemProps) {
       {task.archivedAt === null && (
         <Checkbox.Root
           checked={selected}
-          onCheckedChange={() => selection.toggle(task.id)}
+          onClick={(click) => {
+            if (!click.shiftKey) return selection.toggle(task.id);
+            click.preventDefault();
+            selection.extend(click.currentTarget);
+          }}
           aria-label={`Select ${task.identifier}`}
           className="absolute top-1 left-0 z-10 grid h-6 w-5 place-items-center md:top-0 md:h-full opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:opacity-100"
         >
@@ -590,7 +595,7 @@ function TaskRow(item: ItemProps) {
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
-        data-row
+        data-row={task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
@@ -673,7 +678,7 @@ function TaskCard(
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
-        data-row
+        data-row={task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
@@ -816,6 +821,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   return (
     <div
       ref={listRef}
+      data-task-rows
       data-selecting={selection.rows.length > 0 || undefined}
       className="mt-4 grid grid-cols-1 gap-6"
       style={
@@ -927,6 +933,7 @@ export function TaskBoard({
       <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
           ref={boardRef}
+          data-task-rows
           aria-label="Board"
           data-scroll-restoration-id="task-board"
           data-overflow={`${overflow.start ? "start" : ""} ${overflow.end ? "end" : ""}`.trim()}

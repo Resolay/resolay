@@ -231,6 +231,10 @@ export const inventory = {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
   },
+  "label-undo": {
+    actions: ["addLabel", "send", "readLatest", "retry"],
+    invariants: ["laterLabelsStay"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -687,6 +691,10 @@ export const checks = {
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
     minimumStates: 10,
+  },
+  "formal/label-undo.tla.ts": {
+    inventory: inventory["label-undo"],
+    minimumStates: 15,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1350,6 +1358,12 @@ export const checks = {
     "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
     valueIs("made", 1, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/label-undo-replace-labels.tla.ts": mutant(
+    "label-undo",
+    "laterLabelsStay",
+    "addLabel(*) send readLatest retry",
+    valueIs("labels", 1),
   ),
   "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
     "label-writes",
