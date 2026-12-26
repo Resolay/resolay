@@ -1,5 +1,11 @@
 export type TaskKey = "status" | "priority" | "assignee" | "labels" | "take";
-export type ShellKey = "commandMenu" | "createTask" | "select" | TaskKey;
+export type ShellKey =
+  | "commandMenu"
+  | "createTask"
+  | "shortcutHelp"
+  | "select"
+  | "peek"
+  | TaskKey;
 
 const singleKeyActions: Partial<Record<string, ShellKey>> = {
   c: "createTask",
@@ -9,6 +15,7 @@ const singleKeyActions: Partial<Record<string, ShellKey>> = {
   l: "labels",
   i: "take",
   x: "select",
+  " ": "peek",
 };
 
 export type KeyPress = Pick<
@@ -63,11 +70,14 @@ export function shellKeyOf(
     event.repeat ||
     composing(event) ||
     event.altKey ||
-    event.shiftKey ||
     insideKeyOwner(event.target)
   ) {
     return null;
   }
+  if (event.key === "?" && !event.metaKey && !event.ctrlKey) {
+    return singleKeys() ? "shortcutHelp" : null;
+  }
+  if (event.shiftKey) return null;
   const key = event.key.toLowerCase();
   if (event.metaKey || event.ctrlKey) {
     return key === "k" && !(event.metaKey && event.ctrlKey)

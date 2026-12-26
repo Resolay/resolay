@@ -177,6 +177,7 @@ import {
   listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
+  setTaskArchiveStateRoute,
   updateTaskRoute,
 } from "./tasks.ts";
 import { documentTeamAliases } from "./team-openapi.ts";
@@ -409,6 +410,7 @@ export const contractRoutes = [
   updateTaskRoute,
   archiveTaskRoute,
   restoreTaskRoute,
+  setTaskArchiveStateRoute,
   createDependencyRoute,
   deleteDependencyRoute,
   getTaskTimelineRoute,

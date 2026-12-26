@@ -20,10 +20,13 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import {
+  createContext,
   type MouseEvent,
   type ReactNode,
+  useContext,
   useEffect,
   useId,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -241,6 +244,8 @@ type Drawer =
   | { state: "open" }
   | { state: "closed"; focus: "trigger" | "page" };
 
+const DrawerClose = createContext<(() => void) | null>(null);
+
 function NavigationDrawer({
   title,
   trigger,
@@ -255,13 +260,14 @@ function NavigationDrawer({
     focus: "trigger",
   });
   const open = drawer.state === "open";
+  const closeForOverlay = () => setDrawer({ state: "closed", focus: "page" });
 
   function closeOnLinkChosen(event: MouseEvent<HTMLDivElement>) {
     if (
       event.target instanceof Element &&
       event.target.closest("a, [data-close-navigation]")
     ) {
-      setDrawer({ state: "closed", focus: "page" });
+      closeForOverlay();
     }
   }
 
@@ -284,7 +290,7 @@ function NavigationDrawer({
           }
         }}
       >
-        {children}
+        <DrawerClose value={closeForOverlay}>{children}</DrawerClose>
       </DrawerContent>
     </Dialog>
   );
@@ -482,6 +488,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
+            <Link to="/settings/account/preferences" className={sidebarItem}>
+              Preferences
+            </Link>
+          </li>
+          <li>
             <Link to="/settings/account/notifications" className={sidebarItem}>
               Notifications
             </Link>
@@ -588,6 +599,10 @@ function SettingsSection({
 
 function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const host = useCommandHost();
+  const closeDrawer = useContext(DrawerClose);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const openingHelp = useRef(false);
   const signOut = useMutation({
     mutationFn: () => api.request(logoutRoute),
     onSuccess: () => startOverInEveryTab("/sign-in"),
@@ -596,6 +611,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
     <Menu>
       <MenuTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-[13px] font-semibold text-ink hover:bg-hover"
         >
@@ -605,7 +621,21 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
           <Chevron />
         </button>
       </MenuTrigger>
-      <MenuContent align="start">
+      <MenuContent
+        align="start"
+        onCloseAutoFocus={(event) => {
+          if (!openingHelp.current) return;
+          openingHelp.current = false;
+          event.preventDefault();
+          const opener = closeDrawer
+            ? document.querySelector<HTMLElement>(
+                'button[aria-label="Open navigation"]',
+              )
+            : triggerRef.current;
+          closeDrawer?.();
+          host.openShortcutHelp(opener);
+        }}
+      >
         <MenuLabel className="flex items-center gap-1 px-2 pt-1.5 font-semibold tracking-tight text-ink">
           <KeystoneMark className="size-4.5 shrink-0" />
           Resolay
@@ -614,6 +644,13 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuSeparator />
         <MenuItem asChild>
           <Link to="/settings/account/notifications">Settings</Link>
+        </MenuItem>
+        <MenuItem
+          onSelect={() => {
+            openingHelp.current = true;
+          }}
+        >
+          Keyboard shortcuts
         </MenuItem>
         <MenuSeparator />
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>

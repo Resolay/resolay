@@ -179,13 +179,12 @@ test("mentioning an unjoined person in a public team comment suggests and notifi
 
   const comment = page.getByLabel("Comment");
   await comment.click();
-  await page.keyboard.type(`@${outsider.user.handle.slice(0, 10)}`);
+  await page.keyboard.type(`@${outsider.user.handle}`);
   const suggestions = page.getByRole("listbox");
-  await expect(
-    suggestions.getByRole("option", {
-      name: new RegExp(outsider.user.displayName),
-    }),
-  ).toBeVisible();
+  await expect(suggestions.getByRole("option")).toHaveCount(1);
+  await expect(suggestions.getByRole("option")).toContainText(
+    outsider.user.displayName,
+  );
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(page.getByRole("region", { name: "Activity" })).toContainText(

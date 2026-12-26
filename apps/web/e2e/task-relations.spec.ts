@@ -82,6 +82,7 @@ function parts(page: Page) {
     blockedBy: list("Blocked by"),
     blocks: list("Blocks"),
     add: section.getByRole("button", { name: "Add sub-task" }),
+    addBlocker: section.getByRole("button", { name: "Add blocker" }),
     field: section.getByRole("textbox", { name: "Sub-task title" }),
     again: section.getByRole("button", { name: "Add again" }),
     actions: page.getByRole("button", { name: "Task actions" }),
@@ -221,6 +222,8 @@ test("a sub-task of a task that somebody else owns starts without an assignee", 
   const task = await newTask("Press the cider", { assigneeId: owner.user.id });
   await signIn(page, reader.credentials);
   const shown = await open(page, task);
+  await expect(shown.add).toBeVisible();
+  await expect(shown.addBlocker).toBeVisible();
   await shown.add.click();
   await shown.field.fill("Clean the press");
   await shown.field.press("Enter");
@@ -235,6 +238,8 @@ test("a refused sub-task is shown with the reason beside the next title, and is 
   const task = await newTask("Prune the vines");
   await signIn(page, reader.credentials);
   const shown = await open(page, task);
+  await expect(shown.add).toBeVisible();
+  await expect(shown.addBlocker).toBeVisible();
   await shown.add.click();
   await shown.field.fill("Sharpen the shears");
   await page.route("**/api/v1/tasks", (route) =>
@@ -588,6 +593,7 @@ test("by keyboard alone a parent, a blocker, a blocked task and a sub-task are a
   const { newTask, reader, graphOf } = await team();
   const parent = await newTask("Open the market");
   const blocker = await newTask("Rent the stall");
+  const secondBlocker = await newTask("Fetch the jars");
   const blocked = await newTask("Sell the honey");
   const task = await newTask("Set up the stall");
   await signIn(page, reader.credentials);
@@ -648,14 +654,29 @@ test("by keyboard alone a parent, a blocker, a blocked task and a sub-task are a
   await page.keyboard.press("Escape");
   await expect(shown.add).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(shown.addBlocker).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Add blocker" })).toBeVisible();
+  await expect(shown.picker).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(shown.addBlocker).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(secondBlocker.identifier);
+  await expect(page.getByRole("option", { selected: true })).toHaveText(
+    `${secondBlocker.identifier}${secondBlocker.title}`,
+  );
+  await page.keyboard.press("Enter");
+  await expect(shown.blockedBy.getByRole("link")).toHaveCount(2);
+  await expect(shown.addBlocker).toBeFocused();
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(
-    shown.blockedBy.getByRole("button", { name: /^Remove / }),
+    shown.blockedBy.getByRole("button", { name: /^Remove / }).first(),
   ).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(shown.blockedBy).toHaveCount(0);
+  await expect(shown.blockedBy.getByRole("link")).toHaveCount(1);
   await expect(shown.section).toBeFocused();
-  expect(await graphOf(task)).toHaveLength(2);
+  expect(await graphOf(task)).toHaveLength(3);
 });
 
 test.describe("at 390 pixels by touch", () => {
@@ -675,18 +696,20 @@ test.describe("at 390 pixels by touch", () => {
     const task = await newTask("Clear the path");
     await signIn(page, reader.credentials);
     const shown = await open(page, task);
-    for (const [name, choice] of [
-      ["Set parent…", parent],
-      ["Add blocker…", blocker],
-    ] as const) {
-      await shown.actions.tap();
-      await page.getByRole("menuitem", { name }).tap();
-      await shown.picker.fill(choice.identifier);
-      await page.getByRole("option", { name: choice.identifier }).tap();
-      await expect(
-        page.getByRole("main").getByRole("link", { name: choice.title }),
-      ).toBeVisible();
-    }
+    await shown.actions.tap();
+    await page.getByRole("menuitem", { name: "Set parent…" }).tap();
+    await shown.picker.fill(parent.identifier);
+    await page.getByRole("option", { name: parent.identifier }).tap();
+    await expect(
+      page.getByRole("main").getByRole("link", { name: parent.title }),
+    ).toBeVisible();
+    await expect(shown.addBlocker).toBeVisible();
+    await shown.addBlocker.tap();
+    await shown.picker.fill(blocker.identifier);
+    await page.getByRole("option", { name: blocker.identifier }).tap();
+    await expect(
+      page.getByRole("main").getByRole("link", { name: blocker.title }),
+    ).toBeVisible();
     await shown.add.tap();
     await shown.field.fill(`Child ${long}`);
     await shown.add.tap();
@@ -749,6 +772,8 @@ test("offline the lists stay and every control for them is gone, and a sub-task 
   await newTask("Call the dog", { parentId: task.id });
   await signIn(page, reader.credentials);
   const shown = await open(page, task);
+  await expect(shown.add).toBeVisible();
+  await expect(shown.addBlocker).toBeVisible();
   await shown.add.click();
   await shown.field.fill("Count them");
   await context.setOffline(true);

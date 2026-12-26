@@ -28,15 +28,14 @@ const xmldomWithoutItsBrowserTypings = createRequire(import.meta.url)(
 
 export function parseXml(xml: string): XmlElement | null {
   if (/<!DOCTYPE/i.test(xml)) return null;
-  let malformed = false;
-  const flag = () => {
-    malformed = true;
+  const refuse = () => {
+    throw new Error("The XML is not well-formed.");
   };
   try {
     const root = new xmldomWithoutItsBrowserTypings.DOMParser({
-      errorHandler: { warning: flag, error: flag, fatalError: flag },
+      errorHandler: { warning: refuse, error: refuse, fatalError: refuse },
     }).parseFromString(xml, "text/xml")?.documentElement;
-    return malformed || !root ? null : root;
+    return root ?? null;
   } catch {
     return null;
   }

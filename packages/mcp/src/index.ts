@@ -287,6 +287,7 @@ export function createMcpServer(
     holderSince,
     isWaiting,
     myActivityAt,
+    parentIdentifier,
   }: ListedTask) => ({
     identifier,
     title,
@@ -297,6 +298,7 @@ export function createMcpServer(
     holderSince,
     isWaiting,
     ...(myActivityAt !== undefined ? { myActivityAt } : {}),
+    ...(parentIdentifier !== undefined ? { parentIdentifier } : {}),
   });
 
   register(
@@ -309,11 +311,11 @@ export function createMcpServer(
         waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set.",
+          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set and parentIdentifier when rowContext is true.",
         ),
       }),
     },
-    ({ open, blocked, waiting, archived, compact, ...query }) =>
+    ({ open, blocked, waiting, archived, compact, rowContext, ...query }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
@@ -322,6 +324,7 @@ export function createMcpServer(
             blocked: flag(blocked),
             waiting: flag(waiting),
             archived: flag(archived),
+            rowContext: flag(rowContext),
           },
         });
         return {
@@ -698,7 +701,9 @@ export function createMcpServer(
     "list_users",
     {
       description: "List active people and agents.",
-      inputSchema: listActorsRoute.request.query,
+      inputSchema: listActorsRoute.request.query.omit({
+        includeDeactivated: true,
+      }),
     },
     (query) => answer(() => client.request(listActorsRoute, { query })),
   );

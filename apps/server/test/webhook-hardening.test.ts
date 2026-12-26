@@ -3,7 +3,7 @@ import { setGlobalProxyFromEnv } from "node:http";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { createSecureContext } from "node:tls";
 import { WebhookWithSecret } from "@resolay/schema";
-import { type SQL, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type pg from "pg";
 import { Webhook, WebhookVerificationError } from "standardwebhooks";
 import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -263,10 +263,15 @@ describe("webhook hardening", () => {
     const hook = await subscribe({ ...workspace, app }, url.href);
     await appendEvents(workspace, 1);
     const deps = dispatcherFor(workspace, egressAllow);
-    deps.monotonicNow = () => now;
+    let renewing = false;
+    deps.monotonicNow = () => {
+      renewing = true;
+      return now;
+    };
     await fanOut(deps.db);
     const transaction = deps.db.transaction.bind(deps.db);
     deps.db.transaction = async (work, config) => {
+      const isRenewal = renewing;
       if (now >= leaseMs) {
         await workspace.pool.query(
           "UPDATE webhook_delivery SET next_attempt_at = clock_timestamp() WHERE subscription_id = $1",
@@ -274,7 +279,7 @@ describe("webhook hardening", () => {
         );
       }
       const result = await transaction(work, config);
-      if (now === 0) {
+      if (isRenewal && now === 0) {
         const { rows } = await workspace.pool.query(
           "SELECT next_attempt_at > clock_timestamp() AS live FROM webhook_delivery WHERE subscription_id = $1",
           [hook.id],
@@ -1191,9 +1196,9 @@ describe("deliveries in flight", () => {
     const claimFailed = Promise.withResolvers<void>();
     const db = new Proxy(deps.db, {
       get: (target, key) =>
-        key === "execute"
-          ? (query: SQL) => {
-              const result = Promise.resolve(target.execute(query));
+        key === "transaction"
+          ? (work: Parameters<typeof target.transaction>[0]) => {
+              const result = target.transaction(work);
               result.catch(() => claimFailed.resolve());
               return result;
             }

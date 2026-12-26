@@ -5844,6 +5844,35 @@
         "additionalProperties": false,
         "description": "The fields to change."
       },
+      "TaskArchiveState": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/Task"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether this request archived or restored the task. `false` when the task was in that state already."
+          }
+        },
+        "required": [
+          "task",
+          "changed"
+        ]
+      },
+      "SetTaskArchiveState": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "`true` archives the task, and `false` restores it."
+          }
+        },
+        "required": [
+          "archived"
+        ],
+        "additionalProperties": false
+      },
       "Dependency": {
         "type": "object",
         "properties": {
@@ -20452,6 +20481,20 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set."
+            },
+            "required": false,
+            "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
+            "name": "includeDeactivated",
+            "in": "query"
           }
         ],
         "responses": {
@@ -23779,6 +23822,20 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters."
+            },
+            "required": false,
+            "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+            "name": "rowContext",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
@@ -23814,6 +23871,16 @@
                           {
                             "type": "object",
                             "properties": {
+                              "parentIdentifier": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/TaskIdentifier"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "myActivityAt": {
                                 "type": "string",
                                 "format": "date-time",
@@ -24424,6 +24491,20 @@
             "required": false,
             "description": "`true` lists archived tasks only. Archived tasks are hidden otherwise.",
             "name": "archived",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters."
+            },
+            "required": false,
+            "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+            "name": "rowContext",
             "in": "query"
           },
           {
@@ -25076,6 +25157,173 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/archive-state": {
+      "post": {
+        "operationId": "setTaskArchiveState",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": true,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9]+\"$",
+              "description": "The `ETag` the client last saw. A task whose version moved answers 412, even when it is in the requested state."
+            },
+            "required": true,
+            "description": "The `ETag` the client last saw. A task whose version moved answers 412, even when it is in the requested state.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTaskArchiveState"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task, and whether this request changed it. Only a change raises the version.",
+            "headers": {
+              "ETag": {
+                "description": "The task's version, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskArchiveState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`If-Match` named another version. The problem carries the current `version`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }
@@ -26713,11 +26961,23 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "archivedTogether",
+            "in": "query"
           }
         ],
         "responses": {
           "204": {
-            "description": "The notifications of this task that were archived together with this one are back in the inbox. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
+            "description": "The notifications of this task that were archived together with this one are back in the inbox. With archivedTogether=true, restores the same archive across all of the caller's tasks. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
           },
           "400": {
             "description": "The request failed validation.",

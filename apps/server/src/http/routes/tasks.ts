@@ -12,7 +12,9 @@ import {
   listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
+  setTaskArchiveStateRoute,
   Task,
+  TaskArchiveState,
   type TaskDetail,
   type TaskRef,
   TaskWriteResult,
@@ -42,6 +44,7 @@ import {
   locateCurrentTask,
   locateTask,
   setTaskArchived,
+  setTaskArchiveState,
   updateTask,
 } from "../../db/tasks.ts";
 import {
@@ -291,6 +294,30 @@ export function registerTaskRoutes(
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
+
+  app.openapi(setTaskArchiveStateRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { caller } = auth;
+    const { ref } = c.req.valid("param");
+    const { "idempotency-key": key, "if-match": ifMatch } =
+      c.req.valid("header");
+    const request = c.req.valid("json");
+    const version = expectedVersion(ifMatch);
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(c, caller.actor.id, key, request, ifMatch),
+      (tx) => setTaskArchiveState(tx, caller, ref, request.archived, version),
+      (body) => ({ status: 200, body }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const { task, changed } = TaskArchiveState.parse(run.response.body);
+    const stored = { task, change: null };
+    const shown = await showWriteResult(db, caller, stored, run.replayed);
+    if (!shown) return problem(c, "not-found");
+    const headers = answerHeaders(shown.task.version, run.replayed);
+    return c.json({ task: shown.task, changed }, 200, headers);
+  });
 
   app.openapi(getTaskGraphRoute, async (c) => {
     const auth = await authorizeVisit(c, db);

@@ -20,6 +20,7 @@ import {
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
+  type ListedTask,
   listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
@@ -65,6 +66,7 @@ import {
   previewSignInLinkRoute,
   problemType,
   type SavedView,
+  setTaskArchiveStateRoute,
   type Task,
   type TaskDetail,
   TaskField,
@@ -74,10 +76,16 @@ import {
   updateTaskRoute,
   type WebhookId,
 } from "@resolay/schema";
-import { createClient, isProblem, ProblemError } from "@resolay/sdk";
+import {
+  createClient,
+  idempotencyKey,
+  isProblem,
+  ProblemError,
+} from "@resolay/sdk";
 import {
   infiniteQueryOptions,
   type QueryClient,
+  type QueryFunctionContext,
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
@@ -327,6 +335,8 @@ export function statusesQuery(key: ProjectKey) {
 }
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
+const withoutArchived = (rows: ListedTask[]) =>
+  rows.filter((task) => task.archivedAt === null);
 
 export function myTasksQuery(view: MyTasksView, display: Display) {
   const requests = myTasksRequests(view, display);
@@ -347,6 +357,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
         ? uniqueById(only)
         : mergeInSortOrder(lists, sort);
     }),
+    select: withoutArchived,
   });
 }
 
@@ -361,6 +372,7 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
         }),
       ),
     ),
+    select: withoutArchived,
   });
 }
 
@@ -383,27 +395,31 @@ const clientFor = (understands: (answer: unknown) => boolean) =>
     },
   });
 
-const readAgain = {
+const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
+  queryFn: async (context: QueryFunctionContext) => {
+    if (!navigator.onLine) throw new TypeError("Failed to fetch");
+    return read(context);
+  },
   refetchInterval: () => (navigator.onLine ? 30_000 : false),
-  refetchOnReconnect: "always",
-} as const;
+  refetchOnReconnect: "always" as const,
+});
 
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({
     queryKey: ["views", "of", team ?? null],
-    queryFn: ({ signal }) =>
+    ...readAgain(({ signal }) =>
       clientFor(isKnownList).requestAll(listViewsRoute, {
         query: { team, limit: 200 },
         signal,
       }),
-    ...readAgain,
+    ),
   });
 }
 
 export function viewQuery(id: string) {
   return queryOptions({
     queryKey: ["views", id],
-    queryFn: async ({ signal }) => {
+    ...readAgain(async ({ signal }) => {
       try {
         const client = clientFor(isKnownView);
         return await client.request(getViewRoute, { params: { id }, signal });
@@ -412,8 +428,7 @@ export function viewQuery(id: string) {
           return null;
         throw error;
       }
-    },
-    ...readAgain,
+    }),
   });
 }
 
@@ -435,6 +450,7 @@ export function viewTasksQuery(view: SavedView) {
         await tasks.requestAll(listTasksRoute, { query, signal }),
       );
     }),
+    select: withoutArchived,
     retry: (failures, error) =>
       (failures === 0 && isProblem(error, "validation")) ||
       shouldRetry(failures, error),
@@ -551,7 +567,7 @@ export async function saveChange(
     return api.request(updateTaskRoute, { params, headers, body });
   };
   try {
-    return { ...(await send(seen, change)), repeated: false };
+    return { ...(await send(seen, change)), before: seen, repeated: false };
   } catch (refused) {
     const before = valuesBehind(change, seen);
     if (!isProblem(refused, "precondition-failed") || !before) throw refused;
@@ -560,7 +576,36 @@ export async function saveChange(
     const latest = await read.catch(() => null);
     const again = latest && changeOf(latest);
     if (!again || valuesBehind(again, latest) !== before) throw refused;
-    return { ...(await send(latest, again)), repeated: true };
+    return { ...(await send(latest, again)), before: latest, repeated: true };
+  }
+}
+
+const unconfirmed = (error: unknown) =>
+  !isProblem(error) ||
+  error.status >= 500 ||
+  isProblem(error, "idempotency-key-in-use");
+
+export async function saveArchived(
+  { id, version }: Pick<Task, "id" | "version">,
+  archived: boolean,
+  key = idempotencyKey(),
+) {
+  const send = () =>
+    api.request(setTaskArchiveStateRoute, {
+      params: { ref: id },
+      headers: { "idempotency-key": key, "if-match": `"${version}"` },
+      body: { archived },
+    });
+  const offline = connectivity.current() === "offline";
+  try {
+    return await send();
+  } catch (error) {
+    if (offline || !unconfirmed(error)) throw error;
+    await api.request(meRoute).catch(() => undefined);
+    return send().catch((again) => {
+      if (!unconfirmed(again)) throw again;
+      throw new Error("The change could not be confirmed.");
+    });
   }
 }
 
@@ -757,10 +802,18 @@ export function taskSubscribersQuery(identifier: string) {
   });
 }
 
-export const actorsQuery = queryOptions({
+export const everyActorQuery = queryOptions({
   queryKey: ["actors"],
   queryFn: ({ signal }) =>
-    api.requestAll(listActorsRoute, { query: { limit: 200 }, signal }),
+    api.requestAll(listActorsRoute, {
+      query: { limit: 200, includeDeactivated: "true" },
+      signal,
+    }),
+});
+
+export const actorsQuery = queryOptions({
+  ...everyActorQuery,
+  select: (everyone) => everyone.filter((actor) => !actor.deactivatedAt),
 });
 
 export const agentsQuery = queryOptions({
