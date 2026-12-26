@@ -31,11 +31,7 @@ import {
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
 import { callerInSnapshot } from "../../db/outcomes.ts";
-import {
-  linksOf,
-  pullRequestStateOf,
-  splitDraft,
-} from "../../db/pull-requests.ts";
+import { linksOf } from "../../db/pull-requests.ts";
 import { listTaskSpans } from "../../db/task-spans.ts";
 import {
   createTask,
@@ -86,28 +82,28 @@ function answerHeaders(version: number, replayed: boolean) {
   return { ETag: etag(version), ...replayHeaders(replayed) };
 }
 
-async function showWriteResult(
+function showWriteResult(
   db: Database,
   caller: Caller,
   stored: TaskWriteResult,
   replayed: boolean,
 ): Promise<TaskWriteResult | null> {
-  const [shown] = await pullRequestStateOf(db, stored.task.id);
-  const body = {
-    ...stored,
-    task: {
-      ...withTeamId(stored.task),
-      ...splitDraft(shown?.state ?? null),
-    },
-  };
-  const projectReferences =
-    body.task.outcomeId || body.change?.change.changes.outcomeId;
-  if (!replayed && !projectReferences) return body;
   return db.transaction(async (tx) => {
     const reader = replayed ? await callerInSnapshot(tx, caller) : caller;
-    if (!reader) return null;
-    if (replayed && !(await locateTask(tx, reader, body.task.id))) return null;
-    if (!projectReferences) return body;
+    const current = reader && (await findTask(tx, reader, stored.task.id));
+    if (!current) return null;
+    const { childCounts, pullRequestState, pullRequestDraft } = current;
+    const body = {
+      ...stored,
+      task: {
+        ...withTeamId(stored.task),
+        childCounts,
+        pullRequestState,
+        pullRequestDraft,
+      },
+    };
+    if (!body.task.outcomeId && !body.change?.change.changes.outcomeId)
+      return body;
     const visible = await outcomeVisibility(tx, reader);
     return {
       task: showTaskOutcome(body.task, visible),

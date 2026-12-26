@@ -188,7 +188,9 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Task list relationships
 
-`GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. With this flag, `childCounts` counts readable direct children by status type, including archived children. List filters apply to the returned rows only.
+`GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. List filters apply to the returned rows only.
+
+In the answers of the task routes, such as `GET /tasks/{ref}`, `childCounts` counts by status type all direct sub-tasks that the caller can read, including archived ones, and in an [event](webhooks.md) those in the Team of the event.
 
 ## Activity
 
