@@ -46,6 +46,7 @@ type Props = {
   filters: TaskFilters;
   statuses: readonly Status[];
   onChange: (next: TaskFilters) => void;
+  start?: string;
   children?: ReactNode;
 };
 
@@ -234,7 +235,7 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
 export function TaskFilterChips(p: Props & { count: number | undefined }) {
   const { projectKey, filters, statuses, count, onChange } = p;
   const { valuesOf } = useFilterWords(projectKey, statuses);
-  if (!hasFilters(filters)) return null;
+  if (!hasFilters(filters) && !p.start) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
     focusFilterButton();
@@ -243,8 +244,9 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
   return (
     <section
       aria-label="Active filters"
-      className="mx-auto mt-3 flex max-w-248 flex-wrap items-center gap-1.5 px-2"
+      className="mx-auto mt-3 flex max-w-248 flex-wrap items-center gap-1.5 px-2 text-xs"
     >
+      {p.start}
       {fields
         .filter(([k]) => filters[k].length > 0)
         .map(([k, label]) => (
@@ -275,6 +277,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
+        hidden={!hasFilters(filters)}
         onClick={() => update(filtersFromSearch({}))}
       >
         Clear filters
