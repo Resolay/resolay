@@ -51,13 +51,19 @@ const pullRequestShapes: Record<PullRequestDetails["state"], string> = {
 
 export function PullRequestIcon({
   state,
+  draft,
 }: {
   state: PullRequestDetails["state"] | null | undefined;
+  draft?: boolean | undefined;
 }) {
   return (
     <LineIcon
-      className={state === "open" ? "text-accent-text" : ""}
-      d={pullRequestShapes[state ?? "open"]}
+      className={state === "open" && !draft ? "text-accent-text" : ""}
+      d={
+        draft
+          ? `${unmerged}M11.5 3v1m0 3v1`
+          : pullRequestShapes[state ?? "open"]
+      }
     />
   );
 }

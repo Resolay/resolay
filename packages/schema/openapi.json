@@ -3992,6 +3992,10 @@
             ],
             "description": "`open` while one of the linked pull requests is open, else `merged` when one is merged, else `closed`. `null` when no link shows `details`. Events leave it out."
           },
+          "pullRequestDraft": {
+            "type": "boolean",
+            "description": "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out."
+          },
           "version": {
             "type": "integer",
             "minimum": 1,
@@ -4210,6 +4214,10 @@
           },
           "changes": {
             "$ref": "#/components/schemas/TaskChanges"
+          },
+          "byServer": {
+            "type": "boolean",
+            "description": "True in a task's history when the server made the change itself, and absent otherwise."
           },
           "relay": {
             "type": "boolean",
@@ -4647,13 +4655,22 @@
                   "string",
                   "null"
                 ]
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "opened",
+                  "review",
+                  "merged"
+                ]
               }
             },
             "required": [
               "from",
               "to"
             ],
-            "description": "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status."
+            "description": "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status, and `stage` is where the pull request then stood."
           }
         },
         "description": "The changed fields only. `from` is null for every field of a new task. A task another reader cannot read is named by its ID only."
