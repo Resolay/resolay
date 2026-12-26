@@ -49,6 +49,8 @@ export default async function startPostgres(project: TestProject) {
     ],
     postgresFlags: [
       "-c",
+      "fsync=off",
+      "-c",
       "unix_socket_directories=",
       "-c",
       "dynamic_shared_memory_type=mmap",
