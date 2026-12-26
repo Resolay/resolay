@@ -80,23 +80,27 @@ function focusIsLost(): boolean {
   return focused === null || focused === document.body || !focused.isConnected;
 }
 
-const taskLinks = (root: HTMLElement | null) => [
-  ...(root?.querySelectorAll<HTMLAnchorElement>("a[data-row]") ?? []),
-];
+const taskLinks = (root: Element | null) =>
+  Array.from(root?.querySelectorAll<HTMLAnchorElement>("a[data-row]") ?? []);
 function rowsNear(container: HTMLElement | null, path: string) {
-  const paths = taskLinks(container).map(({ pathname }) => pathname);
-  const i = paths.indexOf(path);
-  return i < 0 ? [path] : paths.slice(i).concat(paths.slice(0, i).reverse());
+  const rows = taskLinks(container);
+  const index = rows.findIndex((row) => row.pathname === path);
+  if (index < 0) return [];
+  const group = rows[index]?.closest("ul");
+  const order = rows.slice(index).concat(rows.slice(0, index).reverse());
+  const rank = (row: HTMLElement) => Number(!group?.contains(row));
+  return order.sort((a, b) => rank(a) - rank(b)).map((row) => row.pathname);
 }
 
-function focusTheTask(container: HTMLElement, order: string[]) {
-  const links = new Map(taskLinks(container).map((row) => [row.pathname, row]));
+function focusTheTask(root: HTMLElement, order: string[], reveal = true) {
+  const links = new Map(taskLinks(root).map((row) => [row.pathname, row]));
   const path = order.find((each) => links.has(each));
-  const target = (path && links.get(path)) || pageHeading();
+  const tab = document.querySelector<HTMLElement>('main [aria-current="page"]');
+  const target = (path && links.get(path)) || tab || pageHeading();
   if (!target) return;
-  if (!path) target.tabIndex = -1;
+  if (!path && !tab) target.tabIndex = -1;
   target.focus({ preventScroll: true });
-  if (!path || path !== order[0] || target.dataset.movedByKey) showRow(target);
+  if (path === order[0] ? target.dataset.movedByKey : reveal) showRow(target);
 }
 
 function focusAfterTheListMoves(
@@ -141,7 +145,7 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
   const order = focused ? rowsNear(region.current, focused) : [];
   useLayoutEffect(() => {
     if (focused && region.current && focusIsLost())
-      focusTheTask(region.current, order);
+      focusTheTask(region.current, order, false);
   });
 }
 
@@ -184,14 +188,19 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     followingFocus.current?.disconnect();
     followingFocus.current = focusAfterTheListMoves(region, order, heading);
   };
-  const followFocus = (task: ListedTask) =>
-    restoreFocus(rowsNear(region.current, `/tasks/${task.identifier}`));
+  const lastOrder = useRef<string[]>([]);
+  const orderOf = ({ identifier }: ListedTask) => {
+    const path = `/tasks/${identifier}`;
+    const order = rowsNear(region.current, path);
+    if (order.length) lastOrder.current = order;
+    return lastOrder.current[0] === path ? lastOrder.current : [path];
+  };
+  const followFocus = (task: ListedTask) => restoreFocus(orderOf(task));
   const change = async (tasks: ListedTask[], body: TaskChange) => {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
     const heading = pageHeading();
-    const order =
-      tasks[0] && rowsNear(region.current, `/tasks/${tasks[0].identifier}`);
+    const order = tasks[0] && orderOf(tasks[0]);
     const byKey = pressed.current ? keyed.current : null;
     const changed = new Set<string>();
     const reasons = new Set<string>();

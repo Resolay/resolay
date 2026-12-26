@@ -139,6 +139,79 @@ for (const narrow of [false, true])
     await expect(next).toBeFocused();
   });
 
+test("closing Labels after removing a matching label focuses the next row", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks } = await team();
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Rust", color: "#cc2222" },
+  });
+  await newTasks(6, { labelIds: [label.id] });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?label=${label.id}`);
+  const rows = page.locator("main a[data-row]");
+  await expect(rows).toHaveCount(6);
+  const next = await rows.nth(3).getAttribute("href");
+  await rows.nth(2).focus();
+  await page.keyboard.press("l");
+  const choice = page.getByRole("menuitemcheckbox", { name: "Rust" });
+  await expect(choice).toBeChecked();
+  await choice.press("Enter");
+  await expect(rows).toHaveCount(5);
+  await expect(choice).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows.and(page.locator(`[href="${next}"]`))).toBeFocused();
+});
+
+test("when the last task leaves Active, focus goes to the Active tab", async ({
+  page,
+}) => {
+  const { project, me, status, newTask } = await team();
+  const task = await newTask("Check the press", {
+    statusId: status("Todo").id,
+  });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}/active`);
+  await linkOf(page, task).focus();
+  await page.keyboard.press("s");
+  await page
+    .getByRole("menuitem", { name: "Done", exact: true })
+    .press("Enter");
+  await expect(page.getByText("No active tasks")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Active", exact: true }),
+  ).toBeFocused();
+});
+
+test("a card removed by someone else gives focus to its previous neighbour in the same column", async ({
+  page,
+}) => {
+  const { api, project, me, status, newTasks } = await team();
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Rust", color: "#cc2222" },
+  });
+  await newTasks(20, { statusId: status("Backlog").id, labelIds: [label.id] });
+  await newTasks(20, { statusId: status("Todo").id, labelIds: [label.id] });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?view=board&label=${label.id}`);
+  const board = page.getByRole("region", { name: "Board" });
+  const rows = board
+    .getByRole("region", { name: "Backlog" })
+    .locator("a[data-row]");
+  await expect(rows).toHaveCount(20);
+  const path = await rows.last().getAttribute("href");
+  await rows.last().focus();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+  await api.request(updateTaskRoute, {
+    params: { ref: path?.split("/").pop() ?? "" },
+    body: { labelIds: [] },
+  });
+  await expect(rows).toHaveCount(19);
+  await expect(rows.last()).toBeFocused();
+  await expect(rows.last()).toBeInViewport();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+});
+
 test("Back uses the archive result before the team list is read again", async ({
   page,
 }) => {
