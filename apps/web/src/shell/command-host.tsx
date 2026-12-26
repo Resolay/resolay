@@ -15,11 +15,16 @@ import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext } from "../compose-draft.ts";
 import {
+  type CommandNotice,
+  UndoNotice,
+  useInboxUndo,
+} from "../screens/inbox.tsx";
+import {
   setSingleKeyShortcuts,
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
-import { buttonStyles } from "../ui/button.tsx";
+import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -122,16 +127,18 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: !isAdmin,
   });
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
-  const [created, setCreated] = useState<string>();
+  const [message, setMessage] = useState<CommandNotice | null>(null);
   const notice = useRef<HTMLDivElement>(null);
+  const undo = useInboxUndo(message, setMessage);
   useEffect(() => {
-    if (!created) return;
+    if (!message) return;
     const timer = setInterval(() => {
-      if (!notice.current?.matches(":hover, :focus-within"))
-        setCreated(undefined);
+      const held =
+        typeof message === "string" ? ":hover, :focus-within" : ":focus-within";
+      if (!notice.current?.matches(held)) setMessage(null);
     }, 8000);
     return () => clearInterval(timer);
-  }, [created]);
+  }, [message]);
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing>(dismissed);
@@ -337,31 +344,44 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   return (
     <HostContext value={value}>
-      {children}
-      <div role="status" className="fixed top-4 left-1/2 z-30 -translate-x-1/2">
-        {created && (
-          <div
-            ref={notice}
-            className="flex items-center gap-3 rounded-lg border border-line bg-surface py-1 pr-1 pl-3 text-[13px] shadow-lg"
-          >
-            {created} created
+      <UndoNotice value={undo.context}>
+        {children}
+        <div
+          ref={notice}
+          role="status"
+          className="fixed top-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg"
+        >
+          {message &&
+            (typeof message === "string"
+              ? `${message} created`
+              : `${message.step.done}${message.error ? `. ${message.error}` : ""}`)}
+          {typeof message === "string" ? (
             <Link
               className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
               to="/tasks/$identifier"
-              params={{ identifier: created }}
+              params={{ identifier: message }}
               onClick={async (e) => {
                 if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
-                setCreated(undefined);
+                setMessage(null);
                 await navigate({ href: e.currentTarget.pathname });
                 whenNothingHasFocus(focusPageHeading);
               }}
             >
               Open
             </Link>
-          </div>
-        )}
-      </div>
+          ) : message ? (
+            <Button
+              variant="ghost"
+              className="any-pointer-coarse:h-11"
+              disabled={message.step.sent}
+              onClick={() => undo.takeBack(message.step)}
+            >
+              Undo
+            </Button>
+          ) : null}
+        </div>
+      </UndoNotice>
       <Dialog
         open={overlay.kind !== "closed"}
         onOpenChange={(open) => {
@@ -400,7 +420,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             onCreated={(identifier) =>
               close({
                 kind: "ranPageCommand",
-                run: () => setCreated(identifier),
+                run: () => setMessage(identifier),
               })
             }
             onDiscard={() => close()}

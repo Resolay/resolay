@@ -18,6 +18,18 @@ export function inTurn<Result>(
   return written;
 }
 
+const sending = new Set<Promise<unknown>>();
+
+export async function withASlot<Result>(send: () => Promise<Result>) {
+  while (sending.size === 4) await Promise.race(sending);
+  const sent = send();
+  const done: Promise<unknown> = sent
+    .catch(() => undefined)
+    .then(() => sending.delete(done));
+  sending.add(done);
+  return sent;
+}
+
 export function withNewerVersions<Row extends object>(
   rows: readonly Row[],
   others: readonly Row[],

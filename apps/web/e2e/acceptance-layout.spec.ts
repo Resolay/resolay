@@ -299,7 +299,7 @@ const narrow = {
   colorScheme: "light",
 } as const;
 
-test("at 390 pixels Tab visits a task row's priority, status and title in the order they show", async ({
+test("at 390 pixels Tab visits a task row's checkbox, priority, status and title in the order they show", async ({
   browser,
 }) => {
   await showScreen(
@@ -344,6 +344,7 @@ test("at 390 pixels Tab visits a task row's priority, status and title in the or
         await page.keyboard.press("Tab");
       }
       expect(stops.map(({ label }) => label)).toEqual([
+        expect.stringMatching(/^Select /),
         expect.stringMatching(/^Priority: /),
         expect.stringMatching(/^Status: /),
         ((await link.textContent()) ?? "").trim(),

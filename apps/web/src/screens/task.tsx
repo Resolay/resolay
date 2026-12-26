@@ -375,6 +375,15 @@ function TaskHeader({
             </li>
           </ol>
         </nav>
+        <button
+          type="button"
+          onClick={() =>
+            document.querySelector<HTMLElement>("[data-new-comment]")?.focus()
+          }
+          className="inline-flex h-8 items-center text-[13px] text-ink-muted underline any-pointer-coarse:h-11 lg:hidden"
+        >
+          Write a comment
+        </button>
         <TaskActions
           key={task.id}
           task={task}
@@ -1768,6 +1777,7 @@ export function CommentForm({
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
   const editor = useRef<MarkdownEditorHandle>(null);
+  const [jump, setJump] = useState(false);
   const [initial] = useState(() => keptCommentDraft(me.id, slot));
   const typed = useRef(initial);
   const [body, setBody] = useState(initial);
@@ -1843,6 +1853,14 @@ export function CommentForm({
   return (
     <form
       ref={form}
+      data-new-comment={reply ? undefined : ""}
+      tabIndex={reply ? undefined : -1}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (editor.current) editor.current.focus();
+        else setJump(true);
+      }}
+      onBlur={() => setJump(false)}
       className={reply ? "grid gap-2" : "mt-6 grid gap-2"}
       onSubmit={(event) => {
         event.preventDefault();
@@ -1852,7 +1870,7 @@ export function CommentForm({
       <MarkdownField
         ref={editor}
         label={reply ? `Reply to ${reply.name}` : "Comment"}
-        focusOnMount={reply?.focusOnMount ?? false}
+        focusOnMount={reply?.focusOnMount ?? jump}
         defaultValue={initial}
         onChange={edit}
         onSubmit={send}

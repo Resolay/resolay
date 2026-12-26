@@ -14,16 +14,41 @@ export type CommandGroup = {
   afterTasks?: boolean;
 };
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function wordsOf(query: string): string[] {
   return query.split(/\s+/).filter(Boolean);
 }
 
 export function splitAtMatches(text: string, query: string): string[] {
-  const pattern = wordsOf(query)
+  const pattern = wordsOf(query.normalize("NFKC"))
     .sort((a, b) => b.length - a.length)
     .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
     .join("|");
-  return pattern === "" ? [text] : text.split(new RegExp(`(${pattern})`, "iu"));
+  if (pattern === "") return [text];
+  const segments = [...graphemes.segment(text)];
+  const normalized = segments.map(({ segment }) => segment.normalize("NFKC"));
+  const spans = segments.flatMap(({ segment, index }, i) =>
+    Array(normalized[i]?.length ?? 0).fill([index, index + segment.length]),
+  ) as [number, number][];
+  const ranges: [number, number][] = [];
+  for (const match of normalized
+    .join("")
+    .matchAll(new RegExp(pattern, "giu"))) {
+    const [start] = spans[match.index] ?? [0];
+    const [, end] = spans[match.index + match[0].length - 1] ?? [0, start];
+    const previous = ranges.at(-1);
+    if (previous && start < previous[1])
+      previous[1] = Math.max(previous[1], end);
+    else ranges.push([start, end]);
+  }
+  let cursor = 0;
+  const parts = ranges.flatMap(([start, end]) => {
+    const slice = [text.slice(cursor, start), text.slice(start, end)];
+    cursor = end;
+    return slice;
+  });
+  return [...parts, text.slice(cursor)];
 }
 
 export function matchingCommands(
