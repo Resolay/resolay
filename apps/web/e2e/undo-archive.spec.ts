@@ -135,7 +135,7 @@ test("an archive whose answer is lost is sent again with the same key, and Undo 
   expect(await archived()).toEqual([false]);
 });
 
-test("at 390 pixels the notice fits, and Undo brings the rows back with the focus on the first", async ({
+test("at 390 pixels the notice fits, and Undo brings the rows back with the focus on the first, whichever was answered first", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -144,6 +144,16 @@ test("at 390 pixels the notice fits, and Undo brings the rows back with the focu
   const order = await links(page).evaluateAll((rows) =>
     rows.map((row) => row.getAttribute("href")),
   );
+  const first = tasks.find(({ identifier }) => order[0]?.endsWith(identifier));
+  const others = Promise.withResolvers<void>();
+  let answers = 0;
+  await page.route(archiveState, async (route) => {
+    const isFirst = route.request().url().includes(`/${first?.id}/`);
+    if (isFirst) await others.promise;
+    await route.fulfill({ response: await route.fetch() });
+    if (!isFirst) answers += 1;
+    if (answers === 2) others.resolve();
+  });
   await archiveButton(page).click();
   await expect(notice(page)).toContainText("Archived 3 tasks");
   await expect(links(page)).toHaveCount(0);

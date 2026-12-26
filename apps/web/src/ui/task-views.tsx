@@ -241,7 +241,9 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
               : problemMessage(error),
           ),
       );
-    const writing = Promise.all(tasks.map(changeOne)).then(() => done);
+    const writing = Promise.all(tasks.map(changeOne)).then(() =>
+      tasks.flatMap(({ id }) => done.filter(({ saved }) => saved.id === id)),
+    );
     const undo = typeof body === "function" ? "labelIds" : body;
     const step = undo === "archive" ? "archivedAt" : undo;
     notice?.record(step, writing, tasks.length);
