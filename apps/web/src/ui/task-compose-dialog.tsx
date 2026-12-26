@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import {
+  actorsQuery,
   api,
   captureSession,
   discardRefusedOutcome,
@@ -55,6 +56,7 @@ import {
   refusedFields,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
+import { useTeamActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
@@ -90,7 +92,11 @@ function openingDraft(
   if (project === undefined) return stillVisible;
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(stillVisible, project.id, activeMemberIds(members));
+  return inProject(
+    stillVisible,
+    project.id,
+    project.visibility === "private" ? activeMemberIds(members) : undefined,
+  );
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -138,14 +144,24 @@ export function TaskComposeDialog({
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
     )?.id ?? null;
+  const actors = useQuery(actorsQuery);
+  const assigneeGroups = useTeamActors(project, members?.data ?? []);
+  const assigneeOutsideMembers =
+    draft.assigneeId !== null &&
+    project?.visibility === "public" &&
+    members?.isSuccess === true &&
+    !assigneeGroups.members.some(({ id }) => id === draft.assigneeId);
+  const checkingActors =
+    assigneeOutsideMembers && (actors.isPending || actors.isFetching);
+  const actorsFailed = assigneeOutsideMembers && actors.isError;
   const checkingAssignee =
-    draft.assigneeId !== null && (members?.isPending || members?.isFetching);
+    draft.assigneeId !== null &&
+    (members?.isPending || members?.isFetching || checkingActors);
   const assigneeId =
     members?.isSuccess &&
-    !members.isFetching &&
-    members.data.some(
-      ({ actor }) =>
-        actor.id === draft.assigneeId && actor.deactivatedAt === null,
+    !checkingAssignee &&
+    [...assigneeGroups.members, ...assigneeGroups.others].some(
+      ({ id }) => id === draft.assigneeId,
     )
       ? draft.assigneeId
       : null;
@@ -172,6 +188,7 @@ export function TaskComposeDialog({
     if (
       !members?.isSuccess ||
       checkingAssignee ||
+      actorsFailed ||
       draft.assigneeId === assigneeId
     )
       return;
@@ -184,6 +201,7 @@ export function TaskComposeDialog({
   }, [
     members?.isSuccess,
     checkingAssignee,
+    actorsFailed,
     draft.projectId,
     draft.assigneeId,
     assigneeId,
@@ -281,11 +299,13 @@ export function TaskComposeDialog({
     create.isPending ||
     checkingOutcomes ||
     checkingAssignee ||
+    actorsFailed ||
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
     !create.isPending &&
     (checkingOutcomes ||
+      checkingActors ||
       members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
@@ -418,14 +438,18 @@ export function TaskComposeDialog({
           <div className="flex flex-wrap items-start gap-2">
             <PropertyRow
               statuses={statuses?.data ?? []}
-              members={members?.data ?? []}
+              assigneeGroups={assigneeGroups}
               draft={{ ...draft, statusId }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}
               membersError={members?.isError ?? false}
+              actorsError={actorsFailed}
               retryStatuses={() => void statuses?.refetch()}
-              retryMembers={() => void members?.refetch()}
+              retryMembers={() => {
+                if (members?.isError) void members.refetch();
+                if (actors.isError) void actors.refetch();
+              }}
             />
             <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
               Due date
@@ -572,22 +596,24 @@ function DescriptionEditor({
 
 function PropertyRow({
   statuses,
-  members,
+  assigneeGroups,
   draft,
   problems,
   edit,
   statusError,
   membersError,
+  actorsError,
   retryStatuses,
   retryMembers,
 }: {
   statuses: readonly Status[];
-  members: readonly ProjectMember[];
+  assigneeGroups: ReturnType<typeof useTeamActors>;
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
   statusError: boolean;
   membersError: boolean;
+  actorsError: boolean;
   retryStatuses: () => void;
   retryMembers: () => void;
 }) {
@@ -595,9 +621,7 @@ function PropertyRow({
   const defaultLabel =
     fallback === null ? "Default" : `Default (${fallback.name})`;
   const status = statuses.find(({ id }) => id === draft.statusId);
-  const active = members
-    .map(({ actor }) => actor)
-    .filter(({ deactivatedAt }) => deactivatedAt === null);
+  const allAssignees = [...assigneeGroups.members, ...assigneeGroups.others];
   return (
     <>
       <PropertyChip
@@ -646,16 +670,18 @@ function PropertyRow({
           </svg>
         }
         value={
-          active.find(({ id }) => id === draft.assigneeId)?.displayName ??
+          allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
           "No assignee"
         }
-        disabled={membersError || members.length === 0}
+        disabled={membersError}
         problem={problems.assigneeId}
-        retry={membersError ? retryMembers : undefined}
+        retry={membersError || actorsError ? retryMembers : undefined}
       >
         <ActorChoices
-          actors={active}
+          actors={assigneeGroups.members}
+          others={assigneeGroups.others}
           emptyLabel="No assignee"
+          emptyMessage="No active people can be assigned here."
           onChoose={(assigneeId) => edit({ assigneeId })}
         />
       </PropertyChip>
