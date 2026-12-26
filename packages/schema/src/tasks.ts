@@ -612,11 +612,13 @@ export const taskSorts = [
   "-statusSince",
   "holderSince",
   "-holderSince",
+  "finishedAt",
+  "-finishedAt",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 

@@ -623,7 +623,9 @@
               "statusSince",
               "-statusSince",
               "holderSince",
-              "-holderSince"
+              "-holderSince",
+              "finishedAt",
+              "-finishedAt"
             ]
           },
           "team": {

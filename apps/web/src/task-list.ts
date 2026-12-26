@@ -33,6 +33,10 @@ const createdAt: SortKey = (task) => task.createdAt;
 const myActivityAt: SortKey = (task) => task.myActivityAt ?? "";
 const statusSince: SortKey = (task) => task.statusSince ?? "~";
 const holderSince: SortKey = (task) => task.holderSince ?? "";
+const finishedAt =
+  (none: string): SortKey =>
+  (task) =>
+    task.completedAt ?? task.canceledAt ?? none;
 const priorityDueOn: SortKey = (task) =>
   `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
 
@@ -50,6 +54,8 @@ const sortOrders: Record<TaskSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   "-statusSince": { keyOf: statusSince, direction: -1 },
   holderSince: { keyOf: holderSince, direction: 1 },
   "-holderSince": { keyOf: holderSince, direction: -1 },
+  finishedAt: { keyOf: finishedAt("~"), direction: 1 },
+  "-finishedAt": { keyOf: finishedAt(""), direction: -1 },
 };
 
 function compare(a: number | string, b: number | string): number {
@@ -71,8 +77,16 @@ export function mergeInSortOrder<Listed extends ListedTask>(
 
 export const inDisplayOrder = (
   tasks: readonly ListedTask[],
-  { orderByTimeInStatus }: Pick<Display, "orderByTimeInStatus">,
-) => (orderByTimeInStatus ? mergeInSortOrder([tasks], "statusSince") : tasks);
+  {
+    orderByTimeInStatus,
+    orderByRecentlyFinished,
+  }: Pick<Display, "orderByTimeInStatus" | "orderByRecentlyFinished">,
+) =>
+  orderByRecentlyFinished
+    ? mergeInSortOrder([tasks], "-finishedAt")
+    : orderByTimeInStatus
+      ? mergeInSortOrder([tasks], "statusSince")
+      : tasks;
 
 export type GroupHeading =
   | { kind: "status"; status: Status }

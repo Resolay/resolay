@@ -39,6 +39,7 @@ const optionalDefaults = {
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
+  orderByRecentlyFinished: false,
   showTimeline: false,
 } as const;
 
@@ -213,7 +214,10 @@ function optionsOf(record: ViewPreferences | null): Partial<Display> {
   if (record === null) return {};
   const { viewOrderingDirection: _, ...options } = record.preferences;
   return {
-    ...(options.viewOrdering && { orderByTimeInStatus: false }),
+    ...(options.viewOrdering && {
+      orderByTimeInStatus: false,
+      orderByRecentlyFinished: false,
+    }),
     ...(options.layout && { showTimeline: false }),
     ...options,
   } as Partial<Display>;

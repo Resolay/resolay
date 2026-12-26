@@ -1563,6 +1563,7 @@ type SortName = Exclude<TaskSort, `-${string}`>;
 
 function sortKeyOf(
   name: SortName,
+  descending: boolean,
   activity: MyActivity | null,
   held: boolean,
 ): SortKey | null {
@@ -1602,13 +1603,23 @@ function sortKeyOf(
             ({ since }) => since.holderSince ?? since.statusSince,
           )
         : null;
+    case "finishedAt": {
+      const none = descending ? "-infinity" : "infinity";
+      return {
+        expression: sql`coalesce(${task.completedAt}, ${task.canceledAt}, ${sql.raw(`'${none}'::timestamptz`)})`,
+        cursorKey: z.union([z.iso.datetime(), z.literal(none)]),
+        keyOf: (row) =>
+          (row.completedAt ?? row.canceledAt)?.toISOString() ?? none,
+        param: (key) => sql`${key}::timestamptz`,
+      };
+    }
   }
 }
 
 function sortOf(sort: TaskSort, activity: MyActivity | null, held: boolean) {
   const descending = sort.startsWith("-");
   const name = (descending ? sort.slice(1) : sort) as SortName;
-  const key = sortKeyOf(name, activity, held);
+  const key = sortKeyOf(name, descending, activity, held);
   return key && { descending, key };
 }
 
