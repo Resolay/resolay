@@ -27,13 +27,8 @@ import {
   storedSettings,
   updateGroup,
 } from "../../db/notifications.ts";
-import { memberKey, toActorSummary } from "../../db/projects.ts";
-import {
-  actor,
-  appUser,
-  projectMember,
-  taskSubscriber,
-} from "../../db/schema.ts";
+import { toActorSummary } from "../../db/projects.ts";
+import { actor, appUser, taskSubscriber } from "../../db/schema.ts";
 import { readingSubscribersAfter } from "../../db/subscriptions.ts";
 import { locateTask } from "../../db/tasks.ts";
 import { findUser } from "../../db/users.ts";
@@ -155,23 +150,21 @@ export function registerNotificationRoutes(
   app.openapi(subscribeToTaskRoute, async (c) => {
     const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { actor: caller } = auth.caller;
     const { ref, userId } = c.req.valid("param");
-    const targetId = personNamed(userId, caller);
+    const targetId = personNamed(userId, auth.caller.actor);
     const refusal = await db.transaction(async (tx) => {
       const held = await holdTask(tx, auth.caller, ref, [targetId]);
       if (!held) return "not-found";
       const [target] = await tx
         .select({
           deactivatedAt: actor.deactivatedAt,
-          joined: projectMember.actorId,
+          owner: appUser.owner,
         })
         .from(appUser)
         .innerJoin(actor, eq(actor.id, appUser.actorId))
-        .leftJoin(projectMember, memberKey(held.projectId, targetId))
         .where(eq(appUser.actorId, targetId));
       if (!target || target.deactivatedAt !== null) return "actor-not-eligible";
-      if (targetId !== caller.id && !target.joined && !held.teamIsOpen) {
+      if (!held.teamIsOpen && !held.members.has(targetId) && !target.owner) {
         return "actor-not-member";
       }
       await tx
