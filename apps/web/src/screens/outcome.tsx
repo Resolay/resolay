@@ -521,13 +521,22 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                     : "No lead"}
                 </span>
               </MenuTrigger>
-              <MenuContent align="start">
+              <MenuContent
+                align="start"
+                onFocus={(event) => {
+                  const menu = event.currentTarget;
+                  if (event.target !== menu) return;
+                  event.preventDefault();
+                  menu.querySelector<HTMLElement>("[aria-current]")?.focus();
+                }}
+              >
                 <MenuItem onSelect={() => update({ leadId: null })}>
                   No lead
                 </MenuItem>
                 {actors.map((actor) => (
                   <MenuItem
                     key={actor.id}
+                    current={actor.id === outcome.leadId}
                     onSelect={() => update({ leadId: actor.id as ActorId })}
                   >
                     {actor.displayName}

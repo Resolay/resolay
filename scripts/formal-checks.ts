@@ -211,6 +211,16 @@ export const inventory = {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
   },
+  "due-date": {
+    actions: [
+      "openDate",
+      "changeElsewhere",
+      "readLatest",
+      "submitDate",
+      "commitDate",
+    ],
+    invariants: ["newerDateIsPreserved"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -656,6 +666,10 @@ export const checks = {
   },
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
+    minimumStates: 10,
+  },
+  "formal/due-date.tla.ts": {
+    inventory: inventory["due-date"],
     minimumStates: 10,
   },
   "formal/visibility.tla.ts": {
@@ -1300,6 +1314,12 @@ export const checks = {
     "savedLabelsFollowChoices",
     "chooseLabel(*) chooseLabel(*) saveLabel saveLabel",
     valueIs("version", 1),
+  ),
+  "formal/mutants/due-date-ignore-opening-date.tla.ts": mutant(
+    "due-date",
+    "newerDateIsPreserved",
+    "openDate changeElsewhere readLatest submitDate commitDate",
+    valueIs("stored", 1),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",

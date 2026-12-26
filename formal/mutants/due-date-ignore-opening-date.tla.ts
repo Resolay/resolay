@@ -1,0 +1,1 @@
+export default { compareOpeningDate: false };

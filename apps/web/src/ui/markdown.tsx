@@ -69,6 +69,7 @@ export type MarkdownEditorProps = {
   placeholder?: string;
   variant?: "field" | "bare";
   invalid?: boolean;
+  readOnly?: boolean;
   onChange?: (markdown: string) => void;
   onBlur?: () => void;
   onSubmit?: () => void;

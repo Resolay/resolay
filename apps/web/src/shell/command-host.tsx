@@ -77,9 +77,9 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
   );
 }
 
-export function useComposeProject(projectId: ProjectId) {
+export function useComposeProject(id?: ProjectId) {
   const { addComposeProject } = useCommandHost();
-  useEffect(() => addComposeProject(projectId), [addComposeProject, projectId]);
+  useEffect(() => id && addComposeProject(id), [addComposeProject, id]);
 }
 
 export function focusPageHeading() {

@@ -166,6 +166,7 @@ export function MarkdownEditor({
   placeholder,
   variant = "field",
   invalid = false,
+  readOnly = false,
   onChange,
   onBlur,
   onSubmit,
@@ -430,6 +431,7 @@ export function MarkdownEditor({
         attributes: {
           ...initial.current.label,
           role: "textbox",
+          tabindex: "0",
           "aria-multiline": "true",
           class: initial.current.className,
         },
@@ -539,6 +541,10 @@ export function MarkdownEditor({
       editor.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    view.current?.setProps({ editable: () => !readOnly });
+  }, [readOnly]);
 
   useEffect(() => {
     if (!linkOpen) return;
