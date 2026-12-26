@@ -72,9 +72,7 @@ const mentionGroup = (page: Page) => group(page, "Mentions from agents");
 const moreLink = (page: Page, name: string) =>
   page.getByRole("main").getByRole("link", { name, exact: true });
 const inboxRow = (page: Page, name: string) =>
-  page
-    .getByRole("list", { name: "Notifications" })
-    .getByRole("link", { name });
+  page.getByRole("list", { name: "Notifications" }).getByRole("link", { name });
 const untilRead = { timeout: 15_000 };
 const box = (page: Page) =>
   page.getByRole("region", { name: "Mention from an agent" });

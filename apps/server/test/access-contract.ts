@@ -1760,6 +1760,7 @@ function requestFixtures(
     readTaskNotifications: { params: { ref }, body: { upToEventSeq: 0 } },
     archiveReadNotifications: {
       body: { upToId: r.archiveReadNotification.notification.id },
+      query: {},
     },
     getNotificationSettings: {},
     updateNotificationSettings: {

@@ -21,7 +21,7 @@ import {
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
-import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
+import type { ComposeContext } from "../compose-draft.ts";
 import {
   boardGrouping,
   type Display,
@@ -33,7 +33,6 @@ import {
   storedDisplay,
   untouched,
 } from "../display-options.ts";
-import { calendarDay } from "../due.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
@@ -72,6 +71,7 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
+import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { JoinTeam } from "./teams.tsx";
@@ -128,7 +128,6 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const { project, viewType } = view;
   const navigate = useNavigate();
   const layout = search.view;
-  const { data: me } = useSuspenseQuery(meQuery);
   const filters = filtersFromSearch(search);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
@@ -165,7 +164,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       {...view}
       tasks={tasks}
       filters={filters}
-      start={startOf(forReader(filters, me.id))}
+      today={useToday()}
       display={options.display}
       onLayout={options.change}
       onClearFilters={hasFilters(filters) ? clearFilters : undefined}
@@ -209,7 +208,8 @@ export function TeamTasks({
   title,
   tasks,
   filters,
-  start = {},
+  shownFilters = filters,
+  today,
   controls,
   conditions,
   ...results
@@ -218,29 +218,28 @@ export function TeamTasks({
     title?: string;
     tasks: UseQueryResult<ListedTask[]>;
     filters: TaskFilters;
-    start?: ComposeStart;
+    shownFilters?: TaskFilters;
+    today: string;
     controls?: (statuses: readonly Status[]) => ReactNode;
     conditions: (statuses: readonly Status[], count?: number) => ReactNode;
   }) {
-  const { project, viewType, timeZone } = results;
+  const { project, viewType } = results;
   const { data: me } = useSuspenseQuery(meQuery);
-  useComposeProject(project.id, start);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const status =
     viewType === "activeTasks" &&
     statuses.find(({ type }) => type === "unstarted");
+  const start = startOf(forReader(filters, me.id));
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
-  const newTask: ComposeContext = {
-    projectId: project.id,
-    ...(status && !filterHasStatus && { statusId: status.id }),
-    start,
-  };
+  if (status && !filterHasStatus) start.statusId = status.id;
+  useComposeProject(project.id, start);
+  const newTask: ComposeContext = { projectId: project.id, start };
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);
   const filtered = filterTasks(
     shown.tasks,
-    forReader(filters, me.id),
+    forReader(shownFilters, me.id),
     statuses,
-    calendarDay(new Date(), timeZone),
+    today,
   );
   const count = tasks.data && filtered.length;
   return (
@@ -448,7 +447,7 @@ function ProjectTaskResults({
         groups={groups}
         presentation={presentation}
         empty={empty}
-        onNewTaskIn={(start) => openComposer({ ...newTask, ...start })}
+        onNewTaskIn={(column) => openComposer({ ...newTask, column })}
       />
     );
   }

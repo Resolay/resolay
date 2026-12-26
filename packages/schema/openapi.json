@@ -24886,34 +24886,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
-              "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one)."
-            },
-            "required": false,
-            "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
-            "name": "rowContext",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
-              "description": "With true, add `holderActedAt` to the open tasks that an agent holds. Needs a `limit` of at most 50. An older server ignores this parameter."
-            },
-            "required": false,
-            "description": "With true, add `holderActedAt` to the open tasks that an agent holds. Needs a `limit` of at most 50. An older server ignores this parameter.",
-            "name": "holderActivity",
-            "in": "query"
-          },
-          {
-            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
@@ -27631,6 +27603,19 @@
             "sessionCookie": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            },
+            "required": false,
+            "name": "returnId",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -27642,6 +27627,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "An ID from this archive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationId"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived. With `inboxTab`, only the groups in that tab."
           },
