@@ -421,6 +421,13 @@ test("the Team settings link to their sections in page order, and with the keybo
     page.getByRole("main").getByRole("heading", { level: 2 }),
   ).toHaveText(teamSections);
 
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to main content" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+
   await page.evaluate(
     "new Promise((scrolled) => { addEventListener('scroll', scrolled, { once: true }); scrollTo(0, 40); }).then(() => {})",
   );
@@ -528,3 +535,40 @@ for (const destination of ["webhook", "filtered audit log"] as const) {
     }
   });
 }
+
+test("/settings opens the first visible settings page, and Settings in the workspace menu stays a link that opens a new tab on Ctrl+click and middle-click", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const [firstHeading, firstPath] = accountPages[0];
+  await signIn(page, reader.credentials);
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+
+  await page.goto("/settings");
+  await expect(page).toHaveURL(firstPath);
+  await expect(
+    page.getByRole("heading", { name: firstHeading, exact: true, level: 1 }),
+  ).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/inbox");
+
+  for (const clickOptions of [
+    { modifiers: ["Control" as const] },
+    { button: "middle" as const },
+  ]) {
+    const menu = await openWorkspaceMenu(page);
+    const opened = page.context().waitForEvent("page");
+    await menu.getByRole("menuitem", { name: "Settings" }).click(clickOptions);
+    const tab = await opened;
+    await expect(tab).toHaveURL("/settings/account/notifications");
+    await tab.close();
+    await expect(page).toHaveURL("/inbox");
+    if (await menu.isVisible()) await page.keyboard.press("Escape");
+  }
+
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page).toHaveURL("/settings/account/notifications");
+});
