@@ -707,7 +707,8 @@ export function latestCommentQuery(identifier: string) {
       );
       const latest = comments.findLast(live);
       if (latest || !hasOlderComments) return latest ?? null;
-      const items = await client.fetchQuery(timelineQuery(identifier));
+      const fresh = { ...timelineQuery(identifier), staleTime: 0 };
+      const items = await client.fetchQuery(fresh);
       return (
         items
           .flatMap((item) => (item.kind === "comment" ? [item.comment] : []))

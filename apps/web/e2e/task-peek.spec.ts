@@ -9,8 +9,12 @@ import {
   deleteCommentRoute,
   latestCommentsShown,
   listNotificationsRoute,
+  problemMediaType,
+  problemType,
   type Task,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
+import { serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -68,9 +72,13 @@ for (const layout of ["list", "board"] as const)
     const sent: string[] = [];
     page.on("request", (request) => sent.push(request.url()));
 
+    const answered = page.waitForEvent("requestfinished", (request) =>
+      commentsRead(new URL(request.url())),
+    );
     await page.keyboard.press("Space");
     const peek = peekAt(page, task);
     await expect(headingOf(page, task)).toBeFocused();
+    await answered;
     await expect(
       peek.getByText("Glaze the bowl", { exact: true }),
     ).toBeVisible();
@@ -483,7 +491,10 @@ for (const layout of ["list", "board"] as const)
       await page.keyboard.press(key);
       await expect(shown(order.length - 1)).toBeFocused();
     }
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Close" })).toBeFocused();
     await page.keyboard.press("k");
+    await expect(shown(order.length - 2)).toBeFocused();
     await page.keyboard.press("ArrowUp");
     const last = order.length - 3;
     await expect(shown(last)).toBeFocused();
@@ -541,4 +552,115 @@ test("with single-key shortcuts off J and K do nothing in Peek, the arrow keys m
   await expect(shown(1)).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(shown(0)).toBeFocused();
+});
+
+test("Tab in Peek reaches only Close and Open task, whatever the latest comment holds, and lists and bold text stay", async ({
+  page,
+}) => {
+  const { project, me, other, newTask } = await team();
+  const task = await newTask("Read the log");
+  const wide = "wide ".repeat(60);
+  await signIn(page, me.credentials);
+  const focusable = `[near](https://example.test/near) and ${serverUrl.origin}/tasks/${task.identifier}
+
+\`\`\`
+${wide}
+\`\`\`
+
+| ${"wide | ".repeat(30)}
+| ${"- | ".repeat(30)}
+| ${"cell | ".repeat(30)}
+
+- **bold** item
+- [ ] open box
+
+![kiln](https://example.test/k.png)
+
+[far](https://example.test/far)`;
+  await other.api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: focusable },
+  });
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, task).focus();
+  await page.keyboard.press("Space");
+  const latest = latestOf(page, task);
+  await expect(latest.locator("li strong")).toHaveText("bold");
+  await expect(latest).toContainText(`near and ${task.identifier}`);
+  const reached: string[] = [];
+  for (let index = 0; index < 4; index += 1) {
+    await page.keyboard.press("Tab");
+    reached.push(
+      await page.evaluate<string>(
+        "document.activeElement.tagName + ' ' + document.activeElement.textContent",
+      ),
+    );
+  }
+  expect(reached).toEqual([
+    "BUTTON Close",
+    "A Open task",
+    "BUTTON Close",
+    "A Open task",
+  ]);
+});
+
+test("a comment deleted after its task page was read does not come back in Peek", async ({
+  page,
+}) => {
+  const { project, me, other, newTask } = await team();
+  const task = await newTask("Count the tiles");
+  const say = (body: string) =>
+    other.api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body },
+    });
+  const retract = ({ id }: { id: string }) =>
+    other.api.request(deleteCommentRoute, { params: { id } });
+  await say("Still here");
+  const gone = await say("Soon gone");
+  for (let index = 1; index < latestCommentsShown; index += 1)
+    await retract(await say(`Taken back ${index}`));
+  await stopFollowingChanges(page);
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, task).click();
+  await expect(page.getByText("Soon gone")).toBeVisible();
+  await retract(gone);
+  await page.goBack();
+  await expect(linkOf(page, task)).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(latestOf(page, task)).toContainText("Still here");
+});
+
+test("the latest comment goes away when the task can no longer be read", async ({
+  page,
+}) => {
+  const { project, me, other, newTask } = await team();
+  const task = await newTask("Lock the glaze room");
+  await other.api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "The key is on the shelf" },
+  });
+  await stopFollowingChanges(page);
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, task).focus();
+  await page.keyboard.press("Space");
+  await expect(latestOf(page, task)).toContainText("The key is on the shelf");
+  await page.keyboard.press("Escape");
+  await expect(linkOf(page, task)).toBeFocused();
+  await page.route(commentsRead, (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: problemMediaType,
+      json: { type: problemType("not-found"), title: "Not found", status: 404 },
+    }),
+  );
+  await page.clock.fastForward(31_000);
+  await page.keyboard.press("Space");
+  await expect(
+    peekAt(page, task).getByText("The latest comment could not load."),
+  ).toBeVisible();
+  await expect(latestOf(page, task)).toHaveCount(0);
 });

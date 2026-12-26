@@ -1,3 +1,4 @@
+import { isProblem } from "@resolay/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -7,6 +8,7 @@ import {
   useState,
 } from "react";
 import { latestCommentQuery } from "../api.ts";
+import { LinksAsText } from "../markdown/links.ts";
 import { pageHeading } from "../shell/command-host.tsx";
 import { shellKeyOf, singleKeyShortcutsOn } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
@@ -75,10 +77,8 @@ export function PeekButton({
 }
 
 function LatestComment({ identifier }: { identifier: string }) {
-  const { data: comment, isLoadingError } = useQuery(
-    latestCommentQuery(identifier),
-  );
-  if (isLoadingError)
+  const { data: comment, error } = useQuery(latestCommentQuery(identifier));
+  if (error && (!comment || isProblem(error, "not-found")))
     return (
       <p className="text-[13px] text-ink-muted">
         The latest comment could not load.
@@ -96,8 +96,10 @@ function LatestComment({ identifier }: { identifier: string }) {
         </span>
         <ShortWhen at={comment.createdAt} />
       </p>
-      <div className="line-clamp-5 max-h-36">
-        <Markdown source={comment.body} />
+      <div className="line-clamp-5 max-h-36 [&_:is(pre,table)]:overflow-hidden">
+        <LinksAsText value>
+          <Markdown source={comment.body} />
+        </LinksAsText>
       </div>
     </section>
   );
