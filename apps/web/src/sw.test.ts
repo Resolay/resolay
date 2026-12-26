@@ -723,6 +723,38 @@ describe("push when the session changed out of the worker's sight", () => {
     await expectPushToReach(device, "ada");
   });
 
+  test("a single sign-on redirect clears the previous person's offline pages and push", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = "grace";
+    const redirect = Object.defineProperty(Response.error(), "type", {
+      value: "opaqueredirect",
+    });
+    device.answer.mockResolvedValueOnce(redirect);
+
+    expect(await device.open("/api/v1/auth/sso/acme/callback")).toBe(redirect);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBeNull();
+    expect(device.push.endpoint()).toBeNull();
+  });
+
+  test("a 401 from the person request ends the session even when its body breaks off", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = null;
+    const broken = new ReadableStream({
+      start(controller) {
+        controller.error(offline);
+      },
+    });
+    device.answer.mockResolvedValueOnce(new Response(broken, { status: 401 }));
+
+    expect((await device.openTheApp()).status).toBe(401);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBeNull();
+    expect(device.push.endpoint()).toBeNull();
+  });
+
   test("a 401 ends the subscription and deletes the saved answers", async () => {
     const device = await adaWithPush();
     device.server.signedIn = null;

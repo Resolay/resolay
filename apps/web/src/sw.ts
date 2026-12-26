@@ -212,10 +212,11 @@ async function fetchAndCheckSession(event: FetchEvent): Promise<Response> {
   const startedIn = session;
   const response = await fromTheNetwork(event.request);
   if (response.status === 401) {
-    const type = (await readJson(response))?.type;
-    if (startedIn === session && sessionRefused(event.request, type))
-      endSession(event);
-  } else if (response.ok && changesSession(event.request)) {
+    const refused =
+      new URL(event.request.url).pathname === ownerKey ||
+      sessionRefused(event.request, (await readJson(response))?.type);
+    if (startedIn === session && refused) endSession(event);
+  } else if (response.status < 400 && changesSession(event.request)) {
     endSession(event);
   }
   return response;
