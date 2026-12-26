@@ -202,7 +202,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     function onKeyDown(event: KeyboardEvent) {
       if (current.current.kind !== "closed") return;
       const key = shellKeyOf(event, singleKeyShortcutsOn);
-      if (key === null) return;
+      if (key !== "commandMenu" && key !== "createTask") return;
       if (key === "createTask" && !canCreate) return;
       event.preventDefault();
       if (key === "commandMenu") host.openCommandMenu();

@@ -59,6 +59,7 @@ export function useWorkspaceMentionSource(): MentionSource {
 export type MarkdownEditorHandle = {
   hasFocus: () => boolean;
   setMarkdown: (markdown: string) => void;
+  focus: () => void;
 };
 
 export type MarkdownEditorProps = {
