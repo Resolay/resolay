@@ -6,6 +6,7 @@ import {
   sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import {
   type McpEndpoint,
   mcpEndpoints,
@@ -608,10 +609,7 @@ export const getOAuthConsentRoute = createRoute({
   },
 });
 
-export const OAuthGrantId = z
-  .uuid()
-  .brand<"OAuthGrantId">()
-  .openapi("OAuthGrantId");
+export const OAuthGrantId = brandedId("OAuthGrantId");
 export type OAuthGrantId = z.infer<typeof OAuthGrantId>;
 
 export const OAuthGrant = z

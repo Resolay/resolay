@@ -10,7 +10,7 @@ import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { workspace } from "./people.ts";
+import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
@@ -229,8 +229,10 @@ test("the Enter that confirms a conversion neither saves the name of a project n
 test("narrow navigation and creation work with a keyboard", async ({
   page,
 }) => {
+  const { api, project: team } = await workspace();
+  const reader = await newReader(api, team);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, admin);
+  await signIn(page, reader.credentials);
   await page.goto("/my-tasks/assigned");
   await tabTo(page, page.getByRole("button", { name: "Open navigation" }));
   await page.keyboard.press("Enter");

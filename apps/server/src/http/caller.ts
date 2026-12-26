@@ -1,5 +1,6 @@
 import type { HttpBindings } from "@hono/node-server";
 import {
+  ActorId,
   type Agent,
   type McpEndpoint,
   type OAuthAccess,
@@ -211,7 +212,7 @@ export const refuseAnotherPerson: MiddlewareHandler<AppEnv> = async (
   const expected = c.req.header("Resolay-Expected-User");
   return caller?.credential.kind === "session" &&
     expected !== undefined &&
-    expected !== caller.actor.id
+    ActorId.safeParse(expected).data !== caller.actor.id
     ? problem(c, "session-user-changed")
     : next();
 };

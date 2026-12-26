@@ -21788,7 +21788,7 @@
             }
           },
           "422": {
-            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+            "description": "The label group is visible to the caller and belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21906,7 +21906,7 @@
             }
           },
           "422": {
-            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+            "description": "The label group is visible to the caller and belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24959,7 +24959,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor the caller.",
+            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25896,7 +25896,7 @@
             }
           },
           "422": {
-            "description": "`egress-blocked`: the endpoint is not https or not an allowed destination.",
+            "description": "`egress-blocked`: the endpoint is not https or not a public address. `RESOLAY_EGRESS_ALLOW` does not apply to it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26399,7 +26399,7 @@
             }
           },
           "404": {
-            "description": "The record is another person's own, or of a project the caller cannot see.",
+            "description": "Deprecated: a later release answers `204` instead. The record is another person's own, or of a project the caller cannot see.",
             "content": {
               "application/problem+json": {
                 "schema": {
