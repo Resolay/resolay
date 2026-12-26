@@ -613,6 +613,9 @@ export function applyTaskPatch(
   };
 }
 
+const countedOn = (parent: Task, child: Task) =>
+  child.parentId === parent.id && child.projectId === parent.projectId;
+
 function graphEvents(
   before: Task,
   after: Task,
@@ -639,8 +642,8 @@ function graphEvents(
       : task.isBlocked,
     childCounts: shiftChildCounts(
       task.childCounts,
-      task.id === before.parentId ? typeBefore : null,
-      task.id === after.parentId ? typeAfter : null,
+      countedOn(task, before) ? typeBefore : null,
+      countedOn(task, after) ? typeAfter : null,
     ),
   });
   const events = unblocked.map(({ task, blockers }) =>

@@ -4084,7 +4084,7 @@
           "completed",
           "canceled"
         ],
-        "description": "The task's children counted by their status type."
+        "description": "The task's direct children by status type, including archived ones. An answer counts those that the caller can read, and an event those in the task's own Team."
       },
       "Task": {
         "type": "object",
@@ -23913,10 +23913,10 @@
                 "true",
                 "false"
               ],
-              "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters."
+              "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one)."
             },
             "required": false,
-            "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+            "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
             "name": "rowContext",
             "in": "query"
           },
@@ -24586,10 +24586,10 @@
                 "true",
                 "false"
               ],
-              "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters."
+              "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one)."
             },
             "required": false,
-            "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+            "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
             "name": "rowContext",
             "in": "query"
           },

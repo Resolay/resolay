@@ -158,10 +158,10 @@ export const isBlockedColumn = sql<boolean>`(${status.type} not in ('completed',
 
 const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and ${status.type} in ('unstarted', 'started') and not ${waitsOnBlocker})`;
 
-const childCountsOf = (access?: SQL) =>
+const childCountsOf = (counted: SQL) =>
   sql<
     Partial<ChildCounts>
-  >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where ${and(sql`child.parent_id = ${task.id}`, access)} group by child_status.type) as counted)`;
+  >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where child.parent_id = ${task.id} and ${counted} group by child_status.type) as counted)`;
 
 const taskColumns = {
   id: task.id,
@@ -183,7 +183,6 @@ const taskColumns = {
   labelIds: sql<
     string[]
   >`array(select ${taskLabel.labelId} from ${taskLabel} where ${taskLabel.taskId} = ${task.id} order by ${taskLabel.labelId})`,
-  childCounts: childCountsOf(),
   pullRequestCount: sql<number>`(select count(*)::integer from ${taskPullRequest} where ${taskPullRequest.taskId} = ${task.id})`,
   dueOn: task.dueOn,
   version: task.version,
@@ -208,6 +207,11 @@ function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
     .select({
       ...taskColumns,
       outcomeId: reader ? shownTaskOutcome(db, reader) : taskColumns.outcomeId,
+      childCounts: childCountsOf(
+        reader
+          ? readsTeam(reader, sql`child.project_id`)
+          : sql`child.project_id = ${task.projectId}`,
+      ),
       ...(extra as Extra),
     })
     .from(task)
@@ -501,8 +505,18 @@ export async function lockTaskRows(
     .for(strength);
 }
 
-async function loadTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
-  return toLoaded(one(await tasksQuery(tx).where(eq(task.id, id))));
+async function loadTask(
+  tx: Transaction,
+  id: TaskId,
+  move?: { to: ProjectId; ids: readonly TaskId[] },
+): Promise<LoadedTask> {
+  const childCounts =
+    move &&
+    childCountsOf(
+      sql`(child.project_id = ${move.to} or ${inArray(sql`child.id`, [...move.ids])})`,
+    );
+  const query = tasksQuery(tx, childCounts && { childCounts });
+  return toLoaded(one(await query.where(eq(task.id, id))));
 }
 
 async function lockTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
@@ -951,7 +965,7 @@ async function moveSubTasks(
 ): Promise<NewEvent[]> {
   const events: NewEvent[] = [];
   for (const id of ids) {
-    const before = await loadTask(tx, id);
+    const before = await loadTask(tx, id, { to: destinationId, ids });
     const place = await allocatePlace(tx, destinationId);
     events.push(
       ...(await writeTaskOrThrow(
@@ -1159,7 +1173,11 @@ export async function updateTask(
     );
     return { refusal: { problem: "precondition-failed", version } };
   }
-  const before = await loadTask(tx, located.id);
+  const before = await loadTask(
+    tx,
+    located.id,
+    moves ? { to: target, ids: subTasks } : undefined,
+  );
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
@@ -1994,7 +2012,6 @@ export async function taskPage(
     db,
     {
       ...(query.rowContext && {
-        childCounts: childCountsOf(readsTeam(caller, sql`child.project_id`)),
         parentIdentifier: sql<
           string | null
         >`(select parent_team.key || '-' || parent.number from ${task} as parent join ${project} as parent_team on parent_team.id = parent.project_id where parent.id = ${task.parentId} and ${readsTeam(caller, sql`parent.project_id`)})`,
