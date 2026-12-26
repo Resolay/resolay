@@ -50,6 +50,7 @@ import {
   listStatusesRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
+  listTemplatesRoute,
   listTokensRoute,
   listUsersRoute,
   listViewPreferencesRoute,
@@ -404,6 +405,18 @@ const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
   refetchInterval: () => (navigator.onLine ? 30_000 : false),
   refetchOnReconnect: "always" as const,
 });
+
+export function templatesQuery(team: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", team, "templates"],
+    staleTime: 0,
+    ...readAgain(
+      async ({ signal }) =>
+        (await api.request(listTemplatesRoute, { query: { team }, signal }))
+          .data,
+    ),
+  });
+}
 
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({

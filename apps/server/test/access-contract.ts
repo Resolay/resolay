@@ -29,6 +29,7 @@ import {
   SamlIdentityProvider,
   SavedView,
   Scope,
+  TaskTemplate,
   User,
   ViewPreferences,
   WebhookWithSecret,
@@ -484,6 +485,10 @@ export const accessContract = defineAccessContract({
     "post /api/v1/me/push-subscriptions/test",
     sessionWriteTasks,
   ),
+  listTemplates: operation("get /api/v1/templates", read),
+  createTemplate: operation("post /api/v1/templates", writeTasks),
+  updateTemplate: operation("patch /api/v1/templates/{id}", writeTasks),
+  deleteTemplate: operation("delete /api/v1/templates/{id}", writeTasks),
   listViews: operation("get /api/v1/views", read),
   createView: operation("post /api/v1/views", writeTasks),
   getView: operation("get /api/v1/views/{id}", read),
@@ -873,6 +878,16 @@ async function seedAccessResources(
     await setMember(workspace, project.key, recipient.id);
   }
   await setMember(workspace, project.key, agent.id, "admin");
+  const template = await create(
+    "/api/v1/templates",
+    { name: "Edit", teamId: project.id },
+    TaskTemplate,
+  );
+  const templateToDelete = await create(
+    "/api/v1/templates",
+    { name: "Delete", teamId: project.id },
+    TaskTemplate,
+  );
   const savedView = await create(
     "/api/v1/views",
     { name: "Access", teamId: project.id, shared: true },
@@ -1223,6 +1238,8 @@ async function seedAccessResources(
     agentCredential,
     managedToken,
     project,
+    template,
+    templateToDelete,
     savedView,
     savedViewToDelete,
     outcome,
@@ -1767,6 +1784,14 @@ function requestFixtures(
     createPushSubscription: { body: r.pushBody },
     deletePushSubscription: { params: { id: r.push.id } },
     testPushSubscriptions: {},
+    listTemplates: { query: { team: r.project.key } },
+    createTemplate: { body: { teamId: projectId, name: "Review" } },
+    updateTemplate: {
+      params: { id: r.template.id },
+      headers: {},
+      body: { title: "Review" },
+    },
+    deleteTemplate: { params: { id: r.templateToDelete.id }, headers: {} },
     listViews: { query: {} },
     createView: { headers: {}, body: { name: "Probe", teamId: projectId } },
     getView: { params: { id: r.savedView.id } },

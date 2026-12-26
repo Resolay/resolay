@@ -37,6 +37,7 @@ import {
   type TaskChangeId,
   type TaskChanges,
   type TaskId,
+  type TaskTemplate,
   TeamViewType,
   TeamVisibility,
   type ViewCondition,
@@ -1660,6 +1661,22 @@ export const viewPreferences = pgTable(
       .nullsNotDistinct(),
     index("view_preferences_user").on(table.userId),
   ],
+);
+
+export const template = pgTable(
+  "task_template",
+  {
+    id: uuidv7().primaryKey().$type<TaskTemplate["id"]>(),
+    teamId: uuid()
+      .notNull()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    name: text().notNull(),
+    title: text().notNull(),
+    description: text().notNull(),
+    version: integer().notNull().default(1),
+  },
+  (t) => [unique("task_template_name").on(t.teamId, t.name)],
 );
 
 export const savedView = pgTable(

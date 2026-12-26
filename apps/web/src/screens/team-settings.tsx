@@ -4,9 +4,11 @@ import {
   createLabelRoute,
   createProjectChatIntegrationRoute,
   createStatusRoute,
+  createTemplateRoute,
   defaultStatusColors,
   deleteLabelRoute,
   deleteStatusRoute,
+  deleteTemplateRoute,
   type Project,
   type ProjectId,
   type ProjectRole,
@@ -15,9 +17,12 @@ import {
   type Status,
   StatusType,
   setProjectMemberRoute,
+  type TaskTemplate,
+  TemplateFields,
   updateLabelRoute,
   updateProjectRoute,
   updateStatusRoute,
+  updateTemplateRoute,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
@@ -41,6 +46,7 @@ import {
   projectChatIntegrationsQuery,
   projectsQuery,
   statusesQuery,
+  templatesQuery,
   webhooksQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
@@ -130,6 +136,7 @@ const sections = [
     title: "Pull requests",
     Content: PullRequestStatusFields,
   },
+  { id: "templates", title: "Templates", Content: Templates },
   { id: "labels", title: "Labels", Content: Labels },
   { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },
   { id: "webhooks", title: "Webhooks", Content: TeamWebhooksSection },
@@ -925,6 +932,91 @@ function Labels({ project }: { project: Project }) {
           <ErrorAlert error={createGroup.error} />
         </div>
       </form>
+    </Section>
+  );
+}
+
+function Templates({ project }: { project: Project }) {
+  const { data } = useSuspenseQuery(templatesQuery(project.key));
+  const [editing, setEditing] = useState<TaskTemplate | null>();
+  const save = useSettingsWrite(project, async (form: FormData | null) => {
+    const body = form && TemplateFields.parse(Object.fromEntries(form));
+    if (!editing && body)
+      return api.request(createTemplateRoute, {
+        body: { ...body, teamId: project.id },
+      });
+    if (!editing) return;
+    const params = { id: editing.id };
+    const headers = { "if-match": `"${editing.version}"` };
+    return body
+      ? api.request(updateTemplateRoute, { params, headers, body })
+      : api.request(deleteTemplateRoute, { params, headers });
+  });
+  const close = () => {
+    setEditing(undefined);
+    save.reset();
+  };
+  const submit = (form: FormData | null) =>
+    save.mutate(form, { onSuccess: close });
+  function remove() {
+    if (editing && window.confirm(`Delete ${editing.name}?`)) submit(null);
+  }
+  const field = (name: keyof typeof TemplateFields.shape) => ({
+    name,
+    defaultValue: editing?.[name],
+    maxLength: TemplateFields.shape[name].maxLength ?? undefined,
+  });
+  const disabled = save.isPending;
+  return (
+    <Section title="Templates">
+      <ul className={rows}>
+        {data.map((t) => (
+          <li key={t.id} className={row}>
+            <span className="mr-auto truncate">{t.name}</span>
+            <Button variant="ghost" onClick={() => setEditing(t)}>
+              Edit
+            </Button>
+          </li>
+        ))}
+        <li className={row}>
+          <Button onClick={() => setEditing(null)} disabled={data.length >= 50}>
+            New
+          </Button>
+        </li>
+      </ul>
+      <Dialog open={editing !== undefined} onOpenChange={close}>
+        <DialogContent title={editing ? "Edit template" : "New template"}>
+          <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit(new FormData(event.currentTarget));
+            }}
+          >
+            <TextField label="Name" required {...field("name")} />
+            <TextField label="Title" {...field("title")} />
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Description
+              <textarea
+                className="min-h-32 rounded-md border border-field-boundary bg-surface p-2 text-sm font-normal"
+                {...field("description")}
+              />
+            </label>
+            <ErrorAlert error={save.error} />
+            <div className="flex justify-end gap-2">
+              {editing && (
+                <Button disabled={disabled} onClick={remove}>
+                  Delete
+                </Button>
+              )}
+              <Button onClick={close}>Cancel</Button>
+              <Button type="submit" disabled={disabled} variant="primary">
+                Save
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </Section>
   );
 }

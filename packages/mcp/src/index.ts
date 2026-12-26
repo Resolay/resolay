@@ -35,6 +35,7 @@ import {
   listStatusesRoute,
   listTasksRoute,
   listTeamsRoute,
+  listTemplatesRoute,
   listViewsRoute,
   meRoute,
   OutcomeListQuery,
@@ -91,6 +92,7 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
 const strictReadTools = new Set<ToolName>([
   "list_outcomes",
   "get_outcome",
+  "list_templates",
   "list_views",
 ]);
 
@@ -200,6 +202,7 @@ const toolScopes = {
   list_outcomes: "read",
   get_outcome: "read",
   save_outcome: "tasks:write",
+  list_templates: "read",
   list_views: "read",
   list_task_statuses: "read",
   get_task_status: "read",
@@ -581,6 +584,16 @@ export function createMcpServer(
         }),
       );
     },
+  );
+
+  register(
+    "list_templates",
+    {
+      description:
+        "List a team's task templates by team key. Copy the title and description into save_task and fill in any missing title.",
+      inputSchema: listTemplatesRoute.request.query.strict(),
+    },
+    (query) => answer(() => client.request(listTemplatesRoute, { query })),
   );
 
   register(

@@ -181,6 +181,7 @@ import {
   updateTaskRoute,
 } from "./tasks.ts";
 import { documentTeamAliases } from "./team-openapi.ts";
+import * as templates from "./templates.ts";
 import {
   disableTotpRoute,
   enableTotpRoute,
@@ -440,6 +441,10 @@ export const contractRoutes = [
   createViewPreferencesRoute,
   updateViewPreferencesRoute,
   deleteViewPreferencesRoute,
+  templates.listTemplatesRoute,
+  templates.createTemplateRoute,
+  templates.updateTemplateRoute,
+  templates.deleteTemplateRoute,
   listViewsRoute,
   createViewRoute,
   getViewRoute,

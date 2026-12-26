@@ -29,6 +29,7 @@ export * from "./statuses.ts";
 export * from "./tasks.ts";
 export * from "./team-input.ts";
 export * from "./team-response.ts";
+export * from "./templates.ts";
 export * from "./tokens.ts";
 export * from "./totp.ts";
 export * from "./users.ts";

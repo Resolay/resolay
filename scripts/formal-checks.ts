@@ -237,6 +237,10 @@ export const inventory = {
       "titlesAreSavedInTheOrderTyped",
     ],
   },
+  templates: {
+    actions: ["requestTemplate", "commitTemplate"],
+    invariants: ["teamHasRoom"],
+  },
   "label-writes": {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
@@ -706,6 +710,10 @@ export const checks = {
     inventory: inventory["sub-task-queue"],
     minimumStates: 400,
     singleWorker: true,
+  },
+  "formal/templates.tla.ts": {
+    inventory: inventory.templates,
+    minimumStates: 5,
   },
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
@@ -1399,6 +1407,12 @@ export const checks = {
     "laterLabelsStay",
     "addLabel(*) send readLatest retry",
     valueIs("labels", 1),
+  ),
+  "formal/mutants/templates-before-lock.tla.ts": mutant(
+    "templates",
+    "teamHasRoom",
+    "requestTemplate requestTemplate commitTemplate commitTemplate",
+    valueIs("count", 51),
   ),
   "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
     "label-writes",

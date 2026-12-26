@@ -52,6 +52,7 @@ import { registerSamlRoutes } from "./routes/saml.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
 import { registerTaskRoutes } from "./routes/tasks.ts";
+import { registerTemplateRoutes } from "./routes/templates.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerTotpRoutes } from "./routes/totp.ts";
 import { registerUserRoutes } from "./routes/users.ts";
@@ -171,6 +172,7 @@ export function createApp(dependencies: AppDependencies) {
   registerNotificationRoutes(app, dependencies);
   registerPushSubscriptionRoutes(app, dependencies);
   registerViewPreferencesRoutes(app, dependencies);
+  registerTemplateRoutes(app, dependencies);
   registerViewRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerSamlRoutes(app, dependencies);

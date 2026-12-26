@@ -128,6 +128,7 @@ export function CommandPalette({
   title = "Command menu",
   groups,
   views = [],
+  templates = [],
   teamKey,
   onOpenTask,
   onCloseAutoFocus,
@@ -135,6 +136,7 @@ export function CommandPalette({
   title?: string;
   groups: () => CommandGroup[];
   views?: Command[];
+  templates?: Command[];
   teamKey?: ProjectKey | undefined;
   onOpenTask: (identifier: TaskIdentifier) => void;
   onCloseAutoFocus: (event: Event) => void;
@@ -151,7 +153,11 @@ export function CommandPalette({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
   }).flatMap(({ data }) => data ?? []);
 
-  const listed = [...commands, { label: "Views", commands: views }];
+  const listed = [
+    ...commands,
+    { label: "Templates", commands: templates },
+    { label: "Views", commands: views },
+  ];
   const matches = matchingCommands(listed, query).map(
     ({ label, commands, afterTasks }) => ({
       label,

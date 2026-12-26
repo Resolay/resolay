@@ -35,7 +35,7 @@ import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { ComposeIcon, MenuIcon, TeamTile } from "../ui/icons.tsx";
 import { ShortcutHelpDialog } from "../ui/shortcut-help.tsx";
-import { TaskComposeDialog } from "../ui/task-compose-dialog.tsx";
+import { TaskComposeDialog, useTemplates } from "../ui/task-compose-dialog.tsx";
 import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
 import { TeamCreateDialog } from "./team-create-dialog.tsx";
 
@@ -45,7 +45,7 @@ type Overlay =
   | { kind: "shortcutHelp" }
   | { kind: "outcomeCreate"; teamId: ProjectId | undefined }
   | { kind: "teamCreate" }
-  | { kind: "composer"; context: ComposeContext | null };
+  | { kind: "composer" | "template"; context: ComposeContext | null };
 
 type PageCommand = Omit<Command, "icon" | "run"> & {
   run: (invoker: HTMLElement | null) => void | Promise<void>;
@@ -178,6 +178,14 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
+  const templates: Command[] = [];
+  if (useTemplates(overlay.kind === "commandMenu", pageContext()))
+    templates.push({
+      id: "from-template",
+      label: "New task from template…",
+      icon: <ComposeIcon />,
+      run: () => show({ kind: "template", context: pageContext() }),
+    });
   const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
   function show(next: Overlay, opener?: HTMLElement | null) {
@@ -468,6 +476,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <CommandPalette
             groups={commandGroups}
             views={viewCommands}
+            templates={templates}
             teamKey={searchTeam()}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
@@ -494,9 +503,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
             onCancel={() => close()}
             onCloseAutoFocus={settleFocus}
           />
-        ) : overlay.kind === "composer" ? (
+        ) : "context" in overlay ? (
           <TaskComposeDialog
             context={overlay.context}
+            fromTemplate={overlay.kind === "template"}
             onCreated={(identifier) =>
               close({
                 kind: "ranPageCommand",

@@ -41,6 +41,7 @@ import {
   projectById,
   projectsQuery,
   statusesQuery,
+  templatesQuery,
 } from "../api.ts";
 import {
   type ComposeContext,
@@ -68,10 +69,17 @@ import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { useMentionSource } from "./markdown.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
+import {
+  focusMenuStart,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { TextField } from "./text-field.tsx";
+import { useOnline } from "./use-online.ts";
 
 function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   return new Set(
@@ -116,17 +124,33 @@ function openingDraft(
   return isKept ? draft : { ...draft, start: filter, filter };
 }
 
+export function useTemplates(open: boolean, context: ComposeContext | null) {
+  const client = useQueryClient();
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: teams } = useSuspenseQuery(projectsQuery);
+  const id =
+    useOnline() &&
+    open &&
+    openingDraft(client, me.id, teams, context).projectId;
+  const [list] = useQueries({
+    queries: teams.filter((t) => t.id === id).map((t) => templatesQuery(t.key)),
+  });
+  return list?.isSuccess && list.data.length;
+}
+
 const unavailableAssignee = "Choose another assignee or No assignee.";
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
 
 export function TaskComposeDialog({
   context,
+  fromTemplate,
   onCreated,
   onDiscard,
   onCloseAutoFocus,
 }: {
   context: ComposeContext | null;
+  fromTemplate: boolean;
   onCreated: (identifier: string) => void;
   onDiscard: () => void;
   onCloseAutoFocus: (event: Event) => void;
@@ -173,6 +197,12 @@ export function TaskComposeDialog({
   const [teamLabels] = useQueries({
     queries: selectedTeams.map(({ key }) => labelsQuery(key)),
   });
+  const online = useOnline();
+  const [templates] = useQueries({
+    queries: online ? selectedTeams.map(({ key }) => templatesQuery(key)) : [],
+  });
+  const [revision, setRevision] = useState(0);
+  const hasText = draft.title || draft.description;
   const labels = teamLabels?.data ?? [];
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
@@ -458,7 +488,7 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField("title");
+        if (!fromTemplate) focusField("title");
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
@@ -551,7 +581,7 @@ export function TaskComposeDialog({
               error={problems.title}
             />
           </div>
-          <div key={created} data-field="description">
+          <div key={`${created}-${revision}`} data-field="description">
             <Suspense fallback={<div className="min-h-24" />}>
               {project === null ? (
                 <DescriptionEditor
@@ -574,6 +604,30 @@ export function TaskComposeDialog({
             </Suspense>
           </div>
           <div className="flex flex-wrap items-start gap-2">
+            {templates?.isSuccess && templates.data.length > 0 && (
+              <Menu defaultOpen={fromTemplate && !revision && !created}>
+                <MenuTrigger asChild>
+                  <Button disabled={create.isPending}>Template</Button>
+                </MenuTrigger>
+                <MenuContent align="start">
+                  {templates.data.map((item, index) => (
+                    <MenuItem
+                      key={item.id}
+                      ref={index === 0 ? focusMenuStart : undefined}
+                      onSelect={() => {
+                        const prompt = "Replace the title and description?";
+                        if (hasText && !window.confirm(prompt)) return;
+                        const { title, description } = item;
+                        edit({ title, description });
+                        setRevision((v) => v + 1);
+                      }}
+                    >
+                      <span className="truncate">{item.name}</span>
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            )}
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
