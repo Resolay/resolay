@@ -85,7 +85,7 @@ export function StatusTime({ row, ...place }: Place & { row: Row }) {
   return <Since {...place} {...{ at: task.statusSince, who, spoken }} />;
 }
 
-function Total({ past, since }: StatusTotal) {
+export function Total({ past, since }: Omit<StatusTotal, "statusId">) {
   const shown = useSyncExternalStore(everyTenSeconds, () =>
     elapsed(past + (since ? millisecondsSince(since) : 0)),
   );

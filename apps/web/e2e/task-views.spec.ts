@@ -1918,7 +1918,7 @@ test("each My tasks tab has its own Display options without a layout, saved for 
   const urgent = await newTask(api, project, `Call the plumber ${suffix()}`, {
     priority: 1,
     assigneeId: reader.user.id,
-    statusId: status("Todo"),
+    statusId: status("Backlog"),
   });
   const finished = await newTask(api, project, `Pay the bill ${suffix()}`, {
     assigneeId: reader.user.id,
