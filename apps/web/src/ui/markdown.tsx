@@ -64,7 +64,9 @@ export type MarkdownEditorHandle = {
 };
 
 export type MarkdownEditorProps = {
-  label: { "aria-label": string } | { "aria-labelledby": string };
+  label:
+    | { "aria-label": string }
+    | { "aria-labelledby": string; "aria-describedby"?: string };
   defaultValue: string;
   mentions: MentionSource;
   placeholder?: string;

@@ -40,12 +40,17 @@ export function SelectField({
 export function MarkdownField({
   label,
   error,
+  hint,
   name,
   defaultValue = "",
   onChange,
   ...editor
 }: Omit<MarkdownEditorProps, "label" | "defaultValue" | "invalid"> &
-  Labelled & { name?: string; defaultValue?: string }) {
+  Labelled & {
+    name?: string;
+    defaultValue?: string;
+    hint?: string | false | undefined;
+  }) {
   const id = useId();
   const [value, setValue] = useState(defaultValue);
   return (
@@ -54,7 +59,10 @@ export function MarkdownField({
         {label}
       </span>
       <MarkdownEditor
-        label={{ "aria-labelledby": `${id}-label` }}
+        label={{
+          "aria-labelledby": `${id}-label`,
+          "aria-describedby": `${id}-hint`,
+        }}
         defaultValue={defaultValue}
         invalid={error !== undefined}
         onChange={(markdown) => {
@@ -63,6 +71,9 @@ export function MarkdownField({
         }}
         {...editor}
       />
+      <p id={`${id}-hint`} className="text-xs text-ink-muted empty:hidden">
+        {hint}
+      </p>
       {name === undefined ? null : (
         <input type="hidden" name={name} value={value} />
       )}

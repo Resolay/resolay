@@ -245,6 +245,15 @@ export function parseMarkdown(markdown: string): Node {
   return parser.parse(markdown);
 }
 
+export function mentions(markdown: string, handle: string): boolean {
+  if (!markdown.toLowerCase().includes(`@${handle}`)) return false;
+  let found = false;
+  parseMarkdown(markdown).descendants(({ type, attrs }) => {
+    found ||= type === nodes.mention && attrs.handle.toLowerCase() === handle;
+  });
+  return found;
+}
+
 const checkbox = (item: Node | null): string =>
   item === null || item.attrs.checked === null
     ? ""

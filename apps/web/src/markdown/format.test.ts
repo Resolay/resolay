@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { type Command, EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, test } from "vitest";
 import { corpus } from "./corpus/index.ts";
-import { parseMarkdown, serializeMarkdown } from "./format.ts";
+import { mentions, parseMarkdown, serializeMarkdown } from "./format.ts";
 import { marks, nodes, schema } from "./schema.ts";
 
 const paragraph = (...content: Node[]) =>
@@ -395,4 +395,13 @@ test("an underscore typed after an escaped one in inline code is plain text", ()
   const typedWithoutCode = state.apply(state.tr.insertText("_", 6)).doc;
   expect(doc.toJSON()).toEqual(typedWithoutCode.toJSON());
   expect(serverMentions(serializeMarkdown(doc))).toEqual(["ada"]);
+});
+
+test.each([
+  ["Ready, @Mira?", true],
+  ["Ready, @mira-two?", false],
+  ["Run `notify @mira`.", false],
+  ["Ready, Mira?", false],
+])("whether %s mentions mira is %s", (markdown, expected) => {
+  expect(mentions(markdown, "mira")).toBe(expected);
 });
