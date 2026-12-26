@@ -178,13 +178,17 @@ test("a pending create closes suggestions and keeps checklist edits out of the d
     .toEqual(["- [ ] Check the roots\n\n/", "- [ ] Check the roots\n\n/"]);
 });
 
-test("a second due date change or clear waits for the first save from the same page", async ({
+test("due date edits and a clear queue behind a save, even with a priority change between dates", async ({
   page,
 }) => {
   const { api, project } = await newTeam();
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
-  for (const dueOn of ["2028-03-03", null]) {
+  for (const [dueOn, changePriority] of [
+    ["2028-03-03", false],
+    [null, false],
+    ["2028-03-03", true],
+  ] as const) {
     const { task } = await api.request(createTaskRoute, {
       body: {
         projectId: project.id,
@@ -215,6 +219,10 @@ test("a second due date change or clear waits for the first save from the same p
     await date.press("Enter");
     await saved.promise;
     try {
+      if (changePriority) {
+        await page.getByRole("button", { name: /^Priority:/ }).press("Enter");
+        await page.getByRole("menuitem", { name: "High", exact: true }).click();
+      }
       if (dueOn === null) {
         await page
           .getByRole("button", { name: "Clear due date" })
@@ -231,9 +239,9 @@ test("a second due date change or clear waits for the first save from the same p
       .soft(trigger)
       .toHaveText(dueOn === null ? "No due date" : /Mar 3/);
     await expect.soft(page.getByRole("alert")).toHaveCount(0);
-    expect
-      .soft((await api.request(getTaskRoute, { params, query: {} })).dueOn)
-      .toBe(dueOn);
+    const stored = await api.request(getTaskRoute, { params, query: {} });
+    expect.soft(stored.dueOn).toBe(dueOn);
+    if (changePriority) expect(stored.priority).toBe(2);
   }
 });
 
