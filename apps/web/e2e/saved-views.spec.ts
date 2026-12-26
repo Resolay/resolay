@@ -468,13 +468,13 @@ test("the list of views and an open command menu follow changes of other people,
   });
   await page.context().setOffline(true);
   await page.waitForFunction(() => !navigator.onLine);
-  await page.clock.runFor(60_000);
-  const before = asked.length;
   await page.clock.runFor(120_000);
-  expect(asked).toHaveLength(before);
+  expect(asked).toEqual([]);
+  await expect(page.getByText("No views yet.")).toBeVisible();
   await share(true);
   await page.context().setOffline(false);
   await expect(link).toBeVisible();
+  expect(asked).toHaveLength(1);
 });
 
 const notFound = "This view does not exist, or you cannot open it.";
