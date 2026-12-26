@@ -443,6 +443,7 @@ for (const width of [1280, 390])
       { taskGrouping: "statusType", viewOrdering: "priority" },
       { taskGrouping: "priority", orderByTimeInStatus: true },
       { taskGrouping: "none", viewOrdering: "dateCreated" },
+      { taskGrouping: "holder" },
     ]) {
       await display({ showCompletedTasks: "all", ...preferences });
       await page.reload();
@@ -454,6 +455,13 @@ for (const width of [1280, 390])
       await expect(rows(page)).toHaveCount(5);
       for (const task of below) await expect(row(task)).toHaveCount(1);
       await expect(row(archived)).toHaveCount(0);
+      if (preferences.taskGrouping === "holder")
+        await expect(
+          page.getByRole("region", {
+            name: reader.user.displayName,
+            exact: true,
+          }),
+        ).toContainText(backlog.title);
     }
     await expectNoHorizontalScroll(page);
     await display({ showCompletedTasks: "none", taskGrouping: "statusType" });

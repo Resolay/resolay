@@ -285,6 +285,7 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | ---------- | ------------------------------------------------------------------------------------ |
 | `status`   | IDs of the team's statuses                                                           |
 | `assignee` | IDs of people and agents, `me` for whoever reads the view, `none`                    |
+| `holder`   | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
 | `priority` | `"0"` to `"4"`                                                                       |
 | `label`    | IDs of labels of the team or the workspace, `none`                                   |
 | `due`      | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |

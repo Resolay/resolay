@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { actorsQuery, api, meQuery } from "../api.ts";
+import { setAppearance } from "../appearance.ts";
 import { fieldErrors } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
 import { SelectField } from "../ui/fields.tsx";
@@ -77,21 +78,9 @@ export function PreferencesScreen() {
           subscribe,
           () => document.documentElement.dataset.appearance,
         )}
-        onChange={(event) => {
-          const { value } = event.currentTarget;
-          try {
-            localStorage.setItem("resolay.appearance", value);
-            setAppearanceSaved(true);
-          } catch {
-            setAppearanceSaved(false);
-          }
-          dispatchEvent(
-            new StorageEvent("storage", {
-              key: "resolay.appearance",
-              newValue: value,
-            }),
-          );
-        }}
+        onChange={(event) =>
+          setAppearanceSaved(setAppearance(event.currentTarget.value))
+        }
       >
         <option value="system">Same as the system</option>
         <option value="light">Light</option>

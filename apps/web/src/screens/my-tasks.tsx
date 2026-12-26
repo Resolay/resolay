@@ -23,6 +23,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  everyActorQuery,
   meQuery,
   myTasksQuery,
   projectsQuery,
@@ -218,6 +219,8 @@ function MyTasksResults({
   display: Display;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const queries = display.taskGrouping === "holder" ? [everyActorQuery] : [];
+  const [actors] = useSuspenseQueries({ queries });
   const { data: tasks } = useSuspenseQuery(myTasksQuery(view, display));
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const statuses = useSuspenseQueries({
@@ -236,6 +239,7 @@ function MyTasksResults({
     groupRows(some, display.taskGrouping, {
       statuses,
       activityDate: localActivityDate,
+      assignee: { me: me.id, actors: actors?.data ?? [] },
     });
   const groups = withoutEmptyGroups(
     myTasksViews[view].viewType === "myTasks"

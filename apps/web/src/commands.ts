@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 export type Command = {
   id: string;
   label: string;
+  keywords?: string;
   icon: ReactNode;
   shortcut?: string;
   run: () => void;
@@ -60,7 +61,8 @@ export function matchingCommands(
     .map((group) => ({
       ...group,
       commands: group.commands.filter((command) => {
-        const label = command.label.toLowerCase();
+        const label =
+          `${command.label} ${command.keywords ?? ""}`.toLowerCase();
         return words.every((word) => label.includes(word));
       }),
     }))

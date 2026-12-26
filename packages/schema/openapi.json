@@ -344,6 +344,49 @@
                 "field": {
                   "type": "string",
                   "enum": [
+                    "holder"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "me",
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
                     "priority"
                   ]
                 },
@@ -6836,6 +6879,7 @@
               "statusType",
               "priority",
               "assignee",
+              "holder",
               "activityDate",
               "none"
             ]
@@ -6931,6 +6975,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7034,6 +7079,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7137,6 +7183,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7232,6 +7279,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7313,6 +7361,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7394,6 +7443,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7476,6 +7526,7 @@
                       "statusType",
                       "priority",
                       "activityDate",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7561,6 +7612,7 @@
                   "statusType",
                   "priority",
                   "assignee",
+                  "holder",
                   "activityDate",
                   "none"
                 ]
@@ -7755,6 +7807,7 @@
               "status",
               "priority",
               "assignee",
+              "holder",
               "none"
             ],
             "default": "status"
@@ -7850,6 +7903,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
@@ -7972,6 +8026,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
