@@ -69,6 +69,7 @@ export async function expectStalledWorkerLeavesLaterDeliveryIntact(
   };
   deps.db.transaction = async (work, config) => {
     const isRenewal = renewing;
+    renewing = false;
     const result = await transaction(work, config);
     if (isRenewal && !stalled) {
       stalled = true;
