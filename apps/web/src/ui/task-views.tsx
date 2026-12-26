@@ -30,7 +30,7 @@ import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
-import { UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
+import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
 import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
 import type {
@@ -71,6 +71,7 @@ export type TaskWrite = {
   change: (tasks: ListedTask[], body: TaskChange) => Promise<Set<string>>;
   problem: string | null;
   followFocus: (task: ListedTask) => void;
+  movedByKey: (task: ListedTask) => boolean;
 };
 
 function focusIsLost(): boolean {
@@ -127,10 +128,11 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
     region.current?.contains(row) &&
     row?.querySelector("a[data-row]")?.getAttribute("href");
   useLayoutEffect(() => {
-    if (focused && focusIsLost())
-      region.current
-        ?.querySelector<HTMLElement>(`a[href="${focused}"]`)
-        ?.focus({ preventScroll: true });
+    if (!focused || !focusIsLost()) return;
+    const same = `a[href="${focused}"]`;
+    const link = region.current?.querySelector<HTMLElement>(same);
+    link?.focus({ preventScroll: true });
+    if (link?.matches("[data-moved-by-key]")) showRow(link);
   });
 }
 
@@ -153,6 +155,21 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const written = useRef(
     new Map<string, Partial<Task> & { version: number }>(),
   );
+  const pressed = useRef(false);
+  const keyed = useRef(new Map<string, number>());
+  useEffect(() => {
+    const ended = new AbortController();
+    const options = { capture: true, passive: true, signal: ended.signal };
+    const note = (event: Event) => {
+      const key = event instanceof KeyboardEvent ? event.key : "";
+      pressed.current = key !== "";
+      if (/^($|Page|Home|End|Arrow| )/.test(key)) keyed.current = new Map();
+    };
+    for (const type of ["keydown", "pointerdown", "touchmove", "wheel"])
+      document.addEventListener(type, note, options);
+    return () => ended.abort();
+  }, []);
+  const movedByKey = (t: ListedTask) => keyed.current.get(t.id) === t.version;
   const followingFocus = useRef<MutationObserver | null>(null);
   const followFocus = (task: ListedTask, heading = pageHeading()) => {
     followingFocus.current?.disconnect();
@@ -162,6 +179,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
     const heading = pageHeading();
+    const byKey = pressed.current ? keyed.current : null;
     const changed = new Set<string>();
     const reasons = new Set<string>();
     const done: Written[] = [];
@@ -180,6 +198,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const cleared = fields.assigneeId === seen.delegateId;
       const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
       written.current.set(task.id, { ...kept, version: saved.version });
+      byKey?.set(task.id, saved.version);
       changed.add(task.id);
       done.push({ before: seen, saved });
       showSavedTask(queryClient, saved, session, task);
@@ -198,12 +217,13 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       notice?.record(body, writing, tasks.length > 1);
     await writing;
     if (!session?.isCurrent()) return changed;
-    setProblem(notChanged(tasks, changed, reasons));
+    const refused = notChanged(tasks, changed, reasons);
+    if (refused) setProblem(refused);
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     if (tasks[0] && session.isCurrent()) followFocus(tasks[0], heading);
     return changed;
   };
-  return { available, change, problem, followFocus };
+  return { available, change, problem, followFocus, movedByKey };
 }
 
 const pickerTrigger =
@@ -400,7 +420,7 @@ function Holder({
 }) {
   const actorName = useActorNames();
   if (!fields.fieldAssignee) return null;
-  if (holder === "name") {
+  if (holder === "name" && task.delegateId === null) {
     return (
       <span
         id={id}
@@ -410,13 +430,20 @@ function Holder({
       </span>
     );
   }
-  return task.delegateId === null ? null : (
+  if (task.delegateId === null) return null;
+  const name = delegatedToMe
+    ? "you"
+    : actorName(task.delegateId, "a former member");
+  return (
     <span
       id={id}
-      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? "max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48" : ""}`}
+      title={`Delegated to ${name}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
-      Delegated to{" "}
-      {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}
+      <span className="order-1 grow basis-16 overflow-hidden whitespace-pre">
+        Delegated to{" "}
+      </span>
+      <span className="max-w-full truncate">{name}</span>
     </span>
   );
 }
@@ -521,6 +548,7 @@ function TaskRow(item: ItemProps) {
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row
+        data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
@@ -597,6 +625,7 @@ function TaskCard(
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row
+        data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(props)}

@@ -19,6 +19,7 @@ import {
   listOutcomesRoute,
   listProjectsRoute,
   listTeamsRoute,
+  listViewsRoute,
   Me,
   Notification,
   page,
@@ -86,6 +87,7 @@ const toolFields = {
   list_outcomes: fieldsOf(listOutcomesRoute.request.query),
   get_outcome: ["id"],
   save_outcome: ["id", "version", ...fieldsOf(UpdateOutcome)],
+  list_views: fieldsOf(listViewsRoute.request.query),
   list_task_statuses: ["project", "team"],
   get_task_status: ["project", "team", "id", "name"],
   list_task_labels: fieldsOf(LabelScopeInput),
@@ -163,7 +165,7 @@ async function commentsOf(
 }
 
 describe("the MCP server", () => {
-  test("lists exactly the twenty-three tools", async () => {
+  test("lists exactly the twenty-four tools", async () => {
     const { mcp } = await team();
     const { tools } = await mcp.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
@@ -181,6 +183,7 @@ describe("the MCP server", () => {
         "list_outcomes",
         "get_outcome",
         "save_outcome",
+        "list_views",
         "list_task_statuses",
         "get_task_status",
         "list_task_labels",
@@ -292,6 +295,43 @@ describe("the MCP server", () => {
       (await call(mcp, "save_outcome", { id: own.id, name: "Missing version" }))
         .isError,
     ).toBe(true);
+  });
+
+  test("an agent finds a view with list_views and gets its tasks with list_tasks", async () => {
+    const { mcp, workspace, project, coder, asCoder } = await team();
+    for (const assigneeId of [coder.id, null])
+      await newTask(workspace, workspace.admin, {
+        projectId: project.id,
+        title: assigneeId ? "Mine" : "Free",
+        assigneeId,
+      });
+    const saved = await send(workspace.app, "POST", "/api/v1/views", {
+      as: workspace.admin,
+      body: {
+        teamId: project.id,
+        name: "My bugs",
+        shared: true,
+        filter: [{ field: "assignee", operator: "is", values: ["me"] }],
+      },
+    });
+    expect(saved.status, saved.text).toBe(201);
+    const { id } = saved.body as { id: string };
+    expect(answered(await call(mcp, "list_views", { team: "ENG" }))).toEqual({
+      data: [saved.body],
+      nextCursor: null,
+    });
+    const rest = await send(workspace.app, "GET", `/api/v1/tasks?view=${id}`, {
+      as: asCoder,
+    });
+    const tasks = answered(await call(mcp, "list_tasks", { view: id }));
+    expect(tasks).toEqual(rest.body);
+    expect(tasks).toMatchObject({
+      data: [{ title: "Mine" }],
+      view: { id, version: 1 },
+    });
+    const hidden = await call(mcp, "list_tasks", { view: randomUUID() });
+    expect(hidden.isError).toBe(true);
+    expect(jsonOf(hidden)).toMatchObject({ type: problemType("not-found") });
   });
 
   test("outcome tools make one settled request for valid input and none for invalid input", async () => {

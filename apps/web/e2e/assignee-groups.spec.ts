@@ -182,7 +182,7 @@ test("the list of a team groups by assignee from the keyboard, shows members wit
   await expect(headings(page)).toHaveText(filledHeadings(team));
   await expect(
     card(page, page.getByRole("main"), tasks.beas.identifier),
-  ).toContainText(reader.user.displayName);
+  ).toContainText("Delegated to you");
 
   const mark = card(
     page,

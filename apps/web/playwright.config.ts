@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { serverUrl } from "./e2e/instance.ts";
 import { unrecorded } from "./e2e/unrecorded.ts";
+import "../../scripts/clean-run-direct.ts";
 
 const firstRun = /first-run\.spec\.ts$/;
 const onEveryBrowser =

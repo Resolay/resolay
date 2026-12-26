@@ -81,7 +81,12 @@ declare module "@tanstack/react-router" {
   }
 }
 
-type Restore = { identifier: string; ready: () => boolean; clear: () => void };
+type Restore = {
+  identifier: string;
+  ready: () => boolean;
+  hasFocus: () => boolean;
+  clear: () => void;
+};
 type Notice = ReturnType<typeof useInboxUndo>["context"];
 export const UndoNotice = createContext<Notice | null>(null);
 type Change = { send: () => Promise<unknown>; undo?: Undo };
@@ -207,6 +212,11 @@ const wholeInbox = {
   lists: "Activity on tasks you're subscribed to shows up here.",
 };
 
+export function showRow(link: HTMLElement) {
+  for (const part of [link.closest("li"), link])
+    part?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function useRestoredRow(listRef: RefObject<HTMLElement | null>) {
   const restored = useContext(UndoNotice)?.restored;
   useEffect(() => {
@@ -219,6 +229,9 @@ export function useRestoredRow(listRef: RefObject<HTMLElement | null>) {
     if (target == null) return;
     restored.clear();
     if (target) target.focus();
+    const row = document.activeElement as HTMLElement;
+    if (told && restored.hasFocus() && listRef.current?.contains(row))
+      showRow(row);
   });
 }
 
@@ -561,10 +574,13 @@ export type CommandNotice = string | { step: Undo; error?: string };
 
 let told = false;
 const noteInput = ({ type }: Event) => {
-  told = type !== "pointerdown";
+  told = type === "keydown" || type === "drop";
 };
-for (const type of ["keydown", "drop", "pointerdown"])
-  globalThis.addEventListener?.(type, noteInput, true);
+for (const type of ["keydown", "drop", "pointerdown", "touchmove", "wheel"])
+  globalThis.addEventListener?.(type, noteInput, {
+    capture: true,
+    passive: true,
+  });
 
 export function useInboxUndo(
   message: CommandNotice | null,
@@ -614,6 +630,10 @@ export function useInboxUndo(
             start.active,
             start.active?.isConnected ? null : document.body,
           ].includes(document.activeElement),
+        hasFocus: () =>
+          start.active?.matches("a[data-row]") === true &&
+          start.active.getAttribute("href") ===
+            document.activeElement?.getAttribute("href"),
         clear: () => setRestored(null),
       });
     },
