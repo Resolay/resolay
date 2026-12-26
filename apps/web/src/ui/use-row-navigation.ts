@@ -14,16 +14,10 @@ const steps: Partial<Record<string, 1 | -1>> = {
 
 export type RowScope = "list" | "column";
 
-function rowsAround(
-  container: HTMLElement | null,
-  focused: HTMLElement | null,
-  scope: RowScope,
-): HTMLElement[] {
-  const region =
-    scope === "column"
-      ? (focused?.closest<HTMLElement>("[data-row-column]") ?? container)
-      : container;
-  return Array.from(region?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
+export function rowsAround(region: HTMLElement | null): HTMLElement[] {
+  return [
+    ...(region?.querySelectorAll<HTMLElement>("[data-row]") ?? []),
+  ].filter((row) => row.getClientRects().length > 0);
 }
 
 export function rowLinkAt<Row extends HTMLElement>(target: EventTarget | null) {
@@ -47,10 +41,12 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 
 export function useRowNavigation<List extends HTMLElement>(
   scope: RowScope = "list",
-  onExtend?: (rows: HTMLElement[]) => void,
+  onExtend?: (row: HTMLElement, from: HTMLElement) => void,
 ) {
   const listRef = useRef<List>(null);
-  const extend = useEffectEvent((rows: HTMLElement[]) => onExtend?.(rows));
+  const extend = useEffectEvent((row: HTMLElement, from: HTMLElement) =>
+    onExtend?.(row, from),
+  );
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const sideways =
@@ -77,7 +73,11 @@ export function useRowNavigation<List extends HTMLElement>(
           : null;
       const focused =
         active?.role === "checkbox" ? rowLinkAt<HTMLElement>(active) : active;
-      const rows = rowsAround(listRef.current, focused, scope);
+      const column =
+        scope === "column" &&
+        (!event.shiftKey || sideways) &&
+        focused?.closest<HTMLElement>("[data-row-column]");
+      const rows = rowsAround(column || listRef.current);
       const current = focused === null ? -1 : rows.indexOf(focused);
       if (current === -1 && arrow) return;
       const next =
@@ -89,7 +89,7 @@ export function useRowNavigation<List extends HTMLElement>(
       if (!row) return;
       event.preventDefault();
       row.focus();
-      if (event.shiftKey && focused && !sideways) extend([focused, row]);
+      if (event.shiftKey && focused && !sideways) extend(row, focused);
       if (sideways)
         row
           .closest("li")

@@ -105,20 +105,26 @@ for (const layout of ["list", "board"] as const)
     await page.keyboard.press("Shift+ArrowDown");
     await expect(linkOf(page, shown[1])).toBeFocused();
     await expectSelected(page, [shown[0], shown[1]]);
+    await page.keyboard.press("Shift+ArrowDown");
+    await expectSelected(page, shown.slice(0, 3));
+    await page.keyboard.press("Shift+ArrowUp");
+    await expectSelected(page, shown.slice(0, 2));
     await page.keyboard.press("x");
     await expectSelected(page, [shown[0]]);
     await linkOf(page, shown[3]).click({ modifiers: ["Shift"] });
     await expect(page).toHaveURL(new RegExp(`view=${layout}$`));
     expect(page.context().pages()).toHaveLength(1);
     expect(await page.evaluate<string>("String(getSelection())")).toBe("");
-    await expectSelected(page, [shown[0], shown[3]]);
+    await expectSelected(page, shown);
     if (layout === "list") {
       const box = page.getByRole("checkbox", {
         name: `Select ${shown[2]?.identifier}`,
       });
+      await box.click({ modifiers: ["Shift"] });
+      await expectSelected(page, shown.slice(0, 3));
       await box.click();
-      await expect(box).toBeChecked();
-      await expectSelected(page, [shown[0], shown[2], shown[3]]);
+      await expect(box).not.toBeChecked();
+      await expectSelected(page, shown.slice(0, 2));
       await page.keyboard.press("ArrowUp");
       await expect(linkOf(page, shown[1])).toBeFocused();
     }
@@ -135,6 +141,78 @@ for (const layout of ["list", "board"] as const)
     await bar(page).getByRole("button", { name: "Clear selection" }).click();
     await expectSelected(page, []);
     await expect(linkOf(page, shown[0])).toBeFocused();
+  });
+
+for (const layout of ["list", "board"] as const)
+  test(`a range crosses groups in a ${layout} and uses the rows left after a filter or archive`, async ({
+    page,
+  }) => {
+    const { api, project, me, newTasks } = await team();
+    const { data: statuses } = await api.request(listStatusesRoute, {
+      params: { key: project.key },
+    });
+    const statusId = (name: string) =>
+      statuses.find((s) => s.name === name)?.id;
+    const tasks = [
+      ...(await newTasks(2, { statusId: statusId("Todo") })),
+      ...(await newTasks(3, { statusId: statusId("Done") })),
+    ];
+    await signIn(page, me.credentials);
+    await openTeam(page, `/teams/${project.key}?view=${layout}`, tasks.length);
+    if (layout === "list") {
+      await page.getByRole("button", { name: "Display options" }).click();
+      await page
+        .getByRole("menuitemcheckbox", { name: "Show empty groups" })
+        .click();
+      await page.keyboard.press("Escape");
+    }
+    await expect(
+      page.getByRole("region", { name: "In Progress", exact: true }),
+    ).toBeVisible();
+    const shown = (
+      await links(page).evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute("href")),
+      )
+    ).map((href) =>
+      tasks.find(({ identifier }) => href === `/tasks/${identifier}`),
+    );
+    const first = shown[0];
+    const last = shown.at(-1);
+    if (!first || !last) throw new Error("Expected task links");
+    const shiftClick = (task: Task | undefined) =>
+      linkOf(page, task).click({ modifiers: ["Shift"] });
+
+    await shiftClick(last);
+    await shiftClick(first);
+    await expectSelected(page, shown);
+    await page.keyboard.press("Escape");
+    await expectSelected(page, []);
+    await linkOf(page, first).press("x");
+    await linkOf(page, last).press("x");
+    await page.keyboard.press("Shift+ArrowUp");
+    await page.keyboard.press("Shift+ArrowUp");
+    await page.keyboard.press("Shift+ArrowUp");
+    await expectSelected(page, shown);
+    await page.keyboard.press("Shift+ArrowDown");
+    await expectSelected(page, [first, ...shown.slice(2)]);
+
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Status" }).hover();
+    await page.getByRole("menuitemcheckbox", { name: "Todo" }).click();
+    await page.keyboard.press("Escape");
+    await expect(links(page)).toHaveCount(2);
+    await expectSelected(page, [first]);
+    await shiftClick(shown[1]);
+    await expectSelected(page, shown.slice(0, 2));
+    await api.request(archiveTaskRoute, {
+      params: { ref: shown[1]?.id ?? "" },
+    });
+    await expect(links(page)).toHaveCount(1);
+    await expectSelected(page, [first]);
+    await page.getByRole("button", { name: "Remove Status filter" }).click();
+    await expect(links(page)).toHaveCount(4);
+    await shiftClick(last);
+    await expectSelected(page, [first, ...shown.slice(2)]);
   });
 
 for (const layout of ["list", "board"] as const)
@@ -187,7 +265,7 @@ for (const layout of ["list", "board"] as const)
       expect(task).toMatchObject({ priority: 2, statusId: first?.statusId });
     expect(first?.statusId).not.toBe(tasks[0]?.statusId);
 
-    await linkOf(page, tasks[5]).click({ modifiers: ["Shift"] });
+    await linkOf(page, tasks[5]).press("x");
     await bar(page).getByRole("button", { name: "Archive" }).click();
     await expect(links(page)).toHaveCount(1);
     await expectSelected(page, []);
@@ -307,7 +385,7 @@ test("with tasks of two teams the bar offers Priority, and says why Status is no
   await expect(
     page.getByRole("button", { name: "Priority: Urgent" }),
   ).toHaveCount(2);
-  await linkOf(page, far).click({ modifiers: ["Shift"] });
+  await linkOf(page, far).press("x");
   await expect(status).toBeEnabled();
 });
 
@@ -786,8 +864,7 @@ test("a quick correction in a label group wins over the choice that still waits,
   for (const rows of [tasks.slice(1, 2), tasks.slice(2, 4)]) {
     const [near] = rows;
     if (rows.length > 1)
-      for (const task of rows)
-        await linkOf(page, task).click({ modifiers: ["Shift"] });
+      for (const task of rows) await linkOf(page, task).press("x");
     hold();
     await linkOf(page, near).focus();
     await page.keyboard.press("l");

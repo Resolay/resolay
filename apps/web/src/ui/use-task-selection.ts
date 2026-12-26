@@ -1,5 +1,5 @@
 import type { ListedTask } from "@resolay/schema";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   composing,
@@ -9,31 +9,60 @@ import {
 } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import type { TaskChange, TaskWrite } from "./task-views.tsx";
-import { rowLinkAt } from "./use-row-navigation.ts";
+import { rowLinkAt, rowsAround } from "./use-row-navigation.ts";
 
 export function rowAt(target: EventTarget | null, rows: TaskRowData[]) {
   const path = rowLinkAt<HTMLAnchorElement>(target)?.pathname;
   return rows.find(({ task }) => path === `/tasks/${task.identifier}`);
 }
 
-const idsOf = (rows: TaskRowData[]) => new Set(rows.map(({ task }) => task.id));
+const idsOf = (rows: TaskRowData[]) =>
+  new Set<string>(rows.map(({ task }) => task.id));
+
+type Range = { anchor: string; focus: string; base: ReadonlySet<string> };
 
 export function useTaskSelection(
   groups: TaskGroup<TaskRowData>[],
   followFocus: (task: ListedTask) => void,
 ) {
   const [ids, setIds] = useState<ReadonlySet<string> | null>(null);
+  const range = useRef<Range | null>(null);
   const every = groups.flatMap((group) => group.rows);
   const shown = every.filter(({ task }) => task.archivedAt === null);
   const rows = shown.filter(({ task }) => ids?.has(task.id));
-  if (ids && rows.length < ids.size) setIds(idsOf(rows));
-  const toggle = (id: string) =>
+  if (ids && rows.length < ids.size) {
+    const kept = idsOf(rows);
+    setIds(new Set([...ids].filter((id) => kept.has(id))));
+  }
+  const toggle = (id: string) => {
+    range.current = null;
     setIds((before) => new Set(before).symmetricDifference(new Set([id])));
-  const extend = (links: HTMLElement[]) => {
-    const added = links.flatMap((link) => rowAt(link, shown) ?? []);
-    setIds((before) => new Set(before).union(idsOf(added)));
+  };
+  const extend = (target: HTMLElement, from?: HTMLElement) => {
+    if (!from) getSelection()?.removeAllRanges();
+    const focus = rowLinkAt<HTMLElement>(target)?.dataset.row;
+    if (!focus) return;
+    const ordered = rowsAround(target.closest("[data-task-rows]"))
+      .map(({ dataset }) => dataset.row ?? "")
+      .filter(Boolean);
+    const start = from?.dataset.row;
+    const last = range.current;
+    const current = new Set(ids);
+    const continuing =
+      last && (!from || last.focus === start) && ordered.includes(last.anchor);
+    const anchor = continuing
+      ? last.anchor
+      : start || [...current].findLast((id) => ordered.includes(id)) || focus;
+    const base = continuing ? last.base.intersection(current) : current;
+    const a = ordered.indexOf(anchor);
+    const b = ordered.indexOf(focus);
+    range.current = { anchor, focus, base };
+    setIds(
+      base.union(new Set(ordered.slice(Math.min(a, b), Math.max(a, b) + 1))),
+    );
   };
   const clear = () => {
+    range.current = null;
     flushSync(() => setIds(new Set()));
     if (rows[0]) followFocus(rows[0].task);
   };
@@ -53,8 +82,10 @@ export function useTaskSelection(
       event.metaKey !== event.ctrlKey &&
       !(event.shiftKey || event.altKey);
     if (event.key === "Escape" && rows.length > 0) clear();
-    else if (all && rowAt(event.target, every)) setIds(idsOf(shown));
-    else if (row && shellKeyOf(event, singleKeyShortcutsOn) === "select")
+    else if (all && rowAt(event.target, every)) {
+      range.current = null;
+      setIds(idsOf(shown));
+    } else if (row && shellKeyOf(event, singleKeyShortcutsOn) === "select")
       toggle(row.task.id);
     else return;
     event.preventDefault();
