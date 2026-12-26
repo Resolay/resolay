@@ -16,7 +16,13 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type KeyboardEvent, useRef, useState } from "react";
+import {
+  createContext,
+  type KeyboardEvent,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import {
   api,
@@ -65,16 +71,29 @@ export function ParentLink({ task }: { task: TaskDetail }) {
   ));
 }
 
-type Picker = { title: string; change: (ref: TaskRef) => UpdateTask };
+type Picker = {
+  title: string;
+  change: (ref: TaskRef) => UpdateTask;
+  focus: () => void;
+};
 
-export function useRelations(task: TaskDetail, focusOpener: () => void) {
+type Open = (focus: () => void) => void;
+export const BlockerOpener = createContext<Open | null>(null);
+
+export function useRelations(task: TaskDetail) {
   const editable = useOnline();
+  const trigger = useRef<HTMLButtonElement>(null);
   const { mutate, error } = useTaskWrite(task);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const open = (
+    title: string,
+    change: Picker["change"],
+    focus = () => trigger.current?.focus(),
+  ) => setPicker({ title, change, focus });
   const pick = (title: string, change: Picker["change"]) => ({
     id: title,
     label: `${title}…`,
-    run: () => setPicker({ title, change }),
+    run: () => open(title, change),
   });
   const id = "Remove parent";
   const remove = () => mutate(() => ({ parentId: null }));
@@ -86,7 +105,10 @@ export function useRelations(task: TaskDetail, focusOpener: () => void) {
   ].filter(() => editable);
   usePageCommands("Relations", () => commands);
   return {
+    trigger,
     commands,
+    addBlocker: (focus: () => void) =>
+      open("Add blocker", (ref) => ({ blockedBy: [ref] }), focus),
     dialog: (
       <>
         <Dialog open={picker !== null} onOpenChange={() => setPicker(null)}>
@@ -98,7 +120,10 @@ export function useRelations(task: TaskDetail, focusOpener: () => void) {
                 setPicker(null);
                 mutate(() => picker.change(ref));
               }}
-              onCloseAutoFocus={focusOpener}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                picker.focus();
+              }}
             />
           )}
         </Dialog>
@@ -196,6 +221,7 @@ type Sent = Mutation<unknown, Error, Submission>;
 function AddSubtask({ task, project }: Shown) {
   const queryClient = useQueryClient();
   const editable = useOnline();
+  const openBlocker = useContext(BlockerOpener);
   const button = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const date = useRef<HTMLInputElement>(null);
@@ -326,9 +352,20 @@ function AddSubtask({ task, project }: Shown) {
         </div>
       ))}
       {editable && (
-        <Button ref={button} className="justify-self-start" onClick={press}>
-          Add sub-task
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button ref={button} onClick={press}>
+            Add sub-task
+          </Button>
+          {openBlocker && (
+            <Button
+              onClick={({ currentTarget }) =>
+                openBlocker(() => currentTarget.focus())
+              }
+            >
+              Add blocker
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );
