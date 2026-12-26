@@ -154,8 +154,8 @@ export function CommandPalette({
   }).flatMap(({ data }) => data ?? []);
 
   const listed = [...commands, { label: "Views", commands: views }];
-  if (query.trim())
-    listed.push({ label: "People and agents", commands: people });
+  const directory = { label: "People and agents", afterTasks: true };
+  if (query.trim()) listed.push({ ...directory, commands: people });
   const matches = matchingCommands(listed, query).map(
     ({ label, commands, afterTasks }) => ({
       label,

@@ -192,8 +192,7 @@ function MyTasksResults({
       assignee: { me: me.id, actors: actors?.data ?? [] },
     });
   const groups = withoutEmptyGroups(
-    myTasksViews[view].viewType === "myTasks" &&
-      display.taskGrouping !== "holder"
+    myTasksViews[view].viewType === "myTasks"
       ? waitingFirst(rows, me.id, grouped)
       : grouped(rows),
   );

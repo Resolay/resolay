@@ -26,7 +26,7 @@ Stop them as well before a workspace owner connects the server to GitHub. A page
 
 Stop every replica older than 0.8.0 before a workspace owner connects the server to GitHub, or before 0.8.0 starts if the server is connected already. `GET /api/v1/events` and a webhook delivery that meet a [`pull_request.updated`](../webhooks.md#pull-request-updates) event fail on an older replica. The Inbox of a server, and the SDK, MCP server, and CLI, of version 0.7.0 or earlier do not know the new notification types either, so update them together with the server.
 
-Stop older replicas before anyone saves a view or a display default that uses **Holder**. An older replica leaves out the grouping when it reads a view or a default. It answers `422 view-filter-unsupported` when asked for the tasks of a view with a **Holder** condition. An older browser tab asks you to reload when it opens a saved view with a **Holder** condition or grouping. A list with a **Holder** default can fail to display until you reload the tab.
+Stop replicas on 0.8.0 before anyone saves a display default that groups by **Holder**. A server on 0.8.0 leaves the grouping out when it returns that default. A browser tab or SDK on 0.8.0 fails to read the default if a newer replica returns it with **Holder**.
 
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).
 

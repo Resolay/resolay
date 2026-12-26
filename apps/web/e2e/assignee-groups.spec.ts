@@ -320,10 +320,13 @@ test("Holder groups and filters follow delegated work across team layouts and sa
   page,
 }) => {
   const { project, reader, bea, coder, newTask, tasks } = await setupTeam();
-  const delegated = await newTask("Check the seedlings", {
-    assigneeId: reader.user.id,
-    delegateId: coder.id,
-  });
+  const delegated = await newTask(
+    `Check the seedlings with ${coder.displayName}`,
+    {
+      assigneeId: reader.user.id,
+      delegateId: coder.id,
+    },
+  );
   const agent = `${coder.displayName} · agent of Ada Admin`;
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${project.key}?view=board`);
@@ -365,9 +368,10 @@ test("Holder groups and filters follow delegated work across team layouts and sa
     await menu.getByRole("combobox").fill(search);
     return menu;
   };
-  await (await command(coder.displayName))
-    .getByRole("option", { name: `Tasks of ${coder.displayName}`, exact: true })
-    .click();
+  const actorCommand = `Tasks of ${coder.displayName} in ${project.name}`;
+  const results = (await command(coder.displayName)).getByRole("option");
+  await expect(results.first()).toContainText(delegated.title);
+  await results.filter({ hasText: actorCommand }).click();
   const main = page.getByRole("main");
   await expect(filters).toContainText(`Holder is ${coder.displayName}`);
   await expect(
@@ -437,7 +441,7 @@ test("Holder groups and filters follow delegated work across team layouts and sa
     delegated.title,
   );
   await (await command(coder.displayName))
-    .getByRole("option", { name: `Tasks of ${coder.displayName}`, exact: true })
+    .getByRole("option", { name: actorCommand, exact: true })
     .click();
   await expect(filters).toContainText(`Holder is ${coder.displayName}`);
 });
@@ -505,4 +509,14 @@ test("two people with the same display name have headings, columns and + buttons
       lane.getByRole("button", { name: `New task in ${label}`, exact: true }),
     ).toBeVisible();
   }
+  await page.getByRole("button", { name: "Command menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill(name);
+  for (const { user } of [reader, other])
+    await expect(
+      menu.getByRole("option", {
+        name: `Tasks of ${name} @${user.handle} in ${team.name}`,
+        exact: true,
+      }),
+    ).toBeVisible();
 });

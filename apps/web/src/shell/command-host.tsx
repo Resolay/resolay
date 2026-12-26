@@ -36,6 +36,7 @@ import {
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import { duplicateNames } from "../team-actors.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
@@ -243,14 +244,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
     return [...composeProjects.current].at(-1)?.() ?? null;
   }
 
-  function searchTeam(firstJoined = false) {
+  function searchTeam() {
     const projectId = pageContext()?.projectId;
     const pageTeam = projects.find(
       ({ id, key }) => key === routeKey || id === projectId,
     );
     const joined = projects.filter(({ myRole }) => myRole !== null);
-    const fallback = firstJoined || joined.length === 1 ? joined[0] : undefined;
-    return pageTeam?.key ?? fallback?.key;
+    return pageTeam ?? (joined.length === 1 ? joined[0] : undefined);
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -308,11 +308,16 @@ export function CommandHost({ children }: { children: ReactNode }) {
     icon: <Chevron className="-rotate-90" />,
     run: () => closeAndNavigate(() => navigate({ href })),
   });
-  const holderTeam = searchTeam(true);
-  const list = `/teams/${holderTeam}`;
-  const people = (holderTeam ? actors : []).map(({ id, displayName }) =>
-    jump(id, `Tasks of ${displayName}`, `${list}?holder=${id}&view=list`),
-  );
+  const team = searchTeam();
+  const duplicates = duplicateNames(actors);
+  const people = team
+    ? actors.map(({ id, displayName, handle }) => {
+        const alias = duplicates.has(displayName) ? ` @${handle}` : "";
+        const label = `Tasks of ${displayName}${alias} in ${team.name}`;
+        const href = `/teams/${team.key}?holder=${id}&view=list`;
+        return jump(id, label, href);
+      })
+    : [];
 
   const viewCommands = projects
     .filter(({ myRole }) => myRole !== null)
@@ -510,7 +515,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             groups={commandGroups}
             views={viewCommands}
             people={people}
-            teamKey={searchTeam()}
+            teamKey={team?.key}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),
