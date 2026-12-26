@@ -350,7 +350,9 @@ test("the open list of assigned tasks is read every thirty seconds without a cha
   mine.mockRejectedValueOnce(new Error("No"));
   await pass(30);
   expect(mine).toHaveBeenCalledTimes(3);
-  await pass(30);
+  await pass(29);
+  expect(mine).toHaveBeenCalledTimes(3);
+  await pass(1);
   expect(mine).toHaveBeenCalledTimes(4);
   for (const other of [...others, left]) expect(other).toHaveBeenCalledTimes(1);
 });
