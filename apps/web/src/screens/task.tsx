@@ -85,8 +85,10 @@ import {
   focusPageHeading,
   useComposeProject,
   usePageCommands,
+  whenNothingHasFocus,
 } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
+import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
 import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
@@ -122,7 +124,12 @@ import { ShortWhen } from "../ui/when.tsx";
 import { CommentThread } from "./comment-thread.tsx";
 import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
-import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
+import {
+  BlockerOpener,
+  ParentLink,
+  TaskRelations,
+  useRelations,
+} from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
 
 const TaskDescription = lazy(async () => ({
@@ -235,6 +242,7 @@ type TaskChange = (seen: TaskDetail) => UpdateTask;
 
 export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
   const queryClient = useQueryClient();
+  const notice = useContext(UndoNotice);
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
     mutationFn: (change: TaskChange) => {
@@ -244,7 +252,7 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
         const body = change(seen);
         try {
-          const written = { ...(await saveChange(seen, body)), seen };
+          const written = await saveChange(seen, body);
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -287,7 +295,21 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
     },
   });
   const { mutate, mutateAsync, isPending } = write;
-  return { mutate, mutateAsync, isPending, error };
+  const record = (
+    change: UndoChange,
+    apply: TaskChange,
+    refused?: () => void,
+  ) => {
+    const sent = mutateAsync(apply).then(
+      ({ before, task: saved }) => [{ before, saved }],
+      () => {
+        refused?.();
+        return [];
+      },
+    );
+    void notice?.record(change, sent);
+  };
+  return { mutate, mutateAsync, record, isPending, error };
 }
 
 type TaskWrite = ReturnType<typeof useTaskWrite>;
@@ -303,12 +325,18 @@ function TaskDetailView({
   const names = useNames(task);
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
+  const relations = useRelations(task);
   useComposeProject(project.id);
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-10">
-      <TaskHeader task={task} project={project} branchCopy={branchCopy} />
+      <TaskHeader
+        task={task}
+        project={project}
+        branchCopy={branchCopy}
+        relations={relations}
+      />
       {narrow && (
         <div ref={setUnderTitle} className="-mx-2 -my-4 flex flex-wrap" />
       )}
@@ -316,7 +344,9 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
-        <TaskRelations task={task} />
+        <BlockerOpener value={relations.addBlocker}>
+          <TaskRelations task={task} project={project} />
+        </BlockerOpener>
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties
@@ -350,10 +380,12 @@ function TaskHeader({
   task,
   project,
   branchCopy,
+  relations,
 }: {
   task: TaskDetail;
   project: Project;
   branchCopy: BranchCopy;
+  relations: ReturnType<typeof useRelations>;
 }) {
   const archive = useArchive(task);
   return (
@@ -393,6 +425,7 @@ function TaskHeader({
           project={project}
           branchCopy={branchCopy}
           archive={archive}
+          relations={relations}
         />
       </div>
       <ParentLink task={task} />
@@ -416,7 +449,7 @@ function TaskHeader({
   );
 }
 
-type Picker = Exclude<TaskKey, "take"> | "due" | "delegate";
+type Picker = Exclude<TaskKey, "take"> | "due" | "delegate" | "hand-back";
 
 function Properties({
   task,
@@ -431,6 +464,7 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  if (picker === "hand-back" && task.delegateId === null) setPicker(null);
   const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project);
   const above = useTaskWrite(task, project);
@@ -457,22 +491,21 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const notice = useContext(UndoNotice);
-  const set = (change: UpdateTask) => {
-    const sent = titled
-      .mutateAsync(() => change)
-      .then(
-        ({ seen, task: saved }) => [{ before: seen, saved }],
-        () => [],
-      );
-    notice?.record(change, sent);
-  };
+  const canHandBack = online && task.delegateId !== null;
+  const canTakeBack =
+    canHandBack &&
+    task.assigneeId === me.id &&
+    members.some(
+      ({ actor }) => actor.id === task.delegateId && actor.kind === "agent",
+    );
+  const set = (change: UpdateTask) => titled.record(change, () => change);
   const take = () => set({ assigneeId: me.id });
   const openPicker = (name: Picker) => {
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
+    const property = name === "hand-back" ? "delegate" : name;
     document
-      .querySelector(`[data-property^="${name}" i]`)
+      .querySelector(`[data-property^="${property}" i]`)
       ?.scrollIntoView({ block: "nearest" });
     setPicker(name);
   };
@@ -483,6 +516,7 @@ function Properties({
     ["assignee", "Change assignee…", people.length > 0],
     ["labels", "Change labels…", online && labels.length > 0],
     ["delegate", "Delegate to…", people.some(canDelegate)],
+    ["hand-back", "Hand back", canHandBack],
   ];
   usePageCommands(task.identifier, () => [
     ...choices
@@ -492,10 +526,24 @@ function Properties({
         label,
         run: () => openPicker(name),
       })),
+    ...(canTakeBack
+      ? [
+          {
+            id: "take-back",
+            label: "Take back",
+            run: () => openPicker("hand-back"),
+          },
+        ]
+      : []),
     ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
   ]);
   useTaskKeys((key, event) => {
     if (!online || task.archivedAt !== null) return;
+    const link =
+      event.target instanceof Element &&
+      event.target.closest('a[href^="/tasks/"]');
+    if (link && link.getAttribute("href") !== `/tasks/${task.identifier}`)
+      return;
     event.preventDefault();
     if (key !== "take") openPicker(key);
     else if (canTake) take();
@@ -551,7 +599,7 @@ function Properties({
           dueOn={task.dueOn}
           {...pickerState("due")}
           onChange={(dueOn, base) =>
-            write.mutate((seen) => {
+            write.record({ dueOn }, (seen) => {
               if (![base, dueOn, lastDueOn.current].includes(seen.dueOn))
                 throw new Error("The due date changed while you were editing.");
               lastDueOn.current = dueOn;
@@ -608,6 +656,7 @@ function Properties({
               title="Hand back"
               description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
               delegateId={null}
+              dialog={pickerState("hand-back")}
             />
           )}
         </div>
@@ -623,7 +672,7 @@ function Properties({
       <Property label="Project">
         <OutcomePicker task={task} project={project} write={write} />
       </Property>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-wrap gap-2" data-delegate>
         <Handoff
           task={task}
           mentions={mentions}
@@ -876,19 +925,19 @@ function TaskActions({
   project,
   branchCopy,
   archive,
+  relations,
 }: {
   task: TaskDetail;
   project: Project;
   branchCopy: BranchCopy;
   archive: ReturnType<typeof useArchive>;
+  relations: ReturnType<typeof useRelations>;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
   const moveSelected = useRef(false);
   const [open, setOpen] = useState(false);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   const { copied, copies } = branchCopy;
-  const relations = useRelations(task, () => trigger.current?.focus());
   const items = [...relations.commands, ...copies, archive];
   const move = { id: "move", label: "Move to team…", run: () => setOpen(true) };
   usePageCommands(task.identifier, () => (targets.length ? [move] : []));
@@ -899,7 +948,7 @@ function TaskActions({
       </span>
       <Menu>
         <MenuTrigger
-          ref={trigger}
+          ref={relations.trigger}
           aria-label="Task actions"
           className="grid size-8 place-items-center rounded-md text-base text-ink-muted hover:bg-hover hover:text-ink"
         >
@@ -939,7 +988,7 @@ function TaskActions({
             onDone={() => setOpen(false)}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              trigger.current?.focus();
+              relations.trigger.current?.focus();
             }}
           />
         ) : null}
@@ -1039,10 +1088,11 @@ function LabelPicker({
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const applied = labels.filter((label) => task.labelIds.includes(label.id));
   function toggle(label: Label) {
-    const saved = write.mutateAsync(({ labelIds }) => ({
-      labelIds: toggledLabel(labelIds, label, labels),
-    }));
-    void saved.catch(() => menu.onOpenChange(false));
+    write.record(
+      "labelIds",
+      ({ labelIds }) => ({ labelIds: toggledLabel(labelIds, label, labels) }),
+      () => menu.onOpenChange(false),
+    );
   }
   const shown =
     applied.length === 0
@@ -1089,6 +1139,7 @@ type HandoffProps = {
   task: TaskDetail;
   title: string;
   mentions: MentionSource;
+  dialog: OpenState;
 } & (
   | {
       delegateId: null;
@@ -1097,14 +1148,11 @@ type HandoffProps = {
   | {
       candidates: ReturnType<typeof useTeamActors>;
       isPublic: boolean;
-      dialog: OpenState;
     }
 );
 
 function Handoff(props: HandoffProps) {
-  const [open, setOpen] = useState(false);
-  const dialog =
-    "dialog" in props ? props.dialog : { open, onOpenChange: setOpen };
+  const { dialog } = props;
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
@@ -1121,12 +1169,17 @@ function Handoff(props: HandoffProps) {
 
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const write = useTaskWrite(props.task, undefined, false);
+  const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
   const candidates = "candidates" in props ? props.candidates : null;
   const slot: DraftSlot = `${props.task.id}/${candidates ? "to" : "back"}`;
   const isPublic = "candidates" in props && props.isPublic;
-  const all = candidates ? [...candidates.members, ...candidates.others] : [];
+  const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
+  const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
+  const others = candidates?.others ?? [];
+  const all = [...people, ...others, ...agents];
   const empty = candidates !== null && all.length === 0;
+  const both = (people.length > 0 || others.length > 0) && agents.length > 0;
   const duplicates = duplicateNames(all);
   const [selectedId, setSelectedId] = useState(keptDetail(me.id, slot));
   const chosenId = all.some((actor) => actor.id === selectedId)
@@ -1135,15 +1188,39 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   useEffect(() => {
     keepCommentDraft(me.id, slot, [keptCommentDraft(me.id, slot), selectedId]);
   }, [me.id, slot, selectedId]);
-  const optionLabel = (actor: { displayName: string; handle: string }) =>
-    duplicates.has(actor.displayName)
-      ? `${actor.displayName} (@${actor.handle})`
-      : actor.displayName;
+  const option = (actor: (typeof all)[number]) => {
+    const name = actorText(actor.id);
+    const label = duplicates.has(actor.displayName)
+      ? `${name} (@${actor.handle})`
+      : name;
+    return (
+      <option key={actor.id} value={actor.id}>
+        {label}
+      </option>
+    );
+  };
+  const group = (label: string, list: typeof all) =>
+    !list.length ? null : both ? (
+      <optgroup label={label}>{list.map(option)}</optgroup>
+    ) : (
+      list.map(option)
+    );
   const formRef = useRef<HTMLFormElement>(null);
+  const path = location.pathname;
   return (
     <DialogContent
       title={props.title}
       {...("description" in props ? { description: props.description } : {})}
+      onCloseAutoFocus={() => {
+        if (candidates !== null) return;
+        whenNothingHasFocus(() => {
+          if (location.pathname !== path) return;
+          document
+            .querySelector<HTMLElement>("[data-delegate] button")
+            ?.focus();
+          if (document.activeElement === document.body) focusPageHeading();
+        });
+      }}
     >
       <form
         ref={formRef}
@@ -1181,22 +1258,13 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
             onChange={(event) => setSelectedId(event.target.value)}
           >
             <option value="" disabled>
-              {isPublic ? "Choose a person" : "Choose a member"}
+              Choose a person or agent
             </option>
-            {candidates.members.map((actor) => (
-              <option key={actor.id} value={actor.id}>
-                {optionLabel(actor)}
-              </option>
-            ))}
-            {candidates.others.length > 0 && (
-              <optgroup label="Not in this team">
-                {candidates.others.map((actor) => (
-                  <option key={actor.id} value={actor.id}>
-                    {optionLabel(actor)}
-                  </option>
-                ))}
-              </optgroup>
+            {group("People", people)}
+            {others.length > 0 && (
+              <optgroup label="Not in this team">{others.map(option)}</optgroup>
             )}
+            {group("Agents", agents)}
           </SelectField>
         )}
         <MarkdownField
@@ -1211,13 +1279,18 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           mentions={props.mentions}
         />
         <ErrorAlert error={write.error} />
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={write.isPending || empty}
-        >
-          {candidates === null ? "Hand back" : "Delegate"}
-        </Button>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={props.onDone}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={write.isPending || empty}
+          >
+            {candidates === null ? "Hand back" : "Delegate"}
+          </Button>
+        </div>
       </form>
     </DialogContent>
   );
@@ -1418,9 +1491,12 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
   const agents = useQuery({ ...agentsQuery, enabled: open });
   const bothRead = users.data !== undefined && agents.data !== undefined;
   const nameOf = (id: ActorId) =>
-    [...(users.data ?? []), ...(agents.data ?? [])].find(
-      (actor) => actor.id === id,
-    )?.displayName ?? names.actor(id, bothRead ? undefined : id);
+    names.actor(
+      id,
+      [...(users.data ?? []), ...(agents.data ?? [])].find(
+        (actor) => actor.id === id,
+      )?.displayName ?? (bothRead ? undefined : id),
+    );
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);

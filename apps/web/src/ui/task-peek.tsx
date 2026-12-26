@@ -55,7 +55,7 @@ export function PeekButton({
       aria-label={`Peek at ${task.identifier}`}
       title="Peek"
       onClick={(event) => peek.open(task.id, event)}
-      className={`z-10 grid size-6 shrink-0 place-items-center rounded text-ink-muted opacity-0 hover:bg-hover hover:text-ink in-[li:hover]:opacity-100 in-[li:focus-within]:opacity-100 any-pointer-coarse:opacity-100 ${className}`}
+      className={`z-10 grid size-6 shrink-0 place-items-center rounded text-ink-muted opacity-0 max-md:hidden hover:bg-hover hover:text-ink in-[li:hover]:opacity-100 in-[li:focus-within]:opacity-100 any-pointer-coarse:opacity-100 ${className}`}
     >
       <PeekIcon />
     </button>

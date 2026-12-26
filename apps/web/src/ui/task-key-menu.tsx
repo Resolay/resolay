@@ -53,8 +53,14 @@ type Props = {
 
 type Waiting = { ids: Set<string>; label: Label; on: boolean };
 
-function DueChoices({ onChoose }: { onChoose: (day: string | null) => void }) {
-  const [day, setDay] = useState("");
+function DueChoices({
+  initial,
+  onChoose,
+}: {
+  initial: string | null | undefined;
+  onChoose: (day: string | null) => void;
+}) {
+  const [day, setDay] = useState(initial ?? "");
   return (
     <form
       className="grid gap-1"
@@ -63,9 +69,12 @@ function DueChoices({ onChoose }: { onChoose: (day: string | null) => void }) {
         onChoose(day);
       }}
     >
+      {initial === undefined && <span>Mixed</span>}
       <input
         type="date"
         aria-label="Due date"
+        aria-description={initial === undefined ? "Mixed" : undefined}
+        value={day}
         onChange={(event) => setDay(event.target.value)}
         className="h-8 rounded-md border border-field-boundary bg-surface px-2"
       />
@@ -196,7 +205,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const onAll =
     shown[0]?.filter((id) => shown.every((ids) => ids.includes(id))) ?? [];
   const task = rows[0]?.task;
-  const same = (field: "statusId" | "priority" | "assigneeId") =>
+  const same = (field: "statusId" | "priority" | "assigneeId" | "dueOn") =>
     rows.every((row) => row.task[field] === task?.[field]);
   const choose = async (body: TaskChange) => {
     if (typeof body !== "function") close();
@@ -218,6 +227,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   };
   const place = open ? opened?.anchor?.getBoundingClientRect() : undefined;
   const returnFocus = (event: Event) => {
+    if (event.defaultPrevented) return;
     event.preventDefault();
     if (opened?.from instanceof HTMLElement) opened.from.focus();
     if (task) write.followFocus(task);
@@ -321,7 +331,10 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             className={menuSurface}
             onCloseAutoFocus={returnFocus}
           >
-            <DueChoices onChoose={(dueOn) => choose({ dueOn })} />
+            <DueChoices
+              initial={same("dueOn") ? task?.dueOn : undefined}
+              onChoose={(dueOn) => choose({ dueOn })}
+            />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

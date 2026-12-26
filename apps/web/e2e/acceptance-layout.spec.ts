@@ -299,7 +299,7 @@ const narrow = {
   colorScheme: "light",
 } as const;
 
-test("at 390 pixels Tab visits a task row's checkbox, priority, status, title and Peek in the order they show", async ({
+test("at 390 pixels Tab visits a task row's checkbox, priority, status and title in the order they show", async ({
   browser,
 }) => {
   await showScreen(
@@ -348,7 +348,6 @@ test("at 390 pixels Tab visits a task row's checkbox, priority, status, title an
         expect.stringMatching(/^Priority: /),
         expect.stringMatching(/^Status: /),
         ((await link.textContent()) ?? "").trim(),
-        expect.stringMatching(/^Peek at /),
       ]);
       expect(outOfReadingOrder(stops)).toEqual([]);
     },
@@ -356,14 +355,9 @@ test("at 390 pixels Tab visits a task row's checkbox, priority, status, title an
 });
 
 const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
-const teamLinks = [
-  "All",
-  "Active",
-  "Backlog",
-  "Settings",
-  "Projects",
-  expect.stringMatching(/ actions$/),
-];
+const teamTabs = ["All", "Active", "Backlog", "Views", "Members"];
+const teamPages = ["Settings", "Projects", expect.stringMatching(/ actions$/)];
+const teamLinks = [...teamTabs, ...teamPages];
 
 for (const width of [1440, 768, 390]) {
   test(`at ${width} pixels the Inbox, My tasks and a team share one header: the same edges and heading, the controls at the right end, New task last, Tab in reading order, and no sideways scrolling`, async ({
@@ -467,12 +461,22 @@ for (const width of [1440, 768, 390]) {
           }
           if (id.startsWith("project-")) {
             const inLinks = stops.slice(-teamLinks.length);
-            expect(new Set(inLinks.map(({ top }) => top)).size).toBe(1);
-            const gaps = inLinks
-              .slice(1)
-              .map(({ left }, index) => left - (inLinks[index]?.right ?? 0));
-            expect(gaps).toEqual([4, 4, expect.any(Number), 4, 4]);
-            expect(gaps[2]).toBeGreaterThanOrEqual(12);
+            const inRows = [...new Set(inLinks.map(({ top }) => top))].map(
+              (row) => inLinks.filter(({ top }) => top === row),
+            );
+            expect(
+              inRows.map((links) => links.map(({ label }) => label)),
+            ).toEqual(width < 768 ? [teamTabs, teamPages] : [teamLinks]);
+            const gaps = inRows.flatMap((links) =>
+              links
+                .slice(1)
+                .map(({ left }, index) => left - (links[index]?.right ?? 0)),
+            );
+            if (width >= 768) {
+              const [between = 0] = gaps.splice(teamTabs.length - 1, 1);
+              expect(between).toBeGreaterThanOrEqual(12);
+            }
+            expect(gaps).toEqual(gaps.map(() => 4));
           }
         },
       );
