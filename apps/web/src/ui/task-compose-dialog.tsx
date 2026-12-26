@@ -76,6 +76,16 @@ function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   );
 }
 
+function lastTeam(userId: ActorId, used?: ProjectId): string | null {
+  const key = `resolay.last-team.${userId}`;
+  try {
+    if (used) localStorage.setItem(key, used);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function openingDraft(
   queryClient: QueryClient,
   userId: ActorId,
@@ -83,17 +93,17 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const stillVisible =
-    kept.projectId === null || projectById(projects, kept.projectId)
-      ? kept
-      : inProject(kept, null, new Set());
-  if (context === null) return stillVisible;
-  const project = projectById(projects, context.projectId);
-  if (project === undefined) return stillVisible;
+  const typed = hasContent(kept);
+  const last = typed ? kept.projectId : lastTeam(userId);
+  const wanted = context?.projectId ?? last;
+  const project =
+    projects.find(({ id }) => id === wanted) ??
+    projects.find((a) => !typed && a.myRole && a.visibility === "public");
+  if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
   return inProject(
-    stillVisible,
+    kept,
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
@@ -272,6 +282,7 @@ export function TaskComposeDialog({
     },
     onSuccess: async ({ task }) => {
       if (!session?.isCurrent()) return;
+      lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
@@ -344,9 +355,18 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField(draft.projectId === null ? "projectId" : "title");
+        focusField("title");
       }}
       onCloseAutoFocus={onCloseAutoFocus}
+      onKeyDownCapture={(event) => {
+        const ownKeys = '[data-link-popover], [role="menu"]';
+        if (event.key !== "Enter" || composing(event.nativeEvent)) return;
+        if (!event.ctrlKey && !event.metaKey) return;
+        if ((event.target as Element).closest(ownKeys)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        formRef.current?.requestSubmit();
+      }}
       onEscapeKeyDown={(event) => {
         if (create.isPending) event.preventDefault();
       }}
@@ -428,7 +448,6 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               ) : (
                 <ProjectDescription
@@ -437,7 +456,6 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               )}
             </Suspense>
@@ -570,7 +588,6 @@ function ProjectDescription({
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
-  onSubmit: () => void;
 }) {
   return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
 }
@@ -580,10 +597,8 @@ function DescriptionEditor({
   draft,
   error,
   edit,
-  onSubmit,
 }: {
   mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
-  onSubmit: () => void;
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
@@ -591,7 +606,6 @@ function DescriptionEditor({
   return (
     <MarkdownField
       label="Description"
-      onSubmit={onSubmit}
       placeholder="Add description…"
       defaultValue={draft.description}
       mentions={mentions}
