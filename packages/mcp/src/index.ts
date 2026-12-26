@@ -569,7 +569,7 @@ export function createMcpServer(
     "list_views",
     {
       description:
-        "List saved views of the teams' tasks: the shared ones you can see and your own. Pass a view's ID to list_tasks as `view` to get its tasks.",
+        "List saved views of the teams' tasks: the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
       inputSchema: listViewsRoute.request.query.strict(),
     },
     (query) => answer(() => client.request(listViewsRoute, { query })),

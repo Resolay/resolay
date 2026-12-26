@@ -48,7 +48,8 @@ async function world() {
     "read",
     "tasks:write",
   ]);
-  const app = appFor(workspace, { now: () => new Date(instant) });
+  const clock = { now: instant };
+  const app = appFor(workspace, { now: () => new Date(clock.now) });
   const post = async (path: string, body: object, by: Credentials = as) => {
     const sent = await send(app, "POST", `/api/v1/${path}`, { as: by, body });
     expect(sent.status, sent.text).toBe(201);
@@ -56,6 +57,7 @@ async function world() {
   };
   return {
     workspace,
+    clock,
     mia,
     eng,
     post,
@@ -147,7 +149,7 @@ test("a cursor continues only the list, the view and the version of the view tha
   const decoded = JSON.parse(Buffer.from(plainCursor, "base64url").toString());
   expect(Object.keys(decoded)).toEqual(["sort", "key", "id"]);
   expect(shown(await list({ cursor: plainCursor })).titles).toEqual(["One"]);
-  await edit(other.id, { name: "Renamed" });
+  expect(other.version).toBe(1);
   for (const query of [
     { cursor },
     { cursor, view: other.id },
@@ -161,6 +163,40 @@ test("a cursor continues only the list, the view and the version of the view tha
   });
   refused(await list({ view: id, cursor }), "validation");
   expect(shown(await list({ view: id })).view).toEqual({ id, version: 2 });
+}, 30_000);
+
+test("a cursor of a view with a due date ends with the day of the view, and other cursors go on", async () => {
+  const { clock, task, view, list } = await world();
+  for (const dueOn of ["2026-12-26", "2026-12-27", "2026-12-28"])
+    await task({ title: dueOn, dueOn });
+  const dated = await view({
+    timeZone: "Asia/Tokyo",
+    filter: [{ field: "due", operator: "is", values: ["soon"] }],
+  });
+  const undated = await view({ timeZone: "Asia/Tokyo" });
+  const first = async (query: Record<string, string>) => {
+    const { nextCursor } = shown(await list({ ...query, limit: "1" }));
+    return { ...query, cursor: nextCursor as string };
+  };
+  clock.now = "2026-12-26T14:59:58.000Z";
+  const next = await first({ view: dated.id });
+  const others = [await first({ view: undated.id }), await first({})];
+  clock.now = "2026-12-26T14:59:59.000Z";
+  expect(shown(await list(next)).titles).toEqual(["2026-12-27", "2026-12-26"]);
+  clock.now = "2026-12-26T15:00:00.000Z";
+  expect(refused(await list(next), "validation")).toMatchObject({
+    errors: [{ in: "query", pointer: "/cursor" }],
+  });
+  expect(shown(await list({ view: dated.id }))).toEqual({
+    titles: ["2026-12-28", "2026-12-27"],
+    view: { id: dated.id, version: 1 },
+    nextCursor: null,
+  });
+  for (const query of others)
+    expect(shown(await list(query)).titles).toEqual([
+      "2026-12-27",
+      "2026-12-26",
+    ]);
 }, 30_000);
 
 test("a page names the version whose filter it used while the view changes", async () => {

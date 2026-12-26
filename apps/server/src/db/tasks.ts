@@ -1516,7 +1516,10 @@ const TaskCursor = z.object({
   sort: z.string(),
   key: z.union([z.string(), z.number()]),
   id: TaskId,
-  view: TaskListPage.shape.view,
+  view: TaskListPage.shape.view
+    .unwrap()
+    .extend({ day: z.string().optional() })
+    .optional(),
 });
 
 type CursorStart =
@@ -1527,7 +1530,7 @@ function decodeTaskCursor(
   cursor: string | undefined,
   sort: TaskSort,
   key: SortKey,
-  view: TaskListPage["view"],
+  view: z.infer<typeof TaskCursor>["view"],
 ): CursorStart {
   if (cursor === undefined) return { valid: true, after: null };
   const invalid: CursorStart = {
@@ -1537,7 +1540,7 @@ function decodeTaskCursor(
         in: "query",
         pointer: "/cursor",
         detail:
-          "Unknown cursor, or a cursor of another sort, view or version of the view.",
+          "Unknown cursor, or a cursor of another sort, view, version of the view or day.",
       },
     ],
   };
@@ -1679,8 +1682,11 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
     const met = meets(db, condition, caller.actor.id, today);
     return condition.operator === "is" ? met : not(met);
   });
+  const shown = { id: view.id, version: view.version };
+  const usesDay = filter.data.some(({ field }) => field === "due");
   return {
-    shown: { id: view.id, version: view.version },
+    shown,
+    paged: usesDay ? { ...shown, day: today } : shown,
     matching: and(
       eq(task.projectId, view.projectId),
       inArray(status.type, startingTypes[view.viewType]),
@@ -1733,7 +1739,7 @@ async function taskPage(
     };
   }
   const { descending, key } = sorted;
-  const start = decodeTaskCursor(query.cursor, query.sort, key, view?.shown);
+  const start = decodeTaskCursor(query.cursor, query.sort, key, view?.paged);
   if (!start.valid) return { problem: "validation", errors: start.errors };
   const named = await locateNamedTasks(db, caller, {
     parent: query.parent,
@@ -1908,7 +1914,7 @@ async function taskPage(
               sort: query.sort,
               key: key.keyOf(last),
               id: last.id,
-              view: view?.shown,
+              view: view?.paged,
             }),
           ).toString("base64url")
         : null,

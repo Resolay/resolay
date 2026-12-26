@@ -1,5 +1,6 @@
 import {
   type contractRoutes,
+  listTasksRoute,
   oauthTokenRoute,
   Problem,
   problemMediaType,
@@ -150,10 +151,10 @@ function searchOf(query: Record<string, unknown> = {}) {
 }
 
 function refuseOtherView(answer: unknown, asked: string) {
-  const { view } = answer as { view?: { id: string } };
+  const view = (answer as { view?: { id: string } } | undefined)?.view;
   if (view?.id === asked.toLowerCase()) return;
   throw new Error(
-    `Asked for the tasks of view ${asked}, and the answer names ${view ? `view ${view.id}` : "no view"}. A server without saved views answers every task.`,
+    `Asked for the tasks of view ${asked}, and the answer names ${view ? `view ${view.id}` : "no view"}. An older server ignores \`view\`.`,
   );
 }
 
@@ -212,6 +213,9 @@ export function createClient(options: ClientOptions = {}): Client {
     }
     const url = `${baseUrl}${pathOf(route.path, params)}${searchOf(query)}`;
     const json = body === undefined ? {} : { body: JSON.stringify(body) };
+    const listsTasks =
+      route.method === "get" && route.path === listTasksRoute.path;
+    const view = listsTasks ? query?.view : undefined;
     const response = await authorize((authorization) => {
       const sent = new Headers(headers);
       if (authorization !== null) sent.set("authorization", authorization);
@@ -226,8 +230,10 @@ export function createClient(options: ClientOptions = {}): Client {
     if (!response.ok) throw await problemOf(response);
     const schema =
       route.responses[response.status]?.content?.["application/json"]?.schema;
-    const answer = schema ? schema.parse(await response.json()) : undefined;
-    if (query?.view !== undefined) refuseOtherView(answer, String(query.view));
+    const empty = view !== undefined && !(await response.clone().text());
+    const answer =
+      schema && !empty ? schema.parse(await response.json()) : undefined;
+    if (view !== undefined) refuseOtherView(answer, String(view));
     return answer;
   }
 

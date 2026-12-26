@@ -586,7 +586,7 @@ export type TaskSort = z.infer<typeof TaskSort>;
 export const TaskListQuery = PageQuery.extend({
   view: ViewId.optional().openapi({
     description:
-      "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because a server without saved views ignores this parameter.",
+      "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
   }),
   outcome: z
     .union([OutcomeId, z.literal("none")])
@@ -901,7 +901,7 @@ export const listTasksRoute = createRoute({
   responses: {
     200: {
       description:
-        "Tasks in the projects the caller belongs to, or in every project for a workspace admin with the `admin` scope, filtered and sorted.",
+        "The tasks that the caller can read with these credentials, filtered and sorted.",
       ...json(TaskListPage),
     },
     400: validationResponse,

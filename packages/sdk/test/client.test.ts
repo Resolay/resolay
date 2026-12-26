@@ -13,6 +13,7 @@ import {
   listProjectsRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
+  listTeamsRoute,
   listViewPreferencesRoute,
   loginRoute,
   logoutRoute,
@@ -1066,6 +1067,29 @@ describe("notifications", () => {
     await expect(
       client(page(ids.view, "next"), page()).requestAll(listTasksRoute, asked),
     ).rejects.toThrow("the answer names no view");
+    for (const status of [200, 204])
+      await expect(
+        client(new Response(null, { status })).request(listTasksRoute, asked),
+      ).rejects.toThrow("the answer names no view");
+  });
+
+  test("the view of an answer is compared with the view that was sent, and only for tasks", async () => {
+    const answer = { data: [], nextCursor: null };
+    const query = { view: ids.view };
+    const changing = createClient({
+      fetch: async () => {
+        query.view = ids.agent;
+        return json({ ...answer, view: { id: ids.agent, version: 1 } });
+      },
+    });
+    await expect(changing.request(listTasksRoute, { query })).rejects.toThrow(
+      `Asked for the tasks of view ${ids.view}, and the answer names view ${ids.agent}`,
+    );
+    const server = fakeServer(json(answer));
+    const shared = { query: { limit: 1, view: ids.view } };
+    expect(await createClient(server).request(listTeamsRoute, shared)).toEqual(
+      answer,
+    );
   });
 
   test("notification settings are read with GET and merged with PATCH, which answers the merged settings", async () => {

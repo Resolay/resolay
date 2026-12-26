@@ -23357,12 +23357,12 @@
                   "$ref": "#/components/schemas/ViewId"
                 },
                 {
-                  "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because a server without saved views ignores this parameter."
+                  "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter."
                 }
               ]
             },
             "required": false,
-            "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because a server without saved views ignores this parameter.",
+            "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
             "name": "view",
             "in": "query"
           },
@@ -23711,7 +23711,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Tasks in the projects the caller belongs to, or in every project for a workspace admin with the `admin` scope, filtered and sorted.",
+            "description": "The tasks that the caller can read with these credentials, filtered and sorted.",
             "content": {
               "application/json": {
                 "schema": {

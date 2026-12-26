@@ -164,6 +164,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `handoff-needs-change`       | 422    | A handoff note is written with its hand-off, as handoffNote                  |
 | `comment-parent-not-on-task` | 422    | A reply answers a comment of the same task                                   |
 | `idempotency-key-reused`     | 422    | This Idempotency-Key came with a different request                           |
+| `view-filter-unsupported`    | 422    | This server does not know a condition of the view's filter                   |
 | `too-many-attempts`          | 429    | Too many attempts in a short time                                            |
 | `rate-limited`               | 429    | Too many requests                                                            |
 | `internal`                   | 500    | Internal server error                                                        |
@@ -272,9 +273,9 @@ An `Idempotency-Key` on creation works for 24 hours. The server replays the save
 
 `GET /tasks?view={id}` returns the tasks of the view that you can read. It requires `read`, and whoever can read the view can use it. `me` is the caller. Other parameters narrow the list further. Without `sort`, tasks come in the default order, `-updatedAt`, also when the view shows another order.
 
-Each page names the view and the version whose filter it used, as `"view": { "id": "…", "version": 3 }`. Check that every page names the view you asked for. A server without saved views ignores `view` and returns every task. The SDK makes this check and throws an error.
+Each page names the view and the version whose filter it used, as `"view": { "id": "…", "version": 3 }`. Check that every page names the view you asked for. An older server ignores `view` and returns an ordinary page of tasks. An SDK that knows `view` in the answer makes this check and throws an error, and an older SDK does not.
 
-A cursor belongs to one version of the view. When the view changes between two pages, the next page returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. If the filter has a condition that the server does not know, the answer is `422 view-filter-unsupported`.
+A cursor continues only the list it came from: the same version of the same view, or a list without a view. With a `due` condition it also ends with the day in the view's time zone. Any other cursor returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. Two answers come before that check: `404 not-found` when you can no longer read the view or it was deleted, and `422 view-filter-unsupported` when the server does not know a condition of the filter.
 
 ## Safe retries
 
