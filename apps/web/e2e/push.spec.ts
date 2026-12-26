@@ -5,7 +5,12 @@ import type { AddressInfo } from "node:net";
 import { instanceRoute, listPushSubscriptionsRoute } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { answered } from "./api.ts";
-import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
+import {
+  forwardedFor,
+  ownAddress,
+  pushServiceAddress,
+  serverUrl,
+} from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import {
@@ -49,11 +54,11 @@ test.afterAll(() => {
 });
 
 function receiverHost(): string {
-  return `127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+  return `${pushServiceAddress}:${(receiver.address() as AddressInfo).port}`;
 }
 
 async function stubPushService(page: Page): Promise<string> {
-  const endpoint = `http://${receiverHost()}/push/${randomBytes(8).toString("hex")}`;
+  const endpoint = `https://${receiverHost()}/push/${randomBytes(8).toString("hex")}`;
   const browserKeys = createECDH("prime256v1");
   browserKeys.generateKeys();
   const subscription = {

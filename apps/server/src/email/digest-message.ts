@@ -78,7 +78,7 @@ function htmlBody(
       `<ul>\n${lines
         .map(
           ({ line, excerpt }) =>
-            `<li>${html(line)}${excerpt ? `<blockquote>${html(excerpt)}</blockquote>` : ""}</li>`,
+            `<li>${html(line)}${excerpt ? `<blockquote style="white-space:pre-wrap">${html(excerpt)}</blockquote>` : ""}</li>`,
         )
         .join("\n")}\n</ul>`,
   );

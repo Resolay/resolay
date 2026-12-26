@@ -4,13 +4,11 @@ import {
   humansOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey, projectNotFoundResponse } from "./projects.ts";
 
-export const ViewPreferencesId = z
-  .uuid()
-  .brand<"ViewPreferencesId">()
-  .openapi("ViewPreferencesId");
+export const ViewPreferencesId = brandedId("ViewPreferencesId");
 export type ViewPreferencesId = z.infer<typeof ViewPreferencesId>;
 
 export const ViewPreferencesType = z
@@ -287,7 +285,7 @@ export const deleteViewPreferencesRoute = createRoute({
       "`forbidden`: the record is a shared default, or the credentials lack the `tasks:write` scope. `humans-only`: the caller is an agent.",
     ),
     404: problemResponse(
-      "The record is another person's own, or of a project the caller cannot see.",
+      "Deprecated: a later release answers `204` instead. The record is another person's own, or of a project the caller cannot see.",
     ),
   },
 });

@@ -153,7 +153,7 @@ async function lockAgentForApproval(
     .from(appUser)
     .where(eq(appUser.actorId, approverId));
   if (approver?.role !== "admin") return null;
-  await lockActor(tx, agentId, "share");
+  await lockActor(tx, agentId, "change");
   const agent = await findAgent(tx, agentId);
   if (agent?.deactivatedAt !== null) return null;
   const reader = { account: approverId };
