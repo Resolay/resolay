@@ -66,7 +66,7 @@ import { ShortWhen, When } from "../ui/when.tsx";
 export type Undo = {
   done: string;
   task: { identifier: string };
-  path: string;
+  paths: string[];
   request: () => Promise<unknown>;
   sent?: boolean;
   problem?: string | null;
@@ -131,14 +131,14 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
       send(() => update(id, { snoozedUntilAt: until }), {
         done: `${until === null ? "Unsnoozed" : "Snoozed"} ${task.identifier}`,
         task,
-        path: "/inbox",
+        paths: ["/inbox"],
         request: () => update(id, { snoozedUntilAt }),
       }),
     archive: ({ id, task }: Notification) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `Archived ${task.identifier}`,
         task,
-        path: "/inbox",
+        paths: ["/inbox"],
         request: () =>
           api.request(restoreNotificationRoute, { params: { id } }),
       }),
@@ -647,7 +647,7 @@ export function useInboxUndo(
             (step) =>
               !step.sent &&
               step.waiting !== "refused" &&
-              (step.path === location.pathname ||
+              (step.paths.includes(location.pathname) ||
                 step === shown?.step ||
                 step.waiting === "pending"),
           );
@@ -671,7 +671,13 @@ export function useInboxUndo(
         if (!step) return;
         steps.push(step);
         await step.settled;
-        if (show && !step.waiting && !step.sent) setMessage({ step });
+        if (!show || step.waiting || step.sent) return;
+        setMessage((value) => {
+          const old = typeof value === "object" ? value?.step : undefined;
+          if (old && steps.indexOf(old) > steps.indexOf(step)) return value;
+          old?.paths.push(location.pathname);
+          return { step };
+        });
       },
     },
   };

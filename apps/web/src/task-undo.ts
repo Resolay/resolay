@@ -36,7 +36,7 @@ export function undoOf(
   const undo: Undo & { settled: Promise<void> } = {
     done: "",
     task: { identifier: "" },
-    path: location.pathname,
+    paths: [location.pathname],
     waiting: "pending",
     settled: sent.then((written) => {
       left = written.filter(

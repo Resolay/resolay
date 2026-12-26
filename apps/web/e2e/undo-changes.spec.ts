@@ -264,35 +264,74 @@ test("a task that someone changed in the meantime stays, the message counts it, 
   await expect.poll(priorities).toEqual([0, 1, 0]);
 });
 
-test("Ctrl+Z on a task page takes back a change there and then the archive in the Inbox before it", async ({
+for (const second of ["on that page", "back in the Inbox"] as const)
+  test(`Ctrl+Z on a task page takes back a change by key and then, ${second}, the archive before it`, async ({
+    page,
+  }) => {
+    const { me, newTask, stored, change } = await team();
+    const kept = await newTask("Coil the rope");
+    const archived = await newTask("Dry the sails");
+    for (const task of [kept, archived])
+      await change(task, { assigneeId: me.user.id });
+    const inbox = async () =>
+      (await me.api.requestAll(listNotificationsRoute, { query: {} })).length;
+    await expect.poll(inbox).toBe(2);
+    await signIn(page, me.credentials);
+    await page.goto("/inbox");
+    await linkOf(page, archived).focus();
+    await page.keyboard.press("Backspace");
+    await expect(message(page)).toContainText(
+      `Archived ${archived.identifier}`,
+    );
+    await expect.poll(inbox).toBe(1);
+    await linkOf(page, kept).click();
+    await expect(property(page, "Priority")).toBeVisible();
+    await choose(page, "p", "High");
+    await expect(message(page)).toContainText(
+      `Changed priority of ${kept.identifier}`,
+    );
+
+    await page.keyboard.press("Control+z");
+    await expect(property(page, "Priority")).toHaveText("No priority");
+    await expect(message(page)).toHaveCount(0);
+    expect(await inbox()).toBe(1);
+    if (second === "back in the Inbox") {
+      await page.goBack();
+      await expect(linkOf(page, kept)).toBeVisible();
+    }
+    await page.keyboard.press("Control+z");
+    await expect.poll(inbox).toBe(2);
+    expect((await stored(kept)).priority).toBe(0);
+  });
+
+test("a change that is answered late does not replace the message of a newer one", async ({
   page,
 }) => {
-  const { me, newTask, stored, change } = await team();
-  const kept = await newTask("Coil the rope");
-  const archived = await newTask("Dry the sails");
-  for (const task of [kept, archived])
-    await change(task, { assigneeId: me.user.id });
-  const inbox = async () =>
-    (await me.api.requestAll(listNotificationsRoute, { query: {} })).length;
-  await expect.poll(inbox).toBe(2);
+  const { project, me, newTask, stored } = await team();
+  const slow = await newTask("Coil the rope");
+  const quick = await newTask("Dry the sails");
   await signIn(page, me.credentials);
-  await page.goto("/inbox");
-  await linkOf(page, archived).focus();
-  await page.keyboard.press("Backspace");
-  await expect(message(page)).toContainText(`Archived ${archived.identifier}`);
-  await expect.poll(inbox).toBe(1);
-  await linkOf(page, kept).click();
-  await property(page, "Priority").click();
-  await page.getByRole("menuitem", { name: "High" }).click();
-  await expect(property(page, "Priority")).toHaveText("High");
-
-  await undoButton(page).focus();
-  await page.keyboard.press("Control+z");
-  await expect(property(page, "Priority")).toHaveText("No priority");
-  expect(await inbox()).toBe(1);
-  await page.keyboard.press("Control+z");
-  await expect.poll(inbox).toBe(2);
-  expect((await stored(kept)).priority).toBe(0);
+  await page.goto(`/teams/${project.key}`);
+  const held: (() => void)[] = [];
+  await page.route(`**/api/v1/tasks/${slow.identifier}`, async (route) => {
+    if (route.request().method() === "PATCH")
+      await new Promise<void>((resolve) => held.push(resolve));
+    await route.fallback();
+  });
+  await linkOf(page, slow).focus();
+  await choose(page, "p", "High");
+  await expect.poll(() => held.length).toBe(1);
+  await linkOf(page, quick).focus();
+  await choose(page, "p", "Low");
+  await expect(message(page)).toContainText(quick.identifier);
+  held[0]?.();
+  await expect(
+    page.getByRole("button", { name: "Priority: High" }),
+  ).toBeVisible();
+  await undoButton(page).click();
+  await expect(message(page)).toHaveCount(0);
+  expect((await stored(quick)).priority).toBe(0);
+  expect((await stored(slow)).priority).toBe(2);
 });
 
 test("Ctrl+Z while the change is on its way waits for it and then takes it back", async ({
