@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
@@ -5,16 +6,20 @@ import {
   useRef,
   useState,
 } from "react";
+import { latestCommentQuery } from "../api.ts";
 import { pageHeading } from "../shell/command-host.tsx";
 import { shellKeyOf, singleKeyShortcutsOn } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
-import { useActorText } from "./actor-name.tsx";
+import { ActorName, useActorText } from "./actor-name.tsx";
 import { Button, buttonStyles } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { PeekIcon } from "./icons.tsx";
+import { Markdown } from "./markdown.tsx";
 import { StatusDot } from "./status-dot.tsx";
 import { useConnectivity } from "./use-online.ts";
 import type { useReturnFocus } from "./use-return-focus.ts";
+import { rowSteps } from "./use-row-navigation.ts";
+import { ShortWhen } from "./when.tsx";
 
 type Peek = ReturnType<typeof useTaskPeek>;
 
@@ -28,6 +33,13 @@ export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
     opener.current = event.currentTarget;
     setId(taskId);
   };
+  const move = (step: number) => {
+    const next = rows[rows.findIndex(({ task }) => task.id === id) + step];
+    if (!next) return false;
+    opener.current = null;
+    setId(next.task.id);
+    return true;
+  };
   const onRowKey =
     (taskId: string) => (event: KeyboardEvent<HTMLAnchorElement>) => {
       const key = shellKeyOf(event.nativeEvent, singleKeyShortcutsOn);
@@ -37,7 +49,7 @@ export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
       event.preventDefault();
       open(taskId, event);
     };
-  return { row, opener, open, onRowKey, close: () => setId(null) };
+  return { row, opener, open, move, onRowKey, close: () => setId(null) };
 }
 
 export function PeekButton({
@@ -62,8 +74,37 @@ export function PeekButton({
   );
 }
 
+function LatestComment({ identifier }: { identifier: string }) {
+  const { data: comment, isLoadingError } = useQuery(
+    latestCommentQuery(identifier),
+  );
+  if (isLoadingError)
+    return (
+      <p className="text-[13px] text-ink-muted">
+        The latest comment could not load.
+      </p>
+    );
+  if (!comment) return null;
+  return (
+    <section
+      aria-label="Latest comment"
+      className="border-line border-t pt-3 text-[13px]"
+    >
+      <p className="mb-1 flex flex-wrap items-baseline gap-x-2">
+        <span className="wrap-anywhere font-medium">
+          <ActorName id={comment.authorId} />
+        </span>
+        <ShortWhen at={comment.createdAt} />
+      </p>
+      <div className="line-clamp-5 max-h-36">
+        <Markdown source={comment.body} />
+      </div>
+    </section>
+  );
+}
+
 export function TaskPeek({
-  peek: { row, opener, close },
+  peek: { row, opener, move, close },
   onOpen,
 }: {
   peek: Peek;
@@ -87,9 +128,17 @@ export function TaskPeek({
           heading?.focus();
         }}
         onKeyDownCapture={(event) => {
-          if (!(event.target instanceof HTMLHeadingElement)) return;
-          if (event.key !== " " || event.repeat || event.shiftKey) return;
           if (event.altKey || event.ctrlKey || event.metaKey) return;
+          if (event.shiftKey) return;
+          const step = rowSteps[event.key];
+          if (step && (event.key.length > 1 || singleKeyShortcutsOn())) {
+            event.preventDefault();
+            if (!move(step)) return;
+            event.currentTarget.scrollTop = 0;
+            event.currentTarget.querySelector("h2")?.focus();
+          }
+          if (!(event.target instanceof HTMLHeadingElement)) return;
+          if (event.key !== " " || event.repeat) return;
           event.preventDefault();
           close();
         }}
@@ -99,14 +148,16 @@ export function TaskPeek({
           const moved = document.querySelector<HTMLElement>(link);
           const back = opener.current?.isConnected ? opener.current : moved;
           const heading = pageHeading();
-          if (back) back.focus({ preventScroll: true });
+          if (back) back.focus({ preventScroll: back === opener.current });
           else if (heading && document.activeElement === document.body) {
             heading.tabIndex = -1;
             heading.focus({ preventScroll: true });
           }
         }}
       >
-        <p className="wrap-anywhere font-medium">{task.title}</p>
+        <p aria-live="polite" className="wrap-anywhere font-medium">
+          {task.title}
+        </p>
         <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 text-[13px] wrap-anywhere [&>dt]:text-ink-muted">
           <dt>Status</dt>
           <dd className="flex items-center gap-2">
@@ -126,6 +177,7 @@ export function TaskPeek({
         {characters.length > 1000 && (
           <p className="text-[13px] text-ink-muted">Description shortened</p>
         )}
+        <LatestComment identifier={task.identifier} />
         <div className="flex justify-end gap-2">
           <Button onClick={close}>Close</Button>
           <DialogClose asChild>

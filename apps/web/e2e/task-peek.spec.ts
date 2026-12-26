@@ -2,8 +2,13 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
+  createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
+  deleteCommentRoute,
+  latestCommentsShown,
+  listNotificationsRoute,
   type Task,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
@@ -39,7 +44,7 @@ const headingOf = (page: Page, task: Task) =>
   });
 
 for (const layout of ["list", "board"] as const)
-  test(`Space on a task of a ${layout} shows it without a request, and Space or Esc goes back to the same place`, async ({
+  test(`Space on a task of a ${layout} shows it with one read, and Space or Esc goes back to the same place`, async ({
     page,
   }) => {
     const { project, me, other, newTask } = await team();
@@ -101,9 +106,14 @@ for (const layout of ["list", "board"] as const)
     await expect(link).toHaveAccessibleDescription(/^Selected/);
     expect(page.url()).toBe(url);
     expect(await page.evaluate("scrollY")).toBe(scroll);
-    expect(sent.filter((each) => !each.includes("changesOnly=true"))).toEqual(
-      [],
-    );
+    const reads = sent
+      .filter((each) => !each.includes("changesOnly=true"))
+      .map((each) => new URL(each))
+      .filter(({ pathname }) => pathname.startsWith("/api/"))
+      .map(({ pathname, search }) => pathname + search);
+    expect(reads).toEqual([
+      `/api/v1/tasks/${task.identifier}?include=comments`,
+    ]);
   });
 
 test("Space keeps its own meaning on the checkbox, on Close, while a card is dragged and with single-key shortcuts off", async ({
@@ -323,4 +333,212 @@ test.describe("at 768 pixels by touch", () => {
       await page.goBack();
       await expect(linkOf(page, task)).toBeFocused();
     });
+});
+
+const latestOf = (page: Page, task: Task) =>
+  peekAt(page, task).getByRole("region", { name: "Latest comment" });
+const commentsRead = (url: URL) =>
+  url.searchParams.get("include") === "comments";
+
+test("Peek shows the latest comment that still has a text, cut after a few lines, and nothing for a task without one", async ({
+  page,
+}) => {
+  const { api, project, me, other, newTask } = await team();
+  const quiet = await newTask("Rinse the sieve");
+  const talked = await newTask("Mix the slip");
+  const buried = await newTask("Sort the shards");
+  const say = (task: Task, body: string, by = other.api) =>
+    by.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body },
+    });
+  const retract = ({ id }: { id: string }) =>
+    other.api.request(deleteCommentRoute, { params: { id } });
+  await say(talked, "An older word", api);
+  await say(talked, `**Sieve it twice**\n\n${"Stir again.\n\n".repeat(40)}`);
+  await retract(await say(talked, "Taken back"));
+  await say(buried, "Still here");
+  for (let index = 0; index < latestCommentsShown; index += 1)
+    await retract(await say(buried, `Taken back ${index}`));
+
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, talked).focus();
+  await page.keyboard.press("Space");
+  const latest = latestOf(page, talked);
+  await expect(latest.locator("strong")).toHaveText("Sieve it twice");
+  await expect(latest).toContainText(other.user.displayName);
+  await expect(latest.getByRole("time")).toContainText("now");
+  await expect(latest).not.toContainText("An older word");
+  const box = await latest.boundingBox();
+  expect(box?.height).toBeLessThan(200);
+  const { violations } = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .analyze();
+  expect(violations).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  await linkOf(page, buried).focus();
+  await page.keyboard.press("Space");
+  await expect(latestOf(page, buried)).toContainText("Still here");
+  await page.keyboard.press("Escape");
+
+  await linkOf(page, quiet).focus();
+  const read = page.waitForResponse((answer) =>
+    commentsRead(new URL(answer.url())),
+  );
+  await page.keyboard.press("Space");
+  await (await read).finished();
+  await expect(headingOf(page, quiet)).toBeFocused();
+  await expect(latestOf(page, quiet)).toHaveCount(0);
+  await expect(peekAt(page, quiet)).not.toContainText("could not load");
+});
+
+test("the rest of Peek shows while the latest comment loads, and a failure says so in one line", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  const task = await newTask("Weigh the cobalt", { description: "Two grams" });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const release = Promise.withResolvers<void>();
+  await page.route(commentsRead, async (route) => {
+    await release.promise;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: { type: "about:blank", title: "Forbidden", status: 403 },
+    });
+  });
+  await linkOf(page, task).focus();
+  await page.keyboard.press("Space");
+  const peek = peekAt(page, task);
+  await expect(peek.getByText("Two grams")).toBeVisible();
+  const failure = peek.getByText("The latest comment could not load.");
+  await expect(failure).toHaveCount(0);
+  release.resolve();
+  await expect(failure).toBeVisible();
+  await expect(peek.getByText("Two grams")).toBeVisible();
+});
+
+for (const layout of ["list", "board"] as const)
+  test(`J, K and the arrow keys move Peek over the groups of a ${layout}, stop at both ends, and closing returns to the row shown last`, async ({
+    page,
+  }) => {
+    const { project, me, other, newTask } = await team();
+    await me.api.request(createViewPreferencesRoute, {
+      body: {
+        type: "user",
+        viewType: "allTasks",
+        project: project.key,
+        preferences: { layout, taskGrouping: "assignee" },
+      },
+    });
+    for (let index = 0; index < 8; index += 1)
+      await newTask(`Mine ${index}`, { assigneeId: me.user.id });
+    for (let index = 0; index < 8; index += 1)
+      await newTask(`Theirs ${index}`, { assigneeId: other.user.id });
+    await other.api.request(createCommentRoute, {
+      params: {
+        ref: (await newTask("Ask Vera", { assigneeId: other.user.id }))
+          .identifier,
+      },
+      body: { body: `@${me.user.handle} please look` },
+    });
+    const unread = async () =>
+      (
+        await me.api.requestAll(listNotificationsRoute, {
+          query: { unreadOnly: "true" },
+        })
+      ).length;
+    await expect.poll(unread).toBe(9);
+    await page.setViewportSize({ width: 1280, height: 480 });
+    await signIn(page, me.credentials);
+    await page.goto(`/teams/${project.key}`);
+    const sections = page.locator("main section:has(> ul a[data-row])");
+    await expect(sections).toHaveCount(2);
+    const links = page.locator("main a[data-row]");
+    await expect(links).toHaveCount(17);
+    const order = await links.evaluateAll((all) =>
+      all.map((each) => each.getAttribute("href")?.split("/").at(-1)),
+    );
+    const shown = (index: number) =>
+      page.getByRole("heading", {
+        name: `Peek at ${order[index]}`,
+        exact: true,
+      });
+
+    await links.first().focus();
+    await page.keyboard.press("Space");
+    await expect(shown(0)).toBeFocused();
+    for (const key of ["k", "ArrowUp"]) {
+      await page.keyboard.press(key);
+      await expect(shown(0)).toBeFocused();
+    }
+    for (let index = 1; index < order.length; index += 1) {
+      await page.keyboard.press(index % 2 ? "j" : "ArrowDown");
+      await expect(shown(index)).toBeFocused();
+    }
+    for (const key of ["j", "ArrowDown"]) {
+      await page.keyboard.press(key);
+      await expect(shown(order.length - 1)).toBeFocused();
+    }
+    await page.keyboard.press("k");
+    await page.keyboard.press("ArrowUp");
+    const last = order.length - 3;
+    await expect(shown(last)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(links.nth(last)).toBeFocused();
+    await expect(links.nth(last)).toBeInViewport({ ratio: 1 });
+    expect(await unread()).toBe(9);
+  });
+
+test("with single-key shortcuts off J and K do nothing in Peek, the arrow keys move, and Page Down scrolls the text", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  const text = { description: "Stack the shelves.\n".repeat(50) };
+  await newTask("First load", text);
+  await newTask("Second load", text);
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await page.evaluate(
+    'localStorage.setItem("resolay.single-key-shortcuts.off", "true")',
+  );
+  const eyes = page.getByRole("button", { name: /^Peek at/ });
+  await expect(eyes).toHaveCount(2);
+  const names = await eyes.evaluateAll((all) =>
+    all.map((each) => each.getAttribute("aria-label") ?? ""),
+  );
+  const shown = (index: number) =>
+    page.getByRole("heading", { name: names[index] ?? "", exact: true });
+  await eyes.first().focus();
+  await page.keyboard.press("Enter");
+  await expect(shown(0)).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(shown(0)).toBeFocused();
+
+  const scrolled = () =>
+    page.getByRole("dialog").evaluate((node) => node.scrollTop);
+  const dialog = await page.getByRole("dialog").elementHandle();
+  const settled = await page.evaluateHandle(
+    (node) => ({
+      end: new Promise((done) =>
+        node?.addEventListener("scrollend", done, { once: true }),
+      ),
+    }),
+    dialog,
+  );
+  await page.keyboard.press("PageDown");
+  await settled.evaluate(({ end }) => end.then(() => true));
+  expect(await scrolled()).toBeGreaterThan(0);
+  await page.keyboard.press("ArrowDown");
+  await expect(shown(1)).toBeFocused();
+  await expect.poll(scrolled).toBe(0);
+  await page.keyboard.press("k");
+  await expect(shown(1)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(shown(0)).toBeFocused();
 });
