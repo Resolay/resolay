@@ -552,7 +552,6 @@ test("local and CI browser commands select the intended projects and CI shards",
       },
     }),
   );
-  expect(jobs.e2e).toMatchObject({ if: "always()", needs: "e2e-chromium" });
   expect(jobs["authentik-checklist"].steps).toContainEqual(
     expect.objectContaining({
       id: "e2e",
@@ -572,30 +571,55 @@ test("local and CI browser commands select the intended projects and CI shards",
   }
 });
 
-test("the e2e check needs an output of every Chromium part, set after its tests passed", () => {
-  const jobs = Object.assign({}, ...workflows.map(({ jobs }) => jobs));
-  const { strategy, outputs, steps } = jobs["e2e-chromium"];
-  const { tests, part, include } = strategy.matrix;
-  const names = [
-    ...tests.flatMap((t: string) => part.map((p: number) => `${t}-${p}`)),
-    ...include.map((i: Record<string, unknown>) => `${i.tests}-${i.part}`),
-  ];
-  expect(outputs).toEqual(
-    Object.fromEntries(
-      names.map((name) => [name, `\${{ steps.passed.outputs.${name} }}`]),
-    ),
+test.for([
+  ["check", "check-parts", "part"],
+  ["e2e", "e2e-chromium", `\${{ matrix.tests }}`],
+] as const)(
+  "%s needs an output of every part of %s, set after its checks passed",
+  ([gate, id, prefix]) => {
+    const jobs = Object.assign({}, ...workflows.map(({ jobs }) => jobs));
+    const { strategy, outputs, steps } = jobs[id];
+    const { tests = ["part"], part, include = [] } = strategy.matrix;
+    const names = [
+      ...tests.flatMap((t: string) => part.map((p: number) => `${t}-${p}`)),
+      ...include.map((i: Record<string, unknown>) => `${i.tests}-${i.part}`),
+    ];
+    expect(outputs).toEqual(
+      Object.fromEntries(
+        names.map((name) => [name, `\${{ steps.passed.outputs.${name} }}`]),
+      ),
+    );
+    expect(steps.at(-1)).toEqual({
+      id: "passed",
+      run: `echo "${prefix}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
+    });
+    expect(jobs[gate]).toMatchObject({
+      if: "always()",
+      needs: id,
+      steps: [
+        {
+          env: {
+            RESULT: `\${{ needs.${id}.result }}`,
+            PASSED: `\${{ toJSON(needs.${id}.outputs) }}`,
+          },
+          run: `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success ${names.length}"`,
+        },
+      ],
+    });
+  },
+);
+
+test("the parts of check run every share of the unit tests", () => {
+  const { strategy, steps } = Object.assign({}, workflows[0]?.jobs)[
+    "check-parts"
+  ] as never as {
+    strategy: { matrix: { part: number[] } };
+    steps: { run?: string }[];
+  };
+  const { part } = strategy.matrix;
+  expect(steps.map(({ run }) => run)).toContain(
+    `pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/${part.length}`,
   );
-  expect(steps.at(-1)).toEqual({
-    id: "passed",
-    run: `echo "\${{ matrix.tests }}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
-  });
-  expect(jobs.e2e.steps[0]).toEqual({
-    env: {
-      RESULT: `\${{ needs.e2e-chromium.result }}`,
-      PASSED: `\${{ toJSON(needs.e2e-chromium.outputs) }}`,
-    },
-    run: `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success ${names.length}"`,
-  });
 });
 
 test.for(["missing", "offline", "ready"])(
