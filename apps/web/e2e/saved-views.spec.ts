@@ -1492,7 +1492,12 @@ for (const width of widths)
     await expect(taskLink(other, urgent)).toBeVisible();
     await expect(taskLink(other, low)).toHaveCount(0);
 
-    await page.goto(`/teams/${key}`);
+    await button(page, "Board").focus();
+    await page.keyboard.press("Enter");
+    await expect(board).toBeVisible();
+    await main(page).getByRole("link", { name: "All", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`/teams/${key}`);
     await expect(taskLink(page, plain)).toBeVisible();
     await expect(board).toHaveCount(0);
     expect(preferences).toEqual([]);
