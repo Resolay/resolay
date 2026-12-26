@@ -88,6 +88,7 @@ import {
   whenNothingHasFocus,
 } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
+import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
 import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
@@ -236,6 +237,7 @@ type TaskChange = (seen: TaskDetail) => UpdateTask;
 
 export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
   const queryClient = useQueryClient();
+  const notice = useContext(UndoNotice);
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
     mutationFn: (change: TaskChange) => {
@@ -245,7 +247,7 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
         const body = change(seen);
         try {
-          const written = { ...(await saveChange(seen, body)), seen };
+          const written = await saveChange(seen, body);
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -288,7 +290,21 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
     },
   });
   const { mutate, mutateAsync, isPending } = write;
-  return { mutate, mutateAsync, isPending, error };
+  const record = (
+    change: UndoChange,
+    apply: TaskChange,
+    refused?: () => void,
+  ) => {
+    const sent = mutateAsync(apply).then(
+      ({ before, task: saved }) => [{ before, saved }],
+      () => {
+        refused?.();
+        return [];
+      },
+    );
+    void notice?.record(change, sent);
+  };
+  return { mutate, mutateAsync, record, isPending, error };
 }
 
 type TaskWrite = ReturnType<typeof useTaskWrite>;
@@ -466,16 +482,7 @@ function Properties({
     members.some(
       ({ actor }) => actor.id === task.delegateId && actor.kind === "agent",
     );
-  const notice = useContext(UndoNotice);
-  const set = (change: UpdateTask) => {
-    const sent = titled
-      .mutateAsync(() => change)
-      .then(
-        ({ seen, task: saved }) => [{ before: seen, saved }],
-        () => [],
-      );
-    notice?.record(change, sent);
-  };
+  const set = (change: UpdateTask) => titled.record(change, () => change);
   const take = () => set({ assigneeId: me.id });
   const openPicker = (name: Picker) => {
     const moved = ["status", "priority", "assignee"].includes(name);
@@ -516,6 +523,11 @@ function Properties({
   ]);
   useTaskKeys((key, event) => {
     if (!online || task.archivedAt !== null) return;
+    const link =
+      event.target instanceof Element &&
+      event.target.closest('a[href^="/tasks/"]');
+    if (link && link.getAttribute("href") !== `/tasks/${task.identifier}`)
+      return;
     event.preventDefault();
     if (key !== "take") openPicker(key);
     else if (canTake) take();
@@ -571,7 +583,7 @@ function Properties({
           dueOn={task.dueOn}
           {...pickerState("due")}
           onChange={(dueOn, base) =>
-            write.mutate((seen) => {
+            write.record({ dueOn }, (seen) => {
               if (![base, dueOn, lastDueOn.current].includes(seen.dueOn))
                 throw new Error("The due date changed while you were editing.");
               lastDueOn.current = dueOn;
@@ -1060,10 +1072,11 @@ function LabelPicker({
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const applied = labels.filter((label) => task.labelIds.includes(label.id));
   function toggle(label: Label) {
-    const saved = write.mutateAsync(({ labelIds }) => ({
-      labelIds: toggledLabel(labelIds, label, labels),
-    }));
-    void saved.catch(() => menu.onOpenChange(false));
+    write.record(
+      "labelIds",
+      ({ labelIds }) => ({ labelIds: toggledLabel(labelIds, label, labels) }),
+      () => menu.onOpenChange(false),
+    );
   }
   const shown =
     applied.length === 0
