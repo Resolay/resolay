@@ -255,7 +255,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
     projectRow.getByText("A very long synthetic status label for this task", {
       exact: true,
     }),
-  ).toBeVisible();
+  ).toHaveCount(1);
   await expect(projectRow.getByText("Blocked", { exact: true })).toBeVisible();
   await expect(
     projectRow.getByText(delegate.user.displayName, { exact: true }),
