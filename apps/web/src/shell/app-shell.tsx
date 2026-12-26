@@ -34,6 +34,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  actorsQuery,
   api,
   instanceQuery,
   managesProject,
@@ -333,6 +334,7 @@ function WorkspaceSidebar({
   workspaceName: string;
   actions?: ReactNode;
 }) {
+  const { data: actors } = useQuery(actorsQuery);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <div className="flex items-center gap-1">
@@ -345,6 +347,11 @@ function WorkspaceSidebar({
       >
         <InboxLink />
         <MyTasksLink />
+        {actors?.some(({ kind }) => kind === "agent") && (
+          <Link to="/agents" className={sidebarItem}>
+            Agents
+          </Link>
+        )}
         <Link
           to="/activity"
           activeOptions={{ exact: true, includeSearch: false }}
