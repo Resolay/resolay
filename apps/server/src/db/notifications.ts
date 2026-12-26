@@ -410,20 +410,24 @@ export async function readAnsweredMentions(
           FROM (VALUES ${sql.join(given, sql`, `)}) given (id, before_seq)
           JOIN ${comment} c ON c.id = given.id
         ), line AS (
-          SELECT id AS answer_id, id, parent_id, task_id FROM answer WHERE parent_id IS NOT NULL
-          UNION SELECT line.answer_id, up.id, up.parent_id, up.task_id
+          SELECT id, parent_id, task_id FROM answer WHERE parent_id IS NOT NULL
+          UNION SELECT up.id, up.parent_id, up.task_id
           FROM line JOIN ${comment} up ON up.id = line.parent_id
         ), thread AS (
-          SELECT answer_id, id, task_id FROM line WHERE parent_id IS NULL
-          UNION SELECT thread.answer_id, reply.id, reply.task_id
+          SELECT id AS root_id, id, task_id FROM line WHERE parent_id IS NULL
+          UNION SELECT thread.root_id, reply.id, reply.task_id
           FROM thread JOIN ${comment} reply ON reply.task_id = thread.task_id AND reply.parent_id = thread.id
+        ), answered AS (
+          SELECT answer.author_id, answer.task_id, thread.root_id, max(answer.before_seq) AS before_seq
+          FROM answer LEFT JOIN thread ON thread.id = answer.id AND answer.parent_id IS NOT NULL
+          GROUP BY answer.author_id, answer.task_id, thread.root_id
         )
-        SELECT n.id FROM answer JOIN ${notification} n
-          ON n.user_id = answer.author_id AND n.task_id = answer.task_id AND n.event_seq < answer.before_seq
+        SELECT n.id FROM answered JOIN ${notification} n
+          ON n.user_id = answered.author_id AND n.task_id = answered.task_id AND n.event_seq < answered.before_seq
         WHERE n.archived_at IS NULL AND n.read_at IS NULL
           AND ${inArray(sql.raw("n.type"), mentionTypes)}
-          AND (answer.parent_id IS NULL OR EXISTS (
-            SELECT 1 FROM thread WHERE thread.answer_id = answer.id AND thread.id = n.comment_id)))`,
+          AND (answered.root_id IS NULL OR EXISTS (
+            SELECT 1 FROM thread WHERE thread.root_id = answered.root_id AND thread.id = n.comment_id)))`,
     ),
     { readAt: sql`now()` },
   );

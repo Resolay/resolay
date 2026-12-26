@@ -1604,6 +1604,88 @@ for (const { on, use } of [
   });
 }
 
+for (const width of [1280, 390]) {
+  test.describe(`on a fresh page ${width} pixels wide`, () => {
+    test.use({ serviceWorkers: "block", viewport: { width, height: 800 } });
+
+    async function longTask() {
+      const { api, project, reader, assign } = await setUp();
+      const { identifier } = await assign("Book the venue");
+      const params = { ref: identifier };
+      const say = (body: string) =>
+        api.request(createCommentRoute, { params, body: { body } });
+      const lines = Array.from({ length: 100 }, (_, index) => `Hall ${index}`);
+      await say(["![Plan](https://a.example/plan.png)", ...lines].join("\n\n"));
+      const update = async () => {
+        for (let index = 1; index <= 6; index++) await say(`Update ${index}`);
+        await untilInbox(reader, [
+          { title: "Book the venue", type: "taskNewComment" },
+        ]);
+      };
+      return { api, project, reader, params, say, update };
+    }
+
+    async function opensAt(
+      page: Page,
+      reader: Reader,
+      id: string,
+      text: string,
+    ) {
+      const row = await openInbox(page, reader);
+      const reread = Promise.withResolvers<void>();
+      let reads = 0;
+      page.on("requestfinished", (request) => {
+        if (request.url().endsWith("/timeline") && ++reads === 2)
+          reread.resolve();
+      });
+      await page.route(/\/markdown-view-[^/]+\.js$/, async (route) => {
+        await reread.promise;
+        await route.continue();
+      });
+      await row("Book the venue").click();
+      const target = page.locator(`#comment-${id}`);
+      await expect(page.getByText("Hall 99", { exact: true })).toBeAttached();
+      await expect(target).toContainText(text);
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport({ ratio: 1 });
+      return target;
+    }
+
+    test("a mention under a long comment is in view once the texts are there", async ({
+      page,
+    }) => {
+      const { reader, say, update } = await longTask();
+      const { id } = await say(`@${reader.user.handle} which hall?`);
+      await update();
+      await opensAt(page, reader, id, "which hall?");
+    });
+
+    test("a mention in a hand-off note is in view and focused in the activity", async ({
+      page,
+    }) => {
+      const { api, project, reader, params, update } = await longTask();
+      const other = await newReader(api, project);
+      const { change } = await api.request(updateTaskRoute, {
+        params,
+        body: {
+          delegateId: other.user.id,
+          handoffNote: `@${reader.user.handle} knows the halls`,
+        },
+      });
+      const id = change?.handoff?.id;
+      if (!id) throw new Error("The hand-off carries its note");
+      await update();
+      const note = await opensAt(page, reader, id, "knows the halls");
+      if (width < 1024) {
+        await page.getByRole("button", { name: /^Properties/ }).click();
+        await page.getByRole("button", { name: /^Relay trail/ }).click();
+      }
+      await expect(page.getByText("knows the halls")).toHaveCount(2);
+      await expect(note).toHaveCount(1);
+    });
+  });
+}
+
 test("opening a notification opens its task and marks it read", async ({
   page,
 }) => {

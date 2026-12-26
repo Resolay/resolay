@@ -1617,6 +1617,16 @@ describe("a person's answer reads their mentions (formal/mention-answers.tla.ts)
     expect(await unread()).toEqual(["@ada which hall?"]);
   });
 
+  test("a comment outside a thread reads an earlier mention also when a reply to it arrives in the same delivery", async () => {
+    const { byAda, byBob, deliver, unread } = await discussion();
+    await byBob("@ada which venue?");
+    const answer = await byAda("Osaka.");
+    await byAda("In May.", answer);
+    await byBob("@ada which hall?", answer);
+    await deliver();
+    expect(await unread()).toEqual(["@ada which hall?"]);
+  });
+
   test("an answer by someone else or by a mentioned agent leaves the person's mention unread", async () => {
     const { workspace, cal, say, byBob, deliver, unread } = await discussion();
     const bot = await agentMember(workspace);

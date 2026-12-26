@@ -171,8 +171,10 @@ export async function fanOutEventsAfter(
   }
   await readAnsweredMentions(
     tx,
-    events.flatMap(({ type, subject, seq }) =>
-      type === "comment.created" ? [{ id: subject.id, beforeSeq: seq }] : [],
+    events.flatMap(({ type, subject, seq, actorKind }) =>
+      type === "comment.created" && actorKind === "human"
+        ? [{ id: subject.id, beforeSeq: seq }]
+        : [],
     ),
   );
   await queuePushDeliveries(tx, inserted);
