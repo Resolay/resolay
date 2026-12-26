@@ -8,7 +8,13 @@ import {
   TaskIdentifier,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { activitySearchOf, activitySentence, groupByDay } from "./activity.ts";
+import {
+  activitySearchOf,
+  activitySentence,
+  groupByDay,
+  shortTime,
+} from "./activity.ts";
+import { shortDay } from "./due.ts";
 
 const id = "018f0000-0000-7000-8000-000000000001";
 const base = {
@@ -225,4 +231,28 @@ test("day grouping uses local midnight, keeps the feed order, and labels today, 
       ["d"],
     ],
   ]);
+});
+
+test.each([
+  [new Date(2026, 11, 26, 11, 59, 1), "now", "this minute"],
+  [new Date(2026, 11, 26, 12, 0, 30), "now", "this minute"],
+  [new Date(2026, 11, 26, 11, 55), "5 min", "5 minutes ago"],
+  [new Date(2026, 11, 26, 11, 0, 1), "59 min", "59 minutes ago"],
+  [new Date(2026, 11, 26, 9, 0), "3 h", "3 hours ago"],
+  [new Date(2026, 11, 25, 12, 0, 1), "23 h", "23 hours ago"],
+])(
+  "%s is short on the screen and in words for a screen reader",
+  (at, shown, spoken) => {
+    const now = new Date(2026, 11, 26, 12);
+    expect(shortTime(at.toISOString(), now)).toEqual({ shown, spoken });
+  },
+);
+
+test("a day or more ago is a date, which names the year when it is another one", () => {
+  const now = new Date(2026, 11, 26, 12);
+  const shown = (...day: [number, number, number, number]) =>
+    shortTime(new Date(...day).toISOString(), now).shown;
+  expect(shown(2026, 11, 25, 12)).toBe(shortDay("2026-12-25", "2026-12-26"));
+  expect(shown(2025, 11, 24, 9)).toBe(shortDay("2025-12-24", "2026-12-26"));
+  expect(shown(2025, 11, 24, 9)).toContain("2025");
 });

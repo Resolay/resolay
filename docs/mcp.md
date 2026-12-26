@@ -36,6 +36,12 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
+### Safe task updates and retries
+
+To update a task without overwriting a concurrent change, read its `version` with `get_task` and pass it as `ifMatch` to `save_task` along with `id`. If the task stays visible and another write changed it before the version check, `save_task` returns a `412` tool error carrying the current `version`; read the task again before retrying with the new `version`.
+
+To repeat a write after a lost answer without creating a duplicate, pass the same `idempotencyKey` on retries of `save_task` or a new `save_comment`. For an identical retry (same tool, target, body, and `ifMatch`) within 24 hours, the server replays the stored result; a different request with the same key is refused with `422`. A repeat while the first call is still running gets `409` and can be sent again a little later. A repeat after losing access to the task or Team gets the same `404` as any other call. A refused write is not stored.
+
 Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 
 `get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token that lacks the required scope, the tool answers with the API's `forbidden` problem, except that `/mcp` refuses `mark_notification` with `403` before it runs, as it does every tool that writes (see [Answers](#answers)). If the token has the scope, the tool answers with `humans-only`.
@@ -196,7 +202,7 @@ An empty allow list blocks every MCP client from signing in with OAuth. Turning 
 
 In **Settings > Administration > OAuth clients**, a workspace owner can set **Maximum access** for a registered client or an approved metadata document. Choose **Read only** or **Read & Write** when registering or approving it. New clients and approvals default to **Read & Write**. No maximum applies to a client that registered itself or to a metadata document without an enabled approval, so anyone who approves it can choose **Full access**. To hold every client to a maximum, turn on [**Only OAuth clients allowed by an admin**](#only-clients-allowed-by-an-admin). Approving a document again starts with its saved value. An enabled approval's maximum applies to its exact client ID URL even when **Only OAuth clients allowed by an admin** is off.
 
-To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
+To change the setting, open the client's or approval's details and choose **Change** next to **Maximum access**. Lowering the maximum to **Read only** narrows existing grants immediately. For a disabled approval, it narrows the connections present when you enable the approval again. Access tokens with write scopes stop working, and refreshing the connection gives it a read-only token. Raising the maximum to **Read & Write** keeps those grants read only. Each person who needs write access approves the app again on `/mcp`.
 
 ### Tokens
 
@@ -248,7 +254,7 @@ The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `ma
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
 ```
 
-An OAuth client can then ask the person again for **Full access** unless a workspace owner has set its [maximum access](#maximum-access) to **Read only**. In that case, signing in again still grants only read access. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
+An OAuth client can then ask the person again for **Full access** unless a workspace owner has set its [maximum access](#maximum-access) to **Read only**. In that case, signing in again still grants only read access, and the header adds `error_description="The maximum access of this OAuth client is read only."`. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
 
 No answer carries a CORS header, so a web page on another site cannot call `/mcp`.
 

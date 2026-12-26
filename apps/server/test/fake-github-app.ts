@@ -139,6 +139,7 @@ export async function startServerWithGitHub({
     publicUrl,
     trustedProxies: parseTrustedProxies(undefined),
     egressAllow,
+    pushEgressAllow: egressAllow,
     webApp: null,
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(publicUrl),

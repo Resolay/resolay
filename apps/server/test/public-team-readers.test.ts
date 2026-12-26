@@ -937,6 +937,7 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
     archived_at: null,
     emailed_at: null,
     unread: true,
+    unread_mention: false,
     last_read_at: null,
     wakes_at: null,
   });
@@ -948,10 +949,12 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
   expect(groups[0]?.shown?.comment).toEqual({
     id: privateComment.id,
     excerpt: "",
+    text: "",
   });
   expect(groups[1]?.shown?.comment).toEqual({
     id: readableComment.id,
     excerpt: "Visible comment body",
+    text: "Visible comment body",
   });
 }, 60_000);
 

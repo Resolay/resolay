@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import {
   composing,
   insideKeyOwner,
@@ -26,13 +26,36 @@ function rowsAround(
   return Array.from(region?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
 }
 
+export function rowLinkAt<Row extends HTMLElement>(target: EventTarget | null) {
+  const item = target instanceof Element ? target.closest("li") : null;
+  return item?.querySelector<Row>("[data-row]") ?? null;
+}
+
+function cardBeside(from: HTMLElement, key: string): HTMLElement {
+  const column = from.closest("[data-row-column]");
+  const columns = Array.from(column?.parentElement?.children ?? []);
+  if (key === "ArrowLeft") columns.reverse();
+  const cards = columns
+    .slice(columns.indexOf(column as Element) + 1)
+    .map((each) => [...each.querySelectorAll<HTMLElement>("[data-row]")])
+    .find((each) => each.length > 0) ?? [from];
+  const { top } = from.getBoundingClientRect();
+  const away = (card: Element) =>
+    Math.abs(card.getBoundingClientRect().top - top);
+  return cards.reduce((near, card) => (away(card) < away(near) ? card : near));
+}
+
 export function useRowNavigation<List extends HTMLElement>(
   scope: RowScope = "list",
+  onExtend?: (rows: HTMLElement[]) => void,
 ) {
   const listRef = useRef<List>(null);
+  const extend = useEffectEvent((rows: HTMLElement[]) => onExtend?.(rows));
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      const step = steps[event.key];
+      const sideways =
+        scope === "column" && /^Arrow(Left|Right)$/.test(event.key);
+      const step = sideways ? 1 : steps[event.key];
       const arrow = event.key.startsWith("Arrow");
       if (
         step === undefined ||
@@ -42,15 +65,18 @@ export function useRowNavigation<List extends HTMLElement>(
         event.ctrlKey ||
         event.altKey ||
         insideKeyOwner(event.target) ||
+        listRef.current?.querySelector("[data-dragging]") ||
         (!arrow && !singleKeyShortcutsOn())
       ) {
         return;
       }
-      const focused =
+      const active =
         document.activeElement instanceof HTMLElement &&
         listRef.current?.contains(document.activeElement)
           ? document.activeElement
           : null;
+      const focused =
+        active?.role === "checkbox" ? rowLinkAt<HTMLElement>(active) : active;
       const rows = rowsAround(listRef.current, focused, scope);
       const current = focused === null ? -1 : rows.indexOf(focused);
       if (current === -1 && arrow) return;
@@ -58,10 +84,16 @@ export function useRowNavigation<List extends HTMLElement>(
         current === -1
           ? 0
           : Math.min(Math.max(current + step, 0), rows.length - 1);
-      const row = rows[next];
+      const row =
+        sideways && focused ? cardBeside(focused, event.key) : rows[next];
       if (!row) return;
       event.preventDefault();
       row.focus();
+      if (event.shiftKey && focused && !sideways) extend([focused, row]);
+      if (sideways)
+        row
+          .closest("li")
+          ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

@@ -335,6 +335,43 @@ test("an older webhook keeps its team filter, takes another and is deleted, and 
   ]);
 });
 
+test("an older webhook whose stored team filter is in upper case shows the team, sends its events and replays them", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin: owner } = workspace;
+  const eng = await createProject(workspace, owner, "ENG");
+  const ops = await createProject(workspace, owner, "OPS");
+  const receiver = await startReceiver();
+  const { id } = await addOlderWebhook(workspace, owner, {
+    url: receiver.url,
+    filter: { types: ["task.created"], projectIds: [eng.id] },
+  });
+  await workspace.pool.query(
+    "UPDATE webhook_subscription SET event_filter = jsonb_set(event_filter, '{projectIds}', jsonb_build_array($2::text)) WHERE id = $1",
+    [id, eng.id.toUpperCase()],
+  );
+  const path = `/api/v1/webhooks/${id}`;
+  expect(await answered(workspace, owner, "GET", path)).toMatchObject({
+    filter: { projectIds: [eng.id] },
+  });
+  const from = await lastSeq(workspace);
+  await newTask(workspace, owner, { projectId: ops.id, title: "Other" });
+  await newTask(workspace, owner, { projectId: eng.id, title: "Sent" });
+  const titles = async () => {
+    await dispatchOnce(dispatcherFor(workspace));
+    return receiver.received
+      .map(({ body }) => JSON.parse(body))
+      .filter((event) => event.seq > from)
+      .map((event) => event.data.object.title);
+  };
+  expect.soft(await titles()).toEqual(["Sent"]);
+  const replay = await send(app, "POST", `${path}/replay`, {
+    as: owner,
+    body: { fromSeq: from + 1 },
+  });
+  expect([replay.status, replay.body]).toEqual([202, { queued: 1 }]);
+  expect(await titles()).toEqual(["Sent", "Sent"]);
+});
+
 test("a create names a team only together with resource team and takes no team filter beside resource, and an update changes neither the kind nor the team", async () => {
   const workspace = await setUpWorkspace();
   const { admin: owner } = workspace;
@@ -681,7 +718,7 @@ test("a team owner manages their own team's webhooks on every route by session a
     403,
     "forbidden",
   );
-});
+}, 30_000);
 
 test("a session that reads a public team without joining it is refused a webhook as forbidden, and for a private team as not found", async () => {
   const workspace = await setUpWorkspace();

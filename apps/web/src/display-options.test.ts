@@ -1,5 +1,6 @@
 import {
   ProjectKey,
+  ViewDisplay,
   ViewPreferences,
   type ViewPreferencesValues,
 } from "@resolay/schema";
@@ -53,6 +54,7 @@ test("each option comes from the person's own record, then the shared default, t
     showCompletedTasks: "all",
     fieldPriority: true,
     fieldAssignee: false,
+    fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
   });
@@ -98,6 +100,7 @@ test("Set as default saves every option the view offers, and leaves out those it
     viewOrdering: "priority",
     fieldPriority: true,
     fieldAssignee: true,
+    fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
   });
@@ -107,6 +110,7 @@ test("Set as default saves every option the view offers, and leaves out those it
     showCompletedTasks: "none",
     fieldPriority: true,
     fieldAssignee: true,
+    fieldLabels: true,
   });
 });
 
@@ -119,6 +123,7 @@ test("the active and backlog views of a team start grouped by status and ordered
       showCompletedTasks: "all",
       fieldPriority: true,
       fieldAssignee: true,
+      fieldLabels: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
     });
@@ -131,6 +136,25 @@ test("the active and backlog views of a team start grouped by status and ordered
 test("a board never shows a list without grouping: no grouping becomes status grouping, and the other groupings stay", () => {
   expect(boardGrouping("none")).toBe("status");
   expect(boardGrouping("priority")).toBe("priority");
+  expect(boardGrouping("assignee")).toBe("assignee");
+});
+
+test("team views offer assignee grouping and My tasks views do not", () => {
+  for (const viewType of ["allTasks", "activeTasks", "backlog"] as const) {
+    expect(
+      displayViews[viewType].choices.taskGrouping.map((c) => c.value),
+    ).toContain("assignee");
+  }
+  for (const viewType of [
+    "myTasks",
+    "myTasksCreatedByMe",
+    "myTasksSubscribedTo",
+    "myTasksActivity",
+  ] as const) {
+    expect(
+      displayViews[viewType].choices.taskGrouping.map((c) => c.value),
+    ).not.toContain("assignee");
+  }
 });
 
 test("a project's record names its project, and a My tasks record names none", () => {
@@ -151,4 +175,9 @@ test("a project's record names its project, and a My tasks record names none", (
     type: "workspace",
     preferences: {},
   });
+});
+
+test("a saved view that names no display option gets the built-in display of a team's list", () => {
+  const { showCompletedTasks: _, ...builtIn } = displayViews.allTasks.builtIn;
+  expect(ViewDisplay.parse({})).toEqual(builtIn);
 });

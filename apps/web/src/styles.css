@@ -82,7 +82,7 @@
   }
 
   .markdown {
-    @apply leading-relaxed break-words;
+    @apply contain-inline-size leading-relaxed wrap-anywhere;
   }
 
   .markdown > * + *,
@@ -118,6 +118,10 @@
 
   .markdown li[data-checked] > label {
     @apply mt-1 flex shrink-0;
+  }
+
+  .markdown li[data-checked] > div {
+    @apply min-w-0;
   }
 
   .markdown li[data-checked="true"] > div {
@@ -158,7 +162,7 @@
   }
 
   .markdown table {
-    @apply border-collapse text-[13px];
+    @apply block border-collapse overflow-x-auto text-[13px] wrap-break-word;
   }
 
   .markdown :is(th, td) {

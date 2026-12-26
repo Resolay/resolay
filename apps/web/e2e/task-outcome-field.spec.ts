@@ -378,6 +378,7 @@ test("compose waits to create during a team switch and omits the incompatible pr
   const created = answered(page, "POST", /\/api\/v1\/tasks$/);
   await create.click();
   expect((await created).status()).toBe(201);
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Task for the destination team" }),
   ).toBeVisible();
@@ -642,6 +643,7 @@ test.describe("Compose lookup failures", () => {
         },
       ]);
       const { task } = await response.json();
+      await page.getByRole("link", { name: "Open", exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
       await expect(
         page.getByRole("heading", { name: "Create after lookup, again" }),
@@ -1066,6 +1068,7 @@ test.describe("Requests held during task edits", () => {
     } finally {
       taskList.release();
     }
+    await page.getByRole("link", { name: "Open", exact: true }).click();
     await expect(
       page.getByRole("button", { name: `Project: ${first.name}` }),
     ).toBeVisible();

@@ -1,10 +1,8 @@
 import { z } from "@hono/zod-openapi";
 import { DisplayName, Email } from "./actors.ts";
+import { brandedId } from "./branded-id.ts";
 
-export const IdentityProviderId = z
-  .uuid()
-  .brand<"IdentityProviderId">()
-  .openapi("IdentityProviderId");
+export const IdentityProviderId = brandedId("IdentityProviderId");
 export type IdentityProviderId = z.infer<typeof IdentityProviderId>;
 
 export const ProviderSlug = z
@@ -431,10 +429,7 @@ export const SsoProviderSummary = z
   .openapi("SsoProviderSummary");
 export type SsoProviderSummary = z.infer<typeof SsoProviderSummary>;
 
-export const LinkedIdentityId = z
-  .uuid()
-  .brand<"LinkedIdentityId">()
-  .openapi("LinkedIdentityId");
+export const LinkedIdentityId = brandedId("LinkedIdentityId");
 export type LinkedIdentityId = z.infer<typeof LinkedIdentityId>;
 
 export const LinkedIdentity = z

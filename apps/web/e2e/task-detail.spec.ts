@@ -9,12 +9,13 @@ import {
   getTaskRoute,
   listNotificationsRoute,
   type Project,
+  problemType,
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -137,7 +138,9 @@ test("a direct link and a previous identifier open the task under its project, i
   await expect(page.getByRole("link", { name: identifier })).toBeFocused();
 
   await page.goto(`/tasks/${identifier}`);
-  await header(page).getByRole("link", { name: after.name }).click();
+  const crumb = header(page).getByRole("link", { name: after.name });
+  await expect(crumb).toHaveAttribute("href", `/teams/${after.key}`);
+  await crumb.click();
   await expect(page).toHaveURL(`/teams/${after.key}`);
   await page.getByRole("link", { name: identifier }).focus();
   await page.keyboard.press("Enter");
@@ -161,7 +164,13 @@ test("Task actions offers no move to a member with no other project to move the 
   await page.goto(`/tasks/${task.identifier}`);
   await expect(header(page)).toContainText(task.identifier);
   await page.getByRole("button", { name: "Task actions" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Copy git branch name"]);
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Set parent…",
+    "Add blocker…",
+    "Add blocked task…",
+    "Copy git branch name",
+    "Archive task",
+  ]);
 });
 
 test("at 390 pixels a long team name ends in an ellipsis and Task actions stays on screen", async ({
@@ -444,24 +453,29 @@ test("while the server is slow, a description save, a status change and two labe
   const task = await newTask(api, project, `Tune the piano ${suffix()}`);
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
+  const save = Promise.withResolvers<void>();
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
     if (route.request().method() === "PATCH") {
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await save.promise;
     }
     await route.fallback();
   });
 
-  await page.getByRole("textbox", { name: "Description" }).click();
-  await page.keyboard.type("Check every string.");
-  await properties(page)
-    .getByRole("button", { name: "Status: Backlog" })
-    .click();
-  await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
-  for (const name of ["Lighting", "Sound"]) {
+  try {
+    await page.getByRole("textbox", { name: "Description" }).click();
+    await page.keyboard.type("Check every string.");
+    await properties(page)
+      .getByRole("button", { name: "Status: Backlog" })
+      .click();
+    await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
     await properties(page)
       .getByRole("button", { name: /^Labels:/ })
       .click();
-    await page.getByRole("menuitem", { name }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Lighting" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Sound" }).press("Space");
+    await expect(page.getByRole("menu")).toBeVisible();
+  } finally {
+    save.resolve();
   }
 
   await expect
@@ -481,6 +495,10 @@ test("while the server is slow, a description save, a status change and two labe
       labels: 2,
       status: false,
     });
+  await expect(
+    page.getByRole("menuitemcheckbox", { checked: true }),
+  ).toHaveCount(2);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(
     properties(page).getByRole("button", {
@@ -489,7 +507,43 @@ test("while the server is slow, a description save, a status change and two labe
   ).toBeVisible();
 });
 
-test("a property change waits for the server: two quick changes both save, a change to a task that moved meanwhile is refused and shows the latest, and offline it fails with the offline message and is never sent", async ({
+test("a refused label change closes the menu and shows the reason once", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Studio");
+  const reader = await newReader(api, project);
+  await api.request(createLabelRoute, {
+    body: { name: "Sound", color: "#82868e", projectId: project.id },
+  });
+  const task = await newTask(api, project, "Tune the piano");
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: {
+            type: problemType("forbidden"),
+            status: 403,
+            title: "Forbidden",
+            detail: "This label change was refused.",
+          },
+        })
+      : route.fallback(),
+  );
+  await properties(page)
+    .getByRole("button", { name: /^Labels:/ })
+    .click();
+  await page.getByRole("menuitemcheckbox", { name: "Sound" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText(
+    "This label change was refused.",
+  );
+});
+
+test("a property change waits for the server: two quick changes both save, a change is kept when someone else changed another field and refused with the latest shown when they changed the same one, and offline it fails with the offline message and is never sent", async ({
   page,
   context,
 }) => {
@@ -533,24 +587,38 @@ test("a property change waits for the server: two quick changes both save, a cha
     .toBe(2);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 
+  const followAgain = await stopFollowingChanges(page);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { priority: 1 },
   });
   await choose("Status", "Todo", "In Progress");
+  await expect(
+    properties(page).getByRole("button", { name: "Status: In Progress" }),
+  ).toBeVisible();
+  await expect(
+    properties(page).getByRole("button", { name: "Priority: Urgent" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await serverTask(api, task)).priority).toBe(1);
+
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { priority: 3 },
+  });
+  await choose("Priority", "Urgent", "Low");
   await expect(page.getByRole("alert")).toContainText(
     `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
   );
   await expect(
-    properties(page).getByRole("button", { name: "Priority: Urgent" }),
+    properties(page).getByRole("button", { name: "Priority: Medium" }),
   ).toBeVisible();
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Todo" }),
-  ).toBeVisible();
+  expect((await serverTask(api, task)).priority).toBe(3);
+  await followAgain();
 
-  await choose("Status", "Todo", "In Progress");
+  await choose("Priority", "Medium", "Urgent");
   await expect(
-    properties(page).getByRole("button", { name: "Status: In Progress" }),
+    properties(page).getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
@@ -565,6 +633,89 @@ test("a property change waits for the server: two quick changes both save, a cha
   ).toBeVisible();
   await context.setOffline(false);
   await page.reload();
+  await expect(
+    properties(page).getByRole("button", { name: "Priority: Urgent" }),
+  ).toBeVisible();
+  expect((await serverTask(api, task)).priority).toBe(1);
+});
+
+test.describe("without the service worker", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a change that is kept next to another person's change shows on the page also when the task cannot be read after it", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Kiln");
+    const reader = await newReader(api, project);
+    const task = await newTask(api, project, `Fire the bowls ${suffix()}`);
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    const status = properties(page).getByRole("button", { name: /^Status:/ });
+    await expect(status).toHaveAccessibleName("Status: Backlog");
+    await stopFollowingChanges(page);
+    await api.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body: { priority: 1 },
+    });
+    let refusedReads = 0;
+    await page.route(`**/api/v1/tasks/${task.identifier}?*relay*`, (route) => {
+      refusedReads += 1;
+      return route.fulfill({ status: 400, json: {} });
+    });
+    await status.click();
+    await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
+    await expect(status).toHaveAccessibleName("Status: Todo");
+    await expect(
+      properties(page).getByRole("button", { name: "Priority: Urgent" }),
+    ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(refusedReads).toBeGreaterThan(0);
+  });
+});
+
+test("of two quick changes, the first is kept and the second is refused when someone else changed the field of the second", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Forge");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Heat the iron ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(
+    properties(page).getByRole("button", { name: "Status: Backlog" }),
+  ).toBeVisible();
+  await stopFollowingChanges(page);
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { priority: 1 },
+  });
+
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+    if (route.request().method() === "PATCH") await released;
+    await route.fallback();
+  });
+  await properties(page)
+    .getByRole("button", { name: "Status: Backlog" })
+    .click();
+  await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
+  await properties(page)
+    .getByRole("button", { name: "Priority: No priority" })
+    .click();
+  await page.getByRole("menuitem", { name: "Low", exact: true }).click();
+  release();
+
+  await expect(page.getByRole("alert")).toContainText(
+    `${task.identifier} changed since this page loaded`,
+  );
+  await expect(
+    properties(page).getByRole("button", { name: "Status: Todo" }),
+  ).toBeVisible();
   await expect(
     properties(page).getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();
@@ -617,17 +768,16 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Backlog" }),
-  ).toBeVisible();
+  const firstInside = properties(page).getByRole("button", {
+    name: "No due date",
+  });
+  await expect(firstInside).toBeVisible();
   await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
   await expect
     .poll(() => top(activity(page)))
     .toBeGreaterThan(await top(properties(page)));
   await page.keyboard.press("Tab");
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Backlog" }),
-  ).toBeFocused();
+  await expect(firstInside).toBeFocused();
   await expectNoHorizontalScroll(page);
 
   await toggle.focus();

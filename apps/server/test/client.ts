@@ -32,6 +32,7 @@ export function appFor(
     Pick<
       AppDependencies,
       | "egressAllow"
+      | "pushEgressAllow"
       | "webApp"
       | "emailConfigured"
       | "oauthClientRegistration"
@@ -59,6 +60,7 @@ export function appFor(
     publicUrl,
     trustedProxies: parseTrustedProxies(undefined),
     egressAllow: loopbackAllowed,
+    pushEgressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),
@@ -78,6 +80,7 @@ export function dispatcherFor(
     publicUrl,
     secretKey,
     egressAllow,
+    pushEgressAllow: egressAllow,
     email,
     random: () => 0.5,
   };

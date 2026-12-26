@@ -141,6 +141,7 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
         checked: !node.attrs.checked,
       }),
     );
+    show();
   });
   dom.append(area, content);
   return {
@@ -166,10 +167,12 @@ export function MarkdownEditor({
   placeholder,
   variant = "field",
   invalid = false,
+  readOnly = false,
   onChange,
   onBlur,
   onSubmit,
   taskEnter = false,
+  focusOnMount = false,
   footer,
   ref,
 }: MarkdownEditorProps) {
@@ -194,6 +197,7 @@ export function MarkdownEditor({
     label,
     submits: onSubmit !== undefined,
     taskEnter,
+    focusOnMount,
     className:
       variant === "field"
         ? `markdown md-editor min-h-20 rounded-md px-2.5 py-2 ${fieldFocus}`
@@ -210,6 +214,12 @@ export function MarkdownEditor({
   });
 
   useImperativeHandle(ref, () => ({
+    hasFocus: () =>
+      editorScope.current?.contains(document.activeElement) ?? false,
+    focus: () => {
+      view.current?.focus();
+      view.current?.dom.scrollIntoView({ block: "center" });
+    },
     setMarkdown: (markdown) => {
       const current = view.current;
       if (current === null) return;
@@ -232,7 +242,8 @@ export function MarkdownEditor({
     const dismissPopupsOnFocusOut = (event: FocusEvent) => {
       if (
         !sessionEnded() &&
-        !scope.contains(event.relatedTarget as globalThis.Node | null)
+        !scope.contains(event.relatedTarget as globalThis.Node | null) &&
+        !scope.contains(document.activeElement)
       ) {
         setBar(null);
         setLink(null);
@@ -273,6 +284,7 @@ export function MarkdownEditor({
       }));
     };
     const refreshMenu = (editor: EditorView) => {
+      if (!editor.editable) return setMenu(null);
       const trigger = editor.hasFocus() ? triggerAt(editor.state) : null;
       const items = trigger === null ? [] : itemsFor(trigger);
       const screen = window.visualViewport;
@@ -421,6 +433,7 @@ export function MarkdownEditor({
         attributes: {
           ...initial.current.label,
           role: "textbox",
+          tabindex: "0",
           "aria-multiline": "true",
           class: initial.current.className,
         },
@@ -498,6 +511,7 @@ export function MarkdownEditor({
           },
         },
         dispatchTransaction: (tr) => {
+          if (tr.docChanged && !editor.editable) return;
           const state = editor.state.apply(tr);
           editor.updateState(state);
           if (tr.docChanged) {
@@ -512,6 +526,7 @@ export function MarkdownEditor({
       },
     );
     view.current = editor;
+    if (initial.current.focusOnMount) editor.focus();
     const followCaret = () => {
       if (menuRef.current !== null) refreshMenu(editor);
     };
@@ -529,6 +544,11 @@ export function MarkdownEditor({
       editor.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    view.current?.setProps({ editable: () => !readOnly });
+    if (readOnly) view.current?.dispatch(view.current.state.tr);
+  }, [readOnly]);
 
   useEffect(() => {
     if (!linkOpen) return;
@@ -673,7 +693,7 @@ export function MarkdownEditor({
   const editor = (
     <div ref={editorScope}>
       <div ref={mount} />
-      {bar !== null && link === null && menu === null ? (
+      {!readOnly && bar !== null && link === null && menu === null ? (
         <div
           role="toolbar"
           aria-label="Formatting"
@@ -763,6 +783,7 @@ export function MarkdownEditor({
             className="rounded px-2 py-1 hover:bg-hover"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
+              view.current?.focus();
               if (view.current) openLinkRef.current(view.current);
             }}
           >

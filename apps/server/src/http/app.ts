@@ -56,6 +56,7 @@ import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerTotpRoutes } from "./routes/totp.ts";
 import { registerUserRoutes } from "./routes/users.ts";
 import { registerViewPreferencesRoutes } from "./routes/view-preferences.ts";
+import { registerViewRoutes } from "./routes/views.ts";
 import { registerWebhookRoutes } from "./routes/webhooks.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace.ts";
 import { securityHeaders } from "./security-headers.ts";
@@ -68,6 +69,7 @@ export type AppDependencies = {
   trustedProxies: TrustedProxies;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
+  pushEgressAllow: EgressAllowList;
   github: GitHubLink;
   listRepositories: () => Promise<boolean>;
   webApp: WebApp | null;
@@ -169,6 +171,7 @@ export function createApp(dependencies: AppDependencies) {
   registerNotificationRoutes(app, dependencies);
   registerPushSubscriptionRoutes(app, dependencies);
   registerViewPreferencesRoutes(app, dependencies);
+  registerViewRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerSamlRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
