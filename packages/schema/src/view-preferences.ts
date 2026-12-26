@@ -45,6 +45,8 @@ const times = {
   }),
 };
 
+const rowFields = { fieldParent: z.boolean(), fieldSubTasks: z.boolean() };
+
 const preferenceValues = {
   layout: z.enum(["list", "board"]),
   taskGrouping: z.enum([
@@ -68,7 +70,11 @@ const preferenceValues = {
   fieldLabels: z.boolean(),
   showEmptyGroupsList: z.boolean(),
   showEmptyGroupsBoard: z.boolean(),
+  showTimeline: z.boolean().openapi({
+    description: "`true` shows the timeline instead of `layout`.",
+  }),
   ...times,
+  ...rowFields,
 };
 
 const {
@@ -82,6 +88,7 @@ const {
   fieldLabels,
   showEmptyGroupsList,
   showEmptyGroupsBoard,
+  showTimeline,
 } = preferenceValues;
 
 const taskViewOrdering = viewOrdering.extract([
@@ -99,6 +106,7 @@ const myTasksPreferences = {
   fieldAssignee,
   fieldLabels,
   ...times,
+  ...rowFields,
 };
 
 const myTasksTab = z.strictObject(myTasksPreferences).partial();
@@ -119,7 +127,9 @@ const teamView = z
     fieldLabels,
     showEmptyGroupsList,
     showEmptyGroupsBoard,
+    showTimeline,
     ...times,
+    ...rowFields,
   })
   .partial();
 

@@ -978,8 +978,19 @@ export const listTasksRoute = createRoute({
 
 export const taskSpanDays = 90;
 
-export const TaskSpansQuery = TaskListQuery.extend({
-  limit: z.coerce.number().int().min(1).max(50).default(50),
+const maxSpannedTasks = 50;
+
+export const TaskSpansQuery = TaskListQuery.omit({ rowContext: true }).extend({
+  limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
+  ids: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(TaskId).max(maxSpannedTasks))
+    .optional()
+    .openapi({
+      type: "string",
+      description: `Comma-separated task IDs, at most ${maxSpannedTasks}, to answer these tasks, archived ones too, on one page. Only \`since\` goes with it. The answer leaves out every ID that is not a task the caller can read.`,
+    }),
   since: Instant.openapi({
     description: `The start of the time to answer, at most ${taskSpanDays} days ago, given with \`Z\` or a UTC offset such as \`+09:00\`. Percent-encode the offset sign in the query string, as in \`%2B09:00\`.`,
   }),
@@ -993,6 +1004,10 @@ export const TaskSpan = z
       description: "Null for the last span, which still runs.",
     }),
     statusId: StatusId,
+    statusType: StatusType.nullable().openapi({
+      description:
+        "Null when the status was deleted or belongs to a team that the caller cannot read.",
+    }),
     holderId: ActorId.nullable(),
     waiting: z.boolean().openapi({
       description:
@@ -1015,7 +1030,7 @@ export const listTaskSpansRoute = createRoute({
     ...listTasksRoute.responses,
     200: {
       description:
-        "For each task that `GET /api/v1/tasks` answers to the same filters, which status and holder it had since `since`, oldest first.",
+        "For each task that `GET /api/v1/tasks` answers to the same filters, or that `ids` names, which status and holder it had since `since`, oldest first.",
       ...json(TaskSpansPage),
     },
   },

@@ -139,6 +139,10 @@ export const inventory = {
     ],
     invariants: ["oneMessageAtATime"],
   },
+  "inbox-archive-read": {
+    actions: ["archiveElsewhere", "archiveRead", "undoArchiveRead"],
+    invariants: ["undoMatchesBulkArchive"],
+  },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
@@ -660,6 +664,11 @@ export const checks = {
   "formal/chat-claims.tla.ts": {
     inventory: inventory["chat-claims"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/inbox-archive-read.tla.ts": {
+    inventory: inventory["inbox-archive-read"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/inbox-restore.tla.ts": {
@@ -1222,6 +1231,12 @@ export const checks = {
     "oneMessageAtATime",
     'fanOutNotice beginClaim(*,"notice") queuePing beginClaim(*,"ping") commitClaim(*) commitClaim(*)',
     valueIs("overlapped", true),
+  ),
+  "formal/mutants/inbox-archive-read-cached-row.tla.ts": mutant(
+    "inbox-archive-read",
+    "undoMatchesBulkArchive",
+    "archiveElsewhere(1) archiveRead undoArchiveRead",
+    valueIs("wrongUndo", true),
   ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",

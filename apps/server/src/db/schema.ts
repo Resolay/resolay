@@ -1252,7 +1252,7 @@ export const task = pgTable(
     canceledAt: instant(),
     archivedAt: instant(),
     pullRequestStage: text().$type<PullRequestStage>(),
-    statusSince: instant().notNull().defaultNow(),
+    statusSince: instant().notNull().default(sql`date_trunc('ms', now())`),
     holderSince: instant(),
     awaitsHolder: boolean().notNull().default(false),
   },
