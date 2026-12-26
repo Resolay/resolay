@@ -79,7 +79,8 @@ export async function matchableOf(
   const { id, filter, resource, teamId } = subscription;
   if (resource === "legacy") {
     const owner = await viewerOf(db, subscription.ownerId);
-    return { id, filter, resource, owner };
+    const projectIds = filter.projectIds.map((team) => team.toLowerCase());
+    return { id, filter: { ...filter, projectIds }, resource, owner };
   }
   return teamId
     ? { id, filter, resource: "team", teamId }

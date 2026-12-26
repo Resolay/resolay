@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { LabelId } from "./labels.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -14,7 +15,7 @@ import { StatusId } from "./status-id.ts";
 import { StatusType } from "./statuses.ts";
 import { teamAlias } from "./team-input.ts";
 
-export const TaskId = z.uuid().brand<"TaskId">().openapi("TaskId");
+export const TaskId = brandedId("TaskId");
 export type TaskId = z.infer<typeof TaskId>;
 
 export const taskIdentifierPattern = /^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$/;
@@ -35,19 +36,13 @@ export const TaskRef = z.union([TaskId, TaskIdentifier]).openapi("TaskRef", {
 });
 export type TaskRef = z.infer<typeof TaskRef>;
 
-export const TaskChangeId = z
-  .uuid()
-  .brand<"TaskChangeId">()
-  .openapi("TaskChangeId");
+export const TaskChangeId = brandedId("TaskChangeId");
 export type TaskChangeId = z.infer<typeof TaskChangeId>;
 
-export const CommentId = z.uuid().brand<"CommentId">().openapi("CommentId");
+export const CommentId = brandedId("CommentId");
 export type CommentId = z.infer<typeof CommentId>;
 
-export const DependencyId = z
-  .uuid()
-  .brand<"DependencyId">()
-  .openapi("DependencyId");
+export const DependencyId = brandedId("DependencyId");
 export type DependencyId = z.infer<typeof DependencyId>;
 
 export const Priority = z.int().min(0).max(4).openapi("Priority", {
