@@ -56,6 +56,7 @@ import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { SaveView } from "../ui/save-view.tsx";
 import {
   focusFilterButton,
   TaskFilterChips,
@@ -70,7 +71,7 @@ import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { JoinTeam } from "./teams.tsx";
 
-type TeamView = { project: Project; viewType: TeamViewType };
+export type TeamView = { project: Project; viewType: TeamViewType };
 
 let switchedFromTab = false;
 
@@ -182,7 +183,9 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
           statuses={statuses}
           count={count}
           onChange={setFilters}
-        />
+        >
+          <SaveView {...view} filters={filters} display={options.display} />
+        </TaskFilterChips>
       )}
     />
   );
