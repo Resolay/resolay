@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
+  createLabelRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   createViewPreferencesRoute,
@@ -127,6 +129,130 @@ function taskItem(page: Page, task: Task): Locator {
 function board(page: Page) {
   return page.getByRole("region", { name: "Board" });
 }
+
+test("labels fit a narrow task row and board card and can be hidden across reloads", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Studio");
+  const reader = await newReader(api, project);
+  const long = "W".repeat(50);
+  const labels = [];
+  for (const name of [
+    long,
+    ...Array.from({ length: 9 }, (_, index) => `Label ${index + 1}`),
+  ]) {
+    labels.push(
+      await api.request(createLabelRoute, {
+        body: { projectId: project.id, name, color: "#3445a6" },
+      }),
+    );
+  }
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Tune the stage piano",
+      labelIds: labels.map(({ id }) => id).reverse(),
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const item = taskItem(page, task);
+  const first = item.getByTitle(long, { exact: true });
+  await expect(first).toBeVisible();
+  await expect(first).toHaveAttribute("title", long);
+  await expect(first).toHaveCSS("text-overflow", "ellipsis");
+  await expect(item.getByText(/^\+\d+$/)).toBeVisible();
+  const link = item.getByRole("link", { name: task.identifier });
+  await expect(link).toHaveAccessibleDescription(
+    new RegExp(`${long}.*Label 9`),
+  );
+  const title = item.getByText(task.title, { exact: true });
+  expect((await title.boundingBox())?.width).toBeGreaterThan(100);
+  await expectNoHorizontalScroll(page);
+  const height = (await item.boundingBox())?.height;
+
+  const field = option(await openDisplay(page), "Display properties", "Labels");
+  await expect(field).toHaveAttribute("aria-checked", "true");
+  await field.click();
+  await expect(first).toHaveCount(0);
+  expect((await item.boundingBox())?.height).toBe(height);
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toMatchObject({ fieldLabels: false });
+  await page.reload();
+  await expect(item).toBeVisible();
+  await expect(first).toHaveCount(0);
+
+  await page.goto(`/teams/${project.key}?view=board`);
+  await option(await openDisplay(page), "Display properties", "Labels").click();
+  await page.keyboard.press("Escape");
+  await expect(board(page)).toBeVisible();
+  await expect(first).toBeVisible();
+  await expect(item.getByText("+7", { exact: true })).toBeVisible();
+  await expect(first).toHaveCSS("border-left-color", "rgb(52, 69, 166)");
+  await expectNoHorizontalScroll(page);
+});
+
+test("My tasks and the project page show each team's labels and keep the display choice", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const studio = await newProject(api, "Studio");
+  const shop = await newProject(api, "Shop");
+  const reader = await newReader(api, studio);
+  await join(api, shop, reader);
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: "Open the workshop",
+      leadTeamId: studio.id,
+      teamIds: [shop.id],
+    },
+  });
+  for (const [team, name] of [
+    [studio, "Sound"],
+    [shop, "Wood"],
+  ] as const) {
+    const label = await api.request(createLabelRoute, {
+      body: { projectId: team.id, name, color: "#3445a6" },
+    });
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        outcomeId: outcome.id,
+        assigneeId: reader.user.id,
+        title: `Order ${name.toLowerCase()} supplies`,
+        labelIds: [label.id],
+      },
+    });
+  }
+  await signIn(page, reader.credentials);
+  for (const path of ["/my-tasks/assigned", `/project/${outcome.id}`]) {
+    await page.goto(path);
+    for (const name of ["Sound", "Wood"])
+      await expect(main(page).getByTitle(name, { exact: true })).toBeVisible();
+    const field = option(
+      await openDisplay(page),
+      "Display properties",
+      "Labels",
+    );
+    await expect(field).toHaveAttribute("aria-checked", "true");
+    await field.click();
+    if (path.startsWith("/my-tasks"))
+      await expect
+        .poll(() => personalOptions(reader, "myTasks"))
+        .toMatchObject({ fieldLabels: false });
+    await page.reload();
+    await expect(
+      main(page).getByText("Order wood supplies", { exact: true }),
+    ).toBeVisible();
+    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(0);
+    await expect(
+      option(await openDisplay(page), "Display properties", "Labels"),
+    ).toHaveAttribute("aria-checked", "false");
+  }
+});
 
 async function identifiersOf(scope: Locator): Promise<string[]> {
   return (
@@ -650,6 +776,7 @@ test("Set as default gives another member without options of their own the same 
       viewOrdering: "priority",
       fieldPriority: true,
       fieldAssignee: true,
+      fieldLabels: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
     });

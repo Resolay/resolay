@@ -6498,6 +6498,9 @@
           "fieldAssignee": {
             "type": "boolean"
           },
+          "fieldLabels": {
+            "type": "boolean"
+          },
           "showEmptyGroupsList": {
             "type": "boolean"
           },
@@ -6559,6 +6562,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   },
                   "showEmptyGroupsList": {
@@ -6641,6 +6647,9 @@
                   "fieldAssignee": {
                     "type": "boolean"
                   },
+                  "fieldLabels": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -6721,6 +6730,9 @@
                   "fieldAssignee": {
                     "type": "boolean"
                   },
+                  "fieldLabels": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -6799,6 +6811,9 @@
                   },
                   "fieldAssignee": {
                     "type": "boolean"
+                  },
+                  "fieldLabels": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -6861,6 +6876,9 @@
                   },
                   "fieldAssignee": {
                     "type": "boolean"
+                  },
+                  "fieldLabels": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -6922,6 +6940,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   }
                 },
@@ -6986,6 +7007,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   }
                 },
@@ -7053,6 +7077,9 @@
                 "type": "boolean"
               },
               "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
                 "type": "boolean"
               },
               "showEmptyGroupsList": {

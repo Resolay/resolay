@@ -80,11 +80,12 @@ export function CheckChoice({
 }
 
 const fields: readonly {
-  key: "fieldPriority" | "fieldAssignee";
+  key: "fieldPriority" | "fieldAssignee" | "fieldLabels";
   label: string;
 }[] = [
   { key: "fieldPriority", label: "Priority" },
   { key: "fieldAssignee", label: "Assignee" },
+  { key: "fieldLabels", label: "Labels" },
 ];
 
 export function LayoutSwitch({

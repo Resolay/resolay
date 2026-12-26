@@ -1,5 +1,6 @@
 import {
   type ActorId,
+  type Label,
   type ListedTask,
   type Status,
   type StatusId,
@@ -23,7 +24,7 @@ import {
 import { api, captureSession, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
-import { useActorNames } from "../names.ts";
+import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import type {
   CardDrop,
@@ -46,7 +47,7 @@ import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 
 export type TaskPresentation = {
-  fields: Pick<Display, "fieldPriority" | "fieldAssignee">;
+  fields: Pick<Display, "fieldPriority" | "fieldAssignee" | "fieldLabels">;
   statusInHeading: boolean;
   holder: "name" | "role";
 };
@@ -249,6 +250,7 @@ function useRowIds() {
     status: `${base}status`,
     summary: `${base}summary`,
     holder: `${base}holder`,
+    labels: `${base}labels`,
   };
 }
 
@@ -265,6 +267,7 @@ function describedBy(
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
+    fields.fieldLabels ? ids.labels : null,
     holderShown ? ids.holder : null,
   ]
     .filter((id) => id !== null)
@@ -376,12 +379,51 @@ const stretchedLink =
 
 type ItemProps = {
   row: TaskRowData;
+  labels: readonly Label[];
   presentation: TaskPresentation;
   write: TaskWrite;
   onOpen: ReturnType<typeof useReturnFocus>;
 };
 
-function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
+function TaskLabels({ id, labels }: { id: string; labels: readonly Label[] }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [width, setWidth] = useState(0);
+  const hasLabels = labels.length > 0;
+  useLayoutEffect(() => {
+    if (!ref.current || !hasLabels) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setWidth(entry?.contentRect.width ?? 0),
+    );
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [hasLabels]);
+  const count = Math.max(1, Math.floor((width - 24) / 64));
+  if (!hasLabels) return <span id={id} hidden />;
+  return (
+    <span id={id} ref={ref} data-labels className="min-w-0 text-xs">
+      <span className="sr-only">
+        {labels.map(({ name }) => name).join(", ")}
+      </span>
+      <span aria-hidden className="flex items-center gap-1">
+        {labels.slice(0, count).map(({ id, name, color }) => (
+          <span
+            key={id}
+            title={name}
+            className="truncate rounded border-l-4 pl-1"
+            style={{ borderColor: color }}
+          >
+            {name}
+          </span>
+        ))}
+        {labels.length > count && (
+          <span className="shrink-0">+{labels.length - count}</span>
+        )}
+      </span>
+    </span>
+  );
+}
+
+function TaskRow({ row, labels, presentation, write, onOpen }: ItemProps) {
   const { task } = row;
   const ids = useRowIds();
   return (
@@ -403,7 +445,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-24 md:flex-1 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-24 md:flex-1 [&>[data-labels]]:ml-2 [&>[data-labels]]:w-2/5 [&>[data-labels]]:max-w-48 [&>[data-labels]]:shrink-0 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -411,6 +453,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         >
           {task.title}
         </span>
+        <TaskLabels id={ids.labels} labels={labels} />
       </Link>
       <Holder id={ids.holder} row={row} presentation={presentation} inRow />
       <TaskPropertySummary
@@ -433,7 +476,7 @@ function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
 function TaskCard(
   props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
 ) {
-  const { row, presentation, write, onOpen, active, onDrag } = props;
+  const { row, labels, presentation, write, onOpen, active, onDrag } = props;
   const { task } = row;
   const ids = useRowIds();
   return (
@@ -477,6 +520,7 @@ function TaskCard(
           {task.title}
         </span>
       </Link>
+      <TaskLabels id={ids.labels} labels={labels} />
       <div className="flex items-center gap-1.5">
         {presentation.fields.fieldPriority ? (
           <PriorityPicker id={ids.priority} task={task} write={write} />
@@ -571,6 +615,7 @@ type ViewProps = {
 };
 
 export function TaskList({ groups, presentation, empty }: ViewProps) {
+  const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const listRef = useRowNavigation<HTMLDivElement>();
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
@@ -582,6 +627,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
         <TaskRow
           key={row.task.id}
           row={row}
+          labels={labelsOf(row.task)}
           presentation={presentation}
           write={write}
           onOpen={onOpen}
@@ -624,6 +670,7 @@ export function TaskBoard({
 }: ViewProps & {
   onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
 }) {
+  const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
   const boardRef = useRowNavigation<HTMLElement>("column");
   const lanesRef = useRef<HTMLDivElement>(null);
@@ -766,6 +813,7 @@ export function TaskBoard({
                       <TaskCard
                         key={row.task.id}
                         row={row}
+                        labels={labelsOf(row.task)}
                         presentation={presentation}
                         write={row.task.id in moves ? lockedWrite : write}
                         onOpen={onOpen}
