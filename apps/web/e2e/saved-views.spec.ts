@@ -665,8 +665,8 @@ test("more than one page of views and of tasks loads whole, also when the view c
   await expect(main(page).getByRole("listitem")).toHaveCount(names.length);
   await page.getByRole("link", { name: "Alpha" }).focus();
   await page.keyboard.press("Enter");
-  await expect(main(page).getByRole("listitem")).toHaveCount(tasks.length);
   await expect(heading(page)).toHaveText("Alpha again");
+  for (const each of tasks) await expect(taskLink(page, each)).toBeVisible();
   expect(pages).toBeGreaterThan(3);
 });
 
