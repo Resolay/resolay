@@ -38,17 +38,6 @@ export const changesQuery = queryOptions({
     const filters = { predicate: isFollowed };
     if (changed || held.readOnceMore)
       void client.invalidateQueries(filters, { cancelRefetch: !changed });
-    else
-      void client.invalidateQueries(
-        {
-          type: "active",
-          predicate: ({ queryKey: [subject, list], state }) =>
-            subject === "tasks" &&
-            /^(project|view|my-tasks|outcome)$/.test(String(list)) &&
-            Date.now() - state.dataUpdatedAt >= 30_000,
-        },
-        { cancelRefetch: false },
-      );
     return { lastSeq, readOnceMore: changed || held === unknown };
   },
   retry: false,

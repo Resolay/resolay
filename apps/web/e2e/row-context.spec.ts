@@ -19,6 +19,7 @@ import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
+const day = 24 * 60 * 60 * 1000;
 const longName = "Alexandra Montgomery of the North Workshop";
 
 async function seed() {
@@ -78,6 +79,7 @@ async function seed() {
       outcomeId: outcome.id,
       assigneeId: reader.user.id,
       labelIds: labels.map(({ id }) => id),
+      dueOn: new Date(Date.now() + 14 * day).toISOString().slice(0, 10),
     },
   );
   const root = await task("Sweep the floor");
@@ -115,12 +117,13 @@ const item = (page: Page, task: Task) =>
       has: page.getByRole("link", { name: task.identifier }),
     });
 
-for (const width of [390, 768, 1280])
+for (const width of [390, 768, 1024, 1280])
   test(`relationship details fit list rows and cards at ${width} px`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     const { team, reader, parent, shown } = await seed();
     await page.setViewportSize({ width, height: 844 });
+    await page.clock.install({ time: Date.now() + 2 * day });
     await signIn(page, reader.credentials);
     for (const layout of ["list", "board"]) {
       await page.goto(`/teams/${team.key}?view=${layout}`);
@@ -136,10 +139,12 @@ for (const width of [390, 768, 1280])
       await expect(progress.locator("[tabindex], a, button")).toHaveCount(0);
       await expect(row.getByTitle(/^Todo since /)).toHaveCount(1);
       await expect(
-        row.getByTitle(new RegExp(`^Waits for ${longName} since `)),
+        row.getByTitle(
+          new RegExp(`^With ${longName} since .*\\. Waits for ${longName}$`),
+        ),
       ).toHaveCount(1);
       await expect(row.getByTitle("Workshop maintenance")).toHaveCount(1);
-      if (width !== 768 || layout === "board") {
+      if (width === 390 || width === 1280 || layout === "board") {
         await progress.scrollIntoViewIfNeeded();
         await expect(progress).toBeInViewport();
         await progress.hover();
@@ -150,6 +155,13 @@ for (const width of [390, 768, 1280])
         expect(progressBox?.y).toBeGreaterThan(titleBox?.y ?? Infinity);
       }
       await expectNoHorizontalScroll(page);
+      if (width === 390 || (layout === "list" && width !== 1280)) {
+        await row.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await page.screenshot({
+          path: testInfo.outputPath(`${layout}-${width}.png`),
+        });
+      }
     }
   });
 

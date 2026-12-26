@@ -524,12 +524,12 @@ function rowContext(
   return (
     <span
       id={id}
-      className={`flex min-w-0 gap-2 whitespace-nowrap text-xs text-ink-muted ${inRow ? "md:order-1 md:@max-[44rem]/rows:sr-only shrink-[20] md:shrink-[999] overflow-hidden" : "flex-wrap"}`}
+      className={`flex min-w-0 gap-2 whitespace-nowrap text-xs text-ink-muted ${inRow ? "w-full md:w-auto md:order-1 md:@max-[44rem]/rows:sr-only md:shrink-[999] overflow-hidden md:h-4 md:flex-wrap md:before:h-4 md:before:w-px md:before:shrink-0 md:before:-mr-2 md:before:content-['']" : "flex-wrap"}`}
     >
-      {parent && <span>Parent {parent}</span>}
+      {parent && <span className="shrink-0">Parent {parent}</span>}
       {fields.fieldSubTasks && total > 0 && (
         <span
-          className="flex items-center gap-0.5 pointer-fine:relative pointer-fine:z-10"
+          className="flex shrink-0 items-center gap-0.5 pointer-fine:relative pointer-fine:z-10"
           title={words}
         >
           <MenuIcon />
@@ -630,7 +630,6 @@ function TaskRow(item: ItemProps) {
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
-  const context = rowContext(ids.context, item, true);
   return (
     <li
       data-selected={selected || undefined}
@@ -674,7 +673,7 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex min-w-0 grow items-center ${context ? "basis-0 max-md:mr-7" : "w-full md:w-auto"} ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:basis-60 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -688,9 +687,7 @@ function TaskRow(item: ItemProps) {
         peek={item.peek}
         className="absolute top-2 right-2 max-xl:bg-surface"
       />
-      <div
-        className={`flex w-full min-w-0 items-center gap-2 md:contents ${context ? "max-md:[&>[id$=holder]]:max-w-24" : ""}`}
-      >
+      <div className="flex w-full min-w-0 items-center gap-2 md:contents">
         <Holder id={ids.holder} row={row} presentation={presentation} inRow />
         <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
         {taskLabels(ids.labels, item, true)}
@@ -699,11 +696,11 @@ function TaskRow(item: ItemProps) {
           row={row}
           presentation={presentation}
         />
-        {context}
         {presentation.fields.fieldTimeInStatus && (
           <StatusTime id={ids.since} row={row} className={sinceInRow} />
         )}
       </div>
+      {rowContext(ids.context, item, true)}
     </li>
   );
 }
