@@ -48,6 +48,7 @@ import {
   notInArray,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
@@ -158,10 +159,10 @@ export const isBlockedColumn = sql<boolean>`(${status.type} not in ('completed',
 
 const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and ${status.type} in ('unstarted', 'started') and not ${waitsOnBlocker})`;
 
-const childCountsOf = (access?: SQL) =>
+const childCountsOf = (counted: SQL) =>
   sql<
     Partial<ChildCounts>
-  >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where ${and(sql`child.parent_id = ${task.id}`, access)} group by child_status.type) as counted)`;
+  >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where child.parent_id = ${task.id} and ${counted} group by child_status.type) as counted)`;
 
 const taskColumns = {
   id: task.id,
@@ -183,7 +184,6 @@ const taskColumns = {
   labelIds: sql<
     string[]
   >`array(select ${taskLabel.labelId} from ${taskLabel} where ${taskLabel.taskId} = ${task.id} order by ${taskLabel.labelId})`,
-  childCounts: childCountsOf(),
   pullRequestCount: sql<number>`(select count(*)::integer from ${taskPullRequest} where ${taskPullRequest.taskId} = ${task.id})`,
   dueOn: task.dueOn,
   version: task.version,
@@ -208,6 +208,11 @@ function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
     .select({
       ...taskColumns,
       outcomeId: reader ? shownTaskOutcome(db, reader) : taskColumns.outcomeId,
+      childCounts: childCountsOf(
+        reader
+          ? readsTeam(reader, sql`child.project_id`)
+          : sql`child.project_id = ${task.projectId}`,
+      ),
       ...(extra as Extra),
     })
     .from(task)
@@ -501,8 +506,21 @@ export async function lockTaskRows(
     .for(strength);
 }
 
-async function loadTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
-  return toLoaded(one(await tasksQuery(tx).where(eq(task.id, id))));
+const allActiveChildrenIn = (parentId: SQLWrapper, team: SQLWrapper) =>
+  sql`NOT EXISTS (SELECT 1 FROM ${task} AS sibling WHERE sibling.parent_id = ${parentId} AND sibling.archived_at IS NULL AND sibling.project_id <> ${team})`;
+
+async function loadTask(
+  tx: Transaction,
+  id: TaskId,
+  destination?: ProjectId,
+): Promise<LoadedTask> {
+  const childCounts =
+    destination &&
+    childCountsOf(
+      sql`(child.project_id = ${destination} or (child.archived_at is null and ${allActiveChildrenIn(task.id, task.projectId)}))`,
+    );
+  const query = tasksQuery(tx, childCounts && { childCounts });
+  return toLoaded(one(await query.where(eq(task.id, id))));
 }
 
 async function lockTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
@@ -515,8 +533,9 @@ async function subTasksMovingWith(
   rootId: TaskId,
   source: ProjectId,
 ): Promise<TaskId[]> {
+  const together = allActiveChildrenIn(sql`child.parent_id`, sql`${source}`);
   const { rows } = await tx.execute<{ id: string }>(
-    sql`WITH RECURSIVE moving(id, depth) AS (SELECT ${rootId}::uuid, 0 UNION ALL SELECT child.id, moving.depth + 1 FROM ${task} AS child JOIN moving ON child.parent_id = moving.id WHERE child.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM ${task} AS sibling WHERE sibling.parent_id = child.parent_id AND sibling.archived_at IS NULL AND sibling.project_id <> ${source})) SELECT id FROM moving WHERE depth > 0 ORDER BY depth, id`,
+    sql`WITH RECURSIVE moving(id, depth) AS (SELECT ${rootId}::uuid, 0 UNION ALL SELECT child.id, moving.depth + 1 FROM ${task} AS child JOIN moving ON child.parent_id = moving.id WHERE child.archived_at IS NULL AND ${together}) SELECT id FROM moving WHERE depth > 0 ORDER BY depth, id`,
   );
   return rows.map((row) => TaskId.parse(row.id));
 }
@@ -951,7 +970,7 @@ async function moveSubTasks(
 ): Promise<NewEvent[]> {
   const events: NewEvent[] = [];
   for (const id of ids) {
-    const before = await loadTask(tx, id);
+    const before = await loadTask(tx, id, destinationId);
     const place = await allocatePlace(tx, destinationId);
     events.push(
       ...(await writeTaskOrThrow(
@@ -1159,7 +1178,7 @@ export async function updateTask(
     );
     return { refusal: { problem: "precondition-failed", version } };
   }
-  const before = await loadTask(tx, located.id);
+  const before = await loadTask(tx, located.id, moves ? target : undefined);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
@@ -1994,7 +2013,6 @@ export async function taskPage(
     db,
     {
       ...(query.rowContext && {
-        childCounts: childCountsOf(readsTeam(caller, sql`child.project_id`)),
         parentIdentifier: sql<
           string | null
         >`(select parent_team.key || '-' || parent.number from ${task} as parent join ${project} as parent_team on parent_team.id = parent.project_id where parent.id = ${task.parentId} and ${readsTeam(caller, sql`parent.project_id`)})`,

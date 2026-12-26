@@ -175,7 +175,8 @@ export const ChildCounts = z
     canceled: childCount,
   })
   .openapi("ChildCounts", {
-    description: "The task's children counted by their status type.",
+    description:
+      "The task's direct children by status type, including archived ones. An answer counts those that the caller can read, and an event those in the task's own Team.",
   });
 export type ChildCounts = z.infer<typeof ChildCounts>;
 
@@ -710,7 +711,7 @@ export const TaskListQuery = PageQuery.extend({
     type: "string",
     enum: ["true", "false"],
     description:
-      "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+      "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
   }),
   sort: TaskSort.default("-updatedAt"),
 });
@@ -721,9 +722,7 @@ export const TaskListInput = TaskListQuery.extend({
   rowContext: z
     .boolean()
     .optional()
-    .describe(
-      "Include parentIdentifier in full and compact rows. In full rows, childCounts counts readable direct children by status type, including archived children.",
-    ),
+    .describe("Include parentIdentifier in full and compact rows."),
 });
 
 export const ListedTask = Task.extend({
