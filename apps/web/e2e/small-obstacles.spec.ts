@@ -137,6 +137,39 @@ test("F far down a list shows the filter menu, and Esc goes back to the same pla
   expect(await scrolled(page)).toBe(shown);
 });
 
+test("a task leaving a filtered list gives focus to the nearest remaining row", async ({
+  page,
+}) => {
+  const { project, me, status, newTasks, newTask } = await team();
+  const todo = status("Todo").id;
+  await newTasks(28, { statusId: todo });
+  await newTask("Check the press", { statusId: status("Backlog").id });
+  await signIn(page, me.credentials);
+  const rows = page.locator("main a[data-row]");
+  const change = async (row: typeof rows) => {
+    await row.focus();
+    await page.keyboard.press("s");
+    await page.getByRole("menuitem", { name: "Done", exact: true }).click();
+  };
+  await page.goto(`/teams/${project.key}?status=${todo}`);
+  await expect(rows).toHaveCount(28);
+  await change(rows.nth(26));
+  await expect(rows).toHaveCount(27);
+  await expect(rows.last()).toBeFocused();
+  await expect(rows.last()).toBeInViewport();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+  await change(rows.last());
+  await expect(rows).toHaveCount(26);
+  await expect(rows.last()).toBeFocused();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+
+  await page.goto(`/teams/${project.key}?status=${status("Backlog").id}`);
+  await expect(rows).toHaveCount(1);
+  await change(rows.first());
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
 for (const layout of ["list", "board"] as const)
   test(`a change by key keeps the moved task of a ${layout} in view, and a change by mouse or by someone else does not move the page`, async ({
     page,
