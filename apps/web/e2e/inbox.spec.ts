@@ -1,13 +1,17 @@
 import {
+  type CommentId,
+  createAgentRoute,
   createCommentRoute,
   createTaskRoute,
+  deleteCommentRoute,
   listNotificationsRoute,
   Notification,
   type NotificationType,
   page as pageOf,
+  setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { answered, stopFollowingChanges } from "./api.ts";
+import { agentApi, answered, stopFollowingChanges } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -1408,6 +1412,279 @@ test.describe("a comment in the Inbox", () => {
     await expect(row("Order the desks")).toContainText(markdown);
   });
 });
+
+for (const { on, use } of [
+  { on: "a desktop", use: { viewport: { width: 1440, height: 900 } } },
+  {
+    on: "a phone",
+    use: { hasTouch: true, viewport: { width: 390, height: 844 } },
+  },
+]) {
+  test.describe(`a mention on ${on}`, () => {
+    test.use(use);
+
+    async function mentions() {
+      const { api, project, reader, assign } = await setUp();
+      const say = async (
+        ref: string,
+        body: string,
+        parentId: CommentId | null = null,
+        by = api,
+      ) =>
+        by.request(createCommentRoute, {
+          params: { ref },
+          body: { body, parentId },
+        });
+      const follow = async (ref: string) => {
+        for (let index = 1; index <= 6; index++)
+          await say(ref, `Delivery update ${index}\n\nNothing to do.`);
+      };
+      return { api, project, reader, assign, say, follow };
+    }
+
+    test("opening its notification shows the comment under six later ones, and Back, Backspace and H go on", async ({
+      page,
+    }) => {
+      const { reader, assign, say, follow } = await mentions();
+      const at = `@${reader.user.handle}`;
+      const plain = await assign("Sweep the stairs");
+      const venue = await assign("Book the venue");
+      const first = await say(venue.identifier, `${at} Osaka?`);
+      await follow(venue.identifier);
+      const lamps = await assign("Order lamps");
+      const thread = await say(lamps.identifier, "Which lamps?");
+      const nested = await say(lamps.identifier, `${at} brass?`, thread.id);
+      await follow(lamps.identifier);
+      await untilInbox(reader, [
+        { title: "Order lamps", type: "taskNewComment" },
+        { title: "Book the venue", type: "taskNewComment" },
+        { title: "Sweep the stairs", type: "taskAssignedToYou" },
+      ]);
+      const shows = async (ref: string, id: string) => {
+        await expect(page).toHaveURL(`/tasks/${ref}#comment-${id}`);
+        await expect(page.locator(`#comment-${id}`)).toBeFocused();
+        await expect(page.locator(`#comment-${id}`)).toBeInViewport({
+          ratio: 1,
+        });
+      };
+
+      const row = await openInbox(page, reader);
+      await expect(row("Order lamps")).toContainText("Mentioned you");
+      await row("Order lamps").click();
+      await shows(lamps.identifier, nested.id);
+      await page.goBack();
+      await expect(page).toHaveURL("/inbox");
+      await expect(row("Order lamps")).toBeFocused();
+      await expect(row("Order lamps")).not.toContainText("Mentioned you");
+      await expect(row("Book the venue")).toContainText("Mentioned you");
+
+      await row("Book the venue").focus();
+      await page.keyboard.press("Backspace");
+      await expect(row("Book the venue")).toHaveCount(0);
+      await rowActions(page).undo.click();
+      await expect(row("Book the venue")).toBeFocused();
+
+      await row("Order lamps").click();
+      await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
+      await expect(
+        page.getByRole("button", { name: "Archive notification" }),
+      ).toBeVisible();
+      await page.keyboard.press("Backspace");
+      await shows(venue.identifier, first.id);
+      await page.keyboard.press("h");
+      await rowActions(page).oneHour.click();
+      await expect(page).toHaveURL(`/tasks/${plain.identifier}`);
+      await expect(
+        page.getByRole("heading", { name: "Sweep the stairs", level: 1 }),
+      ).toBeFocused();
+    });
+
+    test("opening its notification unfolds the progress updates that hold it, and a deleted comment leaves the task at its top", async ({
+      page,
+    }) => {
+      const { api, project, reader, assign, say, follow } = await mentions();
+      const at = `@${reader.user.handle}`;
+      const agent = await api.request(createAgentRoute, {
+        body: {
+          displayName: "Venue scout",
+          handle: reader.user.handle.replace("reader", "scout"),
+        },
+      });
+      await api.request(setProjectMemberRoute, {
+        params: { key: project.key, actorId: agent.id },
+        body: { role: "member" },
+      });
+      const scout = await agentApi(agent);
+      const venue = await assign("Book the venue");
+      const progress = await scout.request(createCommentRoute, {
+        params: { ref: venue.identifier },
+        body: { body: `${at} two halls are free`, type: "agent_progress" },
+      });
+      await follow(venue.identifier);
+      const lamps = await assign("Order lamps");
+      const gone = await say(lamps.identifier, `${at} brass?`);
+      await follow(lamps.identifier);
+      await api.request(deleteCommentRoute, { params: { id: gone.id } });
+      await untilInbox(reader, [
+        { title: "Order lamps", type: "taskNewComment" },
+        { title: "Book the venue", type: "taskNewComment" },
+      ]);
+
+      const row = await openInbox(page, reader);
+      await row("Book the venue").click();
+      await expect(page.locator(`#comment-${progress.id}`)).toBeFocused();
+      await expect(page.locator(`#comment-${progress.id}`)).toBeInViewport();
+      await page.goBack();
+      await row("Order lamps").click();
+      await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
+      await expect(
+        page
+          .getByRole("region", { name: "Activity" })
+          .getByText("Delivery update 6"),
+      ).toBeAttached();
+      await expect(
+        page.getByRole("heading", { name: "Order lamps", level: 1 }),
+      ).toBeInViewport();
+    });
+
+    test.describe("answered on the task page", () => {
+      test.use({ serviceWorkers: "block" });
+
+      test("it leaves the unread count with the reply, and a mention in another thread stays", async ({
+        page,
+      }) => {
+        const { reader, assign, say } = await mentions();
+        const at = `@${reader.user.handle}`;
+        const { identifier } = await assign("Book the venue");
+        await untilInbox(reader, [
+          { title: "Book the venue", type: "taskAssignedToYou" },
+        ]);
+        const row = await openInbox(page, reader);
+        const read = markedReadOrUnread(page);
+        await row("Book the venue").click();
+        await read;
+        const place = await say(identifier, `${at} which venue?`);
+        const date = await say(identifier, `${at} which date?`);
+        const unreadMention = async () => {
+          const [item] = await inboxOf(reader);
+          return item?.unreadMentionCommentId;
+        };
+        await expect.poll(unreadMention).toBe(place.id);
+        await page.route("**/api/v1/events?*", (route) => route.abort());
+        await page.reload();
+        const menu = page.getByRole("button", { name: "Open navigation" });
+        const link = page
+          .getByRole("navigation", { name: "Main" })
+          .getByRole("link", { name: /^Inbox/ });
+        const count = async (name: string) => {
+          if (on === "a phone") await menu.click();
+          await expect(link).toHaveAccessibleName(name);
+          if (on === "a phone") await page.keyboard.press("Escape");
+        };
+        const reply = async (index: number, text: string) => {
+          await page
+            .getByRole("button", { name: /^Reply to / })
+            .nth(index)
+            .click();
+          const editor = page.getByRole("textbox", { name: /^Reply to / });
+          await editor.click();
+          await page.keyboard.type(text);
+          await page.keyboard.press("Control+Enter");
+          await expect(editor).toHaveCount(0);
+        };
+        await count("Inbox 1 unread");
+        await reply(0, "Osaka.");
+        await expect.poll(unreadMention).toBe(date.id);
+        await count("Inbox 1 unread");
+        await reply(1, "In May.");
+        await count("Inbox");
+        expect(await unreadMention()).toBeNull();
+      });
+    });
+  });
+}
+
+for (const width of [1280, 390]) {
+  test.describe(`on a fresh page ${width} pixels wide`, () => {
+    test.use({ serviceWorkers: "block", viewport: { width, height: 800 } });
+
+    async function longTask() {
+      const { api, project, reader, assign } = await setUp();
+      const { identifier } = await assign("Book the venue");
+      const params = { ref: identifier };
+      const say = (body: string) =>
+        api.request(createCommentRoute, { params, body: { body } });
+      const lines = Array.from({ length: 100 }, (_, index) => `Hall ${index}`);
+      await say(["![Plan](https://a.example/plan.png)", ...lines].join("\n\n"));
+      const update = async () => {
+        for (let index = 1; index <= 6; index++) await say(`Update ${index}`);
+        await untilInbox(reader, [
+          { title: "Book the venue", type: "taskNewComment" },
+        ]);
+      };
+      return { api, project, reader, params, say, update };
+    }
+
+    async function opensAt(
+      page: Page,
+      reader: Reader,
+      id: string,
+      text: string,
+    ) {
+      const row = await openInbox(page, reader);
+      const reread = Promise.withResolvers<void>();
+      let reads = 0;
+      page.on("requestfinished", (request) => {
+        if (request.url().endsWith("/timeline") && ++reads === 2)
+          reread.resolve();
+      });
+      await page.route(/\/markdown-view-[^/]+\.js$/, async (route) => {
+        await reread.promise;
+        await route.continue();
+      });
+      await row("Book the venue").click();
+      const target = page.locator(`#comment-${id}`);
+      await expect(page.getByText("Hall 99", { exact: true })).toBeAttached();
+      await expect(target).toContainText(text);
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport({ ratio: 1 });
+      return target;
+    }
+
+    test("a mention under a long comment is in view once the texts are there", async ({
+      page,
+    }) => {
+      const { reader, say, update } = await longTask();
+      const { id } = await say(`@${reader.user.handle} which hall?`);
+      await update();
+      await opensAt(page, reader, id, "which hall?");
+    });
+
+    test("a mention in a hand-off note is in view and focused in the activity", async ({
+      page,
+    }) => {
+      const { api, project, reader, params, update } = await longTask();
+      const other = await newReader(api, project);
+      const { change } = await api.request(updateTaskRoute, {
+        params,
+        body: {
+          delegateId: other.user.id,
+          handoffNote: `@${reader.user.handle} knows the halls`,
+        },
+      });
+      const id = change?.handoff?.id;
+      if (!id) throw new Error("The hand-off carries its note");
+      await update();
+      const note = await opensAt(page, reader, id, "knows the halls");
+      if (width < 1024) {
+        await page.getByRole("button", { name: /^Properties/ }).click();
+        await page.getByRole("button", { name: /^Relay trail/ }).click();
+      }
+      await expect(page.getByText("knows the halls")).toHaveCount(2);
+      await expect(note).toHaveCount(1);
+    });
+  });
+}
 
 test("opening a notification opens its task and marks it read", async ({
   page,

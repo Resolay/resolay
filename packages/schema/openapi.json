@@ -6117,6 +6117,14 @@
             "type": "boolean",
             "description": "`true` while the group has an unread notification of a mention."
           },
+          "unreadMentionCommentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one."
+          },
           "snoozedUntilAt": {
             "type": [
               "string",
