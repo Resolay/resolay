@@ -48,6 +48,7 @@ import {
   notInArray,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
@@ -505,15 +506,18 @@ export async function lockTaskRows(
     .for(strength);
 }
 
+const allActiveChildrenIn = (parentId: SQLWrapper, team: SQLWrapper) =>
+  sql`NOT EXISTS (SELECT 1 FROM ${task} AS sibling WHERE sibling.parent_id = ${parentId} AND sibling.archived_at IS NULL AND sibling.project_id <> ${team})`;
+
 async function loadTask(
   tx: Transaction,
   id: TaskId,
-  move?: { to: ProjectId; ids: readonly TaskId[] },
+  destination?: ProjectId,
 ): Promise<LoadedTask> {
   const childCounts =
-    move &&
+    destination &&
     childCountsOf(
-      sql`(child.project_id = ${move.to} or ${inArray(sql`child.id`, [...move.ids])})`,
+      sql`(child.project_id = ${destination} or (child.archived_at is null and ${allActiveChildrenIn(task.id, task.projectId)}))`,
     );
   const query = tasksQuery(tx, childCounts && { childCounts });
   return toLoaded(one(await query.where(eq(task.id, id))));
@@ -529,8 +533,9 @@ async function subTasksMovingWith(
   rootId: TaskId,
   source: ProjectId,
 ): Promise<TaskId[]> {
+  const together = allActiveChildrenIn(sql`child.parent_id`, sql`${source}`);
   const { rows } = await tx.execute<{ id: string }>(
-    sql`WITH RECURSIVE moving(id, depth) AS (SELECT ${rootId}::uuid, 0 UNION ALL SELECT child.id, moving.depth + 1 FROM ${task} AS child JOIN moving ON child.parent_id = moving.id WHERE child.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM ${task} AS sibling WHERE sibling.parent_id = child.parent_id AND sibling.archived_at IS NULL AND sibling.project_id <> ${source})) SELECT id FROM moving WHERE depth > 0 ORDER BY depth, id`,
+    sql`WITH RECURSIVE moving(id, depth) AS (SELECT ${rootId}::uuid, 0 UNION ALL SELECT child.id, moving.depth + 1 FROM ${task} AS child JOIN moving ON child.parent_id = moving.id WHERE child.archived_at IS NULL AND ${together}) SELECT id FROM moving WHERE depth > 0 ORDER BY depth, id`,
   );
   return rows.map((row) => TaskId.parse(row.id));
 }
@@ -965,7 +970,7 @@ async function moveSubTasks(
 ): Promise<NewEvent[]> {
   const events: NewEvent[] = [];
   for (const id of ids) {
-    const before = await loadTask(tx, id, { to: destinationId, ids });
+    const before = await loadTask(tx, id, destinationId);
     const place = await allocatePlace(tx, destinationId);
     events.push(
       ...(await writeTaskOrThrow(
@@ -1173,11 +1178,7 @@ export async function updateTask(
     );
     return { refusal: { problem: "precondition-failed", version } };
   }
-  const before = await loadTask(
-    tx,
-    located.id,
-    moves ? { to: target, ids: subTasks } : undefined,
-  );
+  const before = await loadTask(tx, located.id, moves ? target : undefined);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };

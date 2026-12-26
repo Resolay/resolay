@@ -209,16 +209,15 @@ test("an event counts the sub-tasks in its own Team, the same for every reader",
   }
   const close = (id: string, statusId: string) =>
     patchTask(workspace, owner, id, { statusId });
+  const resolvedCounts = async () =>
+    eventsOfType(
+      await eventsAfter(workspace, from, "task.children_resolved"),
+      "task.children_resolved",
+    ).map(({ data }) => data.object.childCounts);
   written(await close(inWork.id, work.statuses.done));
+  expect(await resolvedCounts()).toEqual([]);
   written(await close(inSide.id, side.statuses.done));
-  const [resolved] = eventsOfType(
-    await eventsAfter(workspace, from, "task.children_resolved"),
-    "task.children_resolved",
-  );
-  expect(resolved?.data.object.childCounts).toEqual({
-    ...noChildren,
-    completed: 1,
-  });
+  expect(await resolvedCounts()).toEqual([{ ...noChildren, completed: 1 }]);
 });
 
 test("the events of a task that moves with its sub-tasks count them in the new Team", async () => {
