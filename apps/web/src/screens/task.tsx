@@ -10,10 +10,12 @@ import {
   type OutcomeId,
   type Project,
   type ProjectId,
+  readTaskNotificationsRoute,
   restoreTaskRoute,
   subscribeToTaskRoute,
   type TaskDetail,
   type TaskId,
+  type Timeline,
   type TimelineItem,
   type UpdateTask,
   unsubscribeFromTaskRoute,
@@ -160,7 +162,7 @@ export async function loadTask(
   if (!project) return task;
   await Promise.all([
     queryClient.ensureQueryData(membersQuery(project.key)),
-    ...projectsOfHistory(task, timeline, projects).flatMap(({ key }) => [
+    ...projectsOfHistory(task, timeline.data, projects).flatMap(({ key }) => [
       queryClient.ensureQueryData(statusesQuery(key)),
       queryClient.ensureQueryData(labelsQuery(key)),
     ]),
@@ -200,7 +202,10 @@ function useNames(task: TaskDetail): StatusNames {
   const actor = useActorNames();
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
+  const { data: timeline } = useSuspenseQuery({
+    ...timelineQuery(task.identifier),
+    select: ({ data }) => data,
+  });
   const homes = projectsOfHistory(task, timeline, projects);
   const outcomeIds = new Set<OutcomeId>();
   for (const item of timeline) {
@@ -325,6 +330,61 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
 
 type TaskWrite = ReturnType<typeof useTaskWrite>;
 
+function useReadTaskNotifications(
+  identifier: string,
+  timeline: Timeline,
+  isFetching: boolean,
+  refetch: () => Promise<{ isError: boolean }>,
+) {
+  const queryClient = useQueryClient();
+  const marked = useRef(false);
+  const [ready, setReady] = useState(
+    () => document.visibilityState === "visible",
+  );
+  const { mutate } = useMutation({
+    scope: { id: "notifications" },
+    mutationFn: (eventSeq: number) =>
+      api.request(readTaskNotificationsRoute, {
+        params: { ref: identifier },
+        body: { upToEventSeq: eventSeq },
+      }),
+    onMutate: () => captureSession(queryClient),
+    onSuccess: async (_, __, session) => {
+      if (!session?.isCurrent()) return;
+      await queryClient.cancelQueries({ queryKey: ["notifications"] });
+      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+  });
+  useEffect(() => {
+    if (ready) return;
+    let active = true;
+    const onVisible = () => {
+      if (marked.current || document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", onVisible);
+      void refetch().then(({ isError }) => {
+        if (active && !isError) setReady(true);
+      });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [ready, refetch]);
+  useEffect(() => {
+    if (
+      !ready ||
+      marked.current ||
+      isFetching ||
+      document.visibilityState !== "visible" ||
+      timeline.lastSeq === undefined
+    )
+      return;
+    marked.current = true;
+    mutate(timeline.lastSeq);
+  }, [ready, isFetching, timeline.lastSeq, mutate]);
+}
+
 function TaskDetailView({
   task,
   project,
@@ -334,7 +394,12 @@ function TaskDetailView({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const names = useNames(task);
-  const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
+  const {
+    data: timeline,
+    isFetching,
+    refetch,
+  } = useSuspenseQuery(timelineQuery(task.identifier));
+  useReadTaskNotifications(task.identifier, timeline, isFetching, refetch);
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);
@@ -367,7 +432,7 @@ function TaskDetailView({
           mentions={mentions}
           underTitle={underTitle}
         />
-        <TimeInStatus key={task.id} timeline={timeline} names={names} />
+        <TimeInStatus key={task.id} timeline={timeline.data} names={names} />
         <PullRequests task={task} />
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
@@ -1468,7 +1533,10 @@ function Activity({
   names: Names;
   mentions: MentionSource;
 }) {
-  const { data: items, refetch } = useSuspenseQuery(timelineQuery(identifier));
+  const { data: items, refetch } = useSuspenseQuery({
+    ...timelineQuery(identifier),
+    select: ({ data }) => data,
+  });
   const hash = useLocation({ select: (location) => location.hash });
   const anchor = hash.startsWith("comment-") ? hash : null;
   const [checked, setChecked] = useState<{

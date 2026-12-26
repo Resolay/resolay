@@ -2,7 +2,8 @@ import type { NotificationId } from "@resolay/schema";
 import { newestShownId, unreadBadgeOf } from "../apps/web/src/inbox.ts";
 
 type Task = "alpha" | "beta";
-type Change = "read" | "unread" | "read-all" | "snooze" | "unsnooze";
+type InboxChange = "read" | "unread" | "read-all" | "snooze" | "unsnooze";
+type Change = InboxChange | "visit";
 type Arrival = { seq: number; task: Task };
 type Row = Arrival & {
   id: NotificationId;
@@ -30,6 +31,7 @@ const nextTasks = search === "all" ? [] : search.split("-");
 const mutation = {};
 const inboxOptions = {
   boundReadAll: true,
+  boundVisit: true,
   lookupLatest: false,
   ignoreRead: false,
   boundSnooze: true,
@@ -174,7 +176,11 @@ function eventGroupRepresentative(group: Row[]): Row | undefined {
   return inboxOptions.oldestGroup ? group[0] : group.at(-1);
 }
 
-export const viewInbox = (task: Task, change: Change, showSnoozed: boolean) => {
+export const viewInbox = (
+  task: Task,
+  change: InboxChange,
+  showSnoozed: boolean,
+) => {
   if (request || (change === "snooze" && snoozedOnce)) return;
   if (change === "read-all" && task !== "alpha") return;
   const bulk = change === "read-all";
@@ -207,6 +213,19 @@ export const viewInbox = (task: Task, change: Change, showSnoozed: boolean) => {
   }
 };
 
+export const visitTask = (task: Task) => {
+  if (request) return;
+  const viewed = events.length;
+  request = {
+    change: "visit",
+    id: String(viewed) as NotificationId,
+    viewed,
+    published: !inboxOptions.boundVisit ? fanoutSeq : 0,
+    task,
+    named: { seq: viewed, task },
+  };
+};
+
 export const resolveNotificationId = () => {
   if (!request || request.named) return;
   const named = rows.find((row) => row.id === request?.id);
@@ -229,16 +248,21 @@ export const applyInboxChange = () => {
   const { change, viewed, published, task, named } = request;
   const awakeTasks = new Set(rows.filter(awake).map((row) => row.task));
   const bulk = change === "read-all";
+  const visit = change === "visit";
   const isSnooze = change === "snooze" || change === "unsnooze";
   const original = rows.map((row) => ({ ...row }));
   for (const row of rows) {
     const inArrivalRace = fanoutSeq > published;
     const bounded = isSnooze
       ? inboxOptions.boundSnooze
-      : !bulk || inboxOptions.boundReadAll || !inArrivalRace;
+      : visit
+        ? inboxOptions.boundVisit
+        : !bulk || inboxOptions.boundReadAll || !inArrivalRace;
     if (bounded && row.seq > named.seq) continue;
     if (bulk) {
       if (awakeTasks.has(row.task) || inboxOptions.readHidden) row.read = true;
+    } else if (visit) {
+      if (row.task === named.task && awakeTasks.has(row.task)) row.read = true;
     } else if (row.task === named.task) {
       if (isSnooze) row.deadline = change === "snooze" ? snoozeDeadline : null;
       else if (!inboxOptions.ignoreRead || change !== "read")
@@ -252,7 +276,12 @@ export const applyInboxChange = () => {
       (other) => other.task === before.task && expectedAwake(other, now),
     );
     const inScope =
-      before.seq <= viewed && (bulk ? shownAtUpdate : before.task === task);
+      before.seq <= viewed &&
+      (bulk
+        ? shownAtUpdate
+        : visit
+          ? before.task === task && shownAtUpdate
+          : before.task === task);
     const expectedRead =
       inScope && !isSnooze ? change !== "unread" : before.read;
     const expectedDeadline =
