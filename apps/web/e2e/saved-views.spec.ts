@@ -1047,7 +1047,13 @@ test("a failed save keeps the name and says why, and sending again makes one vie
     await page.keyboard.press("Enter");
     await expect(dialog.getByRole("alert")).toHaveText("Try later");
     await expect(dialog.getByLabel("Name")).toHaveValue(name);
-    await dialog.getByLabel("Name").fill(second);
+    await expect(dialog.getByLabel("Name")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(
+      main(page).getByRole("button", { name: "Save view" }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(second);
     await page.keyboard.press("Enter");
     if (name === second) await expect(heading(page)).toHaveText(name);
     else
@@ -1057,9 +1063,208 @@ test("a failed save keeps the name and says why, and sending again makes one vie
   }
   expect(await names()).toEqual(["Kept", "Lost"]);
   await page.keyboard.press("Escape");
-  await expect(
-    main(page).getByRole("button", { name: "Save view" }),
-  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Changed");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Changed");
+  expect(await names()).toEqual(["Changed", "Kept", "Lost"]);
+});
+
+async function holding(page: Page, method: string) {
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(/\/api\/v1\/views(\/[^/?]+)?$/, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    arrived.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  return { arrived: arrived.promise, release: release.resolve };
+}
+
+test("while a view is saved, renamed or deleted, its dialog cannot be changed, sent again or closed", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?priority=1`);
+  const dialog = page.getByRole("dialog");
+  const waits = async (held: Awaited<ReturnType<typeof holding>>) => {
+    await held.arrived;
+    await expect(
+      dialog.getByRole("button", { name: "Saving…" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+  };
+  const saves = await holding(page, "POST");
+  await main(page).getByRole("button", { name: "Save view" }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("First");
+  for (let step = 0; step < 3; step += 1) await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await waits(saves);
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.type("Revised");
+  await expect(dialog.getByLabel("Name")).toHaveValue("First");
+  await expect(dialog.getByRole("combobox")).toBeDisabled();
+  saves.release();
+  await expect(heading(page)).toHaveText("First");
+
+  await page.goto(`/teams/${key}/views`);
+  const renames = await holding(page, "PATCH");
+  await choose(page, "First", "Rename");
+  await dialog.getByLabel("Name").fill("Second");
+  await page.keyboard.press("Enter");
+  await waits(renames);
+  await page.keyboard.type("Revised");
+  await expect(dialog.getByLabel("Name")).toHaveValue("Second");
+  renames.release();
+  await expect(listed(page, "Personal")).toHaveText(["Second"]);
+
+  const deletes = await holding(page, "DELETE");
+  await choose(page, "Second", "Delete…");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await waits(deletes);
+  deletes.release();
+  await expect(page.getByText("No views yet.")).toBeVisible();
+});
+
+test("a view that someone else changed after the question is not deleted, and the question shows the present view", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "First");
+  await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views`);
+  await choose(page, "First", "Delete…");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Delete First?");
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: { name: "Second" },
+  });
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "“First” changed in the meantime, so nothing was deleted. This dialog now shows the view as it is.",
+  );
+  await expect(dialog).toHaveAccessibleName("Delete Second?");
+  await expect(dialog).toBeFocused();
+  await dialog.getByRole("button", { name: "Delete" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No views yet.")).toBeVisible();
+});
+
+test("the answer to a save opens nothing once the person has left the list", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?priority=1`);
+  await main(page)
+    .getByRole("button", { name: "Clear filters" })
+    .first()
+    .click();
+  await expect(page).toHaveURL(`/teams/${key}`);
+  await page.goBack();
+  const saves = await holding(page, "POST");
+  await main(page).getByRole("button", { name: "Save view" }).click();
+  await page.keyboard.type("Late");
+  await page.keyboard.press("Enter");
+  await saves.arrived;
+  await page.goForward();
+  await expect(page).toHaveURL(`/teams/${key}`);
+  const visited: string[] = [];
+  page.on("framenavigated", (frame) => visited.push(frame.url()));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const answer = page.waitForResponse(
+    (response) => response.request().method() === "POST",
+  );
+  saves.release();
+  await (await answer).finished();
+  await tab(page).click();
+  await expect(listed(page, "Personal")).toHaveText(["Late"]);
+  expect(visited.map((url) => new URL(url).pathname)).toEqual([
+    `/teams/${key}/views`,
+  ]);
+});
+
+test("a late refusal of one view leaves the open question about another as it is", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Alpha");
+  await view(ada, "Bravo");
+  await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views`);
+  const shares = await holding(page, "PATCH");
+  await choose(page, "Alpha", "Make personal");
+  await shares.arrived;
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: { name: "Alpha again" },
+  });
+  await choose(page, "Bravo", "Delete…");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Delete Bravo?");
+  shares.release();
+  await expect(page.locator("main").getByText("Alpha again")).toBeVisible();
+  await expect(dialog).toHaveAccessibleName("Delete Bravo?");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
+test("a label that is deleted while the dialog is open is named after the refused save", async ({
+  page,
+}) => {
+  const { api, key, ada, bug } = await seed();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?label=${bug.id}`);
+  await expect(main(page)).toContainText("Bug");
+  await main(page).getByRole("button", { name: "Save view" }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  await page.keyboard.type("Bugs");
+  await api.request(deleteLabelRoute, { params: { id: bug.id } });
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Part of this filter no longer exists. Remove it first: Unknown label.",
+  );
+  await expect(dialog.getByLabel("Name")).toHaveValue("Bugs");
+});
+
+test("the focus goes to the heading when the row of an open menu leaves, and back to the task after a canceled command", async ({
+  page,
+}) => {
+  const { key, ada, ben, task, view } = await seed();
+  const { id } = await view(ben, "Bugs");
+  const urgent = await task("Pump", { priority: 1 });
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views`);
+  await actions(page, "Bugs").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: { shared: false },
+  });
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+
+  await page.goto(`/teams/${key}?priority=1`);
+  await taskLink(page, urgent).focus();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Save view");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(taskLink(page, urgent)).toBeFocused();
 });
 
 test("a filter with a deleted label is not saved until the label is out of it, and the dialog names it", async ({

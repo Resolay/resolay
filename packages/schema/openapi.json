@@ -27651,6 +27651,17 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$",
+              "description": "The view's ETag or *."
+            },
+            "required": false,
+            "description": "The view's ETag or *.",
+            "name": "if-match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -27689,6 +27700,16 @@
           },
           "404": {
             "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed carries the current version.",
             "content": {
               "application/problem+json": {
                 "schema": {

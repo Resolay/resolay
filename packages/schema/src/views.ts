@@ -225,6 +225,17 @@ export const getViewRoute = createRoute({
   responses: { 200: answer, ...readErrors },
 });
 
+const guarded = z.object({
+  "if-match": z
+    .string()
+    .regex(/^(\*|"[0-9]+")$/)
+    .optional()
+    .openapi({ description: "The view's ETag or *." }),
+});
+const stale = problemResponse(
+  "precondition-failed carries the current version.",
+);
+
 export const updateViewRoute = createRoute({
   method: "patch",
   path: "/api/v1/views/{id}",
@@ -232,19 +243,13 @@ export const updateViewRoute = createRoute({
   security: authenticated,
   request: {
     params,
-    headers: z.object({
-      "if-match": z
-        .string()
-        .regex(/^(\*|"[0-9]+")$/)
-        .optional()
-        .openapi({ description: "The view's ETag or *." }),
-    }),
+    headers: guarded,
     body: { required: true, ...json(UpdateView) },
   },
   responses: {
     200: answer,
     ...writeErrors,
-    412: problemResponse("precondition-failed carries the current version."),
+    412: stale,
   },
 });
 
@@ -253,6 +258,10 @@ export const deleteViewRoute = createRoute({
   path: "/api/v1/views/{id}",
   operationId: "deleteView",
   security: authenticated,
-  request: { params },
-  responses: { 204: { description: "The view is gone." }, ...writeErrors },
+  request: { params, headers: guarded },
+  responses: {
+    204: { description: "The view is gone." },
+    ...writeErrors,
+    412: stale,
+  },
 });

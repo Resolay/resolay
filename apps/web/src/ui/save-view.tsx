@@ -30,11 +30,13 @@ type ViewFormProps = Omit<Parameters<typeof DialogContent>[0], "children"> & {
   canShare?: boolean;
   alert: string | null;
   blocked?: boolean;
+  saving: boolean;
   onSubmit: (named: Named) => void;
 };
 
 export function ViewForm(p: ViewFormProps) {
-  const { action, name, canShare, alert, blocked, onSubmit, ...dialog } = p;
+  const { action, name, canShare, alert, onSubmit, ...rest } = p;
+  const { blocked, saving, ...dialog } = rest;
   return (
     <DialogContent {...dialog}>
       <form
@@ -43,6 +45,9 @@ export function ViewForm(p: ViewFormProps) {
           event.preventDefault();
           const entered = new FormData(event.currentTarget);
           const name = String(entered.get("name")).trim();
+          const form = event.currentTarget;
+          const stays = form.closest<HTMLElement>('[role="dialog"]');
+          (form.querySelector("input") ?? stays)?.focus();
           onSubmit({ name, shared: entered.get("shared") === "true" });
         }}
       >
@@ -53,11 +58,12 @@ export function ViewForm(p: ViewFormProps) {
             defaultValue={name}
             maxLength={80}
             pattern=".*\S.*"
+            readOnly={saving}
             required
           />
         )}
         {canShare && (
-          <SelectField label="Who can see it" name="shared">
+          <SelectField label="Who can see it" name="shared" disabled={saving}>
             <option value="false">Only me</option>
             <option value="true">Everyone who can open this team</option>
           </SelectField>
@@ -65,10 +71,12 @@ export function ViewForm(p: ViewFormProps) {
         {alert && <FormAlert>{alert}</FormAlert>}
         <div className="flex justify-end gap-2">
           <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
+            <Button variant="ghost" disabled={saving}>
+              Cancel
+            </Button>
           </DialogClose>
-          <Button variant="primary" type="submit" disabled={blocked}>
-            {action}
+          <Button variant="primary" type="submit" disabled={blocked || saving}>
+            {saving ? "Saving…" : action}
           </Button>
         </div>
       </form>
@@ -84,12 +92,13 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const gone = useFilterWords(project.key, statuses).goneIn(filters);
-  const [openKey, setOpenKey] = useState("");
+  const [isOpen, setOpen] = useState(false);
+  const [key, setKey] = useState(idempotencyKey);
   const opener = useRef<Element>(null);
   const save = useMutation({
     mutationFn: (named: Named) =>
       api.request(createViewRoute, {
-        headers: { "idempotency-key": openKey },
+        headers: { "idempotency-key": key },
         body: {
           ...named,
           teamId: project.id,
@@ -99,20 +108,31 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
       }),
-    onSuccess: async (view) => {
-      queryClient.setQueryData(viewQuery(view.id).queryKey, view);
-      setOpenKey("");
-      const params = { key: project.key, id: view.id };
-      await navigate({ to: "/teams/$key/views/{-$id}", params });
-      requestAnimationFrame(focusPageHeading);
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["views"] }),
+    onSuccess: (view) =>
+      queryClient.setQueryData(viewQuery(view.id).queryKey, view),
+    onSettled: (_, error) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["views"] }),
+        isProblem(error, "validation") &&
+          queryClient.invalidateQueries({
+            queryKey: ["projects", project.key],
+          }),
+      ]),
   });
   const { error, isPending } = save;
-  const open = () => {
-    opener.current = document.activeElement;
+  const reused = isProblem(error, "idempotency-key-reused");
+  const open = (from: Element | null = document.activeElement) => {
+    opener.current = from;
+    if (save.isSuccess || reused || isProblem(error, "not-found"))
+      setKey(idempotencyKey());
     save.reset();
-    setOpenKey(idempotencyKey());
+    setOpen(true);
+  };
+  const openSaved = async ({ id }: { id: string }) => {
+    setOpen(false);
+    const params = { key: project.key, id };
+    await navigate({ to: "/teams/$key/views/{-$id}", params });
+    requestAnimationFrame(focusPageHeading);
   };
   usePageCommands("View", () => [
     { id: "save-view", label: "Save view", shortcut: "Alt+V", run: open },
@@ -135,13 +155,13 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
     else focusFilterButton();
   };
   return (
-    <Dialog open={!!openKey} onOpenChange={() => isPending || setOpenKey("")}>
+    <Dialog open={isOpen} onOpenChange={() => isPending || setOpen(false)}>
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
         aria-keyshortcuts="Alt+V"
         title="Save view (Alt+V)"
-        onClick={open}
+        onClick={() => open()}
       >
         Save view
       </Button>
@@ -153,12 +173,13 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
         alert={
           gone.length > 0
             ? `Part of this filter no longer exists. Remove it first: ${gone.join(", ")}.`
-            : isProblem(error, "idempotency-key-reused")
+            : reused
               ? "This view was saved the first time. You find it under Views."
               : error && problemMessage(error)
         }
         blocked={gone.length > 0}
-        onSubmit={(named) => !isPending && save.mutate(named)}
+        saving={isPending}
+        onSubmit={(named) => save.mutate(named, { onSuccess: openSaved })}
         onCloseAutoFocus={back}
       />
     </Dialog>

@@ -171,14 +171,9 @@ function ViewList({ project }: { project: Project }) {
       const headers = { "if-match": `"${view.version}"` };
       return body
         ? api.request(updateViewRoute, { params, headers, body })
-        : api.request(deleteViewRoute, { params });
+        : api.request(deleteViewRoute, { params, headers });
     },
-    onSettled: async (_, error, { view: { id } }) => {
-      await queryClient.invalidateQueries({ queryKey: ["views"] });
-      const list = queryClient.getQueryData(viewsQuery(project.key).queryKey);
-      const view = error && list?.find((each) => each.id === id);
-      setAsked((at) => (at && view ? { ...at, view } : undefined));
-    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["views"] }),
   });
   const { error, isPending, variables } = change;
   const changed = change.isSuccess && variables?.view.id;
@@ -214,7 +209,7 @@ function ViewList({ project }: { project: Project }) {
         >
           ⋯
         </MenuTrigger>
-        <MenuContent align="end">
+        <MenuContent align="end" onCloseAutoFocus={() => whenNothingHasFocus()}>
           {(joined || !shared) && (
             <MenuItem onSelect={ask(view, true)}>Rename</MenuItem>
           )}
@@ -254,10 +249,15 @@ function ViewList({ project }: { project: Project }) {
     </li>
   );
   const target = asked?.view;
+  const settle = (_: unknown, error: Error | null) => {
+    const list = queryClient.getQueryData(viewsQuery(key).queryKey);
+    const view = error && list?.find(({ id }) => id === target?.id);
+    setAsked((at) => (at && view ? { ...at, view } : undefined));
+  };
   const action = asked?.renames ? "Rename" : "Delete";
   const description = `${target?.shared ? "The view goes away for everyone. " : ""}Its tasks stay.`;
   const alert = isProblem(error, "precondition-failed")
-    ? `“${variables?.view.name}” changed in the meantime, so your change was not saved. The list now shows the view as it is.`
+    ? `“${variables?.view.name}” changed in the meantime, so ${variables?.body ? "your change was not saved. The list" : "nothing was deleted. This dialog"} now shows the view as it is.`
     : isProblem(error, "not-found")
       ? absent
       : error && problemMessage(error);
@@ -300,9 +300,10 @@ function ViewList({ project }: { project: Project }) {
             action={action}
             {...(asked?.renames ? { name: target.name } : { description })}
             alert={alert}
+            saving={isPending}
             onSubmit={({ name }) => {
               const body = asked?.renames && { body: { name } };
-              if (!isPending) change.mutate({ view: target, ...body });
+              change.mutate({ view: target, ...body }, { onSettled: settle });
             }}
             onCloseAutoFocus={() => focusView(target.id)}
           />
