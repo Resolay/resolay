@@ -38,28 +38,28 @@ export function useTaskSelection(
     range.current = null;
     setIds((before) => new Set(before).symmetricDifference(new Set([id])));
   };
-  const extend = (target: HTMLElement, from?: HTMLElement) => {
+  const extend = (target: Element, from?: HTMLElement, all?: HTMLElement[]) => {
     if (!from) getSelection()?.removeAllRanges();
     const focus = rowLinkAt<HTMLElement>(target)?.dataset.row;
     if (!focus) return;
-    const ordered = rowsAround(target.closest("[data-task-rows]"))
+    const ordered = (all ?? rowsAround(target.closest("[data-task-rows]")))
       .map(({ dataset }) => dataset.row ?? "")
       .filter(Boolean);
     const start = from?.dataset.row;
     const last = range.current;
     const current = new Set(ids);
-    const continuing =
-      last && (!from || last.focus === start) && ordered.includes(last.anchor);
+    const visibleAnchor =
+      last && current.has(last.anchor) && ordered.includes(last.anchor);
+    const continuing = visibleAnchor && (!from || last.focus === start);
     const anchor = continuing
       ? last.anchor
       : start || [...current].findLast((id) => ordered.includes(id)) || focus;
     const base = continuing ? last.base.intersection(current) : current;
     const a = ordered.indexOf(anchor);
     const b = ordered.indexOf(focus);
+    const added = ordered.slice(Math.min(a, b), Math.max(a, b) + 1);
     range.current = { anchor, focus, base };
-    setIds(
-      base.union(new Set(ordered.slice(Math.min(a, b), Math.max(a, b) + 1))),
-    );
+    setIds(base.union(new Set(added).intersection(idsOf(shown))));
   };
   const clear = () => {
     range.current = null;
@@ -69,8 +69,10 @@ export function useTaskSelection(
   const change = async (write: TaskWrite, body: TaskChange) => {
     const tasks = rows.map(({ task }) => task);
     const changed = await write.change(tasks, body);
-    if (changed.size < tasks.length)
+    if (changed.size < tasks.length) {
+      range.current = null;
       setIds((now) => new Set(now).difference(changed));
+    }
     return changed.size === tasks.length;
   };
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {

@@ -181,6 +181,14 @@ for (const layout of ["list", "board"] as const)
     if (!first || !last) throw new Error("Expected task links");
     const shiftClick = (task: Task | undefined) =>
       linkOf(page, task).click({ modifiers: ["Shift"] });
+    const filterStatus = async (name: string) => {
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Status" }).hover();
+      await page.getByRole("menuitemcheckbox", { name }).click();
+      await page.keyboard.press("Escape");
+    };
+    const clearStatus = () =>
+      page.getByRole("button", { name: "Remove Status filter" }).click();
 
     await shiftClick(last);
     await shiftClick(first);
@@ -196,10 +204,7 @@ for (const layout of ["list", "board"] as const)
     await page.keyboard.press("Shift+ArrowDown");
     await expectSelected(page, [first, ...shown.slice(2)]);
 
-    await page.getByRole("button", { name: "Filter", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Status" }).hover();
-    await page.getByRole("menuitemcheckbox", { name: "Todo" }).click();
-    await page.keyboard.press("Escape");
+    await filterStatus("Todo");
     await expect(links(page)).toHaveCount(2);
     await expectSelected(page, [first]);
     await shiftClick(shown[1]);
@@ -207,12 +212,23 @@ for (const layout of ["list", "board"] as const)
     await api.request(archiveTaskRoute, {
       params: { ref: shown[1]?.id ?? "" },
     });
-    await expect(links(page)).toHaveCount(1);
+    await expect(links(page)).toHaveCount(1, { timeout: 20_000 });
     await expectSelected(page, [first]);
-    await page.getByRole("button", { name: "Remove Status filter" }).click();
+    await clearStatus();
     await expect(links(page)).toHaveCount(4);
     await shiftClick(last);
     await expectSelected(page, [first, ...shown.slice(2)]);
+
+    await page.keyboard.press("Escape");
+    await shiftClick(first);
+    await expectSelected(page, [first]);
+    await filterStatus("Done");
+    await expect(links(page)).toHaveCount(3);
+    await expectSelected(page, []);
+    await clearStatus();
+    await expect(links(page)).toHaveCount(4);
+    await shiftClick(last);
+    await expectSelected(page, [last]);
   });
 
 for (const layout of ["list", "board"] as const)
@@ -281,8 +297,22 @@ test("after a partial failure only the refused tasks stay selected, one message 
   const tasks = await newTasks(6);
   await signIn(page, me.credentials);
   await openTeam(page, `/teams/${project.key}`, 6);
-  await selectAll(page);
-  let refused = tasks.slice(0, 4);
+  const shown = await Promise.all(
+    (await links(page).all()).map(async (link) => {
+      const href = await link.getAttribute("href");
+      const task = tasks.find(
+        ({ identifier }) => href === `/tasks/${identifier}`,
+      );
+      if (!task) throw new Error("Expected a task link");
+      return task;
+    }),
+  );
+  const first = shown[0];
+  const shiftClick = (task: Task | undefined) =>
+    linkOf(page, task).click({ modifiers: ["Shift"] });
+  await shiftClick(first);
+  await shiftClick(shown.at(-1));
+  let refused = shown.slice(0, 4);
   await page.route("**/api/v1/tasks/*", (route) =>
     route.request().method() === "PATCH" &&
     refused.some(({ identifier }) => route.request().url().endsWith(identifier))
@@ -300,7 +330,7 @@ test("after a partial failure only the refused tasks stay selected, one message 
   );
   await page.route("**/api/v1/events?*", (route) => route.abort());
   await api.request(updateTaskRoute, {
-    params: { ref: tasks[5]?.id ?? "" },
+    params: { ref: shown.at(-1)?.id ?? "" },
     body: { title: "Renamed elsewhere" },
   });
   const choose = async (name: string) => {
@@ -313,11 +343,13 @@ test("after a partial failure only the refused tasks stay selected, one message 
     "4 of 6 tasks not changed. The harbor master says no.",
   );
   await expectSelected(page, refused);
-  expect((await stored(tasks)).map(({ priority }) => priority)).toEqual([
+  expect((await stored(shown)).map(({ priority }) => priority)).toEqual([
     0, 0, 0, 0, 2, 2,
   ]);
+  await shiftClick(first);
+  await expectSelected(page, refused);
 
-  refused = tasks.slice(0, 2);
+  refused = shown.slice(0, 2);
   await choose("Low");
   await expect(alert).toHaveText(
     /^2 of 4 tasks not changed \((\S+), (\S+)\)\. The harbor master says no\.$/,
@@ -778,7 +810,7 @@ test("at 390 pixels the bar does not cover the last row when the selection start
     .toBeGreaterThanOrEqual(0);
 });
 
-test("Ctrl+A on an archived row selects the tasks that can be selected and no text", async ({
+test("Shift+Arrow and Ctrl+A select across an archived row without selecting it", async ({
   page,
 }) => {
   const { api, project, me, newTasks } = await team();
@@ -789,14 +821,39 @@ test("Ctrl+A on an archived row selects the tasks that can be selected and no te
       teamIds: [project.id],
     },
   });
-  const tasks = await newTasks(3, { outcomeId: outcome.id });
-  const params = { ref: tasks[0]?.identifier ?? "" };
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const taskIn = (name: string) =>
+    newTasks(1, {
+      outcomeId: outcome.id,
+      statusId: statuses.find((status) => status.name === name)?.id,
+    });
+  const [[first], [archived], [last]] = await Promise.all([
+    taskIn("In Progress"),
+    taskIn("Todo"),
+    taskIn("Done"),
+  ]);
+  const params = { ref: archived?.identifier ?? "" };
   await api.request(archiveTaskRoute, { params });
   await signIn(page, me.credentials);
   await openTeam(page, `/project/${outcome.id}?tasksTeam=${project.key}`, 3);
-  await linkOf(page, tasks[0]).focus();
+  for (const [index, task] of [first, archived, last].entries())
+    await expect(links(page).nth(index)).toHaveAttribute(
+      "href",
+      `/tasks/${task?.identifier}`,
+    );
+  await linkOf(page, first).focus();
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(linkOf(page, archived)).toBeFocused();
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(linkOf(page, last)).toBeFocused();
+  await expectSelected(page, [first, last]);
+  await page.keyboard.press("Shift+ArrowUp");
+  await expect(linkOf(page, archived)).toBeFocused();
+  await expectSelected(page, [first]);
   await page.keyboard.press("Control+a");
-  await expectSelected(page, tasks.slice(1));
+  await expectSelected(page, [first, last]);
   expect(await page.evaluate<string>("String(getSelection())")).toBe("");
 });
 

@@ -561,7 +561,7 @@ function TaskRow(item: ItemProps) {
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
-        data-row={task.archivedAt === null ? task.id : ""}
+        data-row={task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
@@ -638,7 +638,7 @@ function TaskCard(
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
-        data-row={task.archivedAt === null ? task.id : ""}
+        data-row={task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}

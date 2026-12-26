@@ -41,12 +41,10 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 
 export function useRowNavigation<List extends HTMLElement>(
   scope: RowScope = "list",
-  onExtend?: (row: HTMLElement, from: HTMLElement) => void,
+  onExtend?: (to: HTMLElement, from: HTMLElement, all: HTMLElement[]) => void,
 ) {
   const listRef = useRef<List>(null);
-  const extend = useEffectEvent((row: HTMLElement, from: HTMLElement) =>
-    onExtend?.(row, from),
-  );
+  const extend = useEffectEvent(onExtend ?? (() => {}));
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const sideways =
@@ -89,7 +87,7 @@ export function useRowNavigation<List extends HTMLElement>(
       if (!row) return;
       event.preventDefault();
       row.focus();
-      if (event.shiftKey && focused && !sideways) extend(row, focused);
+      if (event.shiftKey && focused && !sideways) extend(row, focused, rows);
       if (sideways)
         row
           .closest("li")

@@ -302,6 +302,54 @@ for (const layout of ["list", "board"] as const) {
   });
 }
 
+test("Ctrl+Z restores the labels present before a retried change", async ({
+  page,
+}) => {
+  const { api, project, me, mate, newTask, stored } = await team();
+  const { id: groupId } = await api.request(createLabelGroupRoute, {
+    body: { name: "Material", projectId: project.id },
+  });
+  const label = (name: string, fields: object = {}) =>
+    api.request(createLabelRoute, {
+      body: { name, color: "#aa5500", projectId: project.id, ...fields },
+    });
+  const oak = await label("Oak", { groupId });
+  const steel = await label("Steel", { groupId });
+  const varnished = await label("Varnished");
+  const task = await newTask("Deck", { labelIds: [oak.id] });
+  await signIn(page, me.credentials);
+  await stopFollowingChanges(page);
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, task).press("l");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Oak" }),
+  ).toBeChecked();
+  await mate.api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { labelIds: [oak.id, varnished.id] },
+  });
+  const conflict = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      response.url().endsWith(`/tasks/${task.identifier}`) &&
+      response.status() === 412,
+  );
+  await page.getByRole("menuitemcheckbox", { name: "Steel" }).click();
+  await conflict;
+  await page.keyboard.press("Escape");
+  await expect(message(page)).toContainText(
+    `Changed labels of ${task.identifier}`,
+  );
+  expect([...(await stored(task)).labelIds].sort()).toEqual(
+    [steel.id, varnished.id].sort(),
+  );
+  await page.keyboard.press("Control+z");
+  await expect(message(page)).toHaveCount(0);
+  expect([...(await stored(task)).labelIds].sort()).toEqual(
+    [oak.id, varnished.id].sort(),
+  );
+});
+
 test("the selection date field shows Mixed or starts with the shared date", async ({
   page,
 }) => {
