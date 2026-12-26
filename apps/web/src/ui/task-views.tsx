@@ -30,7 +30,7 @@ import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { currentSession } from "../session-tabs.ts";
-import { focusPageHeading } from "../shell/command-host.tsx";
+import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
 import type {
   CardDrop,
   GroupHeading,
@@ -58,7 +58,10 @@ export type TaskPresentation = {
   holder: "name" | "role";
 };
 
-export type TaskChange = UpdateTask | "archive";
+export type TaskChange =
+  | UpdateTask
+  | ((seen: ListedTask) => UpdateTask | null)
+  | "archive";
 
 export type TaskWrite = {
   available: boolean;
@@ -84,9 +87,13 @@ function focusTheTask(container: HTMLElement, task: ListedTask) {
 function focusAfterTheListMoves(
   region: RefObject<HTMLElement | null>,
   task: ListedTask,
+  heading: Element | null,
 ): MutationObserver | null {
   const container = region.current;
-  if (container === null) return null;
+  if (container === null) {
+    if (heading?.isConnected && focusIsLost()) focusPageHeading();
+    return null;
+  }
   if (focusIsLost()) focusTheTask(container, task);
   const focusedAtSettle = document.activeElement;
   const listUpdated = new MutationObserver(() => {
@@ -123,9 +130,15 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
   });
 }
 
-async function send(seen: ListedTask, body: TaskChange): Promise<Task> {
-  if (body !== "archive") return (await saveChange(seen, body)).task;
-  return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+async function send(
+  seen: ListedTask,
+  body: UpdateTask | "archive",
+  change: TaskChange,
+): Promise<Task> {
+  if (body === "archive")
+    return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+  const changeOf = typeof change === "function" ? change : undefined;
+  return (await saveChange(seen, body, changeOf)).task;
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
@@ -136,14 +149,14 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     new Map<string, Partial<Task> & { version: number }>(),
   );
   const followingFocus = useRef<MutationObserver | null>(null);
-  const followFocus = (task: ListedTask) => {
+  const followFocus = (task: ListedTask, heading = pageHeading()) => {
     followingFocus.current?.disconnect();
-    followingFocus.current = focusAfterTheListMoves(region, task);
+    followingFocus.current = focusAfterTheListMoves(region, task, heading);
   };
   const change = async (tasks: ListedTask[], body: TaskChange) => {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
-    const fields = body === "archive" ? {} : body;
+    const heading = pageHeading();
     const changed = new Set<string>();
     const reasons = new Set<string>();
     setProblem(null);
@@ -154,9 +167,12 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const own = last && last.version > task.version ? last : null;
       if (!own) written.current.delete(task.id);
       const seen = { ...task, ...own, version: task.version };
-      const saved = await send(seen, body);
-      const sent = Object.entries(saved).filter(([name]) => name in fields);
-      const kept = { ...own, ...Object.fromEntries(sent) };
+      const now = typeof body === "function" ? body(seen) : body;
+      if (now === null) return void changed.add(task.id);
+      const fields = (now === "archive" ? {} : now) as Partial<Task>;
+      const saved = await send(seen, now, body);
+      const cleared = fields.assigneeId === seen.delegateId;
+      const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
       written.current.set(task.id, { ...kept, version: saved.version });
       changed.add(task.id);
       showSavedTask(queryClient, saved, session, task);
@@ -178,7 +194,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (failed.length > 0)
       setProblem((tasks.length > 1 ? summary : "") + [...reasons].join(" "));
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    if (tasks[0] && session.isCurrent()) followFocus(tasks[0]);
+    if (tasks[0] && session.isCurrent()) followFocus(tasks[0], heading);
     return changed;
   };
   return { available, change, problem, followFocus };
