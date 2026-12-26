@@ -1,6 +1,6 @@
 import type { ProjectId } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -131,6 +131,7 @@ export function whenNothingHasFocus(focus = focusPageHeading) {
 
 export function CommandHost({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const routeKey = useParams({ strict: false, select: (params) => params.key });
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
   const isAdmin = me.role === "admin";
@@ -204,6 +205,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   function pageContext(): ComposeContext | null {
     return [...composeProjects.current].at(-1)?.() ?? null;
+  }
+
+  function searchTeam() {
+    const projectId = pageContext()?.projectId;
+    const pageTeam = projects.find(
+      ({ id, key }) => key === routeKey || id === projectId,
+    );
+    const joined = projects.filter(({ myRole }) => myRole !== null);
+    return pageTeam?.key ?? (joined.length === 1 ? joined[0]?.key : undefined);
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -419,6 +429,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <CommandPalette
             groups={commandGroups}
             views={viewCommands}
+            teamKey={searchTeam()}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),

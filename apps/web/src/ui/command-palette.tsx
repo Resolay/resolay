@@ -1,4 +1,10 @@
-import { listTasksRoute, type TaskIdentifier } from "@resolay/schema";
+import {
+  getTaskRoute,
+  listTasksRoute,
+  type ProjectKey,
+  TaskIdentifier,
+} from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { api, meQuery, projectsQuery, statusesQuery } from "../api.ts";
@@ -29,9 +35,34 @@ function useSettled(value: string, delay: number): string {
   return settled;
 }
 
-function useTaskSearch(query: string) {
+function useTaskSearch(
+  query: string,
+  onlyTasks: boolean,
+  teamKey?: ProjectKey,
+) {
   const { data: me } = useSuspenseQuery(meQuery);
   const searched = useSettled(query, 200);
+  const number = /^#?([1-9][0-9]{0,8})$/.exec(searched)?.[1];
+  const ref = onlyTasks
+    ? undefined
+    : TaskIdentifier.safeParse(
+        number && teamKey ? `${teamKey}-${number}` : searched.toUpperCase(),
+      ).data;
+  const exact = useQuery({
+    queryKey: ["tasks", "exact", me.id, ref],
+    queryFn: async ({ signal }) => {
+      if (!ref) return null;
+      try {
+        return await api.request(getTaskRoute, { params: { ref }, signal });
+      } catch (error) {
+        if (!isProblem(error, "not-found")) throw error;
+        return null;
+      }
+    },
+    enabled: ref !== undefined,
+    retry: false,
+    gcTime: 0,
+  });
   const search = useQuery({
     queryKey: ["tasks", "search", me.id, searched],
     queryFn: async ({ signal }) =>
@@ -47,10 +78,24 @@ function useTaskSearch(query: string) {
     gcTime: 0,
   });
   const current = query !== "" && searched === query;
+  const waitingForExact = ref !== undefined && exact.isPending;
+  const hit = exact.data;
+  const first =
+    hit && (!number || (hit.identifier === ref && hit.archivedAt === null))
+      ? hit
+      : null;
+  const text = search.data ?? [];
   return {
-    tasks: current ? (search.data ?? []) : [],
-    searching: query !== "" && (!current || search.isPending),
-    error: current ? search.error : null,
+    hasExact: current && first !== null,
+    tasks:
+      current && !waitingForExact
+        ? first
+          ? [first, ...text.filter(({ id }) => id !== first.id)]
+          : text
+        : [],
+    searching:
+      query !== "" && (!current || search.isPending || waitingForExact),
+    error: current ? (search.error ?? exact.error) : null,
   };
 }
 
@@ -71,12 +116,14 @@ export function CommandPalette({
   title = "Command menu",
   groups,
   views = [],
+  teamKey,
   onOpenTask,
   onCloseAutoFocus,
 }: {
   title?: string;
   groups: () => CommandGroup[];
   views?: Command[];
+  teamKey?: ProjectKey | undefined;
   onOpenTask: (identifier: TaskIdentifier) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
@@ -85,7 +132,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listId = useId();
-  const search = useTaskSearch(query.trim());
+  const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const statuses = useQueries({
     queries: projectKeysOf(search.tasks, projects).map(statusesQuery),
@@ -103,8 +150,9 @@ export function CommandPalette({
       })),
     }),
   );
+  const beforeTasks = matches.filter((group) => !group.afterTasks);
   const shown: OptionGroup[] = [
-    ...matches.filter((group) => !group.afterTasks),
+    ...(search.hasExact ? [] : beforeTasks),
     ...(search.tasks.length === 0
       ? []
       : [
@@ -123,12 +171,18 @@ export function CommandPalette({
                     {task.identifier}
                   </span>
                   <Marked text={task.title} query={query} />
+                  {task.archivedAt !== null && (
+                    <span className="ml-auto shrink-0 text-xs text-ink-muted">
+                      Archived
+                    </span>
+                  )}
                 </>
               ),
               run: () => onOpenTask(task.identifier),
             })),
           },
         ]),
+    ...(search.hasExact ? beforeTasks : []),
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);

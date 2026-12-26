@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveTaskRoute,
+  createAgentRoute,
   createLabelRoute,
   createOutcomeRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
   deleteLabelRoute,
+  getTaskRoute,
   listStatusesRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
@@ -1210,6 +1213,140 @@ test("pasting the address of a pull request into the command menu finds the task
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
 });
+
+test("the command menu puts a numbered task from the current or only joined team before text matches", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden 1");
+  const kitchen = await newProject(api, "Kitchen");
+  const reader = await newReader(api, garden);
+  const rake = await newTask(api, garden, "Sharpen the rake");
+  const whisk = await newTask(api, kitchen, "Replace the whisk");
+  expect(whisk.number).toBe(rake.number);
+  const number = String(rake.number);
+  const text = await newTask(api, garden, `Check bench #${number}`);
+  const search = async (query: string) => {
+    await page.keyboard.press("Control+k");
+    await commandMenu(page).getByRole("combobox").pressSequentially(query);
+  };
+  const nameOf = (task: Task) => `${task.identifier} ${task.title}`;
+  const match = (task: Task) =>
+    commandMenu(page).getByRole("option", { name: nameOf(task), exact: true });
+  await signIn(page, reader.credentials);
+  await search(number);
+  await expect(activeOption(page)).toHaveAccessibleName(nameOf(rake));
+  await expect(match(text)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: rake.title })).toBeVisible();
+
+  await join(api, kitchen, reader);
+  await visit(page, "/my-tasks/assigned");
+  await expect(page.getByRole("link", { name: kitchen.name })).toBeVisible();
+  await search(number);
+  await expect(match(text)).toBeVisible();
+  await expect(match(rake)).toHaveCount(0);
+  await expect(match(whisk)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await visit(page, `/teams/${kitchen.key}`);
+  await search(`#${number}`);
+  await expect(activeOption(page)).toHaveAccessibleName(nameOf(whisk));
+  await expect(match(text)).toBeVisible();
+  await expect(match(rake)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await search("987654321");
+  await expect(commandMenu(page).getByText("No results")).toBeVisible();
+  await expect(commandMenu(page).getByRole("option")).toHaveCount(0);
+});
+
+test("the command menu opens an archived task by identifier and only shows tasks the person can read", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const hidden = await teamOf(api, "Hidden", "private");
+  const reader = await newReader(api, garden);
+  const task = await newTask(api, garden, `Repaint the trellis ${suffix()}`);
+  const secret = await newTask(api, hidden, `Repair the fence ${suffix()}`);
+  for (const { id } of [task, secret])
+    await api.request(archiveTaskRoute, { params: { ref: id } });
+  await signIn(page, reader.credentials);
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  const field = menu.getByRole("combobox");
+  await field.pressSequentially(secret.identifier.toLowerCase());
+  await expect(menu.getByText("No results")).toBeVisible();
+  await field.press("ControlOrMeta+a");
+  await field.pressSequentially(task.title);
+  await expect(menu.getByText("No results")).toBeVisible();
+  await field.press("ControlOrMeta+a");
+  await field.pressSequentially(task.identifier.toLowerCase());
+  await expect(activeOption(page)).toHaveAccessibleName(
+    `${task.identifier} ${task.title} Archived`,
+  );
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Restore", exact: true }),
+  ).toBeVisible();
+});
+
+for (const command of ["Hand back", "Take back"]) {
+  test(`the command menu opens the hand-off dialog for ${command.toLowerCase()} and submits a note`, async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const garden = await newProject(api, "Garden");
+    const reader = await newReader(api, garden);
+    const ownTask = command === "Take back";
+    const delegate = ownTask
+      ? await api.request(createAgentRoute, {
+          body: { handle: `planner-${suffix()}`, displayName: "Planner" },
+        })
+      : (await newReader(api, garden)).user;
+    if (ownTask)
+      await api.request(setProjectMemberRoute, {
+        params: { key: garden.key, actorId: delegate.id },
+        body: { role: "member" },
+      });
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: garden.id,
+        title: "Plan the planting",
+        assigneeId: reader.user.id,
+        delegateId: delegate.id,
+      },
+    });
+    await signIn(page, reader.credentials);
+    await visit(page, `/tasks/${task.identifier}`);
+    await page.keyboard.press("Control+k");
+    const menu = commandMenu(page);
+    await expect(
+      menu.getByRole("option", { name: "Delegate to…" }),
+    ).toBeVisible();
+    await expect(menu.getByRole("option", { name: "Hand back" })).toBeVisible();
+    await expect(menu.getByRole("option", { name: "Take back" })).toHaveCount(
+      ownTask ? 1 : 0,
+    );
+    await pressInTheMenu(page, command.toLowerCase(), command);
+    const dialog = page.getByRole("dialog", { name: "Hand back" });
+    const note = dialog.getByLabel("Hand-off note");
+    await note.fill("The planting plan is ready.");
+    await note.press("ControlOrMeta+Enter");
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.getByRole("region", { name: "Relay trail" }),
+    ).toContainText("The planting plan is ready.");
+    expect(
+      await api.request(getTaskRoute, { params: { ref: task.id } }),
+    ).toMatchObject({
+      assigneeId: reader.user.id,
+      delegateId: null,
+    });
+  });
+}
 
 test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
   page,
