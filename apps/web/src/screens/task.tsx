@@ -314,7 +314,7 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
-        <TaskRelations task={task} />
+        <TaskRelations task={task} project={project} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties

@@ -495,11 +495,12 @@ function InboxRow({
         <MenuContent
           align="end"
           onCloseAutoFocus={(event) => {
+            const moved = event.defaultPrevented && document.activeElement;
             event.preventDefault();
-            if (chosen.current || document.activeElement === document.body)
-              link.current?.focus();
+            if (chosen.current || !moved) link.current?.focus();
             if (chosen.current !== null) onCommand(chosen.current);
             chosen.current = null;
+            if (moved) (moved as HTMLElement).focus();
           }}
         >
           {actions.map(([command, label, key]) => (

@@ -910,6 +910,7 @@ test("a second assignee chosen while the first choice gives the task to its dele
     await page.keyboard.press("a");
     await page.getByRole("menuitem", { name }).click();
     await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(links(page).first()).toBeFocused();
     await expect.poll(() => held.length).toBe(1);
   }
   release();
