@@ -39,6 +39,16 @@ export const UpdateComment = z
   });
 export type UpdateComment = z.infer<typeof UpdateComment>;
 
+export const CommentIfMatch = z
+  .string()
+  .regex(/^(\*|"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")$/, {
+    error: "Use the comment's editedAt, or its createdAt, in quotes, or *.",
+  })
+  .openapi({
+    description:
+      "The `editedAt` of the comment the client last saw, or its `createdAt` when `editedAt` is null, in double quotes. A comment edited since answers 412.",
+  });
+
 export const CommentListQuery = PageQuery.extend({
   type: CommentType.optional().openapi({
     description: "Keeps the comments of this type.",
@@ -117,12 +127,13 @@ export const updateCommentRoute = createRoute({
   security: authenticated,
   request: {
     params: commentParams,
+    headers: z.object({ "if-match": CommentIfMatch.optional() }),
     body: { required: true, ...json(UpdateComment) },
   },
   responses: {
     200: {
       description:
-        "The edited comment, with `editedAt` set. The same body again changes nothing.",
+        "The edited comment, with a later `editedAt`. The same body again changes nothing, whatever `If-Match` names.",
       ...json(Comment),
     },
     400: validationResponse,
@@ -130,6 +141,9 @@ export const updateCommentRoute = createRoute({
     403: notTheAuthor,
     404: commentNotFound,
     409: problemResponse("The comment was deleted."),
+    412: problemResponse(
+      "`If-Match` named an earlier text. The problem carries the current `comment`.",
+    ),
   },
 });
 

@@ -1,5 +1,6 @@
 import {
   type ActorId,
+  type ActorSummary,
   type DisabledReason,
   type Project,
   setProjectMemberRoute,
@@ -9,9 +10,11 @@ import {
 import {
   useMutation,
   useQueries,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import {
   actorsQuery,
@@ -188,7 +191,7 @@ function OpenTeam({ project, change }: DialogProps) {
   return (
     <DialogContent
       title={`Make ${project.name} public?`}
-      description="Everyone in the workspace can then read every task, comment and history entry of this team, older ones included, and every project it takes part in."
+      description="Everyone in the workspace can then read every task, comment and history entry of this team, older ones included, every shared view, and every project it takes part in."
     >
       <Confirmation action="Make public" reads={reads} change={change}>
         <List
@@ -208,6 +211,44 @@ function OpenTeam({ project, change }: DialogProps) {
         </List>
       </Confirmation>
     </DialogContent>
+  );
+}
+
+export function AssignedOpenTasks({
+  project,
+  assignee,
+}: {
+  project: Project;
+  assignee: ActorSummary;
+}) {
+  const { data, error, isFetchedAfterMount } = useQuery({
+    ...openTasksQuery(project.key),
+    ...readAgain,
+  });
+  if (error && isFetchedAfterMount) return <ErrorAlert error={error} />;
+  const count = data?.filter(
+    ({ assigneeId }) => assigneeId === assignee.id,
+  ).length;
+  return (
+    <p role="status" className="wrap-anywhere">
+      {!isFetchedAfterMount ? (
+        "Counting open tasks…"
+      ) : !count ? (
+        `No open tasks here are assigned to ${assignee.displayName}.`
+      ) : (
+        <>
+          <Link
+            to="/teams/$key"
+            params={{ key: project.key }}
+            search={{ assignee: assignee.id }}
+            className="underline"
+          >
+            {count === 1 ? "1 open task" : `${count} open tasks`}
+          </Link>{" "}
+          here {count === 1 ? "is" : "are"} assigned to {assignee.displayName}.
+        </>
+      )}
+    </p>
   );
 }
 

@@ -56,6 +56,7 @@ import {
   uniqueConstraint,
 } from "../../db/schema.ts";
 import { readableBy, replaceLabelOnTasks } from "../../db/tasks.ts";
+import { replaceLabelInViews } from "../../db/views.ts";
 import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const groupMate = alias(taskLabel, "group_mate");
@@ -250,6 +251,7 @@ async function deleteLabels(
 ): Promise<NewEvent[]> {
   const ids = doomed.map(({ id }) => id);
   const relabeled = await replaceLabelOnTasks(tx, actor, ids, replacement);
+  if (replacement) await replaceLabelInViews(tx, ids, replacement);
   await tx.delete(label).where(inArray(label.id, ids));
   return [
     ...relabeled,

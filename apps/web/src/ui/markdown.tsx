@@ -59,6 +59,7 @@ export function useWorkspaceMentionSource(): MentionSource {
 export type MarkdownEditorHandle = {
   hasFocus: () => boolean;
   setMarkdown: (markdown: string) => void;
+  normalize: (markdown: string) => string;
   focus: () => void;
 };
 
@@ -69,6 +70,7 @@ export type MarkdownEditorProps = {
   placeholder?: string;
   variant?: "field" | "bare";
   invalid?: boolean;
+  readOnly?: boolean;
   onChange?: (markdown: string) => void;
   onBlur?: () => void;
   onSubmit?: () => void;
@@ -82,7 +84,12 @@ const LoadedEditor = lazy(async () => ({
   default: (await import("./markdown-editor.tsx")).MarkdownEditor,
 }));
 
-const LoadedView = lazy(async () => ({
+const EditorLoaded = lazy(async () => {
+  await import("./markdown-editor.tsx");
+  return { default: () => null };
+});
+
+export const LoadedView = lazy(async () => ({
   default: (await import("./markdown-view.tsx")).MarkdownView,
 }));
 
@@ -109,6 +116,16 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       }
     >
       <LoadedEditor {...props} />
+    </Suspense>
+  );
+}
+
+export function AfterMarkdown({ children }: { children: ReactNode }) {
+  return (
+    <Suspense fallback={null}>
+      <LoadedView source="" />
+      <EditorLoaded />
+      {children}
     </Suspense>
   );
 }

@@ -18,6 +18,30 @@ export function inTurn<Result>(
   return written;
 }
 
+const sending = new Set<Promise<unknown>>();
+
+export async function withASlot<Result>(send: () => Promise<Result>) {
+  while (sending.size === 4) await Promise.race(sending);
+  const sent = send();
+  const done: Promise<unknown> = sent
+    .catch(() => undefined)
+    .then(() => sending.delete(done));
+  sending.add(done);
+  return sent;
+}
+
+export function notChanged(
+  tasks: readonly { id: string; identifier: string }[],
+  changed: ReadonlySet<string>,
+  reasons: ReadonlySet<string>,
+) {
+  const failed = tasks.filter(({ id }) => !changed.has(id));
+  if (failed.length === 0) return null;
+  const names = failed.map(({ identifier }) => identifier).join(", ");
+  const summary = `${failed.length} of ${tasks.length} tasks not changed${failed.length > 3 ? "" : ` (${names})`}. `;
+  return (tasks.length > 1 ? summary : "") + [...reasons].join(" ");
+}
+
 export function withNewerVersions<Row extends object>(
   rows: readonly Row[],
   others: readonly Row[],

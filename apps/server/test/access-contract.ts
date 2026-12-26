@@ -27,6 +27,7 @@ import {
   page,
   problemType,
   SamlIdentityProvider,
+  SavedView,
   Scope,
   User,
   ViewPreferences,
@@ -477,6 +478,11 @@ export const accessContract = defineAccessContract({
     "post /api/v1/me/push-subscriptions/test",
     sessionWriteTasks,
   ),
+  listViews: operation("get /api/v1/views", read),
+  createView: operation("post /api/v1/views", writeTasks),
+  getView: operation("get /api/v1/views/{id}", read),
+  updateView: operation("patch /api/v1/views/{id}", writeTasks),
+  deleteView: operation("delete /api/v1/views/{id}", writeTasks),
   listViewPreferences: operation("get /api/v1/view-preferences", peopleRead),
   createViewPreferences: operation(
     "post /api/v1/view-preferences",
@@ -861,6 +867,16 @@ async function seedAccessResources(
     await setMember(workspace, project.key, recipient.id);
   }
   await setMember(workspace, project.key, agent.id, "admin");
+  const savedView = await create(
+    "/api/v1/views",
+    { name: "Access", teamId: project.id, shared: true },
+    SavedView,
+  );
+  const savedViewToDelete = await create(
+    "/api/v1/views",
+    { name: "Delete", teamId: project.id, shared: true },
+    SavedView,
+  );
   const outcome = await create(
     "/api/v1/outcomes",
     { name: "Access", leadTeamId: project.id },
@@ -1197,6 +1213,8 @@ async function seedAccessResources(
     agentCredential,
     managedToken,
     project,
+    savedView,
+    savedViewToDelete,
     outcome,
     outcomeToArchive,
     archivedOutcome,
@@ -1701,6 +1719,7 @@ function requestFixtures(
     },
     updateComment: {
       params: { id: r.comment.id },
+      headers: {},
       body: { body: "Revised comment" },
     },
     deleteComment: { params: { id: r.commentToDelete.id } },
@@ -1730,6 +1749,15 @@ function requestFixtures(
     createPushSubscription: { body: r.pushBody },
     deletePushSubscription: { params: { id: r.push.id } },
     testPushSubscriptions: {},
+    listViews: { query: {} },
+    createView: { headers: {}, body: { name: "Probe", teamId: projectId } },
+    getView: { params: { id: r.savedView.id } },
+    updateView: {
+      params: { id: r.savedView.id },
+      headers: {},
+      body: { name: "Updated" },
+    },
+    deleteView: { params: { id: r.savedViewToDelete.id }, headers: {} },
     listViewPreferences: { query: { viewType: "myTasks" } },
     createViewPreferences: {
       body: {

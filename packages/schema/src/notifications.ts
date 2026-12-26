@@ -8,6 +8,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
+import { Instant } from "./dates.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
   bodyTooLargeResponse,
@@ -125,6 +126,10 @@ export const Notification = z
       description:
         "`true` while the group has an unread notification of a mention.",
     }),
+    unreadMentionCommentId: CommentId.nullable().optional().openapi({
+      description:
+        "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one.",
+    }),
     snoozedUntilAt: z.iso.datetime().nullable().openapi({
       description:
         "Set while every notification of the group is snoozed. The group shows again at this time, or sooner with new activity.",
@@ -186,14 +191,10 @@ export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
 export const UpdateNotification = z
   .object({
     read: z.boolean().optional(),
-    snoozedUntilAt: z.iso
-      .datetime({ offset: true })
-      .nullable()
-      .optional()
-      .openapi({
-        description:
-          "Snoozes the group until this time, given with `Z` or a UTC offset such as `+09:00`. `null` unsnoozes it.",
-      }),
+    snoozedUntilAt: Instant.nullable().optional().openapi({
+      description:
+        "Snoozes the group until this time, given with `Z` or a UTC offset such as `+09:00`. `null` unsnoozes it.",
+    }),
   })
   .openapi("UpdateNotification");
 export type UpdateNotification = z.infer<typeof UpdateNotification>;

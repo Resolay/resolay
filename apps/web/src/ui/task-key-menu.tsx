@@ -1,107 +1,330 @@
-import type { Project, UpdateTask } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import type { Label, LabelId } from "@resolay/schema";
+import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { Popover } from "radix-ui";
+import { useEffect, useRef, useState } from "react";
 import {
   actorsQuery,
+  labelsQuery,
   membersQuery,
   meQuery,
+  offlineMessage,
   projectById,
   projectsQuery,
 } from "../api.ts";
+import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
-import { useTeamActors } from "../team-actors.ts";
+import { eligibleActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
+import { Button } from "./button.tsx";
+import { LabelChoices, toggledLabel } from "./label-choices.tsx";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  menuSurface,
+} from "./menu.tsx";
 import { PriorityChoices } from "./priority.tsx";
 import { StatusChoices } from "./status-dot.tsx";
-import type { TaskWrite } from "./task-views.tsx";
+import {
+  type TaskChange,
+  type TaskWrite,
+  WriteProblem,
+} from "./task-views.tsx";
+import { rowLinkAt } from "./use-row-navigation.ts";
 import { useTaskKeys } from "./use-task-keys.ts";
+import { rowAt, type TaskSelection } from "./use-task-selection.ts";
+
+type Choice = Exclude<TaskKey, "take"> | "due";
 
 type Opened = {
-  key: Exclude<TaskKey, "take" | "labels">;
-  row: TaskRowData;
-  team: Project;
-  link: HTMLElement;
+  key: Choice;
+  row?: TaskRowData;
+  anchor: Element | null;
+  from?: Element | null;
 };
 
-type Props = { groups: TaskGroup<TaskRowData>[]; write: TaskWrite };
+type Props = {
+  groups: TaskGroup<TaskRowData>[];
+  write: TaskWrite;
+  selection: TaskSelection;
+};
 
-export function TaskKeyMenu({ groups, write }: Props) {
+type Waiting = { ids: Set<string>; label: Label; on: boolean };
+
+function DueChoices({ onChoose }: { onChoose: (day: string | null) => void }) {
+  const [day, setDay] = useState("");
+  return (
+    <form
+      className="grid gap-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onChoose(day);
+      }}
+    >
+      <input
+        type="date"
+        aria-label="Due date"
+        onChange={(event) => setDay(event.target.value)}
+        className="h-8 rounded-md border border-field-boundary bg-surface px-2"
+      />
+      <Button type="submit" variant="ghost" disabled={!day}>
+        Set due date
+      </Button>
+      <Button variant="ghost" onClick={() => onChoose(null)}>
+        No due date
+      </Button>
+    </form>
+  );
+}
+
+export function TaskKeyMenu({ groups, write, selection }: Props) {
+  const bar = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
+  const [closed, setClosed] = useState<Opened | null>(null);
+  const open = opened !== closed;
+  const close = () => setClosed(opened);
+  const [waiting, setWaiting] = useState<Waiting[]>([]);
+  useEffect(() => {
+    const resized = new ResizeObserver(([entry]) => {
+      const row = document.activeElement
+        ?.closest("li")
+        ?.getBoundingClientRect();
+      const over = entry?.target.getBoundingClientRect();
+      if (row && over && row.top < over.bottom && row.bottom > over.top)
+        scrollBy(0, row.bottom - over.top + 4);
+    });
+    if (bar.current) resized.observe(bar.current);
+    return () => resized.disconnect();
+  }, []);
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const count = selection.rows.length;
+  const all = groups.flatMap((group) => group.rows);
+  const one = opened?.row;
+  const rows = one
+    ? [all.find(({ task }) => task.id === one.task.id) ?? one]
+    : selection.rows;
+  if (open && rows.length === 0) close();
+  const teams = projects.filter(({ id }) =>
+    (count > 0 ? selection.rows : rows).some(
+      ({ task }) => task.projectId === id,
+    ),
+  );
+  const oneTeam = teams.length === 1;
+  const openForSelected = (key: Choice, from = document.activeElement) =>
+    setOpened({ key, anchor: bar.current, from });
+  const actions = (
+    [
+      ["status", "Status", oneTeam],
+      ["priority", "Priority", true],
+      ["assignee", "Assignee", true],
+      ["labels", "Labels", oneTeam],
+      ["due", "Due date", true],
+    ] as const
+  ).map(([id, label, fit]) => ({
+    id,
+    label,
+    command: `Change ${label.toLowerCase()}…`,
+    on: write.available && fit,
+    run: (from?: Element | null) => openForSelected(id, from),
+  }));
+  const offered = actions.filter(({ on }) => on);
+  const archive = () => void selection.change(write, "archive");
+  usePageCommands("Selected tasks", () =>
+    count === 0 || !write.available
+      ? []
+      : [
+          ...offered.map(({ id, command, run }) => ({
+            id: `selected-${id}`,
+            label: command,
+            run,
+          })),
+          { id: "selected-archive", label: "Archive", run: archive },
+        ],
+  );
   useTaskKeys((key, event) => {
-    const link = (event.target as Element)
-      .closest("li")
-      ?.querySelector<HTMLAnchorElement>("a[data-row]");
-    const row = groups
-      .flatMap(({ rows }) => rows)
-      .find(({ task }) => link?.pathname === `/tasks/${task.identifier}`);
+    if (count > 0 && key !== "take") {
+      offered.find(({ id }) => id === key)?.run();
+      return event.preventDefault();
+    }
+    const link = rowLinkAt(event.target);
+    const row = rowAt(event.target, all);
     const team = row && projectById(projects, row.task.projectId);
-    if (!link || !team || key === "labels" || !write.available) return;
+    if (!link || !team || !write.available) return;
     if (row.task.archivedAt !== null) return;
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
-      return setOpened({ key, row, team, link });
+      return setOpened({ key, row, anchor: link.closest("li") });
     }
     const canTake = team.visibility === "public" || team.myRole !== null;
     if (canTake && row.task.assigneeId !== me.id)
-      void write.change(row.task, { assigneeId: me.id });
+      void write.change([row.task], { assigneeId: me.id });
   });
-  const members = useQuery({
-    ...membersQuery(opened?.team.key ?? ("" as Project["key"])),
-    enabled: opened?.key === "assignee",
+  const key = open ? opened?.key : undefined;
+  const members = useQueries({
+    queries: teams.map((team) => ({
+      ...membersQuery(team.key),
+      enabled: key === "assignee",
+    })),
+  });
+  const labels = useQuery({
+    ...labelsQuery(teams[0]?.key ?? ("" as never)),
+    enabled: key === "labels",
   });
   const actors = useQuery(actorsQuery);
-  const people = useTeamActors(opened?.team ?? null, members.data ?? []);
-  if (opened === null) return <Menu open={false} />;
-  const { key, row, link } = opened;
-  const { task, statusChoices } = row;
-  const choose = (body: UpdateTask) => void write.change(task, body);
-  const place = link.closest("li")?.getBoundingClientRect();
+  const assignable = key === "assignee" ? teams : [];
+  const eligible = assignable.map(({ visibility }, index) => {
+    const team = members[index]?.data?.map(({ actor }) => actor) ?? [];
+    return eligibleActors(visibility, team, actors.data ?? [], me.id);
+  });
+  const fits = ({ id }: { id: string }) =>
+    eligible.every((team) =>
+      [...team.members, ...team.others].some((actor) => actor.id === id),
+    );
+  const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
+    ids.includes(label.id) === on
+      ? ids
+      : toggledLabel(ids, label, labels.data ?? []);
+  const shown = (key === "labels" ? rows : []).map(({ task }) =>
+    waiting
+      .filter(({ ids }) => ids.has(task.id))
+      .reduce(withLabel, task.labelIds),
+  );
+  const onAll =
+    shown[0]?.filter((id) => shown.every((ids) => ids.includes(id))) ?? [];
+  const task = rows[0]?.task;
+  const same = (field: "statusId" | "priority" | "assigneeId") =>
+    rows.every((row) => row.task[field] === task?.[field]);
+  const choose = async (body: TaskChange) => {
+    if (typeof body !== "function") close();
+    const saved =
+      one && task
+        ? (await write.change([task], body)).size > 0
+        : await selection.change(write, body);
+    if (!saved) close();
+  };
+  const chooseLabel = async (label: Label) => {
+    const ids = new Set<string>(rows.map(({ task }) => task.id));
+    const choice = { ids, label, on: !onAll.includes(label.id) };
+    setWaiting((before) => [...before, choice]);
+    await choose(({ labelIds }) => {
+      const next = withLabel(labelIds, choice);
+      return next === labelIds ? null : { labelIds: next };
+    });
+    setWaiting((before) => before.filter((each) => each !== choice));
+  };
+  const place = open ? opened?.anchor?.getBoundingClientRect() : undefined;
+  const returnFocus = (event: Event) => {
+    event.preventDefault();
+    if (opened?.from instanceof HTMLElement) opened.from.focus();
+    if (task) write.followFocus(task);
+  };
   return (
-    <Menu open onOpenChange={() => setOpened(null)}>
+    <Menu open={open && key !== "due"} onOpenChange={close}>
+      <div
+        ref={bar}
+        className={
+          count > 0
+            ? "sticky bottom-4 z-20 mx-auto max-w-full rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg"
+            : "sr-only"
+        }
+      >
+        {count > 0 && <WriteProblem write={write} />}
+        <span aria-live="polite" className="px-2">
+          {selection.ids && `${count || "No tasks"} selected`}
+        </span>
+        {count > 0 && (
+          <>
+            {actions.map(({ id, label, on, run }) => (
+              <Button
+                key={id}
+                variant="ghost"
+                disabled={!on}
+                onClick={() => run()}
+              >
+                {label}
+              </Button>
+            ))}
+            <Button
+              variant="ghost"
+              disabled={!write.available}
+              onClick={archive}
+            >
+              Archive
+            </Button>
+            <Button variant="ghost" onClick={selection.clear}>
+              Clear selection
+            </Button>
+            <p className="px-2 text-ink-muted">
+              {write.available
+                ? !oneTeam && "Status and Labels need tasks of one team."
+                : offlineMessage}
+            </p>
+          </>
+        )}
+      </div>
       <MenuTrigger
+        hidden={!open}
         aria-label={key}
         className="fixed"
-        style={{ left: place?.left, top: place?.bottom }}
+        style={{ left: place?.left, top: place?.top, height: place?.height }}
       />
-      <MenuContent
-        align="start"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          write.followFocus(task);
-        }}
-      >
+      <MenuContent align="start" onCloseAutoFocus={returnFocus}>
         {key === "status" ? (
           <StatusChoices
-            statuses={statusChoices}
-            current={task.statusId}
+            statuses={rows[0]?.statusChoices ?? []}
+            current={(same("statusId") && task?.statusId) || null}
             onChoose={(statusId) => choose({ statusId })}
           />
         ) : key === "priority" ? (
           <PriorityChoices
-            current={task.priority}
+            current={same("priority") ? (task?.priority ?? null) : null}
             onChoose={(priority) => choose({ priority })}
           />
-        ) : members.data && actors.data ? (
+        ) : key === "labels" && labels.data ? (
+          <LabelChoices
+            labels={labels.data}
+            selected={onAll}
+            mixed={shown.flat().filter((id) => !onAll.includes(id))}
+            onToggle={chooseLabel}
+          />
+        ) : key === "assignee" &&
+          actors.data &&
+          members.every(({ data }) => data) ? (
           <ActorChoices
-            actors={people.members}
-            others={people.others}
-            current={task.assigneeId}
+            actors={eligible[0]?.members.filter(fits) ?? []}
+            others={eligible[0]?.others.filter(fits) ?? []}
+            {...(same("assigneeId")
+              ? { current: task?.assigneeId ?? null }
+              : {})}
             emptyLabel="No assignee"
             onChoose={(assigneeId) => choose({ assigneeId })}
           />
         ) : (
           <MenuItem disabled>
-            {members.isError || actors.isError
-              ? "Couldn't load people."
-              : "Loading people…"}
+            {[actors, labels, ...members].some(({ isError }) => isError)
+              ? `Couldn't load ${key === "labels" ? "labels" : "people"}.`
+              : `Loading ${key === "labels" ? "labels" : "people"}…`}
           </MenuItem>
         )}
       </MenuContent>
+      <Popover.Root modal open={key === "due"} onOpenChange={close}>
+        <Popover.Anchor virtualRef={{ current: opened?.anchor ?? null }} />
+        <Popover.Portal>
+          <Popover.Content
+            align="start"
+            sideOffset={4}
+            aria-label="Change due date"
+            className={menuSurface}
+            onCloseAutoFocus={returnFocus}
+          >
+            <DueChoices onChoose={(dueOn) => choose({ dueOn })} />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
     </Menu>
   );
 }

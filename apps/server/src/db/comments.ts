@@ -15,12 +15,15 @@ import {
   type CommentWrite,
   deleteComment,
   editComment,
+  lastWrittenAt,
   postComment,
+  type StaleComment,
   shownComment,
 } from "../domain/comments.ts";
 import type { Refusable } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { holdTask } from "./held-teams.ts";
+import { readAnsweredMentions } from "./notifications.ts";
 import { comment, task } from "./schema.ts";
 import { locateTask, resolveMentions, visibleTo } from "./tasks.ts";
 
@@ -117,6 +120,9 @@ export async function addComment(
     body: created.body,
     createdAt: new Date(created.createdAt),
   });
+  await readAnsweredMentions(tx, [
+    { id: created.id, beforeSeq: Number.MAX_SAFE_INTEGER },
+  ]);
   return { result: written, events: written.events };
 }
 
@@ -142,20 +148,27 @@ export async function reviseComment(
   caller: Reader,
   id: CommentId,
   body: string,
-): Promise<Refusable<CommentWrite, CommentChangeRefusal | NotFound>> {
+  expected: string | null,
+): Promise<
+  Refusable<CommentWrite, CommentChangeRefusal | StaleComment | NotFound>
+> {
   const by = caller.actor;
   const found = await lockVisibleComment(tx, caller, id);
   if (!found) return { refusal: { problem: "not-found" } };
   const { at } = await draftComment(tx);
-  const written = editComment(found.stored, found.projectId, by, body, {
-    at,
-    mentions: [...(await resolveMentions(tx, body)).values()],
-  });
+  const written = editComment(
+    found.stored,
+    found.projectId,
+    by,
+    body,
+    expected,
+    { at, mentions: [...(await resolveMentions(tx, body)).values()] },
+  );
   if ("problem" in written) return { refusal: written };
   if (written.events.length > 0) {
     await tx
       .update(comment)
-      .set({ body, editedAt: new Date(at) })
+      .set({ body, editedAt: new Date(lastWrittenAt(written.comment)) })
       .where(eq(comment.id, id));
   }
   return { result: written, events: written.events };

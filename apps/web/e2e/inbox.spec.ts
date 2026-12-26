@@ -1,13 +1,17 @@
 import {
+  type CommentId,
+  createAgentRoute,
   createCommentRoute,
   createTaskRoute,
+  deleteCommentRoute,
   listNotificationsRoute,
   Notification,
   type NotificationType,
   page as pageOf,
+  setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { answered, stopFollowingChanges } from "./api.ts";
+import { agentApi, answered, stopFollowingChanges } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -285,7 +289,90 @@ test("by mouse a row's button or a right click opens its actions, and Undo bring
 });
 
 test.describe("on a touch screen", () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test.use({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+
+  for (const action of ["Archive notification", "Snooze…"]) {
+    test(`${action} works by touch on a task opened from the Inbox`, async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      await assign("Order the desks");
+      await untilInbox(reader, [
+        { title: "Order the desks", type: "taskAssignedToYou" },
+      ]);
+      const row = await openInbox(page, reader);
+      await row("Order the desks").tap();
+      const trigger = page.getByRole("button", { name: action, exact: true });
+      const key = action === "Snooze…" ? "H" : "Backspace";
+      await expect(trigger).toHaveAttribute("aria-keyshortcuts", key);
+      await expect(trigger).toHaveAttribute(
+        "title",
+        new RegExp(`\\(${key}\\)$`),
+      );
+      await trigger.tap();
+      const { oneHour, undo } = rowActions(page);
+      if (action === "Snooze…") await oneHour.tap();
+      await expect(page).toHaveURL("/inbox");
+      await expect(row("Order the desks")).toHaveCount(0);
+      await undo.tap();
+      await expect(row("Order the desks")).toBeFocused();
+      await row("Order the desks").tap();
+      await expect(page.getByText("This task is archived.")).toHaveCount(0);
+    });
+  }
+
+  test.describe(() => {
+    test.use({ serviceWorkers: "block" });
+    test("Comment focuses the editor without leaving the notification on a phone", async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      const task = await assign("Order the desks");
+      for (let index = 0; index < 8; index++) {
+        await reader.api.request(createCommentRoute, {
+          params: { ref: task.identifier },
+          body: { body: `Delivery update ${index}` },
+        });
+      }
+      await untilInbox(reader, [
+        { title: "Order the desks", type: "taskAssignedToYou" },
+      ]);
+      const chunk = Promise.withResolvers<void>();
+      await page.route(/\/markdown-editor-[^/]+\.js$/, async (route) => {
+        await chunk.promise;
+        await route.continue();
+      });
+      const row = await openInbox(page, reader);
+      await row("Order the desks").tap();
+      const editor = page.getByRole("textbox", {
+        name: "Comment",
+        exact: true,
+      });
+      const placeholder = page.getByText("Leave a comment…", { exact: true });
+      try {
+        await expect(page.getByText("Delivery update 7")).toBeAttached();
+        await expect(placeholder).toBeAttached();
+        await expect(placeholder).not.toBeInViewport();
+        await page
+          .locator("main header")
+          .getByRole("button", { name: "Write a comment", exact: true })
+          .tap();
+        await expect(placeholder).toBeInViewport();
+      } finally {
+        chunk.resolve();
+      }
+      await expect(editor).toBeFocused();
+      await expect(editor).toBeInViewport();
+      await expect(
+        page.getByRole("group", { name: "Notification actions" }),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL("/inbox");
+    });
+  });
 
   test("at 390 pixels every row shows a 44 pixel button, and each action and Undo work by touch", async ({
     page,
@@ -371,7 +458,7 @@ test.describe("while the server's answer to an Undo is held back", () => {
   test.use({ serviceWorkers: "block" });
 
   for (const outcome of ["accepted", "refused"] as const) {
-    test(`a double click on Undo sends one request, and the message goes away once it is ${outcome}`, async ({
+    test(`a double click on Undo sends one request when the restore is ${outcome}`, async ({
       page,
     }) => {
       const { reader, assign } = await setUp();
@@ -396,27 +483,24 @@ test.describe("while the server's answer to an Undo is held back", () => {
       await undo.dblclick();
       await expect(undo).toBeDisabled();
       answer.resolve();
-      await expect(undo).toHaveCount(0);
       const alert = page.getByRole("main").getByRole("alert");
       if (outcome === "accepted") {
+        await expect(undo).toHaveCount(0);
         await expect(desks).toBeFocused();
         await expect(alert).toHaveCount(0);
       } else {
-        await expect(alert).toBeVisible();
-        await expect(desks).toHaveCount(0);
         await expect(
-          page
-            .getByRole("navigation", { name: "Inbox" })
-            .getByRole("link", { name: /^Priority/ }),
-        ).toBeFocused();
+          page.getByRole("status").filter({ has: undo }),
+        ).toContainText("Not Found");
+        await expect(undo).toBeEnabled();
+        await expect(alert).toHaveCount(0);
+        await expect(desks).toHaveCount(0);
       }
       expect(sent).toBe(1);
     });
   }
 
-  test("a refused Ctrl+Z says so, and the next one tries the same step again", async ({
-    page,
-  }) => {
+  test("a refused undo offers a retry and expires", async ({ page }) => {
     const { reader, assign } = await setUp();
     await assign("Order the desks");
     await untilInbox(reader, [
@@ -425,16 +509,197 @@ test.describe("while the server's answer to an Undo is held back", () => {
     const row = await openInbox(page, reader);
     const { undo } = rowActions(page);
     const restore = "**/api/v1/notifications/*/restore";
-    await page.route(restore, (route) => route.abort());
+    await page.clock.install();
+    await page.route(restore, (route) =>
+      route.fulfill({ status: 403, json: {} }),
+    );
     await row("Order the desks").focus();
     await page.keyboard.press("Backspace");
     await expect(undo).toBeVisible();
     await page.keyboard.press("Control+z");
-    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    const status = page.getByRole("status").filter({ has: undo });
+    await expect(status).toContainText("Forbidden");
     await expect(row("Order the desks")).toHaveCount(0);
+    await undo.click();
+    await expect(status).toContainText("Forbidden");
+    await expect(undo).toBeEnabled();
+    await page.clock.fastForward(8_001);
+    await expect(undo).toHaveCount(0);
     await page.unroute(restore);
     await page.keyboard.press("Control+z");
     await expect(row("Order the desks")).toBeFocused();
+  });
+});
+
+test("an expired undo shortcut is inactive outside the Inbox", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  const desks = await assign("Order the desks");
+  await assign("Order lamps");
+  await untilInbox(reader, [
+    { title: "Order lamps", type: "taskAssignedToYou" },
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  await page.clock.install();
+  const row = await openInbox(page, reader);
+  await row("Order lamps").click();
+  await page.getByRole("button", { name: "Archive notification" }).click();
+  await expect(page).toHaveURL(`/tasks/${desks.identifier}`);
+  const { undo } = rowActions(page);
+  await expect(undo).toBeVisible();
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const message = page.getByRole("status").filter({ has: undo });
+    await expect(message).toBeInViewport();
+  }
+  await page.clock.fastForward(8_001);
+  await expect(undo).toHaveCount(0);
+  const used = await page.evaluate(
+    () =>
+      !document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          cancelable: true,
+        }),
+      ),
+  );
+  expect(used).toBe(false);
+});
+
+test("archiving near the end of a long Inbox shows Undo without moving the rows", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  const titles = Array.from(
+    { length: 18 },
+    (_, index) => `Check shipment ${index + 1}`,
+  );
+  for (const title of titles) await assign(title);
+  await untilInbox(
+    reader,
+    titles.toReversed().map((title) => ({
+      title,
+      type: "taskAssignedToYou",
+    })),
+  );
+  await page.setViewportSize({ width: 1024, height: 560 });
+  await page.clock.install();
+  const row = await openInbox(page, reader);
+  const archived = row("Check shipment 4");
+  const staying = row("Check shipment 5");
+  await archived.evaluate((element) => {
+    const height = element.getBoundingClientRect().height;
+    window.scrollTo(
+      0,
+      document.documentElement.scrollHeight - innerHeight - height * 1.5,
+    );
+    element.focus({ preventScroll: true });
+  });
+  await expect(archived).toBeInViewport();
+  const position = () =>
+    staying.evaluate((element) => ({
+      scroll: window.scrollY,
+      row: element.getBoundingClientRect().top,
+    }));
+  const before = await position();
+  expect(before.scroll).toBeGreaterThan(0);
+  await page.keyboard.press("Backspace");
+  await expect(archived).toHaveCount(0);
+  const { undo } = rowActions(page);
+  await expect(undo).toBeInViewport();
+  expect(await position()).toEqual(before);
+  await page.clock.fastForward(8_001);
+  await expect(undo).toHaveCount(0);
+  expect(await position()).toEqual(before);
+});
+
+for (const width of [390, 1280]) {
+  test.describe(() => {
+    test.use({ hasTouch: width === 390 });
+    test(`an archive replaces the creation notice at ${width} pixels`, async ({
+      page,
+    }) => {
+      const { reader, assign, project } = await setUp();
+      const lamps = await assign("Order lamps");
+      await assign("Order desks");
+      await untilInbox(reader, [
+        { title: "Order desks", type: "taskAssignedToYou" },
+        { title: "Order lamps", type: "taskAssignedToYou" },
+      ]);
+      await page.setViewportSize({ width, height: 844 });
+      const row = await openInbox(page, reader);
+      await row("Order desks").click();
+      await page.keyboard.press("c");
+      const composer = page.getByRole("dialog", { name: "New task" });
+      await composer
+        .getByRole("combobox", { name: "Team" })
+        .selectOption(project.id);
+      await composer
+        .getByRole("textbox", { name: "Title" })
+        .fill("Check delivery");
+      await composer.getByRole("button", { name: "Create task" }).click();
+      const open = page.getByRole("link", { name: "Open", exact: true });
+      await expect(open).toBeVisible();
+      await page.getByRole("button", { name: "Archive notification" }).click();
+      await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
+      await expect(rowActions(page).undo).toBeVisible();
+      await expect(open).toHaveCount(0);
+      const title = page.getByRole("textbox", { name: "Task title" });
+      await title.click();
+      await expect(title).toBeFocused();
+      if (width === 390) {
+        await page.getByRole("button", { name: "Write a comment" }).tap();
+      } else {
+        await page
+          .getByRole("textbox", { name: "Comment", exact: true })
+          .click();
+      }
+      await expect(
+        page.getByRole("textbox", { name: "Comment", exact: true }),
+      ).toBeFocused();
+    });
+  });
+}
+
+test.describe(() => {
+  test.use({ serviceWorkers: "block" });
+  test("three delayed undos focus each restored Inbox row", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    const titles = [
+      "Order desks",
+      "Order lamps",
+      "Order chairs",
+      "Order tables",
+    ];
+    for (const title of titles) await assign(title);
+    await untilInbox(
+      reader,
+      titles.toReversed().map((title) => ({
+        title,
+        type: "taskAssignedToYou",
+      })),
+    );
+    await page.route("**/api/v1/notifications/*/restore", async (route) => {
+      const response = await route.fetch();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      await route.fulfill({ response });
+    });
+    const row = await openInbox(page, reader);
+    await row("Order tables").focus();
+    for (const title of titles.slice(1).toReversed()) {
+      await page.keyboard.press("Backspace");
+      await expect(row(title)).toHaveCount(0);
+    }
+    for (const title of titles.slice(1)) {
+      await page.keyboard.press("Control+z");
+      await expect(row(title)).toBeFocused();
+    }
+    await page.keyboard.press("Backspace");
+    await expect(row("Order tables")).toHaveCount(0);
   });
 });
 
@@ -555,7 +820,9 @@ test("the keys on a task opened from the Inbox leave a newer comment there, wait
   await row("Order lamps").click();
   const heading = (name: string) =>
     page.getByRole("heading", { name, level: 1 });
-  await expect(page.getByText("Backspace archives this")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Archive notification" }),
+  ).toBeVisible();
   await expect(page.getByText("Lamp 59")).toBeAttached();
 
   await api.request(createCommentRoute, {
@@ -610,11 +877,11 @@ test("on a task opened from the Inbox, Backspace archives and H snoozes its noti
 
   const row = await openInbox(page, reader);
   const { links, oneHour } = rowActions(page);
-  const hint = page.getByText("Backspace archives this notification");
+  const actions = page.getByRole("group", { name: "Notification actions" });
   await row("Order chairs").focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/tasks/${chairs.identifier}`);
-  await expect(hint).toBeVisible();
+  await expect(actions).toBeVisible();
 
   const comment = page.getByRole("textbox", { name: "Comment", exact: true });
   await comment.click();
@@ -635,7 +902,7 @@ test("on a task opened from the Inbox, Backspace archives and H snoozes its noti
   await expect(
     page.getByRole("heading", { name: "Order the desks", level: 1 }),
   ).toBeFocused();
-  await expect(hint).toBeVisible();
+  await expect(actions).toBeVisible();
   await page.keyboard.press("Backspace");
   await expect(page).toHaveURL("/inbox");
   await expect(links).toHaveCount(0);
@@ -648,13 +915,82 @@ test("on a task opened from the Inbox, Backspace archives and H snoozes its noti
 
   await page.goto(`/tasks/${desks.identifier}`);
   await expect(comment).toBeVisible();
-  await expect(hint).toHaveCount(0);
+  await expect(actions).toHaveCount(0);
   await page.keyboard.press("Backspace");
   await page.goto("/inbox");
   await expect(row("Order the desks")).toBeVisible();
 });
 
-test("with single-key shortcuts off, a task opened from the Inbox names no keys and Backspace leaves its notification", async ({
+test("Undo follows an archived notification to the next task and leaves text undo to the editor", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  const desks = await assign("Order the desks");
+  await assign("Order lamps");
+  const assigned = (title: string) => ({
+    title,
+    type: "taskAssignedToYou" as const,
+  });
+  await untilInbox(reader, [
+    assigned("Order lamps"),
+    assigned("Order the desks"),
+  ]);
+
+  const row = await openInbox(page, reader);
+  await row("Order lamps").click();
+  await expect(
+    page.getByRole("heading", { name: "Order lamps", level: 1 }),
+  ).toBeVisible();
+  await page.keyboard.press("Backspace");
+  await expect(page).toHaveURL(`/tasks/${desks.identifier}`);
+  const { undo } = rowActions(page);
+  await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+    "Archived",
+  );
+
+  const editor = page.getByRole("textbox", { name: "Comment", exact: true });
+  await editor.press("x");
+  await editor.press("Control+z");
+  await expect(editor).toHaveText("");
+  await untilInbox(reader, [assigned("Order the desks")]);
+  await page
+    .getByRole("heading", { name: "Order the desks", level: 1 })
+    .focus();
+  await page.keyboard.press("Control+z");
+  await untilInbox(reader, [
+    assigned("Order lamps"),
+    assigned("Order the desks"),
+  ]);
+  await expect(undo).toHaveCount(0);
+});
+
+test("Undo follows a snoozed notification back to the Inbox", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Order the desks");
+  await untilInbox(reader, [
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+
+  const row = await openInbox(page, reader);
+  await row("Order the desks").click();
+  await expect(
+    page.getByRole("heading", { name: "Order the desks", level: 1 }),
+  ).toBeVisible();
+  const { oneHour, undo } = rowActions(page);
+  await page.keyboard.press("h");
+  await oneHour.click();
+  await expect(page).toHaveURL("/inbox");
+  await expect(row("Order the desks")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+    "Snoozed",
+  );
+  await page.keyboard.press("Control+z");
+  await expect(row("Order the desks")).toBeFocused();
+});
+
+test("with single-key shortcuts off, buttons stay available and Backspace leaves the notification", async ({
   page,
 }) => {
   const { reader, assign } = await setUp();
@@ -670,7 +1006,12 @@ test("with single-key shortcuts off, a task opened from the Inbox names no keys 
   await expect(
     page.getByRole("heading", { name: "Order the desks", level: 1 }),
   ).toBeVisible();
-  await expect(page.getByText("From your Inbox")).toHaveCount(0);
+  for (const name of ["Archive notification", "Snooze…"]) {
+    const trigger = page.getByRole("button", { name, exact: true });
+    await expect(trigger).toBeVisible();
+    await expect(trigger).not.toHaveAttribute("aria-keyshortcuts", /./);
+    await expect(trigger).not.toHaveAttribute("title", /./);
+  }
   const archives: string[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith("/archive")) archives.push(request.url());
@@ -1071,6 +1412,279 @@ test.describe("a comment in the Inbox", () => {
     await expect(row("Order the desks")).toContainText(markdown);
   });
 });
+
+for (const { on, use } of [
+  { on: "a desktop", use: { viewport: { width: 1440, height: 900 } } },
+  {
+    on: "a phone",
+    use: { hasTouch: true, viewport: { width: 390, height: 844 } },
+  },
+]) {
+  test.describe(`a mention on ${on}`, () => {
+    test.use(use);
+
+    async function mentions() {
+      const { api, project, reader, assign } = await setUp();
+      const say = async (
+        ref: string,
+        body: string,
+        parentId: CommentId | null = null,
+        by = api,
+      ) =>
+        by.request(createCommentRoute, {
+          params: { ref },
+          body: { body, parentId },
+        });
+      const follow = async (ref: string) => {
+        for (let index = 1; index <= 6; index++)
+          await say(ref, `Delivery update ${index}\n\nNothing to do.`);
+      };
+      return { api, project, reader, assign, say, follow };
+    }
+
+    test("opening its notification shows the comment under six later ones, and Back, Backspace and H go on", async ({
+      page,
+    }) => {
+      const { reader, assign, say, follow } = await mentions();
+      const at = `@${reader.user.handle}`;
+      const plain = await assign("Sweep the stairs");
+      const venue = await assign("Book the venue");
+      const first = await say(venue.identifier, `${at} Osaka?`);
+      await follow(venue.identifier);
+      const lamps = await assign("Order lamps");
+      const thread = await say(lamps.identifier, "Which lamps?");
+      const nested = await say(lamps.identifier, `${at} brass?`, thread.id);
+      await follow(lamps.identifier);
+      await untilInbox(reader, [
+        { title: "Order lamps", type: "taskNewComment" },
+        { title: "Book the venue", type: "taskNewComment" },
+        { title: "Sweep the stairs", type: "taskAssignedToYou" },
+      ]);
+      const shows = async (ref: string, id: string) => {
+        await expect(page).toHaveURL(`/tasks/${ref}#comment-${id}`);
+        await expect(page.locator(`#comment-${id}`)).toBeFocused();
+        await expect(page.locator(`#comment-${id}`)).toBeInViewport({
+          ratio: 1,
+        });
+      };
+
+      const row = await openInbox(page, reader);
+      await expect(row("Order lamps")).toContainText("Mentioned you");
+      await row("Order lamps").click();
+      await shows(lamps.identifier, nested.id);
+      await page.goBack();
+      await expect(page).toHaveURL("/inbox");
+      await expect(row("Order lamps")).toBeFocused();
+      await expect(row("Order lamps")).not.toContainText("Mentioned you");
+      await expect(row("Book the venue")).toContainText("Mentioned you");
+
+      await row("Book the venue").focus();
+      await page.keyboard.press("Backspace");
+      await expect(row("Book the venue")).toHaveCount(0);
+      await rowActions(page).undo.click();
+      await expect(row("Book the venue")).toBeFocused();
+
+      await row("Order lamps").click();
+      await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
+      await expect(
+        page.getByRole("button", { name: "Archive notification" }),
+      ).toBeVisible();
+      await page.keyboard.press("Backspace");
+      await shows(venue.identifier, first.id);
+      await page.keyboard.press("h");
+      await rowActions(page).oneHour.click();
+      await expect(page).toHaveURL(`/tasks/${plain.identifier}`);
+      await expect(
+        page.getByRole("heading", { name: "Sweep the stairs", level: 1 }),
+      ).toBeFocused();
+    });
+
+    test("opening its notification unfolds the progress updates that hold it, and a deleted comment leaves the task at its top", async ({
+      page,
+    }) => {
+      const { api, project, reader, assign, say, follow } = await mentions();
+      const at = `@${reader.user.handle}`;
+      const agent = await api.request(createAgentRoute, {
+        body: {
+          displayName: "Venue scout",
+          handle: reader.user.handle.replace("reader", "scout"),
+        },
+      });
+      await api.request(setProjectMemberRoute, {
+        params: { key: project.key, actorId: agent.id },
+        body: { role: "member" },
+      });
+      const scout = await agentApi(agent);
+      const venue = await assign("Book the venue");
+      const progress = await scout.request(createCommentRoute, {
+        params: { ref: venue.identifier },
+        body: { body: `${at} two halls are free`, type: "agent_progress" },
+      });
+      await follow(venue.identifier);
+      const lamps = await assign("Order lamps");
+      const gone = await say(lamps.identifier, `${at} brass?`);
+      await follow(lamps.identifier);
+      await api.request(deleteCommentRoute, { params: { id: gone.id } });
+      await untilInbox(reader, [
+        { title: "Order lamps", type: "taskNewComment" },
+        { title: "Book the venue", type: "taskNewComment" },
+      ]);
+
+      const row = await openInbox(page, reader);
+      await row("Book the venue").click();
+      await expect(page.locator(`#comment-${progress.id}`)).toBeFocused();
+      await expect(page.locator(`#comment-${progress.id}`)).toBeInViewport();
+      await page.goBack();
+      await row("Order lamps").click();
+      await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
+      await expect(
+        page
+          .getByRole("region", { name: "Activity" })
+          .getByText("Delivery update 6"),
+      ).toBeAttached();
+      await expect(
+        page.getByRole("heading", { name: "Order lamps", level: 1 }),
+      ).toBeInViewport();
+    });
+
+    test.describe("answered on the task page", () => {
+      test.use({ serviceWorkers: "block" });
+
+      test("it leaves the unread count with the reply, and a mention in another thread stays", async ({
+        page,
+      }) => {
+        const { reader, assign, say } = await mentions();
+        const at = `@${reader.user.handle}`;
+        const { identifier } = await assign("Book the venue");
+        await untilInbox(reader, [
+          { title: "Book the venue", type: "taskAssignedToYou" },
+        ]);
+        const row = await openInbox(page, reader);
+        const read = markedReadOrUnread(page);
+        await row("Book the venue").click();
+        await read;
+        const place = await say(identifier, `${at} which venue?`);
+        const date = await say(identifier, `${at} which date?`);
+        const unreadMention = async () => {
+          const [item] = await inboxOf(reader);
+          return item?.unreadMentionCommentId;
+        };
+        await expect.poll(unreadMention).toBe(place.id);
+        await page.route("**/api/v1/events?*", (route) => route.abort());
+        await page.reload();
+        const menu = page.getByRole("button", { name: "Open navigation" });
+        const link = page
+          .getByRole("navigation", { name: "Main" })
+          .getByRole("link", { name: /^Inbox/ });
+        const count = async (name: string) => {
+          if (on === "a phone") await menu.click();
+          await expect(link).toHaveAccessibleName(name);
+          if (on === "a phone") await page.keyboard.press("Escape");
+        };
+        const reply = async (index: number, text: string) => {
+          await page
+            .getByRole("button", { name: /^Reply to / })
+            .nth(index)
+            .click();
+          const editor = page.getByRole("textbox", { name: /^Reply to / });
+          await editor.click();
+          await page.keyboard.type(text);
+          await page.keyboard.press("Control+Enter");
+          await expect(editor).toHaveCount(0);
+        };
+        await count("Inbox 1 unread");
+        await reply(0, "Osaka.");
+        await expect.poll(unreadMention).toBe(date.id);
+        await count("Inbox 1 unread");
+        await reply(1, "In May.");
+        await count("Inbox");
+        expect(await unreadMention()).toBeNull();
+      });
+    });
+  });
+}
+
+for (const width of [1280, 390]) {
+  test.describe(`on a fresh page ${width} pixels wide`, () => {
+    test.use({ serviceWorkers: "block", viewport: { width, height: 800 } });
+
+    async function longTask() {
+      const { api, project, reader, assign } = await setUp();
+      const { identifier } = await assign("Book the venue");
+      const params = { ref: identifier };
+      const say = (body: string) =>
+        api.request(createCommentRoute, { params, body: { body } });
+      const lines = Array.from({ length: 100 }, (_, index) => `Hall ${index}`);
+      await say(["![Plan](https://a.example/plan.png)", ...lines].join("\n\n"));
+      const update = async () => {
+        for (let index = 1; index <= 6; index++) await say(`Update ${index}`);
+        await untilInbox(reader, [
+          { title: "Book the venue", type: "taskNewComment" },
+        ]);
+      };
+      return { api, project, reader, params, say, update };
+    }
+
+    async function opensAt(
+      page: Page,
+      reader: Reader,
+      id: string,
+      text: string,
+    ) {
+      const row = await openInbox(page, reader);
+      const reread = Promise.withResolvers<void>();
+      let reads = 0;
+      page.on("requestfinished", (request) => {
+        if (request.url().endsWith("/timeline") && ++reads === 2)
+          reread.resolve();
+      });
+      await page.route(/\/markdown-view-[^/]+\.js$/, async (route) => {
+        await reread.promise;
+        await route.continue();
+      });
+      await row("Book the venue").click();
+      const target = page.locator(`#comment-${id}`);
+      await expect(page.getByText("Hall 99", { exact: true })).toBeAttached();
+      await expect(target).toContainText(text);
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport({ ratio: 1 });
+      return target;
+    }
+
+    test("a mention under a long comment is in view once the texts are there", async ({
+      page,
+    }) => {
+      const { reader, say, update } = await longTask();
+      const { id } = await say(`@${reader.user.handle} which hall?`);
+      await update();
+      await opensAt(page, reader, id, "which hall?");
+    });
+
+    test("a mention in a hand-off note is in view and focused in the activity", async ({
+      page,
+    }) => {
+      const { api, project, reader, params, update } = await longTask();
+      const other = await newReader(api, project);
+      const { change } = await api.request(updateTaskRoute, {
+        params,
+        body: {
+          delegateId: other.user.id,
+          handoffNote: `@${reader.user.handle} knows the halls`,
+        },
+      });
+      const id = change?.handoff?.id;
+      if (!id) throw new Error("The hand-off carries its note");
+      await update();
+      const note = await opensAt(page, reader, id, "knows the halls");
+      if (width < 1024) {
+        await page.getByRole("button", { name: /^Properties/ }).click();
+        await page.getByRole("button", { name: /^Relay trail/ }).click();
+      }
+      await expect(page.getByText("knows the halls")).toHaveCount(2);
+      await expect(note).toHaveCount(1);
+    });
+  });
+}
 
 test("opening a notification opens its task and marks it read", async ({
   page,

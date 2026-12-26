@@ -292,6 +292,42 @@ describe("creating and reading tasks", () => {
     });
     expect(created.identifier).toBe("ENG-1");
   });
+
+  test("a due date in year zero is a 400 that names the field", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Valid",
+      dueOn: "0001-01-01",
+    });
+    for (const sent of [
+      await postTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Too early",
+        dueOn: "0000-01-01",
+      }),
+      await patchTask(workspace, alice.credentials, "ENG-1", {
+        dueOn: "0000-12-31",
+      }),
+    ]) {
+      expect(refused(sent, "validation").errors).toMatchObject([
+        { pointer: "/dueOn" },
+      ]);
+    }
+  });
+
+  test("an updatedAfter in year zero is a 400 that names the parameter", async () => {
+    const { workspace, alice } = await teamWorkspace();
+    const sent = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/tasks?updatedAfter=0000-01-01T00:00:00Z",
+      { as: alice.credentials },
+    );
+    expect(refused(sent, "validation").errors).toMatchObject([
+      { pointer: "/updatedAfter" },
+    ]);
+  });
 });
 
 describe("task numbers", () => {
@@ -1511,6 +1547,61 @@ describe("listing tasks", () => {
     }
   });
 
+  test("q matches katakana, voiced marks, Latin letters, and digits across half-width and full-width in both directions", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const tasks = [
+      ["cartFull", "カートの配送日時を確認", "売上１２３件"],
+      ["cartHalf", "ｶｰﾄの割引コード適用", "Order 123"],
+      ["voicedFull", "ガソリン代の精算", "ﾊﾟﾝフレット"],
+      ["voicedHalf", "ｶﾞｲﾄﾞﾗｲﾝの更新", "カ\u3099イド確認"],
+      ["latinFull", "ＡＢＣ株式会社への提案", "進捗１００％"],
+      ["latinHalf", "ABC API integration", "Reach 100%"],
+      ["fullMinus", "release －draft", "release note"],
+      ["releaseFinal", "release final", ""],
+      ["fullAt", "Mail settings", "contact＠example.test"],
+      ["fullQuote", "＂blue and boat＂", ""],
+      ["decomposed", "Cafe\u0301 in Sa\u0303o Paulo", ""],
+    ] as const;
+    const names = new Map<string, string>();
+    for (const [name, title, description] of tasks) {
+      const { identifier } = await newTask(workspace, as, {
+        projectId: eng.id,
+        title,
+        description,
+      });
+      names.set(identifier, name);
+    }
+    for (const [q, expected] of [
+      ["ｶｰﾄ", ["cartFull", "cartHalf"]],
+      ["カート", ["cartFull", "cartHalf"]],
+      ["ｶﾞ", ["voicedFull", "voicedHalf"]],
+      ["ガ", ["voicedFull", "voicedHalf"]],
+      ["カ\u3099", ["voicedFull", "voicedHalf"]],
+      ["ﾊﾟﾝ", ["voicedFull"]],
+      ["パン", ["voicedFull"]],
+      ["ＡＢＣ", ["latinFull", "latinHalf"]],
+      ["abc", ["latinFull", "latinHalf"]],
+      ["１２３", ["cartFull", "cartHalf"]],
+      ["123", ["cartFull", "cartHalf"]],
+      ["１００％", ["latinFull", "latinHalf"]],
+      ["％", ["latinFull", "latinHalf"]],
+      ["ＥＮＧ－１", ["cartFull"]],
+      ["release －draft", ["fullMinus"]],
+      ["release -draft", ["fullMinus", "releaseFinal"]],
+      ["[test]", ["fullAt"]],
+      ["＂blue boat＂", ["fullQuote"]],
+      ["Cafe", ["decomposed"]],
+      ["ﾞ", ["voicedHalf"]],
+    ] as const) {
+      const found = await listed(workspace, as, `q=${encodeURIComponent(q)}`);
+      expect([q, found.map((id) => names.get(id)).sort()]).toEqual([
+        q,
+        [...expected].sort(),
+      ]);
+    }
+  });
+
   test("q keeps the other filters and the tasks that the caller may read, in every form", async () => {
     const { workspace, alice, bob, eng } = await teamWorkspace();
     const as = alice.credentials;
@@ -1707,6 +1798,70 @@ describe("listing tasks", () => {
         "validation",
       );
     }
+  });
+
+  test("sort=priorityDueOn orders ties within a priority by dueOn with nulls last and paginates ties without duplicates or gaps", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const specs = [
+      ["P2-none-a", 2, null],
+      ["P2-late", 2, "2026-12-20"],
+      ["P2-early-a", 2, "2026-12-01"],
+      ["P2-early-b", 2, "2026-12-01"],
+      ["P2-max", 2, "9999-12-31"],
+      ["P2-none-b", 2, null],
+      ["P1-none", 1, null],
+      ["P1-due", 1, "2026-12-30"],
+      ["P0-due", 0, "2026-01-01"],
+      ["P0-none", 0, null],
+    ] as const;
+    for (const [title, priority, dueOn] of specs) {
+      await newTask(workspace, as, {
+        projectId: eng.id,
+        title,
+        priority,
+        dueOn,
+      });
+    }
+    const whole = await listTasks(
+      workspace,
+      as,
+      "sort=priorityDueOn&limit=200",
+    );
+    const ordered = whole.data.map((task) => [task.priority, task.dueOn]);
+    expect(ordered).toEqual([
+      [1, "2026-12-30"],
+      [1, null],
+      [2, "2026-12-01"],
+      [2, "2026-12-01"],
+      [2, "2026-12-20"],
+      [2, "9999-12-31"],
+      [2, null],
+      [2, null],
+      [0, "2026-01-01"],
+      [0, null],
+    ]);
+    for (const [a, b] of [
+      [2, 3],
+      [6, 7],
+    ] as const) {
+      const firstId = whole.data[a]?.id ?? "";
+      const secondId = whole.data[b]?.id ?? "";
+      expect(firstId < secondId).toBe(true);
+    }
+    const visited: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { data: Task[]; nextCursor: string | null } = await listTasks(
+        workspace,
+        as,
+        `sort=priorityDueOn&limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+      );
+      visited.push(...identifiers(page.data));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(visited).toEqual(identifiers(whole.data));
+    expect(new Set(visited).size).toBe(specs.length);
   });
 });
 

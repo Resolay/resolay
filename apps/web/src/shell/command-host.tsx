@@ -11,15 +11,20 @@ import {
   useRef,
   useState,
 } from "react";
-import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
+import { meQuery, projectsQuery, viewsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
-import type { ComposeContext } from "../compose-draft.ts";
+import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
+import {
+  type CommandNotice,
+  UndoNotice,
+  useInboxUndo,
+} from "../screens/inbox.tsx";
 import {
   setSingleKeyShortcuts,
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
-import { buttonStyles } from "../ui/button.tsx";
+import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -35,13 +40,15 @@ type Overlay =
   | { kind: "teamCreate" }
   | { kind: "composer"; context: ComposeContext | null };
 
-type PageCommand = Omit<Command, "icon">;
+type PageCommand = Omit<Command, "icon" | "run"> & {
+  run: (invoker: HTMLElement | null) => void | Promise<void>;
+};
 
 type PageCommands = { group: string; commands: () => PageCommand[] };
 
 type Closing =
   | { kind: "dismissed" }
-  | { kind: "ranPageCommand"; run: () => void | Promise<void> }
+  | { kind: "ranPageCommand"; run: PageCommand["run"] }
   | { kind: "navigated"; navigate: () => Promise<void> };
 
 const dismissed: Closing = { kind: "dismissed" };
@@ -54,7 +61,7 @@ type Host = {
   openTeamCreate: () => void;
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
-  addComposeProject: (projectId: ProjectId) => () => void;
+  addComposeProject: (context: () => ComposeContext) => () => void;
 };
 
 const HostContext = createContext<Host | null>(null);
@@ -77,13 +84,23 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
   );
 }
 
-export function useComposeProject(projectId: ProjectId) {
+export function useComposeProject(id?: ProjectId, start?: ComposeStart) {
   const { addComposeProject } = useCommandHost();
-  useEffect(() => addComposeProject(projectId), [addComposeProject, projectId]);
+  const latest = useRef(start);
+  useLayoutEffect(() => {
+    latest.current = start;
+  });
+  useEffect(
+    () =>
+      id && addComposeProject(() => ({ projectId: id, start: latest.current })),
+    [addComposeProject, id],
+  );
 }
 
+export const pageHeading = () => document.querySelector<HTMLElement>("main h1");
+
 export function focusPageHeading() {
-  const heading = document.querySelector<HTMLElement>("main h1");
+  const heading = pageHeading();
   if (heading === null) return;
   heading.tabIndex = -1;
   heading.focus();
@@ -106,7 +123,7 @@ function focusAfterDismissal(invoker: HTMLElement | null) {
   else focusPageHeading();
 }
 
-function whenNothingHasFocus(focus: () => void) {
+export function whenNothingHasFocus(focus = focusPageHeading) {
   requestAnimationFrame(() => {
     if (document.activeElement === document.body) focus();
   });
@@ -122,21 +139,27 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: !isAdmin,
   });
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
-  const [created, setCreated] = useState<string>();
+  const [message, setMessage] = useState<CommandNotice | null>(null);
   const notice = useRef<HTMLDivElement>(null);
+  const undo = useInboxUndo(message, setMessage);
   useEffect(() => {
-    if (!created) return;
+    if (!message) return;
     const timer = setInterval(() => {
-      if (!notice.current?.matches(":hover, :focus-within"))
-        setCreated(undefined);
+      const held =
+        typeof message === "string" ? ":hover, :focus-within" : ":focus-within";
+      if (!notice.current?.matches(held)) setMessage(null);
     }, 8000);
     return () => clearInterval(timer);
-  }, [created]);
+  }, [message]);
+  const { data: views = [] } = useQuery({
+    ...viewsQuery(),
+    enabled: overlay.kind === "commandMenu",
+  });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing>(dismissed);
   const pageCommands = useRef(new Set<PageCommands>());
-  const composeProjects = useRef<ProjectId[]>([]);
+  const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
   const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
@@ -169,7 +192,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         focusAfterDismissal(opener);
         return;
       case "ranPageCommand":
-        await how.run();
+        await how.run(opener);
         whenNothingHasFocus(() => focusAfterDismissal(opener));
         return;
       case "navigated":
@@ -180,8 +203,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }
 
   function pageContext(): ComposeContext | null {
-    const projectId = composeProjects.current.at(-1);
-    return projectId === undefined ? null : { projectId };
+    return [...composeProjects.current].at(-1)?.() ?? null;
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -189,7 +211,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     openOutcomeCreate: (teamId) =>
       show({
         kind: "outcomeCreate",
-        teamId: teamId ?? composeProjects.current.at(-1),
+        teamId: teamId ?? pageContext()?.projectId,
       }),
     openTeamCreate: () => show({ kind: "teamCreate" }),
     openComposer: (context) =>
@@ -198,14 +220,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
       pageCommands.current.add(entry);
       return () => pageCommands.current.delete(entry);
     },
-    addComposeProject: (projectId) => {
-      composeProjects.current = [...composeProjects.current, projectId];
-      return () => {
-        const at = composeProjects.current.lastIndexOf(projectId);
-        composeProjects.current = composeProjects.current.filter(
-          (_, index) => index !== at,
-        );
-      };
+    addComposeProject: (context) => {
+      composeProjects.current.add(context);
+      return () => composeProjects.current.delete(context);
     },
   }));
 
@@ -230,6 +247,23 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const closeAndNavigate = (go: () => Promise<void>) =>
     close({ kind: "navigated", navigate: go });
+
+  const viewCommands = projects
+    .filter(({ myRole }) => myRole !== null)
+    .flatMap(({ id: teamId, key }) =>
+      views
+        .filter((view) => view.teamId === teamId)
+        .map(({ id, name }) => ({
+          id,
+          label: `Go to view: ${name}`,
+          icon: <Chevron className="-rotate-90" />,
+          run: () => {
+            const params = { key, id };
+            const to = "/teams/$key/views/{-$id}";
+            closeAndNavigate(() => navigate({ to, params }));
+          },
+        })),
+    );
 
   function commandGroups(): CommandGroup[] {
     const goTo = (id: string, page: string, to: string) => ({
@@ -337,31 +371,44 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   return (
     <HostContext value={value}>
-      {children}
-      <div role="status" className="fixed top-4 left-1/2 z-30 -translate-x-1/2">
-        {created && (
-          <div
-            ref={notice}
-            className="flex items-center gap-3 rounded-lg border border-line bg-surface py-1 pr-1 pl-3 text-[13px] shadow-lg"
-          >
-            {created} created
+      <UndoNotice value={undo.context}>
+        {children}
+        <div
+          ref={notice}
+          role="status"
+          className="fixed top-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg"
+        >
+          {message &&
+            (typeof message === "string"
+              ? `${message} created`
+              : `${message.step.done}${message.error ? `. ${message.error}` : ""}`)}
+          {typeof message === "string" ? (
             <Link
               className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
               to="/tasks/$identifier"
-              params={{ identifier: created }}
+              params={{ identifier: message }}
               onClick={async (e) => {
                 if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
-                setCreated(undefined);
+                setMessage(null);
                 await navigate({ href: e.currentTarget.pathname });
                 whenNothingHasFocus(focusPageHeading);
               }}
             >
               Open
             </Link>
-          </div>
-        )}
-      </div>
+          ) : message && !message.step.problem ? (
+            <Button
+              variant="ghost"
+              className="any-pointer-coarse:h-11"
+              disabled={message.step.sent}
+              onClick={() => undo.takeBack(message.step)}
+            >
+              Undo
+            </Button>
+          ) : null}
+        </div>
+      </UndoNotice>
       <Dialog
         open={overlay.kind !== "closed"}
         onOpenChange={(open) => {
@@ -371,6 +418,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         {overlay.kind === "commandMenu" ? (
           <CommandPalette
             groups={commandGroups}
+            views={viewCommands}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),
@@ -400,7 +448,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             onCreated={(identifier) =>
               close({
                 kind: "ranPageCommand",
-                run: () => setCreated(identifier),
+                run: () => setMessage(identifier),
               })
             }
             onDiscard={() => close()}

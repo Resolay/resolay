@@ -25,6 +25,7 @@ import {
   getWorkspaceRoute,
   IdempotencyKey,
   LabelScopeInput,
+  type ListedTask,
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
@@ -34,6 +35,7 @@ import {
   listStatusesRoute,
   listTasksRoute,
   listTeamsRoute,
+  listViewsRoute,
   meRoute,
   OutcomeListQuery,
   OutcomeState,
@@ -86,7 +88,11 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   }
 }
 
-const strictReadTools = new Set<ToolName>(["list_outcomes", "get_outcome"]);
+const strictReadTools = new Set<ToolName>([
+  "list_outcomes",
+  "get_outcome",
+  "list_views",
+]);
 
 const fieldNotes = new Map(
   Object.entries({
@@ -98,10 +104,15 @@ const fieldNotes = new Map(
       "assigneeId delegateId get_user:query",
     "A person or agent ID from list_users, or me.":
       "assignee delegate holder subscriber creator",
-    "A label ID from list_task_labels.": "label labelIds",
-    "A team ID from list_teams.": "projectId teamId teamIds",
+    "A label ID from list_task_labels.": "label",
+    "A view ID from list_views.": "view",
+    "Label IDs from list_task_labels.": "labelIds",
+    "A team ID from list_teams.": "projectId teamId leadTeamId",
+    "Team IDs from list_teams.": "teamIds",
     "A task ID, or an identifier such as ENG-42.":
-      "get_task:id save_task:id taskId parent parentId ancestor blocks blockedBy removeBlocks removeBlockedBy",
+      "get_task:id save_task:id taskId parent parentId ancestor",
+    "Task IDs, or identifiers such as ENG-42.":
+      "blocks blockedBy removeBlocks removeBlockedBy",
   }).flatMap(([note, keys]) =>
     keys.split(" ").map((key) => [key, note] as const),
   ),
@@ -119,8 +130,13 @@ function describeFields(tool: ToolName, schema?: z.ZodObject) {
   const entries = Object.entries(schema.shape).flatMap(([field, item]) => {
     const typed = item as z.ZodType;
     const note = fieldNotes.get(`${tool}:${field}`) ?? fieldNotes.get(field);
-    if (!note || typed.description?.includes(note)) return [];
-    const text = typed.description ? `${typed.description} ${note}` : note;
+    const existing =
+      typed.description ??
+      (typed instanceof z.ZodOptional
+        ? (typed.unwrap() as z.ZodType).description
+        : undefined);
+    if (!note || existing?.includes(note)) return [];
+    const text = existing ? `${existing} ${note}` : note;
     return [[field, typed.describe(text)] as const];
   });
   return entries.length ? schema.extend(Object.fromEntries(entries)) : schema;
@@ -184,6 +200,7 @@ const toolScopes = {
   list_outcomes: "read",
   get_outcome: "read",
   save_outcome: "tasks:write",
+  list_views: "read",
   list_task_statuses: "read",
   get_task_status: "read",
   list_task_labels: "read",
@@ -260,6 +277,24 @@ export function createMcpServer(
       }),
   );
 
+  const compactTask = ({
+    identifier,
+    title,
+    statusId,
+    priority,
+    dueOn,
+    isBlocked,
+    myActivityAt,
+  }: ListedTask) => ({
+    identifier,
+    title,
+    statusId,
+    priority,
+    dueOn,
+    isBlocked,
+    ...(myActivityAt !== undefined ? { myActivityAt } : {}),
+  });
+
   register(
     "list_tasks",
     {
@@ -268,9 +303,12 @@ export function createMcpServer(
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
         archived: McpBoolean.default(false),
+        compact: McpBoolean.optional().describe(
+          "When true, return only identifier, title, statusId, priority, dueOn, and isBlocked for each task, plus myActivityAt when activity is set.",
+        ),
       }),
     },
-    ({ open, blocked, archived, ...query }) =>
+    ({ open, blocked, archived, compact, ...query }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
@@ -280,7 +318,12 @@ export function createMcpServer(
             archived: flag(archived),
           },
         });
-        return { ...page, data: page.data.map(withTeamId) };
+        return {
+          ...page,
+          data: compact
+            ? page.data.map(compactTask)
+            : page.data.map(withTeamId),
+        };
       }),
   );
 
@@ -353,10 +396,11 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, or edit the comment named by `id`. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost.",
+        "Post a comment on a task, or edit the comment named by `id`. Pass `ifMatch` with `id` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
+          ifMatch: z.iso.datetime({ precision: 3 }),
           taskId: NewComment.shape.taskId,
           body: NewComment.shape.body,
           type: NewComment.shape.type.unwrap(),
@@ -365,8 +409,12 @@ export function createMcpServer(
         })
         .partial(),
     },
-    ({ id, idempotencyKey, ...fields }) => {
+    ({ id, ifMatch, idempotencyKey, ...fields }) => {
       if (id === undefined) {
+        if (ifMatch !== undefined)
+          return invalid(
+            "ifMatch is only valid when editing a comment with id.",
+          );
         const comment = NewComment.safeParse(fields);
         if (!comment.success) return invalid(comment.error);
         const { taskId, ...body } = comment.data;
@@ -385,7 +433,11 @@ export function createMcpServer(
       const body = UpdateComment.safeParse(fields);
       if (!body.success) return invalid(body.error);
       return answer(() =>
-        client.request(updateCommentRoute, { params: { id }, body: body.data }),
+        client.request(updateCommentRoute, {
+          params: { id },
+          headers: { "if-match": ifMatch && `"${ifMatch}"` },
+          body: body.data,
+        }),
       );
     },
   );
@@ -520,6 +572,16 @@ export function createMcpServer(
         }),
       );
     },
+  );
+
+  register(
+    "list_views",
+    {
+      description:
+        "List saved views of the teams' tasks: the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
+      inputSchema: listViewsRoute.request.query.strict(),
+    },
+    (query) => answer(() => client.request(listViewsRoute, { query })),
   );
 
   const teamKey = listStatusesRoute.request.params.shape.key;

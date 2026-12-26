@@ -2,9 +2,11 @@ import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import {
   createLabelRoute,
+  createTaskRoute,
   createTeamRoute,
   listLabelsRoute,
   listProjectMembersRoute,
+  listStatusesRoute,
   problemMediaType,
   problemType,
   setProjectMemberRoute,
@@ -225,6 +227,142 @@ test("removing a member and deleting a label ask first and keep the focus on the
     query: { project: team.key },
   });
   expect(labels.map(({ name }) => name)).not.toContain("Fragile");
+});
+
+for (const input of ["keyboard", "mouse"] as const) {
+  test(`with the ${input}, the dialog that removes a member from a private team counts the open tasks assigned to them and links to those tasks`, async ({
+    page,
+  }) => {
+    const { owner, member, team } = await joinedTeam("private");
+    const { data: statuses } = await owner.api.request(listStatusesRoute, {
+      params: { key: team.key },
+    });
+    const newTask = (title: string, person: typeof member, type: string) =>
+      owner.api.request(createTaskRoute, {
+        body: {
+          projectId: team.id,
+          title,
+          assigneeId: person.user.id,
+          statusId: statuses.find((status) => status.type === type)?.id,
+        },
+      });
+    await newTask("Mow the meadow", member, "unstarted");
+    await newTask("Mend the fence", member, "completed");
+    await newTask("Oil the gate", owner, "started");
+    await signIn(page, owner.credentials);
+    const dialog = page.getByRole("dialog");
+    const { displayName } = member.user;
+    const open = async () => {
+      const remove = page.getByRole("button", {
+        name: `Remove ${displayName}`,
+      });
+      if (input === "mouse") return remove.click();
+      await remove.focus();
+      await page.keyboard.press("Enter");
+    };
+    await page.goto(`/teams/${team.key}/settings#members`);
+    await open();
+    await expect(dialog.getByRole("status")).toHaveText(
+      `1 open task here is assigned to ${displayName}.`,
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await newTask("Rake the hay", member, "started");
+    await open();
+    await expect(dialog.getByRole("status")).toHaveText(
+      `2 open tasks here are assigned to ${displayName}.`,
+    );
+    const link = dialog.getByRole("link", { name: "2 open tasks" });
+    if (input === "mouse") await link.click();
+    else {
+      await link.focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(page).toHaveURL(
+      `/teams/${team.key}?assignee=${member.user.id}`,
+    );
+    const main = page.getByRole("main");
+    await expect(main.getByText("Mow the meadow")).toBeVisible();
+    await expect(main.getByText("Rake the hay")).toBeVisible();
+    await expect(main.getByText("Oil the gate")).toHaveCount(0);
+  });
+}
+
+test("the dialog that removes a member says when no open task is assigned to them, and leaves the count out in a public team", async ({
+  page,
+}) => {
+  const { owner, member, team } = await joinedTeam("private");
+  await owner.api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: "Oil the gate",
+      assigneeId: owner.user.id,
+      delegateId: member.user.id,
+    },
+  });
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings#members`);
+  const { displayName } = member.user;
+  const remove = page.getByRole("button", { name: `Remove ${displayName}` });
+  const dialog = page.getByRole("dialog");
+  await remove.click();
+  await expect(dialog.getByRole("status")).toHaveText(
+    `No open tasks here are assigned to ${displayName}.`,
+  );
+  await expect(dialog.getByRole("link")).toHaveCount(0);
+
+  await owner.api.request(updateTeamRoute, {
+    params: { key: team.key },
+    body: { visibility: "public" },
+  });
+  await page.reload();
+  await remove.click();
+  await expect(dialog).toContainText("tasks assigned to them stay assigned");
+  await expect(dialog.getByRole("status")).toHaveCount(0);
+  await hide(owner, team.key);
+});
+
+test("after a failed count, the dialog that removes a member opens again with the count under way and not with the old error", async ({
+  page,
+}) => {
+  const { owner, member, team } = await joinedTeam("private");
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings#members`);
+  const { displayName } = member.user;
+  const remove = page.getByRole("button", { name: `Remove ${displayName}` });
+  const dialog = page.getByRole("dialog");
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const count = dialog.getByRole("status");
+  await remove.click();
+  await expect(count).toContainText("No open tasks");
+  await cancel.click();
+
+  const openTasks = /\/api\/v1\/tasks\?.*open=true/;
+  await page.route(openTasks, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: problemMediaType,
+      json: { type: problemType("forbidden"), title: "Not now", status: 403 },
+    }),
+  );
+  await remove.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await cancel.click();
+
+  await page.unroute(openTasks);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(openTasks, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await remove.click();
+  await expect(count).toHaveText("Counting open tasks…");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  release();
+  await expect(count).toContainText("No open tasks");
 });
 
 test("at 390 pixels the New label and New status fields use the width of the form", async ({

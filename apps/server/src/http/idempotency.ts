@@ -99,19 +99,32 @@ async function remember(
     });
 }
 
+export function expectedTag(ifMatch: string | undefined): string | null {
+  return ifMatch === undefined || ifMatch === "*" ? null : ifMatch.slice(1, -1);
+}
+
+export function expectedVersion(ifMatch: string | undefined): number | null {
+  const tag = expectedTag(ifMatch);
+  return tag === null ? null : Number(tag);
+}
+
 export function replayHeaders(
   replayed: boolean,
 ): Record<string, string> | Record<never, never> {
   return replayed ? { "Idempotency-Replayed": "true" } : {};
 }
 
-export function unanswered<Slug extends ProblemSlug>(
+type Refused<Refusal extends { problem: ProblemSlug }> = Refusal extends unknown
+  ? ProblemResponse<Refusal["problem"], Omit<Refusal, "problem">>
+  : never;
+
+export function unanswered<Refusal extends { problem: ProblemSlug }>(
   c: Context<AppEnv>,
-  run: Exclude<IdempotentRun<{ problem: Slug }>, { outcome: "answered" }>,
+  run: Exclude<IdempotentRun<Refusal>, { outcome: "answered" }>,
 ):
   | ProblemResponse<"idempotency-key-in-use", Record<never, never>>
   | ProblemResponse<"idempotency-key-reused", Record<never, never>>
-  | ProblemResponse<Slug, Record<string, unknown>> {
+  | Refused<Refusal> {
   switch (run.outcome) {
     case "running":
       return problem(c, "idempotency-key-in-use");
@@ -119,8 +132,7 @@ export function unanswered<Slug extends ProblemSlug>(
       return problem(c, "idempotency-key-reused");
     case "refused": {
       const { problem: slug, ...details } = run.refusal;
-      const extra: Record<string, unknown> = details;
-      return problem(c, slug, extra);
+      return problem(c, slug, details) as Refused<Refusal>;
     }
   }
 }

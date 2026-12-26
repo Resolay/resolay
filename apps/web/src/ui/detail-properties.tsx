@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from "react";
+import { createPortal } from "react-dom";
 import { ErrorAlert } from "./form-alert.tsx";
 
 export function DetailDisclosure({
@@ -46,11 +47,20 @@ export function DetailDisclosure({
 
 export function Property({
   label,
+  underTitle = null,
   children,
 }: {
   label: string;
+  underTitle?: HTMLElement | null;
   children: ReactNode;
 }) {
+  if (underTitle)
+    return createPortal(
+      <div data-property={label} className="min-w-0 scroll-my-16">
+        {children}
+      </div>,
+      underTitle,
+    );
   return (
     <div
       data-property={label}

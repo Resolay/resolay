@@ -48,6 +48,16 @@ export function inboxSentence({
   );
 }
 
+export function taskHref({
+  task,
+  readAt,
+  unreadMentionCommentId,
+}: Pick<Notification, "task" | "readAt" | "unreadMentionCommentId">) {
+  const mention = readAt === null && unreadMentionCommentId;
+  const hash = mention ? `comment-${mention}` : "";
+  return { hash, href: `/tasks/${task.identifier}${hash && `#${hash}`}` };
+}
+
 export type InboxCommand =
   | "toggleRead"
   | "readAll"

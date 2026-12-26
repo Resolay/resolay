@@ -66,6 +66,7 @@ const InboxRow = z.object({
   emailed_at: z.coerce.date().nullable(),
   unread: z.boolean(),
   unread_mention: z.boolean(),
+  mention_comment_id: CommentId.nullable(),
   last_read_at: z.coerce.date().nullable(),
   wakes_at: z.coerce.date().nullable(),
 });
@@ -173,6 +174,9 @@ export async function inboxGroups(
         bool_or(a.read_at IS NULL AND ${awake(sql.raw("a.snoozed_until_at"))}) AS unread_awake,
         bool_or(a.read_at IS NULL) AS unread_any,
         bool_or(a.read_at IS NULL AND ${inArray(sql.raw("a.type"), mentionTypes)}) AS unread_mention,
+        (array_agg(a.comment_id ORDER BY a.event_seq) FILTER (WHERE a.read_at IS NULL
+          AND ${inArray(sql.raw("a.type"), mentionTypes)}
+          AND EXISTS (SELECT 1 FROM ${comment} WHERE ${comment.id} = a.comment_id AND ${comment.deletedAt} IS NULL)))[1] AS mention_comment_id,
         max(a.read_at) AS last_read_at,
         CASE WHEN bool_or(${inArray(sql.raw("a.type"), priorityTypes)}) THEN 'priority' ELSE 'other' END AS inbox_tab
       FROM active a GROUP BY a.task_id
@@ -181,7 +185,7 @@ export async function inboxGroups(
       FROM grouped g
     )
     SELECT a.id, a.type, s.inbox_tab, a.task_id, a.comment_id, a.actor_id, a.pull_request_url, a.created_at,
-      a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.last_read_at,
+      a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.mention_comment_id, s.last_read_at,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
     WHERE ${filter.includeSnoozed ? sql`true` : sql`NOT s.snoozed`}
@@ -296,6 +300,7 @@ export async function shownNotifications(
       createdAt: row.created_at.toISOString(),
       readAt: row.unread ? null : (row.last_read_at?.toISOString() ?? null),
       unreadMention: row.unread_mention,
+      unreadMentionCommentId: row.mention_comment_id,
       snoozedUntilAt: row.wakes_at?.toISOString() ?? null,
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,
@@ -385,6 +390,47 @@ export async function updateGroup(
         change.snoozedUntilAt === null ? null : new Date(change.snoozedUntilAt),
     }),
   });
+}
+
+export async function readAnsweredMentions(
+  db: Queryable,
+  answers: readonly { id: string; beforeSeq: number }[],
+): Promise<void> {
+  if (answers.length === 0) return;
+  const given = answers.map(
+    ({ id, beforeSeq }) => sql`(${id}::uuid, ${beforeSeq}::bigint)`,
+  );
+  await updateInIdOrder(
+    db,
+    and(
+      isNull(notification.readAt),
+      sql`${notification.id} IN (
+        WITH RECURSIVE answer AS (
+          SELECT c.id, c.task_id, c.author_id, c.parent_id, given.before_seq
+          FROM (VALUES ${sql.join(given, sql`, `)}) given (id, before_seq)
+          JOIN ${comment} c ON c.id = given.id
+        ), line AS (
+          SELECT id, parent_id, task_id FROM answer WHERE parent_id IS NOT NULL
+          UNION SELECT up.id, up.parent_id, up.task_id
+          FROM line JOIN ${comment} up ON up.id = line.parent_id
+        ), thread AS (
+          SELECT id AS root_id, id, task_id FROM line WHERE parent_id IS NULL
+          UNION SELECT thread.root_id, reply.id, reply.task_id
+          FROM thread JOIN ${comment} reply ON reply.task_id = thread.task_id AND reply.parent_id = thread.id
+        ), answered AS (
+          SELECT answer.author_id, answer.task_id, thread.root_id, max(answer.before_seq) AS before_seq
+          FROM answer LEFT JOIN thread ON thread.id = answer.id AND answer.parent_id IS NOT NULL
+          GROUP BY answer.author_id, answer.task_id, thread.root_id
+        )
+        SELECT n.id FROM answered JOIN ${notification} n
+          ON n.user_id = answered.author_id AND n.task_id = answered.task_id AND n.event_seq < answered.before_seq
+        WHERE n.archived_at IS NULL AND n.read_at IS NULL
+          AND ${inArray(sql.raw("n.type"), mentionTypes)}
+          AND (answered.root_id IS NULL OR EXISTS (
+            SELECT 1 FROM thread WHERE thread.root_id = answered.root_id AND thread.id = n.comment_id)))`,
+    ),
+    { readAt: sql`now()` },
+  );
 }
 
 export async function archiveGroup(
