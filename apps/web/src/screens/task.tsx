@@ -85,6 +85,7 @@ import {
   focusPageHeading,
   useComposeProject,
   usePageCommands,
+  whenNothingHasFocus,
 } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import { inTurn } from "../task-writes.ts";
@@ -316,7 +317,7 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
-        <TaskRelations task={task} />
+        <TaskRelations task={task} project={project} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties
@@ -416,7 +417,7 @@ function TaskHeader({
   );
 }
 
-type Picker = Exclude<TaskKey, "take"> | "due" | "delegate";
+type Picker = Exclude<TaskKey, "take"> | "due" | "delegate" | "hand-back";
 
 function Properties({
   task,
@@ -431,6 +432,7 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  if (picker === "hand-back" && task.delegateId === null) setPicker(null);
   const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project);
   const above = useTaskWrite(task, project);
@@ -457,6 +459,13 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
+  const canHandBack = online && task.delegateId !== null;
+  const canTakeBack =
+    canHandBack &&
+    task.assigneeId === me.id &&
+    members.some(
+      ({ actor }) => actor.id === task.delegateId && actor.kind === "agent",
+    );
   const notice = useContext(UndoNotice);
   const set = (change: UpdateTask) => {
     const sent = titled
@@ -471,8 +480,9 @@ function Properties({
   const openPicker = (name: Picker) => {
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
+    const property = name === "hand-back" ? "delegate" : name;
     document
-      .querySelector(`[data-property^="${name}" i]`)
+      .querySelector(`[data-property^="${property}" i]`)
       ?.scrollIntoView({ block: "nearest" });
     setPicker(name);
   };
@@ -483,6 +493,7 @@ function Properties({
     ["assignee", "Change assignee…", people.length > 0],
     ["labels", "Change labels…", online && labels.length > 0],
     ["delegate", "Delegate to…", people.some(canDelegate)],
+    ["hand-back", "Hand back", canHandBack],
   ];
   usePageCommands(task.identifier, () => [
     ...choices
@@ -492,6 +503,15 @@ function Properties({
         label,
         run: () => openPicker(name),
       })),
+    ...(canTakeBack
+      ? [
+          {
+            id: "take-back",
+            label: "Take back",
+            run: () => openPicker("hand-back"),
+          },
+        ]
+      : []),
     ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
   ]);
   useTaskKeys((key, event) => {
@@ -608,6 +628,7 @@ function Properties({
               title="Hand back"
               description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
               delegateId={null}
+              dialog={pickerState("hand-back")}
             />
           )}
         </div>
@@ -623,7 +644,7 @@ function Properties({
       <Property label="Project">
         <OutcomePicker task={task} project={project} write={write} />
       </Property>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-wrap gap-2" data-delegate>
         <Handoff
           task={task}
           mentions={mentions}
@@ -1089,6 +1110,7 @@ type HandoffProps = {
   task: TaskDetail;
   title: string;
   mentions: MentionSource;
+  dialog: OpenState;
 } & (
   | {
       delegateId: null;
@@ -1097,14 +1119,11 @@ type HandoffProps = {
   | {
       candidates: ReturnType<typeof useTeamActors>;
       isPublic: boolean;
-      dialog: OpenState;
     }
 );
 
 function Handoff(props: HandoffProps) {
-  const [open, setOpen] = useState(false);
-  const dialog =
-    "dialog" in props ? props.dialog : { open, onOpenChange: setOpen };
+  const { dialog } = props;
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
@@ -1140,10 +1159,21 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
       ? `${actor.displayName} (@${actor.handle})`
       : actor.displayName;
   const formRef = useRef<HTMLFormElement>(null);
+  const path = location.pathname;
   return (
     <DialogContent
       title={props.title}
       {...("description" in props ? { description: props.description } : {})}
+      onCloseAutoFocus={() => {
+        if (candidates !== null) return;
+        whenNothingHasFocus(() => {
+          if (location.pathname !== path) return;
+          document
+            .querySelector<HTMLElement>("[data-delegate] button")
+            ?.focus();
+          if (document.activeElement === document.body) focusPageHeading();
+        });
+      }}
     >
       <form
         ref={formRef}
@@ -1418,9 +1448,12 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
   const agents = useQuery({ ...agentsQuery, enabled: open });
   const bothRead = users.data !== undefined && agents.data !== undefined;
   const nameOf = (id: ActorId) =>
-    [...(users.data ?? []), ...(agents.data ?? [])].find(
-      (actor) => actor.id === id,
-    )?.displayName ?? names.actor(id, bothRead ? undefined : id);
+    names.actor(
+      id,
+      [...(users.data ?? []), ...(agents.data ?? [])].find(
+        (actor) => actor.id === id,
+      )?.displayName ?? (bothRead ? undefined : id),
+    );
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);
