@@ -33,10 +33,15 @@ export function inboxSentence({
   actor,
   type,
   pullRequest,
-}: Pick<Notification, "actor" | "type" | "pullRequest">): string {
+  status,
+}: Pick<Notification, "actor" | "type" | "pullRequest" | "status">): string {
   const pr = pullRequest
     ? `${pullRequest.repository}#${pullRequest.number}`
     : "A pull request";
+  if (type === "taskStatusChanged" && pullRequest) {
+    const move = status ? `moved it to ${status.name}` : inboxPhrases[type];
+    return `${serverName} ${move} · ${pr}`;
+  }
   return (
     prPhrases[type]?.(pr) ??
     `${actor?.displayName ?? serverName} ${inboxPhrases[type] ?? ""}`
