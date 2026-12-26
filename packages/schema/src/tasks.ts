@@ -990,7 +990,10 @@ export const taskSpanDays = 90;
 
 const maxSpannedTasks = 50;
 
-export const TaskSpansQuery = TaskListQuery.extend({
+export const TaskSpansQuery = TaskListQuery.omit({
+  rowContext: true,
+  holderActivity: true,
+}).extend({
   limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
   ids: z
     .string()

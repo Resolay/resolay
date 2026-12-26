@@ -24842,34 +24842,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
-              "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one)."
-            },
-            "required": false,
-            "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
-            "name": "rowContext",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
-              "description": "With true, add `holderActedAt` to the open tasks that an agent holds. Needs a `limit` of at most 50. An older server ignores this parameter."
-            },
-            "required": false,
-            "description": "With true, add `holderActedAt` to the open tasks that an agent holds. Needs a `limit` of at most 50. An older server ignores this parameter.",
-            "name": "holderActivity",
-            "in": "query"
-          },
-          {
-            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
