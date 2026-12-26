@@ -14,8 +14,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  check-parts:
+    name: check (${{ matrix.part }})
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - name: Check out the full history with its release tags
         uses: actions/checkout@v7
@@ -28,26 +33,39 @@ jobs:
       - run: npm install --global pnpm@12.26.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+        if: matrix.part == 2
       - run: pnpm typecheck
-      - run: pnpm test --maxWorkers=3
+      - run: pnpm test --maxWorkers=3 --shard=${{ matrix.part }}/2
       - name: OpenAPI document matches the schema
+        if: matrix.part == 2
         run: |
           pnpm --filter @resolay/schema openapi
           git diff --exit-code packages/schema/openapi.json
           test -z "$(git status --porcelain -- packages/schema/openapi.json)"
       - name: MCP tool list matches the server
+        if: matrix.part == 2
         run: |
           pnpm --filter @resolay/mcp tools
           git diff --exit-code packages/mcp/tools.json
           test -z "$(git status --porcelain -- packages/mcp/tools.json)"
       - name: No breaking API or MCP tool change since the previous release, except removing what it marked deprecated
+        if: matrix.part == 2
         run: pnpm api:check
       - name: Migrations match the database schema
+        if: matrix.part == 2
         run: |
           pnpm --filter @resolay/server db:generate
           test -z "$(git status --porcelain apps/server/drizzle)"
       - name: Documentation site builds without dead links
+        if: matrix.part == 2
         run: pnpm docs:build
+
+  check:
+    if: ${{ !cancelled() }}
+    needs: check-parts
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - run: test "${{ needs.check-parts.result }}" = success
 
   e2e-chromium:
     name: e2e (chromium ${{ matrix.tests }} ${{ matrix.part }})
@@ -87,7 +105,7 @@ jobs:
           rmdir test-results 2>/dev/null || true
 
   e2e:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: e2e-chromium
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:

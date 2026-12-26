@@ -552,7 +552,16 @@ test("local and CI browser commands select the intended projects and CI shards",
       },
     }),
   );
-  expect(jobs.e2e).toMatchObject({ if: "always()", needs: "e2e-chromium" });
+  for (const [gate, parts] of [
+    ["check", "check-parts"],
+    ["e2e", "e2e-chromium"],
+  ] as const)
+    expect(jobs[gate]).toMatchObject({
+      if: `\${{ !cancelled() }}`,
+      needs: parts,
+      steps: [{ run: `test "\${{ needs.${parts}.result }}" = success` }],
+    });
+  expect(jobs["check-parts"].strategy.matrix.part).toEqual([1, 2]);
   expect(jobs["authentik-checklist"].steps).toContainEqual(
     expect.objectContaining({
       id: "e2e",

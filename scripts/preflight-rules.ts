@@ -124,7 +124,7 @@ export const checks: Record<CheckId, Check> = {
   },
   tests: {
     cost: "fast",
-    ciCommands: ["pnpm test --maxWorkers=3"],
+    ciCommands: [`pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/2`],
     local: [["pnpm", "test", ...vitestOptions]],
     inputs: [],
   },
@@ -274,6 +274,7 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   'rm -r -- "$RESULTS"',
   "rmdir test-results 2>/dev/null || true",
+  `test "\${{ needs.check-parts.result }}" = success`,
   `test "\${{ needs.e2e-chromium.result }}" = success`,
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
