@@ -214,6 +214,9 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
       }),
     );
     expect(new Set(looks.map(({ pattern }) => pattern)).size).toBe(4);
+    expect(new Set(looks.map(({ mark }) => mark)).size === 1).toBe(
+      forcedColors === "active",
+    );
     for (const { mark, behind } of looks)
       expect(
         contrast(
