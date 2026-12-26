@@ -5,7 +5,6 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
-import { fromYearOne } from "./dates.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -43,7 +42,9 @@ export const OutcomeTeam = z
   .openapi("OutcomeTeam");
 export type OutcomeTeam = z.infer<typeof OutcomeTeam>;
 
-const date = fromYearOne(z.iso.date().regex(/^(?!0000)/))
+const date = z.iso
+  .date()
+  .regex(/^(?!0000)/)
   .nullable()
   .openapi({ format: "date" });
 const fields = {

@@ -76,7 +76,7 @@ import {
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
-import { errorAt, fieldErrors, textOf } from "../forms.ts";
+import { textOf } from "../forms.ts";
 import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import {
@@ -478,7 +478,6 @@ function Properties({
     else if (canTake) take();
   });
   const actorText = useActorText();
-  const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
   return (
@@ -536,7 +535,6 @@ function Properties({
             })
           }
         />
-        {dueProblem && <p className="text-xs text-danger">{dueProblem}</p>}
       </Property>
       <Property label="Assignee" underTitle={underTitle}>
         <Menu {...pickerState("assignee")}>

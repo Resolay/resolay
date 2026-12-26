@@ -122,16 +122,6 @@ describe("problems", () => {
     expect(refusedFields(refused)).toEqual({ title: "Too long." });
   });
 
-  test("a refused due date lands on Due date", () => {
-    const refused = new ProblemError({
-      type: problemType("validation"),
-      title: "Validation failed",
-      status: 400,
-      errors: [{ in: "body", pointer: "/dueOn", detail: "Too early." }],
-    } as never);
-    expect(refusedFields(refused)).toEqual({ dueOn: "Too early." });
-  });
-
   test("an assignee who left the project lands on Assignee, and a status of another project on Status", () => {
     const left = new ProblemError({
       type: problemType("actor-not-member"),

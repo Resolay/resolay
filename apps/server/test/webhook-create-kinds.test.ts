@@ -718,7 +718,7 @@ test("a team owner manages their own team's webhooks on every route by session a
     403,
     "forbidden",
   );
-}, 30_000);
+});
 
 test("a session that reads a public team without joining it is refused a webhook as forbidden, and for a private team as not found", async () => {
   const workspace = await setUpWorkspace();
