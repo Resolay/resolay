@@ -1075,6 +1075,32 @@ describe("the inbox", () => {
     ]);
   });
 
+  test("a group says that it holds an unread mention after a later comment, until the mention is read", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const write = (body: string) =>
+      comment(workspace, bob.credentials, task.id, body);
+    const shown = async () => (await inbox(workspace, ada.credentials))[0];
+    await write("one");
+    expect(await shown()).toMatchObject({ readAt: null, unreadMention: false });
+    await write("@ada two");
+    await write("three");
+    const newest = await shown();
+    expect(newest).toMatchObject({
+      type: "taskNewComment",
+      comment: { excerpt: "three" },
+      unreadMention: true,
+    });
+    const path = `/api/v1/notifications/${newest?.id}`;
+    await act(workspace, ada.credentials, "PATCH", path, { read: true });
+    expect(await shown()).toMatchObject({ unreadMention: false });
+    await write("four");
+    expect(await shown()).toMatchObject({ readAt: null, unreadMention: false });
+  });
+
   test("a snoozed group is hidden until the snooze ends or new activity arrives", async () => {
     const { workspace, ada, bob } = await team();
     const task = await newTask(workspace, ada.credentials, {
