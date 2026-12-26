@@ -36,6 +36,7 @@ import {
   inDisplayOrder,
   localActivityDate,
   taskRows,
+  waitingFirst,
   withoutEmptyGroups,
 } from "../task-list.ts";
 import { Button } from "../ui/button.tsx";
@@ -180,11 +181,16 @@ function MyTasksResults({
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
-  const groups = withoutEmptyGroups(
-    groupRows(taskRows(shown, statuses, me.id), display.taskGrouping, {
+  const rows = taskRows(shown, statuses, me.id);
+  const grouped = (some: typeof rows) =>
+    groupRows(some, display.taskGrouping, {
       statuses,
       activityDate: localActivityDate,
-    }),
+    });
+  const groups = withoutEmptyGroups(
+    myTasksViews[view].viewType === "myTasks"
+      ? waitingFirst(rows, me.id, grouped)
+      : grouped(rows),
   );
   if (groups.length === 0) {
     const { empty } = myTasksViews[view];

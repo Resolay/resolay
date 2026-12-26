@@ -43,7 +43,7 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
-import { HolderTime, heldSince, StatusTime } from "./elapsed.tsx";
+import { HolderTime, heldSince, StatusTime, Total } from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
@@ -788,7 +788,15 @@ function GroupTitle({
           @{heading.handle}
         </span>
       ) : null}
-      <span className="shrink-0 text-ink-muted">{count}</span>
+      <span className="shrink-0 text-ink-muted">
+        {count}
+        {heading.kind === "text" && heading.oldest ? (
+          <>
+            {" · oldest "}
+            <Total past={0} since={heading.oldest} />
+          </>
+        ) : null}
+      </span>
     </h2>
   );
 }

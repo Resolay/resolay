@@ -6,7 +6,10 @@ import {
   QueryObserver,
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { myTasksQuery } from "./api.ts";
+import { displayViews } from "./display-options.ts";
 import { changesQuery } from "./follow-changes.ts";
+import type { MyTasksView } from "./my-tasks.ts";
 import { inTurn } from "./task-writes.ts";
 
 const asInTheApp = {
@@ -80,7 +83,7 @@ async function followAndSettle() {
 function shown(
   subject: string,
   read = vi.fn(async () => "read"),
-  queryKey = [subject],
+  queryKey: readonly unknown[] = [subject],
 ) {
   const leave = new QueryObserver(client, {
     queryKey,
@@ -324,6 +327,77 @@ for (const [name, begin] of [
     await pass(5);
     expect(asked).toEqual(["7", "7"]);
     expect(tasks).toHaveBeenCalledTimes(2);
+  });
+}
+
+const listOf = (view: MyTasksView) =>
+  myTasksQuery(view, displayViews.myTasks.builtIn).queryKey;
+const assigned = listOf("assigneeOrDelegate");
+
+test("the open list of assigned tasks is read every thirty seconds without a change, and the other lists are not", async () => {
+  await followAndSettle();
+  const mine = shown("tasks", undefined, assigned);
+  const others = [
+    shown("tasks", undefined, listOf("created")),
+    shown("tasks", undefined, ["tasks", "project", "ENG"]),
+  ];
+  const left = vi.fn(async () => "read");
+  await client.fetchQuery({ queryKey: [...assigned, "left"], queryFn: left });
+  await pass(29);
+  expect(mine).toHaveBeenCalledTimes(1);
+  await pass(1);
+  expect(mine).toHaveBeenCalledTimes(2);
+  mine.mockRejectedValueOnce(new Error("No"));
+  await pass(30);
+  expect(mine).toHaveBeenCalledTimes(3);
+  await pass(30);
+  expect(mine).toHaveBeenCalledTimes(4);
+  for (const other of [...others, left]) expect(other).toHaveBeenCalledTimes(1);
+});
+
+test("a read of the assigned tasks that takes longer than five seconds still finishes", async () => {
+  await followAndSettle();
+  const mine = shown("tasks", undefined, assigned);
+  await pass(0);
+  mine.mockImplementationOnce(
+    () => new Promise((done) => setTimeout(() => done("new"), 12_000)),
+  );
+  await pass(42);
+  expect(client.getQueryData(assigned)).toBe("new");
+  expect(mine).toHaveBeenCalledTimes(2);
+});
+
+for (const [name, begin] of [
+  ["a menu is open", whileOpen('[role="menu"]')],
+  ["a dialog is open", whileOpen('[role="dialog"]')],
+  ["a task is being saved", () => busyWith((done) => inTurn("a", () => done))],
+  [
+    "the tab is hidden",
+    async () => {
+      focusManager.setFocused(false);
+      return () => focusManager.setFocused(true);
+    },
+  ],
+  [
+    "the browser is offline",
+    async () => {
+      browser.onLine = false;
+      return () => {
+        browser.onLine = true;
+      };
+    },
+  ],
+] as const) {
+  test(`while ${name} the assigned tasks are not read, and they are read afterwards`, async () => {
+    await followAndSettle();
+    const mine = shown("tasks", undefined, assigned);
+    await pass(0);
+    const end = await begin();
+    await pass(60);
+    expect(mine).toHaveBeenCalledTimes(1);
+    await end();
+    await pass(5);
+    expect(mine).toHaveBeenCalledTimes(2);
   });
 }
 
