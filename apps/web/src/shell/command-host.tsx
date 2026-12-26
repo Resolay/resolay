@@ -123,7 +123,7 @@ function focusAfterDismissal(invoker: HTMLElement | null) {
   else focusPageHeading();
 }
 
-function whenNothingHasFocus(focus: () => void) {
+export function whenNothingHasFocus(focus = focusPageHeading) {
   requestAnimationFrame(() => {
     if (document.activeElement === document.body) focus();
   });

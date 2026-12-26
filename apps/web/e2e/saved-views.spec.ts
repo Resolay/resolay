@@ -211,6 +211,7 @@ for (const width of widths)
     await row.getByRole("link").focus();
     await page.keyboard.press("Enter");
     await expect(heading(page)).toHaveText("Overdue bugs");
+    await expect(heading(page)).toBeFocused();
     await expect(page).toHaveURL(`/teams/${key}/views/${overdue.id}`);
     await expect(tab(page)).toHaveAttribute("aria-current", "page");
     await expect(taskLink(page, late)).toBeVisible();
@@ -231,6 +232,8 @@ for (const width of widths)
     expect(asked[0]?.searchParams.get("sort")).toBe("-createdAt");
     await expectWholeText(page);
     await page.screenshot({ path: testInfo.outputPath("view.png") });
+    await page.goBack();
+    await expect(row.getByRole("link")).toBeFocused();
     await page.context().close();
   });
 
@@ -394,20 +397,6 @@ test("an open view follows changes of other people, and says so when it is delet
   await expect(taskLink(page, plain)).toBeVisible();
   await expect(taskLink(page, shown)).toHaveCount(0);
 
-  await ben.api.request(updateViewRoute, {
-    params: { id },
-    body: {
-      name: "No label",
-      filter: [{ field: "label", operator: "is", values: ["none"] }],
-    },
-  });
-  await change(plain.identifier, [bug.id]);
-  await task("Chain", { labelIds: [bug.id] });
-  await page.clock.fastForward(5_000);
-  await expect(heading(page)).toHaveText("No label");
-  await expect(taskLink(page, shown)).toBeVisible();
-  await expect(taskLink(page, plain)).toHaveCount(0);
-
   await page.goto(`/teams/${key}/views/${other.id}`);
   await expect(conditions(page)).toHaveText("Labels is not Docs");
   await api.request(deleteLabelRoute, { params: { id: docs.id } });
@@ -416,14 +405,71 @@ test("an open view follows changes of other people, and says so when it is delet
     "Labels is not Unknown labelPart of this filter no longer exists.",
   );
 
+  await page.route(/changesOnly=true/, (route) => route.abort());
   await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, plain)).toBeVisible();
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: {
+      name: "No label",
+      filter: [{ field: "label", operator: "is", values: ["none"] }],
+    },
+  });
+  await page.clock.fastForward(30_000);
+  await expect(heading(page)).toHaveText("No label");
+  await expect(taskLink(page, shown)).toBeVisible();
+  await expect(taskLink(page, plain)).toHaveCount(0);
+
   await taskLink(page, shown).focus();
   await ben.api.request(deleteViewRoute, { params: { id } });
-  await task("Dinghy");
-  await page.clock.fastForward(5_000);
+  await page.clock.fastForward(30_000);
   await expect(page.getByText(notFound)).toBeVisible();
   await expect(main(page).getByRole("listitem")).toHaveCount(0);
   await expect(heading(page)).toBeFocused();
+});
+
+test("the list of views and an open command menu follow changes of other people, but not without a connection", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id, name } = await view(ben, `Bugs ${key}`);
+  const share = (shared: boolean) =>
+    ben.api.request(updateViewRoute, { params: { id }, body: { shared } });
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views`);
+  const link = main(page).getByRole("link", { name });
+  await expect(link).toBeVisible();
+  await share(false);
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await share(true);
+  await page.clock.fastForward(30_000);
+  await expect(link).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill(name);
+  await expect(menu.getByRole("option")).toHaveText([`Go to view: ${name}`]);
+  await share(false);
+  await page.clock.fastForward(30_000);
+  await expect(menu.getByRole("option", { name })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("No views yet.")).toBeVisible();
+
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/views")) asked.push(request.url());
+  });
+  await page.context().setOffline(true);
+  await page.clock.runFor(60_000);
+  const before = asked.length;
+  await page.clock.runFor(120_000);
+  expect(asked).toHaveLength(before);
+  await share(true);
+  await page.context().setOffline(false);
+  await expect(link).toBeVisible();
 });
 
 const notFound = "This view does not exist, or you cannot open it.";
@@ -922,6 +968,7 @@ test("a change of a view that someone else changed or deleted is refused, and th
 }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "First");
+  await page.clock.install();
   await signIn(page, ada.credentials);
   await page.route(/changesOnly=true/, (route) => route.abort());
   await page.goto(`/teams/${key}/views`);
@@ -931,6 +978,9 @@ test("a change of a view that someone else changed or deleted is refused, and th
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Mine");
   await rename("Second");
+  await page.clock.fastForward(30_000);
+  await expect(page.locator("main").getByText("Second")).toBeVisible();
+  await expect(dialog).toHaveAccessibleName("Rename First");
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("alert")).toHaveText(
     "“First” changed in the meantime, so your change was not saved. The list now shows the view as it is.",
@@ -1020,7 +1070,7 @@ test("a filter with a deleted label is not saved until the label is out of it, a
   const save = dialog.getByRole("button", { name: "Save view" });
   await page.keyboard.press("Alt+KeyV");
   await expect(dialog.getByRole("alert")).toHaveText(
-    "Part of this filter no longer exists. Remove it first: Labels: Unknown label.",
+    "Part of this filter no longer exists. Remove it first: Unknown label.",
   );
   await expect(save).toBeDisabled();
   await page.keyboard.press("Escape");

@@ -219,10 +219,8 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
           `${label} ${f.not.includes(k) ? "is not" : "is"} ${valuesOf(f, k)}`,
       );
   const goneIn = (f: TaskFilters) =>
-    fields.flatMap(([k, label]) =>
-      f[k].some((v) => nameOf[k](v) === undefined)
-        ? `${label}: Unknown ${k}`
-        : [],
+    fields.flatMap(([k]) =>
+      f[k].some((v) => nameOf[k](v) === undefined) ? `Unknown ${k}` : [],
     );
   return { valuesOf, conditionsOf, goneIn };
 }

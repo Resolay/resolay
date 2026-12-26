@@ -145,24 +145,22 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
       >
         Save view
       </Button>
-      {openKey && (
-        <ViewForm
-          title="Save view"
-          action="Save view"
-          name=""
-          canShare={project.myRole !== null || me.workspaceRole === "owner"}
-          alert={
-            gone.length > 0
-              ? `Part of this filter no longer exists. Remove it first: ${gone.join(", ")}.`
-              : isProblem(error, "idempotency-key-reused")
-                ? "This view was saved the first time. You find it under Views."
-                : error && problemMessage(error)
-          }
-          blocked={gone.length > 0}
-          onSubmit={(named) => !isPending && save.mutate(named)}
-          onCloseAutoFocus={back}
-        />
-      )}
+      <ViewForm
+        title="Save view"
+        action="Save view"
+        name=""
+        canShare={project.myRole !== null || me.workspaceRole === "owner"}
+        alert={
+          gone.length > 0
+            ? `Part of this filter no longer exists. Remove it first: ${gone.join(", ")}.`
+            : isProblem(error, "idempotency-key-reused")
+              ? "This view was saved the first time. You find it under Views."
+              : error && problemMessage(error)
+        }
+        blocked={gone.length > 0}
+        onSubmit={(named) => !isPending && save.mutate(named)}
+        onCloseAutoFocus={back}
+      />
     </Dialog>
   );
 }

@@ -3,17 +3,18 @@ import { type MouseEvent, type RefObject, useEffect } from "react";
 
 const openedRows = new Map<string, string>();
 
-export function useReturnFocus(region: RefObject<HTMLElement | null>) {
+export function useReturnFocus(region?: RefObject<HTMLElement | null>) {
   const entry = useLocation({
     select: (location) => location.state.__TSR_key ?? location.href,
   });
   useEffect(() => {
     const identifier = openedRows.get(entry);
-    if (identifier === undefined) return;
+    const link = (region?.current ?? document).querySelector<HTMLElement>(
+      `a[href$="/${identifier}"]`,
+    );
+    if (!link) return;
     openedRows.delete(entry);
-    region.current
-      ?.querySelector<HTMLElement>(`a[href="/tasks/${identifier}"]`)
-      ?.focus({ preventScroll: true });
+    link.focus({ preventScroll: true });
   }, [entry, region]);
   return (identifier: string, click: MouseEvent) => {
     const opensHere =

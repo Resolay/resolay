@@ -50,7 +50,7 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 
 ## Changes by other people
 
-A visible page shows what other people and agents change within 10 seconds, without a reload. This covers task pages, team lists and boards, My tasks, the list of teams, the Inbox and its unread count.
+A visible page shows what other people and agents change within 10 seconds, without a reload. This covers task pages, team lists and boards, My tasks, the list of teams, the Inbox and its unread count. A change of a saved view itself shows within about 30 seconds.
 
 - What you type, the focus, and the scroll position stay as they are. The comment or reply field that you type in stays in view. If someone moves the task that has the focus to another group, the focus follows it. If someone changes the description while you are in its editor, the text, the caret, and the link field stay as they are, and the newer version appears when you leave the editor. If you changed the text too, the page shows the newer version below yours and lets you choose.
 - While a menu, a dialog, or the link field of the text editor is open, the page waits. It shows the changes within 5 seconds after you close it, and a changed description once you leave its editor.

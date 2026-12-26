@@ -33,7 +33,10 @@ import { calendarDay, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { displayOf, filtersOfView } from "../saved-view.ts";
-import { focusPageHeading, usePageCommands } from "../shell/command-host.tsx";
+import {
+  usePageCommands,
+  whenNothingHasFocus,
+} from "../shell/command-host.tsx";
 import { teamViews } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -45,6 +48,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { ViewForm } from "../ui/save-view.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { useFilterWords } from "../ui/task-filters.tsx";
+import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { NotFound } from "./not-found.tsx";
 import { ProjectTaskHeader, TeamTasks } from "./team.tsx";
 
@@ -153,15 +157,14 @@ function useLinkCopy({ key }: Project) {
 function focusView(id: ViewId) {
   const actions = document.querySelector<HTMLElement>(`[data-view="${id}"]`);
   if (actions) actions.focus();
-  else focusPageHeading();
+  else whenNothingHasFocus();
 }
 
 function ViewList({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
   const { copyLink, said } = useLinkCopy(project);
-  const [asked, setAsked] = useState<{ id: ViewId; renames: boolean }>();
-  const close = () => setAsked(undefined);
+  const [asked, setAsked] = useState<{ view: SavedView; renames: boolean }>();
   const change = useMutation({
     mutationFn: ({ view, body }: { view: SavedView; body?: UpdateView }) => {
       const params = { id: view.id };
@@ -170,25 +173,29 @@ function ViewList({ project }: { project: Project }) {
         ? api.request(updateViewRoute, { params, headers, body })
         : api.request(deleteViewRoute, { params });
     },
-    onSettled: async (_, error) => {
+    onSettled: async (_, error, { view: { id } }) => {
       await queryClient.invalidateQueries({ queryKey: ["views"] });
-      if (!error) close();
+      const list = queryClient.getQueryData(viewsQuery(project.key).queryKey);
+      const view = error && list?.find((each) => each.id === id);
+      setAsked((at) => (at && view ? { ...at, view } : undefined));
     },
   });
   const { error, isPending, variables } = change;
   const changed = change.isSuccess && variables?.view.id;
   useEffect(() => {
-    if (changed && document.activeElement === document.body) focusView(changed);
+    if (changed) whenNothingHasFocus(() => focusView(changed));
   }, [changed]);
   const views = useQuery(viewsQuery(project.key));
   const wordsOf = useViewWords(project);
   const actorName = useActorNames();
   const today = calendarDay(new Date());
   const { key } = project;
+  const onOpen = useReturnFocus();
+  useEffect(() => whenNothingHasFocus, []);
   const joined = project.myRole !== null || me.workspaceRole === "owner";
-  const ask = (id: ViewId, renames: boolean) => () => {
+  const ask = (view: SavedView, renames: boolean) => () => {
     change.reset();
-    setAsked({ id, renames });
+    setAsked({ view, renames });
   };
   if (!views.data || stops(views.error)) {
     const reload = "Reload to see these views.";
@@ -209,7 +216,7 @@ function ViewList({ project }: { project: Project }) {
         </MenuTrigger>
         <MenuContent align="end">
           {(joined || !shared) && (
-            <MenuItem onSelect={ask(id, true)}>Rename</MenuItem>
+            <MenuItem onSelect={ask(view, true)}>Rename</MenuItem>
           )}
           {own && joined && (
             <MenuItem onSelect={share}>
@@ -218,7 +225,7 @@ function ViewList({ project }: { project: Project }) {
           )}
           <MenuItem onSelect={() => void copyLink(id)}>Copy link</MenuItem>
           {(own ? joined || !shared : managesProject(project, me)) && (
-            <MenuItem onSelect={ask(id, false)}>Delete…</MenuItem>
+            <MenuItem onSelect={ask(view, false)}>Delete…</MenuItem>
           )}
         </MenuContent>
       </Menu>
@@ -230,6 +237,7 @@ function ViewList({ project }: { project: Project }) {
         <Link
           to="/teams/$key/views/{-$id}"
           params={{ key, id: view.id }}
+          onClick={(click) => onOpen(view.id, click)}
           className="font-medium"
         >
           {view.name}
@@ -245,11 +253,9 @@ function ViewList({ project }: { project: Project }) {
       {actionsOf(view)}
     </li>
   );
-  const target = views.data.find(({ id }) => id === asked?.id);
+  const target = asked?.view;
   const action = asked?.renames ? "Rename" : "Delete";
-  const description = target?.shared
-    ? "The view goes away for everyone. Its tasks stay."
-    : "Its tasks stay.";
+  const description = `${target?.shared ? "The view goes away for everyone. " : ""}Its tasks stay.`;
   const alert = isProblem(error, "precondition-failed")
     ? `“${variables?.view.name}” changed in the meantime, so your change was not saved. The list now shows the view as it is.`
     : isProblem(error, "not-found")
@@ -284,7 +290,10 @@ function ViewList({ project }: { project: Project }) {
           </Section>
         );
       })}
-      <Dialog open={!!target} onOpenChange={() => isPending || close()}>
+      <Dialog
+        open={!!target}
+        onOpenChange={() => isPending || setAsked(undefined)}
+      >
         {target && (
           <ViewForm
             title={`${action} ${target.name}${asked?.renames ? "" : "?"}`}
