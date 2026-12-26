@@ -842,11 +842,6 @@ export function PropertyChip({
         <MenuContent
           align="start"
           collisionPadding={8}
-          onCloseAutoFocus={(event) => {
-            const moved = document.activeElement;
-            if (moved instanceof HTMLElement && moved.tabIndex >= 0)
-              event.preventDefault();
-          }}
           className="max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
         >
           {children}
