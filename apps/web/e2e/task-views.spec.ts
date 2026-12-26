@@ -130,7 +130,7 @@ function board(page: Page) {
   return page.getByRole("region", { name: "Board" });
 }
 
-test("crowded project and My tasks rows keep the date, pull requests and holder inside the list", async ({
+test("crowded rows fit their details and ordinary rows keep room for the title", async ({
   page,
 }, testInfo) => {
   const { api } = await workspace();
@@ -174,55 +174,114 @@ test("crowded project and My tasks rows keep the date, pull requests and holder 
       })),
     },
   });
+  const { task: ordinary } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      outcomeId: outcome.id,
+      title: "Order the bench fixtures",
+      assigneeId: assignee.user.id,
+      delegateId: reader.user.id,
+      statusId: status("In Progress"),
+      dueOn: "2026-12-30",
+      labelIds: labels.slice(1, 3).map(({ id }) => id),
+    },
+  });
+  await page.clock.setFixedTime(new Date("2026-12-26T12:00:00Z"));
   await signIn(page, reader.credentials);
   const results = [];
   const measure = (element: Locator) =>
     element.evaluate((node) => {
-      const { left, right, width } = node.getBoundingClientRect();
-      return { left, right, width };
+      const { right, width } = node.getBoundingClientRect();
+      return { right, width };
     });
+  const ordinaryWidths = [768, 1024, 1280];
   for (const [view, path, holderName] of [
     ["Project", `/project/${outcome.id}`, holder],
     ["My tasks", "/my-tasks/assigned", "Delegate"],
+    ["Team", `/teams/${project.key}`, holder],
   ] as const) {
     await page.goto(path);
-    const item = taskItem(page, task);
-    await expect(item.getByRole("link")).toHaveAccessibleDescription(
-      /W{50}.*Materials/,
-    );
-    await expect(item.getByTitle("Blocked", { exact: true })).toBeVisible();
-    for (const viewport of [375, 390, 768, 800, 1023, 1024, 1280]) {
-      await page.setViewportSize({ width: viewport, height: 844 });
-      const [list, title, date, pulls, person] = await Promise.all([
-        measure(item.locator("..")),
-        measure(item.getByText(task.title, { exact: true })),
-        measure(item.locator("time").locator("..")),
-        measure(item.getByText(/pull requests/).locator("..")),
-        measure(item.getByText(holderName, { exact: true })),
-      ]);
-      const overflow = Math.max(
-        0,
-        ...[date, pulls, person].map(({ right }) => right - list.right),
+    for (const [kind, shown, widths, label] of [
+      [
+        "Crowded",
+        task,
+        view === "Team" ? [] : [375, 390, 768, 800, 1023, 1024, 1280],
+        "W".repeat(50),
+      ],
+      ["Ordinary", ordinary, ordinaryWidths, "Workshop"],
+    ] as const) {
+      if (!widths.length) continue;
+      const item = taskItem(page, shown);
+      await expect(item.getByRole("link")).toHaveAccessibleDescription(
+        /Workshop/,
       );
-      results.push({
-        view,
-        viewport,
-        title: title.width,
-        holder: person.width,
-        overflow,
-      });
-      await expectNoHorizontalScroll(page);
+      if (kind === "Crowded")
+        await expect(item.getByTitle("Blocked", { exact: true })).toBeVisible();
+      const parts = {
+        title: item.getByText(shown.title, { exact: true }),
+        holder: item.getByText(holderName, { exact: true }),
+        labels: item.getByTitle(label, { exact: true }).locator("xpath=../.."),
+        date: item.locator("time").locator(".."),
+        pulls: item.getByText(/pull requests/).locator(".."),
+        blocked: item.getByTitle("Blocked", { exact: true }),
+        status: item.getByText("In Progress", { exact: true }),
+        priority: item.getByRole("button", { name: /^Priority:/ }),
+        identifier: item.getByText(shown.identifier, { exact: true }),
+        statusPicker: item.getByRole("button", { name: /^Status:/ }),
+      };
+      for (const viewport of widths) {
+        await page.setViewportSize({ width: viewport, height: 844 });
+        const list = await measure(item.locator(".."));
+        const boxes = await Promise.all(
+          Object.entries(parts).map(
+            async ([name, part]) =>
+              [
+                name,
+                (await part.count())
+                  ? await measure(part)
+                  : { width: 0, right: list.right },
+              ] as const,
+          ),
+        );
+        const overflow = Math.max(
+          0,
+          ...boxes.map(([, box]) => box.right - list.right),
+        );
+        const partWidths = Object.fromEntries(
+          boxes.map(([name, box]) => [name, box.width]),
+        ) as Record<keyof typeof parts, number>;
+        results.push({
+          view,
+          kind,
+          viewport,
+          overflow,
+          list: list.width,
+          ...partWidths,
+        });
+        await expectNoHorizontalScroll(page);
+        if (view === "Team" && viewport === 1280) {
+          for (const name of ["Workshop", "Design"])
+            await expect
+              .soft(item.getByTitle(name, { exact: true }))
+              .toHaveCSS("font-size", "12px");
+        }
+      }
     }
   }
-  await testInfo.attach("crowded row widths", {
+  await testInfo.attach("task row widths", {
     body: JSON.stringify(results),
     contentType: "application/json",
   });
-  for (const { view, viewport, title, holder, overflow } of results) {
-    const at = `${view} at ${viewport} px`;
-    expect.soft(overflow, `${at} detail overflow`).toBeLessThanOrEqual(1);
-    expect.soft(title, `${at} title width`).toBeGreaterThan(0);
-    expect.soft(holder, `${at} holder width`).toBeGreaterThan(0);
+  for (const result of results) {
+    const { view, kind, viewport, overflow } = result;
+    const at = `${kind} ${view} at ${viewport} px`;
+    expect.soft(overflow, `${at} overflow`).toBe(0);
+    expect.soft(result.holder, `${at} holder width`).toBeGreaterThan(0);
+    if (kind === "Ordinary" && viewport !== 1280)
+      expect
+        .soft(result.title, `${at} title width`)
+        .toBeGreaterThanOrEqual(100);
+    else expect.soft(result.title, `${at} title width`).toBeGreaterThan(0);
   }
 });
 

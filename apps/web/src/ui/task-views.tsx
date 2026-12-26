@@ -306,7 +306,7 @@ export function TaskPropertySummary({
   return (
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
-        <span className="min-w-0 truncate text-xs text-ink-muted max-sm:sr-only">
+        <span className="min-w-0 shrink-[99] truncate text-xs text-ink-muted max-sm:sr-only">
           {status.name}
         </span>
       )}
@@ -446,7 +446,7 @@ function TaskRow(item: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-16 md:flex-1 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-16 md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
           id={ids.title}
