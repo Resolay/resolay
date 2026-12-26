@@ -370,6 +370,17 @@ test("an open view follows changes of other people, and says so when it is delet
   await expect(taskLink(page, plain)).toBeVisible();
   await expect(taskLink(page, shown)).toHaveCount(0);
 
+  await page.goto(`/teams/${key}/views/${other.id}`);
+  await expect(conditions(page)).toHaveText("Labels is not Docs");
+  await api.request(deleteLabelRoute, { params: { id: docs.id } });
+  await page.clock.fastForward(5_000);
+  await expect(conditions(page)).toHaveText(
+    "Labels is not Unknown labelPart of this filter no longer exists.",
+  );
+
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, plain)).toBeVisible();
   await ben.api.request(updateViewRoute, {
     params: { id },
     body: {
@@ -382,15 +393,6 @@ test("an open view follows changes of other people, and says so when it is delet
   await expect(taskLink(page, shown)).toBeVisible();
   await expect(taskLink(page, plain)).toHaveCount(0);
 
-  await page.goto(`/teams/${key}/views/${other.id}`);
-  await expect(conditions(page)).toHaveText("Labels is not Docs");
-  await api.request(deleteLabelRoute, { params: { id: docs.id } });
-  await page.clock.fastForward(5_000);
-  await expect(conditions(page)).toHaveText(
-    "Labels is not Unknown labelPart of this filter no longer exists.",
-  );
-
-  await page.goto(`/teams/${key}/views/${id}`);
   await taskLink(page, shown).focus();
   await ben.api.request(deleteViewRoute, { params: { id } });
   await page.clock.fastForward(30_000);
@@ -406,6 +408,7 @@ test("the list of views and an open command menu follow changes of other people,
   const { id, name } = await view(ben, `Bugs ${key}`);
   const share = (shared: boolean) =>
     ben.api.request(updateViewRoute, { params: { id }, body: { shared } });
+  await page.route(/changesOnly=true/, (route) => route.abort());
   await page.clock.install();
   await signIn(page, ada.credentials);
   await page.goto(`/teams/${key}/views`);
