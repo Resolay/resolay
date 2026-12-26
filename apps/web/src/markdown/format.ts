@@ -245,6 +245,25 @@ export function parseMarkdown(markdown: string): Node {
   return parser.parse(markdown);
 }
 
+export function markdownPreview(markdown: string, maxLength = 120): string {
+  const doc = parseMarkdown(markdown);
+  const plain =
+    doc
+      .textBetween(0, doc.content.size, " ", (leaf) =>
+        leaf.type === nodes.mention
+          ? `@${String(leaf.attrs.handle)}`
+          : leaf.type === nodes.image
+            ? String(leaf.attrs.alt ?? "").trim() || "Image"
+            : " ",
+      )
+      .replace(/\s+/gu, " ")
+      .trim() || markdown.replace(/\s+/gu, " ").trim();
+  const chars = [...plain];
+  return chars.length > maxLength
+    ? `${chars.slice(0, maxLength - 1).join("")}…`
+    : plain;
+}
+
 const checkbox = (item: Node | null): string =>
   item === null || item.attrs.checked === null
     ? ""

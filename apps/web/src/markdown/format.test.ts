@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { type Command, EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, test } from "vitest";
 import { corpus } from "./corpus/index.ts";
-import { parseMarkdown, serializeMarkdown } from "./format.ts";
+import { markdownPreview, parseMarkdown, serializeMarkdown } from "./format.ts";
 import { marks, nodes, schema } from "./schema.ts";
 
 const paragraph = (...content: Node[]) =>
@@ -395,4 +395,26 @@ test("an underscore typed after an escaped one in inline code is plain text", ()
   const typedWithoutCode = state.apply(state.tr.insertText("_", 6)).doc;
   expect(doc.toJSON()).toEqual(typedWithoutCode.toJSON());
   expect(serverMentions(serializeMarkdown(doc))).toEqual(["ada"]);
+});
+
+describe("markdownPreview", () => {
+  test("extracts plain text from fenced code, long image addresses, mentions, and links before truncating", () => {
+    expect(
+      markdownPreview("```javascript\nconst cache_key = user_id;\n```"),
+    ).toBe("const cache_key = user_id;");
+    const longUrl = `https://example.test/${"a".repeat(360)}.png`;
+    expect(markdownPreview(`See ![Valve diagram](${longUrl}) first.`)).toBe(
+      "See Valve diagram first.",
+    );
+    expect(markdownPreview(`![](${longUrl})`)).toBe("Image");
+    expect(
+      markdownPreview(
+        "Ask @coder_one about **bold** and [the guide](https://example.test).",
+      ),
+    ).toBe("Ask @coder_one about bold and the guide.");
+    const longEmoji = `${"🌿".repeat(125)}`;
+    const clipped = markdownPreview(longEmoji);
+    expect([...clipped]).toHaveLength(120);
+    expect(clipped.endsWith("…")).toBe(true);
+  });
 });

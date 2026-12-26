@@ -208,11 +208,19 @@ export async function changeCommentResolution(
 ): Promise<Refusable<CommentWrite, CommentResolutionRefusal | NotFound>> {
   const found = await lockVisibleComment(tx, caller, id);
   if (!found) return { refusal: { problem: "not-found" } };
-  const { at } = await draftComment(tx);
-  const mentions = [...(await resolveMentions(tx, found.stored.body)).values()];
+  const { stored, projectId } = found;
+  const changing =
+    stored.type === "comment" &&
+    stored.parentId === null &&
+    stored.deletedAt === null &&
+    resolved !== (stored.resolvedAt !== null);
+  const at = changing ? (await draftComment(tx)).at : stored.createdAt;
+  const mentions = changing
+    ? [...(await resolveMentions(tx, stored.body)).values()]
+    : [];
   const written = setCommentResolved(
-    found.stored,
-    found.projectId,
+    stored,
+    projectId,
     caller.actor,
     resolved,
     { at, mentions },
@@ -220,11 +228,13 @@ export async function changeCommentResolution(
   if ("problem" in written) return { refusal: written };
   if (written.events.length > 0) {
     const { resolvedById, resolvedAt } = written.comment;
-    const values = {
-      resolvedById,
-      resolvedAt: resolvedAt ? new Date(resolvedAt) : null,
-    };
-    await tx.update(comment).set(values).where(eq(comment.id, id));
+    await tx
+      .update(comment)
+      .set({
+        resolvedById,
+        resolvedAt: resolvedAt ? new Date(resolvedAt) : null,
+      })
+      .where(eq(comment.id, id));
   }
   return { result: written, events: written.events };
 }

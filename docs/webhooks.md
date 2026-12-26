@@ -81,7 +81,7 @@ In an event, `childCounts` holds the direct sub-tasks in the Team of the event, 
 
 ## Comment thread resolution
 
-`comment.resolution_changed` is sent when a comment that starts a thread is [resolved or opened again](guide/tasks.md). A repeated call that changes nothing sends no event, and the change creates no notification. Its subject is the comment, and it follows the same access rules as `comment.updated`, including delivery to the webhook of an agent mentioned in the comment or involved in the task. `data.object` is the updated comment with `resolvedById` and `resolvedAt`, `data.previous` holds `{ resolvedById, resolvedAt }` from before the change, and `data.mentions` lists the actors that the comment mentions. A receiver or poller built on an SDK that does not know the type reads it as the [SDK guide](sdk.md) describes.
+`comment.resolution_changed` is sent when a comment that starts a thread is [resolved or opened again](guide/tasks.md). A repeated call that changes nothing sends no event, and the change creates no notification. Its subject is the comment, and it follows the same access rules as `comment.updated`. An agent's webhook receives it when the comment mentions the agent and the agent can read the task. Holding the task alone is not enough. `data.object` is the updated comment with `resolvedById` and `resolvedAt`, `data.previous` holds `{ resolvedById, resolvedAt }` from before the change, and `data.mentions` lists the actors that the comment mentions. A receiver or poller built on an SDK that does not know the type reads it as the [SDK guide](sdk.md) describes.
 
 ## Outbound address rule
 

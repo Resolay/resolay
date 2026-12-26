@@ -6265,6 +6265,39 @@
         "additionalProperties": false,
         "description": "A comment keeps its type and its change."
       },
+      "CommentResolution": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CommentId"
+          },
+          "resolvedById": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "resolvedById",
+          "resolvedAt"
+        ]
+      },
       "Notification": {
         "type": "object",
         "properties": {
@@ -26777,11 +26810,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The root comment with `resolvedById` and `resolvedAt` set. Idempotent.",
+            "description": "The comment's ID with `resolvedById` and `resolvedAt` set. Idempotent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Comment"
+                  "$ref": "#/components/schemas/CommentResolution"
                 }
               }
             }
@@ -26875,11 +26908,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The root comment with `resolvedById` and `resolvedAt` cleared. Idempotent.",
+            "description": "The comment's ID with `resolvedById` and `resolvedAt` cleared. Idempotent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Comment"
+                  "$ref": "#/components/schemas/CommentResolution"
                 }
               }
             }

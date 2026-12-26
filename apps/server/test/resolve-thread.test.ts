@@ -1,4 +1,9 @@
-import { Comment, Event, WebhookPingEvent } from "@resolay/schema";
+import {
+  Comment,
+  CommentResolution,
+  Event,
+  WebhookPingEvent,
+} from "@resolay/schema";
 import { readWebhook } from "@resolay/sdk";
 import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -147,13 +152,19 @@ describe("resolving comment threads", () => {
       visitor.credentials,
     );
     expect(byVisitor.status, byVisitor.text).toBe(200);
-    const resolved = Comment.parse(byVisitor.body);
+    expect(Object.keys(byVisitor.body as object).sort()).toEqual([
+      "id",
+      "resolvedAt",
+      "resolvedById",
+    ]);
+    const resolved = CommentResolution.parse(byVisitor.body);
+    expect(resolved.id).toBe(root.id);
     expect(resolved.resolvedById).toBe(visitor.id);
     expect(resolved.resolvedAt).not.toBeNull();
 
     const repeated = await resolveCall(root.id, "resolve", bob.credentials);
     expect(repeated.status, repeated.text).toBe(200);
-    expect(Comment.parse(repeated.body)).toEqual(resolved);
+    expect(repeated.body).toEqual(resolved);
 
     const reply = await comment(
       task.id,
@@ -174,7 +185,7 @@ describe("resolving comment threads", () => {
 
     const reopened = await resolveCall(root.id, "reopen", coderToken);
     expect(reopened.status, reopened.text).toBe(200);
-    expect(Comment.parse(reopened.body)).toMatchObject({
+    expect(reopened.body).toEqual({
       id: root.id,
       resolvedById: null,
       resolvedAt: null,
@@ -182,7 +193,7 @@ describe("resolving comment threads", () => {
 
     const reopenedAgain = await resolveCall(root.id, "reopen", coderToken);
     expect(reopenedAgain.status).toBe(200);
-    expect(Comment.parse(reopenedAgain.body)).toMatchObject({
+    expect(reopenedAgain.body).toEqual({
       id: root.id,
       resolvedById: null,
       resolvedAt: null,
@@ -201,7 +212,11 @@ describe("resolving comment threads", () => {
       taskId: task.id,
       projectId: project.id,
       data: {
-        object: resolved,
+        object: {
+          ...root,
+          resolvedById: visitor.id,
+          resolvedAt: resolved.resolvedAt,
+        },
         previous: { resolvedById: null, resolvedAt: null },
         mentions: expect.arrayContaining([coder.id, bob.id]),
       },
@@ -303,10 +318,11 @@ describe("resolving comment threads", () => {
     ).rejects.toThrow(/comment_resolved_root_only/);
   });
 
-  test("scopes and unreadable tasks answer like editing a comment", async () => {
+  test("scopes and unreadable tasks answer like editing a comment, and a comments:write key never receives comment text", async () => {
     const { task: privateTask } = await setupTeam("private");
     const { task: publicTask } = await setupTeam("public");
-    const privateRoot = await comment(privateTask.id, { body: "Private." });
+    const secretText = "Private author body that write-only keys cannot read.";
+    const privateRoot = await comment(privateTask.id, { body: secretText });
     const publicRoot = await comment(publicTask.id, { body: "Public." });
 
     const outsider = await person(workspace, `out${teams}`);
@@ -325,6 +341,15 @@ describe("resolving comment threads", () => {
       "comments:write",
     ]);
 
+    refused(
+      await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${privateTask.id}/comments`,
+        { as: commentsOnly },
+      ),
+      "forbidden",
+    );
     refused(
       await resolveCall(privateRoot.id, "resolve", tasksOnly),
       "forbidden",
@@ -345,19 +370,60 @@ describe("resolving comment threads", () => {
       await resolveCall(publicRoot.id, "resolve", visitorKey),
       "not-found",
     );
+
+    const writeOnlyResolve = await resolveCall(
+      privateRoot.id,
+      "resolve",
+      commentsOnly,
+    );
+    const writeOnlyRepeat = await resolveCall(
+      privateRoot.id,
+      "resolve",
+      commentsOnly,
+    );
+    const writeOnlyReopen = await resolveCall(
+      privateRoot.id,
+      "reopen",
+      commentsOnly,
+    );
+    const writeOnlyReopenRepeat = await resolveCall(
+      privateRoot.id,
+      "reopen",
+      commentsOnly,
+    );
+    for (const answer of [
+      writeOnlyResolve,
+      writeOnlyRepeat,
+      writeOnlyReopen,
+      writeOnlyReopenRepeat,
+    ]) {
+      expect(answer.status, answer.text).toBe(200);
+      expect(Object.keys(answer.body as object).sort()).toEqual([
+        "id",
+        "resolvedAt",
+        "resolvedById",
+      ]);
+      expect(answer.text).not.toContain(secretText);
+    }
+    expect(CommentResolution.parse(writeOnlyResolve.body)).toMatchObject({
+      id: privateRoot.id,
+      resolvedById: bob.id,
+    });
+    expect(writeOnlyReopen.body).toEqual({
+      id: privateRoot.id,
+      resolvedById: null,
+      resolvedAt: null,
+    });
     expect(
-      (await resolveCall(privateRoot.id, "resolve", commentsOnly)).status,
-    ).toBe(200);
-    expect(
-      (await resolveCall(privateRoot.id, "reopen", workspace.admin)).status,
+      (await resolveCall(privateRoot.id, "resolve", workspace.admin)).status,
     ).toBe(200);
   });
 
-  test("save_comment over MCP resolves and reopens a root thread and refuses mixed arguments", async () => {
+  test("save_comment over MCP resolves and reopens a root thread with resolution fields only and refuses mixed arguments", async () => {
     const { task } = await setupTeam();
-    const root = await comment(task.id, { body: "Can we close this?" });
+    const secretText = "Can we close this confidential thread?";
+    const root = await comment(task.id, { body: secretText });
     const token = await personalToken(workspace, bob.credentials, [
-      "read",
       "comments:write",
     ]);
     const callSaveComment = async (args: Record<string, unknown>) => {
@@ -369,21 +435,31 @@ describe("resolving comment threads", () => {
       );
       expect(response.status).toBe(200);
       const body = (await response.json()) as {
-        result: { isError?: boolean; structuredContent?: unknown };
+        result: {
+          isError?: boolean;
+          structuredContent?: unknown;
+          content?: { text?: string }[];
+        };
       };
       return body.result;
     };
 
     const resolved = await callSaveComment({ id: root.id, resolved: true });
     expect(resolved.isError).toBeFalsy();
-    expect(Comment.parse(resolved.structuredContent)).toMatchObject({
+    expect(Object.keys(resolved.structuredContent as object).sort()).toEqual([
+      "id",
+      "resolvedAt",
+      "resolvedById",
+    ]);
+    expect(JSON.stringify(resolved)).not.toContain(secretText);
+    expect(CommentResolution.parse(resolved.structuredContent)).toMatchObject({
       id: root.id,
       resolvedById: bob.id,
     });
 
     const reopened = await callSaveComment({ id: root.id, resolved: false });
     expect(reopened.isError).toBeFalsy();
-    expect(Comment.parse(reopened.structuredContent)).toMatchObject({
+    expect(reopened.structuredContent).toEqual({
       id: root.id,
       resolvedById: null,
       resolvedAt: null,
@@ -400,7 +476,7 @@ describe("resolving comment threads", () => {
     }
   });
 
-  test("event delivery follows comment visibility and older event readers tolerate comment.resolution_changed", async () => {
+  test("webhook delivery reaches a mentioned agent, skips an unmentioned agent holding the task, and matches the unknown-event envelope", async () => {
     const { project, task } = await setupTeam("private");
     const mentionedAgent = await addAgent(workspace, `ment${teams}`);
     const otherAgent = await addAgent(workspace, `idle${teams}`);
@@ -413,6 +489,11 @@ describe("resolving comment threads", () => {
         alice.credentials,
       );
     }
+    written(
+      await patchTask(workspace, alice.credentials, task.id, {
+        assigneeId: otherAgent.id,
+      }),
+    );
     const receiver = await startReceiver();
     const mentionedHook = await send(
       workspace.app,
@@ -571,9 +652,9 @@ describe("resolving comment threads", () => {
     );
     expect(first.status, first.text).toBe(200);
     expect(second.status, second.text).toBe(200);
-    const winner = Comment.parse(first.body);
+    const winner = CommentResolution.parse(first.body);
     expect(winner.resolvedById).toBe(alice.id);
-    expect(Comment.parse(second.body)).toEqual(winner);
+    expect(CommentResolution.parse(second.body)).toEqual(winner);
 
     const events = await eventsAfter(
       workspace,

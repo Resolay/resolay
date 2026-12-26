@@ -1468,7 +1468,7 @@ function Activity({
             className={
               row.kind === "change"
                 ? "flex gap-2.5 px-3 text-xs"
-                : "text-[13px]"
+                : "min-w-0 text-[13px]"
             }
           >
             {row.kind === "change" ? (
@@ -1685,7 +1685,10 @@ export function CommentCard({
       ) : (
         <>
           {live && extraActions ? (
-            <div className="-my-1 flex items-center justify-between">
+            <div
+              data-open={open}
+              className="-my-1 flex items-center justify-between"
+            >
               {head}
               <RowActions label="Comment actions" choices={extraActions} />
             </div>
@@ -1793,7 +1796,7 @@ function OwnComment({
   const blocked = write.isPending || conflict || edit.text?.trim() === "";
   return (
     <>
-      <div className="-my-1 flex items-center justify-between">
+      <div data-open={open} className="-my-1 flex items-center justify-between">
         {children}
         {open === "edit" ? null : (
           <RowActions

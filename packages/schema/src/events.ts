@@ -6,6 +6,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
+import { CommentResolution } from "./comments.ts";
 import { Label, LabelGroup } from "./labels.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -521,10 +522,7 @@ export const CommentResolutionChangedEvent = z
     type: z.literal("comment.resolution_changed"),
     data: z.object({
       object: Comment,
-      previous: z.object({
-        resolvedById: z.nullable(ActorId),
-        resolvedAt: z.iso.datetime().nullable(),
-      }),
+      previous: CommentResolution.omit({ id: true }),
       mentions,
     }),
   })

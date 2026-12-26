@@ -116,12 +116,14 @@ export function registerCommentRoutes(
       const auth = authorizeWrite(c, "comments:write");
       if ("denied" in auth) return auth.denied;
       const { id } = c.req.valid("param");
-      const run = (
-        tx: Parameters<Parameters<typeof transactRefusable>[1]>[0],
-      ) => changeCommentResolution(tx, auth.caller, id, resolved);
-      const done = await transactRefusable(db, run);
-      return "refusal" in done
-        ? problem(c, done.refusal.problem)
-        : c.json(done.result.comment, 200);
+      const done = await transactRefusable(db, (tx) =>
+        changeCommentResolution(tx, auth.caller, id, resolved),
+      );
+      if ("refusal" in done) return problem(c, done.refusal.problem);
+      const { resolvedById, resolvedAt } = done.result.comment;
+      return c.json(
+        { id: done.result.comment.id, resolvedById, resolvedAt },
+        200,
+      );
     });
 }

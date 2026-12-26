@@ -26,7 +26,7 @@ Stop them as well before a workspace owner connects the server to GitHub. A page
 
 Stop every replica older than 0.8.0 before a workspace owner connects the server to GitHub, or before 0.8.0 starts if the server is connected already. `GET /api/v1/events` and a webhook delivery that meet a [`pull_request.updated`](../webhooks.md#pull-request-updates) event fail on an older replica. The Inbox of a server, and the SDK, MCP server, and CLI, of version 0.7.0 or earlier do not know the new notification types either, so update them together with the server.
 
-Stop every replica older than 0.9.0 before anyone resolves a comment thread. `GET /api/v1/events` and a webhook delivery that meet a [`comment.resolution_changed`](../webhooks.md#comment-thread-resolution) event fail on an older replica.
+Stop every replica older than 0.9.0 before anyone resolves a comment thread. `GET /api/v1/events`, a webhook delivery that meets a [`comment.resolution_changed`](../webhooks.md#comment-thread-resolution) event, and `DELETE /api/v1/comments/{id}` on a resolved comment fail on an older replica. The 0.9.0 migration locks the `comment` table for a moment while it validates the new constraints.
 
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).
 
@@ -125,7 +125,7 @@ The backup goes back together with the image. Version 0.7.0 starts on a database
 - **GitHub connection.** A page of audit entries that holds an entry about the [GitHub connection](audit-log.md#github-connection) fails with `500` on version 0.6.0 or earlier. On version 0.7.0 or earlier, `GET /api/v1/events` and a webhook delivery that meet a `pull_request.updated` event fail. The Inbox of a server, and the SDK, MCP server, and CLI, of version 0.7.0 or earlier do not know the new notification types either, so update them together with the server.
 - **Workspace roles.** Version 0.6.0 or earlier treats every workspace admin as an owner, so an admin who is not an owner opens every private team and the owner-only settings. Version 0.7.0 keeps owners and other admins apart in what they may do, but its Members page shows both as Admin. Version 0.7.0 or earlier answers `200` to a `PATCH /api/v1/users/{id}` that carries only `workspaceRole` and changes nothing. It fails when it demotes an owner, runs setup, or transfers break-glass to a person who is not an owner, and an admin it creates is not an owner.
 - **Webhooks and notifications.** Version 0.6.0 or earlier, on a database that a later version has updated, delivers no webhook. While any webhook is on, it sends no chat notification, email or push notification either. The same holds for a replica of such a version that keeps running during the upgrade.
-- **Resolved comment threads.** On version 0.8.0 or earlier, `GET /api/v1/events` and a webhook delivery that meet a `comment.resolution_changed` event fail.
+- **Resolved comment threads.** On version 0.8.0 or earlier, `GET /api/v1/events`, a webhook delivery that meets a `comment.resolution_changed` event, and `DELETE /api/v1/comments/{id}` on a resolved comment fail.
 
 If only the image went back, stop the server and restore the backup. If you must start it before that, delete the connections that act as an agent first. Their clients have to sign in again. This does not help with the audit log:
 

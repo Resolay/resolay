@@ -12,6 +12,7 @@ import {
   deleteCommentRoute,
   getTaskTimelineRoute,
   listNotificationsRoute,
+  reopenCommentRoute,
   resolveCommentRoute,
   setProjectMemberRoute,
   updateTaskRoute,
@@ -77,13 +78,15 @@ const timelineRows = (page: Page) => activity(page).locator("> ol > li");
 
 const threadRows = (page: Page) =>
   timelineRows(page).filter({
-    has: page.locator("article, button[aria-expanded]"),
+    has: page.locator("details:not(.border-dashed)"),
   });
+
+const threadDetails = (row: Locator) => row.locator("> details");
 
 const resolvedLine = (scope: Page | Locator, text?: string | RegExp) =>
   scope
-    .getByRole("button", { name: /Resolved by / })
-    .filter(text ? { hasText: text } : undefined);
+    .locator("summary:not([hidden])")
+    .filter({ hasText: text ?? /Resolved by / });
 
 test("ordinary root threads offer Resolve thread in the first comment menu and at the end, and replies, hand-offs, progress updates, and deleted first comments do not", async ({
   page,
@@ -127,6 +130,7 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
 
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
+  await expect(resolvedLine(page)).toHaveCount(0);
 
   const firstThread = timelineRows(page).filter({
     hasText: "Where should the drip line cross?",
@@ -206,7 +210,7 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
   ).toHaveCount(0);
 });
 
-test("resolving collapses a thread to one line with focus kept on the line, opens by click and by keyboard, leaves a replied thread resolved, and reopens", async ({
+test("resolving collapses a thread to one line with focus kept on the line, ignores a second click while resolving, opens by click and by keyboard, leaves a replied thread resolved, and reopens", async ({
   page,
 }) => {
   const { reader, writer, task, say } = await setUpDiscussion();
@@ -221,17 +225,43 @@ test("resolving collapses a thread to one line with focus kept on the line, open
   await page.goto(`/tasks/${task.identifier}`);
 
   const row = threadRows(page).first();
+  const details = threadDetails(row);
   const endResolve = row.getByRole("button", {
     name: "Resolve thread",
     exact: true,
   });
-  await endResolve.focus();
-  await page.keyboard.press("Enter");
+  await expect(endResolve).toBeVisible();
+
+  let resolveRequests = 0;
+  let releaseFirstResolve: (() => void) | undefined;
+  const firstResolveArrived = new Promise<void>((arrived) => {
+    void page.route(`**/api/v1/comments/${root.id}/resolve`, async (route) => {
+      resolveRequests += 1;
+      if (resolveRequests === 1) {
+        arrived();
+        await new Promise<void>((release) => {
+          releaseFirstResolve = release;
+        });
+      }
+      await route.continue();
+    });
+  });
+
+  await endResolve.evaluate((button: HTMLButtonElement) => {
+    button.focus();
+    button.click();
+    button.click();
+  });
+  await firstResolveArrived;
+  await endResolve.dispatchEvent("click");
+  expect(resolveRequests).toBe(1);
+  releaseFirstResolve?.();
 
   const line = resolvedLine(row);
   await expect(line).toBeVisible();
+  await page.unroute(`**/api/v1/comments/${root.id}/resolve`);
   await expect(line).toBeFocused();
-  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await expect(details).not.toHaveAttribute("open", "");
   await expect(line).toContainText("Morgan Hale");
   await expect(line).toContainText(
     "Where should the drip line cross the gravel path?",
@@ -239,19 +269,20 @@ test("resolving collapses a thread to one line with focus kept on the line, open
   await expect(line).toContainText("2 replies");
   await expect(line).toContainText("Resolved by Priya Nair");
   await expect(row.getByRole("article")).toHaveCount(0);
+  expect(resolveRequests).toBe(1);
 
   await page.keyboard.press("Enter");
-  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(details).toHaveAttribute("open", "");
   await expect(line).toBeFocused();
   await expect(row.getByRole("article")).toHaveCount(3);
 
   await page.keyboard.press("Space");
-  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await expect(details).not.toHaveAttribute("open", "");
   await expect(line).toBeFocused();
   await expect(row.getByRole("article")).toHaveCount(0);
 
   await line.click();
-  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(details).toHaveAttribute("open", "");
   await row.getByRole("button", { name: "Reply to Morgan Hale" }).click();
   const replyField = row.getByRole("textbox", {
     name: "Reply to Morgan Hale (resolved thread)",
@@ -298,10 +329,10 @@ test("resolving collapses a thread to one line with focus kept on the line, open
   await page.keyboard.press("Enter");
   await expect(line).toBeVisible();
   await expect(line).toBeFocused();
-  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await expect(details).not.toHaveAttribute("open", "");
 
   await line.click();
-  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(details).toHaveAttribute("open", "");
   const expandedActions = row
     .getByRole("article")
     .first()
@@ -356,11 +387,8 @@ test("a direct link and an unread Inbox mention inside a resolved thread open th
 
   const firstRow = threadRows(page).nth(0);
   const secondRow = threadRows(page).nth(1);
-  await expect(resolvedLine(firstRow)).toHaveAttribute("aria-expanded", "true");
-  await expect(resolvedLine(secondRow)).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
+  await expect(threadDetails(firstRow)).toHaveAttribute("open", "");
+  await expect(threadDetails(secondRow)).not.toHaveAttribute("open", "");
   const directTarget = page.locator(`#comment-${directReply.id}`);
   await expect(directTarget).toBeVisible();
   await expect(directTarget).toBeInViewport();
@@ -376,9 +404,9 @@ test("a direct link and an unread Inbox mention inside a resolved thread open th
   await expect(page).toHaveURL(
     new RegExp(`/tasks/${task.identifier}#comment-${mentionReply.id}$`),
   );
-  await expect(resolvedLine(threadRows(page).nth(1))).toHaveAttribute(
-    "aria-expanded",
-    "true",
+  await expect(threadDetails(threadRows(page).nth(1))).toHaveAttribute(
+    "open",
+    "",
   );
   const mentionTarget = page.locator(`#comment-${mentionReply.id}`);
   await expect(mentionTarget).toBeVisible();
@@ -386,7 +414,7 @@ test("a direct link and an unread Inbox mention inside a resolved thread open th
   await expect(mentionTarget).toBeFocused();
 });
 
-test("resolved threads stay on one line with no horizontal scroll or WCAG violation in light mode and at 390 px, and save captures", async ({
+test("resolved threads extract plain text from Markdown previews, stay accessible in light mode at 1280 px, and save desktop capture", async ({
   page,
 }) => {
   const { api, team, reader, writer, task, say } = await setUpDiscussion({
@@ -395,11 +423,12 @@ test("resolved threads stay on one line with no horizontal scroll or WCAG violat
     readerName: "Priya Nair",
     writerName: "Morgan Hale",
   });
-  const third = await newReader(api, team, "Rowan Cho");
+  const third = await newReader(api, team, "Jessica Washington");
+  const longImage = `https://example.test/diagrams/${"a".repeat(340)}.png`;
 
   const collapsedRoot = await say(
     writer,
-    "Where should the drip line cross the gravel path before reaching the raised beds?",
+    `Check \`flow_rate\` in ![Valve schedule](${longImage}) before setting morning zones.`,
   );
   await say(
     reader,
@@ -407,21 +436,17 @@ test("resolved threads stay on one line with no horizontal scroll or WCAG violat
     collapsedRoot.id,
   );
   await say(third, "Sleeves are stacked in the tool shed.", collapsedRoot.id);
-  await reader.api.request(resolveCommentRoute, {
+  await third.api.request(resolveCommentRoute, {
     params: { id: collapsedRoot.id },
   });
 
-  const expandedRoot = await say(
+  const codeRoot = await say(
     third,
-    "Should morning watering start at five or six in August?",
+    "```javascript\nconst cache_key = user_id;\n```",
   );
-  await say(
-    writer,
-    "Five keeps evaporation low before sunrise.",
-    expandedRoot.id,
-  );
-  await writer.api.request(resolveCommentRoute, {
-    params: { id: expandedRoot.id },
+  await say(writer, "Keep underscores in the key.", codeRoot.id);
+  await third.api.request(resolveCommentRoute, {
+    params: { id: codeRoot.id },
   });
 
   await say(reader, "Log pressure readings after the Friday flush.");
@@ -432,17 +457,25 @@ test("resolved threads stay on one line with no horizontal scroll or WCAG violat
   await page.goto(`/tasks/${task.identifier}`);
 
   const firstSummary = resolvedLine(threadRows(page).nth(0));
-  const secondSummary = resolvedLine(threadRows(page).nth(1));
-  await expect(firstSummary).toHaveAttribute("aria-expanded", "false");
+  const secondRow = threadRows(page).nth(1);
+  const secondSummary = resolvedLine(secondRow);
+  await expect(threadDetails(threadRows(page).nth(0))).not.toHaveAttribute(
+    "open",
+    "",
+  );
+  await expect(firstSummary).toContainText(
+    "Check flow_rate in Valve schedule before setting morning zones.",
+  );
+  await expect(firstSummary).not.toContainText("https://example.test");
+  await expect(secondSummary).toContainText("const cache_key = user_id;");
+  await expect(secondSummary).not.toContainText("javascript");
+
   await secondSummary.click();
-  await expect(secondSummary).toHaveAttribute("aria-expanded", "true");
-  await threadRows(page)
-    .nth(1)
-    .getByRole("button", { name: "Reply to Rowan Cho" })
+  await expect(threadDetails(secondRow)).toHaveAttribute("open", "");
+  await secondRow
+    .getByRole("button", { name: "Reply to Jessica Washington" })
     .click();
-  await expect(
-    threadRows(page).nth(1).getByText("This thread is resolved."),
-  ).toBeVisible();
+  await expect(secondRow.getByText("This thread is resolved.")).toBeVisible();
 
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
@@ -452,41 +485,109 @@ test("resolved threads stay on one line with no horizontal scroll or WCAG violat
     join(capturesFolder, "thread-resolution-light.png"),
     await page.screenshot({ animations: "disabled", caret: "hide" }),
   );
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expectNoHorizontalScroll(page);
-  const lineMetrics = await firstSummary.evaluate((button) => {
-    const box = button.getBoundingClientRect();
-    const spans = [...button.querySelectorAll("span")].map((span) => {
-      const rect = span.getBoundingClientRect();
-      return {
-        center: rect.top + rect.height / 2,
-        width: rect.width,
-        height: rect.height,
-      };
-    });
-    const centers = spans.map((span) => span.center);
-    return {
-      buttonHeight: box.height,
-      spanCount: spans.length,
-      minWidth: Math.min(...spans.map((span) => span.width)),
-      centerSpread: Math.max(...centers) - Math.min(...centers),
-    };
-  });
-  expect(lineMetrics.spanCount).toBe(4);
-  expect(lineMetrics.minWidth).toBeGreaterThan(20);
-  expect(lineMetrics.centerSpread).toBeLessThanOrEqual(4);
-  expect(lineMetrics.buttonHeight).toBeLessThanOrEqual(48);
-  expect(await axeViolations(page)).toEqual([]);
-
-  await firstSummary.scrollIntoViewIfNeeded();
-  writeFileSync(
-    join(capturesFolder, "thread-resolution-390px.png"),
-    await page.screenshot({ animations: "disabled", caret: "hide" }),
-  );
 });
 
-test("offline resolving and reopening fail like editing a comment, send nothing when back online, and still allow opening a resolved thread locally", async ({
+test.describe("at 390 px by touch", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    colorScheme: "light",
+  });
+
+  test("resolved threads meet the 44 px touch target on one line, show the resolver's full name when open, and save mobile capture", async ({
+    page,
+  }) => {
+    const { api, team, reader, writer, task, say } = await setUpDiscussion({
+      teamName: "Harbor",
+      taskTitle: "Garden irrigation schedule",
+      readerName: "Priya Nair",
+      writerName: "Morgan Hale",
+    });
+    const third = await newReader(api, team, "Jessica Washington");
+
+    const collapsedRoot = await say(
+      writer,
+      "Where should the drip line cross the gravel path before reaching the raised beds?",
+    );
+    await say(
+      reader,
+      "Run it through a PVC sleeve under the edging.",
+      collapsedRoot.id,
+    );
+    await say(third, "Sleeves are stacked in the tool shed.", collapsedRoot.id);
+    await third.api.request(resolveCommentRoute, {
+      params: { id: collapsedRoot.id },
+    });
+
+    const expandedRoot = await say(
+      writer,
+      "Should morning watering start at five or six in August?",
+    );
+    await say(
+      reader,
+      "Five keeps evaporation low before sunrise.",
+      expandedRoot.id,
+    );
+    await third.api.request(resolveCommentRoute, {
+      params: { id: expandedRoot.id },
+    });
+
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+
+    const firstRow = threadRows(page).nth(0);
+    const secondRow = threadRows(page).nth(1);
+    const firstSummary = resolvedLine(firstRow);
+    const secondSummary = resolvedLine(secondRow);
+
+    await secondSummary.tap();
+    await expect(threadDetails(secondRow)).toHaveAttribute("open", "");
+
+    await expectNoHorizontalScroll(page);
+    const lineMetrics = await firstSummary.evaluate((summary) => {
+      const box = summary.getBoundingClientRect();
+      const spans = [...summary.querySelectorAll("span")].map((span) => {
+        const rect = span.getBoundingClientRect();
+        return {
+          center: rect.top + rect.height / 2,
+          width: rect.width,
+        };
+      });
+      const centers = spans.map((span) => span.center);
+      return {
+        buttonHeight: box.height,
+        spanCount: spans.length,
+        minWidth: Math.min(...spans.map((span) => span.width)),
+        centerSpread: Math.max(...centers) - Math.min(...centers),
+      };
+    });
+    expect(lineMetrics.spanCount).toBe(4);
+    expect(lineMetrics.minWidth).toBeGreaterThan(20);
+    expect(lineMetrics.centerSpread).toBeLessThanOrEqual(4);
+    expect(lineMetrics.buttonHeight).toBeGreaterThanOrEqual(44);
+    expect(lineMetrics.buttonHeight).toBeLessThanOrEqual(48);
+
+    const resolverNote = secondRow
+      .getByRole("article")
+      .first()
+      .getByText("Resolved by Jessica Washington", { exact: true });
+    await expect(resolverNote).toBeVisible();
+    const noteTruncated = await resolverNote.evaluate(
+      (el) => el.scrollWidth > el.clientWidth,
+    );
+    expect(noteTruncated).toBe(false);
+    expect(await axeViolations(page)).toEqual([]);
+
+    mkdirSync(capturesFolder, { recursive: true });
+    await firstSummary.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    writeFileSync(
+      join(capturesFolder, "thread-resolution-390px.png"),
+      await page.screenshot({ animations: "disabled", caret: "hide" }),
+    );
+  });
+});
+
+test("server and offline refusals show beside the control that was used, send nothing when back online, and still allow opening a resolved thread locally", async ({
   page,
   context,
   browserName,
@@ -496,19 +597,52 @@ test("offline resolving and reopening fail like editing a comment, send nothing 
     "Playwright's Firefox cannot take the service worker offline.",
   );
   const { reader, writer, task, say } = await setUpDiscussion();
-  const openRoot = await say(writer, "Check the filter mesh.");
+  const menuRefusedRoot = await say(writer, "Inspect the main shutoff.");
+  for (let index = 1; index <= 18; index++) {
+    await say(
+      writer,
+      `Pressure reading ${index} stays steady.`,
+      menuRefusedRoot.id,
+    );
+  }
+  const endRefusedRoot = await say(writer, "Check the filter mesh.");
   const closedRoot = await say(writer, "Confirm winter drain slope.");
   await reader.api.request(resolveCommentRoute, {
     params: { id: closedRoot.id },
   });
 
+  await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
 
-  const openRow = threadRows(page).nth(0);
-  const closedRow = threadRows(page).nth(1);
+  const longRow = threadRows(page).nth(0);
+  const openRow = threadRows(page).nth(1);
+  const closedRow = threadRows(page).nth(2);
+  await expect(longRow.getByRole("article")).toHaveCount(19);
+
+  await writer.api.request(deleteCommentRoute, {
+    params: { id: menuRefusedRoot.id },
+  });
+  await longRow
+    .getByRole("article")
+    .first()
+    .getByRole("button", { name: "Comment actions" })
+    .click();
+  await page.getByRole("menuitem", { name: "Resolve thread" }).click();
+  const menuAlert = longRow.getByRole("alert");
+  await expect(menuAlert).toHaveText("The comment was deleted");
+  await expect(menuAlert).toBeInViewport();
+  const menuPlacement = await longRow.evaluate((row) => {
+    const alertTop =
+      row.querySelector('[role="alert"]')?.getBoundingClientRect().top ?? 0;
+    const firstReplyTop =
+      row.querySelectorAll("article")[1]?.getBoundingClientRect().top ?? 0;
+    return { alertTop, firstReplyTop };
+  });
+  expect(menuPlacement.alertTop).toBeLessThan(menuPlacement.firstReplyTop);
+
   const summary = resolvedLine(closedRow);
-  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(threadDetails(closedRow)).not.toHaveAttribute("open", "");
 
   await context.setOffline(true);
   await expect(
@@ -516,17 +650,30 @@ test("offline resolving and reopening fail like editing a comment, send nothing 
   ).toBeVisible();
 
   await summary.click();
-  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(threadDetails(closedRow)).toHaveAttribute("open", "");
   await expect(
     closedRow
       .getByRole("article")
       .filter({ hasText: "Confirm winter drain slope." }),
   ).toBeVisible();
 
-  await openRow
-    .getByRole("button", { name: "Resolve thread", exact: true })
-    .click();
-  await expect(openRow.getByRole("alert")).toHaveText(offlineMessage);
+  const endResolveButton = openRow.getByRole("button", {
+    name: "Resolve thread",
+    exact: true,
+  });
+  await endResolveButton.scrollIntoViewIfNeeded();
+  await endResolveButton.click();
+  const endAlert = openRow.getByRole("alert");
+  await expect(endAlert).toHaveText(offlineMessage);
+  await expect(endAlert).toBeInViewport();
+  const endPlacement = await openRow.evaluate((row) => {
+    const alertTop =
+      row.querySelector('[role="alert"]')?.getBoundingClientRect().top ?? 0;
+    const firstBottom =
+      row.querySelector("article")?.getBoundingClientRect().bottom ?? 0;
+    return { alertTop, firstBottom };
+  });
+  expect(endPlacement.alertTop).toBeGreaterThan(endPlacement.firstBottom);
   await expect(resolvedLine(openRow)).toHaveCount(0);
 
   await closedRow
@@ -545,7 +692,7 @@ test("offline resolving and reopening fail like editing a comment, send nothing 
     { params: { ref: task.identifier } },
   );
   const storedOpen = afterReconnect.find(
-    (item) => item.kind === "comment" && item.comment.id === openRoot.id,
+    (item) => item.kind === "comment" && item.comment.id === endRefusedRoot.id,
   );
   const storedClosed = afterReconnect.find(
     (item) => item.kind === "comment" && item.comment.id === closedRoot.id,
@@ -557,8 +704,135 @@ test("offline resolving and reopening fail like editing a comment, send nothing 
     storedClosed?.kind === "comment" ? storedClosed.comment.resolvedById : null,
   ).toBe(reader.user.id);
 
-  await openRow
-    .getByRole("button", { name: "Resolve thread", exact: true })
-    .click();
+  await endResolveButton.click();
   await expect(resolvedLine(openRow)).toBeVisible();
+});
+
+test("remote resolution keeps threads open for active editors, saved drafts, focus, and text selection, remote reopen moves focus from a focused summary, folded replies stay searchable in Find-in-page, and drafts are read once per page", async ({
+  page,
+}) => {
+  const { reader, writer, task, say } = await setUpDiscussion();
+  const replyDraftRoot = await say(writer, "Thread with active reply.");
+  const editRoot = await say(reader, "Thread with active edit.");
+  const selectionRoot = await say(writer, "Thread with selected text.");
+  await say(writer, "Selectable quartz manifold phrase.", selectionRoot.id);
+  const focusRoot = await say(writer, "Thread with focused control.");
+  const idleRoot = await say(writer, "Idle thread to fold.");
+  await say(writer, "Hidden zebrafinch calibration note.", idleRoot.id);
+
+  await page.addInitScript(() => {
+    let draftReads = 0;
+    const originalGetItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key: string) {
+      if (key === "resolay-comment-drafts") draftReads += 1;
+      return originalGetItem.call(this, key);
+    };
+    Object.defineProperty(window, "__draftReads", {
+      get: () => draftReads,
+    });
+  });
+
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(threadRows(page)).toHaveCount(5);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __draftReads: number }).__draftReads,
+    ),
+  ).toBe(1);
+
+  const rowReply = threadRows(page).nth(0);
+  const rowEdit = threadRows(page).nth(1);
+  const rowSelection = threadRows(page).nth(2);
+  const rowFocus = threadRows(page).nth(3);
+  const rowIdle = threadRows(page).nth(4);
+
+  await rowReply.getByRole("button", { name: "Reply to Morgan Hale" }).click();
+  await page.keyboard.type("Unsent reply text");
+
+  await rowEdit
+    .getByRole("article")
+    .first()
+    .getByRole("button", { name: "Comment actions" })
+    .click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
+  await expect(
+    rowEdit.getByRole("textbox", { name: "Edit comment" }),
+  ).toBeVisible();
+
+  await rowSelection.evaluate((row) => {
+    const target = [...row.querySelectorAll("p")].find((p) =>
+      p.textContent?.includes("Selectable quartz"),
+    )?.firstChild;
+    if (!target) throw new Error("Missing selection target");
+    const range = document.createRange();
+    range.setStart(target, 11);
+    range.setEnd(target, 17);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  });
+  const focusTarget = rowFocus.getByRole("button", {
+    name: "Reply to Morgan Hale",
+  });
+  await focusTarget.focus();
+  await expect(focusTarget).toBeFocused();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+    "quartz",
+  );
+
+  for (const id of [
+    replyDraftRoot.id,
+    editRoot.id,
+    selectionRoot.id,
+    focusRoot.id,
+    idleRoot.id,
+  ]) {
+    await writer.api.request(resolveCommentRoute, { params: { id } });
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(resolvedLine(page)).toHaveCount(5);
+
+  await expect(threadDetails(rowReply)).toHaveAttribute("open", "");
+  await expect(rowReply.getByRole("textbox")).toContainText(
+    "Unsent reply text",
+  );
+  await expect(threadDetails(rowEdit)).toHaveAttribute("open", "");
+  await expect(
+    rowEdit.getByRole("textbox", { name: "Edit comment" }),
+  ).toBeVisible();
+  await expect(threadDetails(rowSelection)).toHaveAttribute("open", "");
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+    "quartz",
+  );
+  await expect(threadDetails(rowFocus)).toHaveAttribute("open", "");
+  await expect(focusTarget).toBeFocused();
+
+  await expect(threadDetails(rowIdle)).not.toHaveAttribute("open", "");
+  await expect(rowIdle.getByRole("article")).toHaveCount(0);
+
+  const foundWhileFolded = await page.evaluate(() => {
+    window.getSelection()?.removeAllRanges();
+    return (window as unknown as { find: (text: string) => boolean }).find(
+      "zebrafinch",
+    );
+  });
+  expect(foundWhileFolded).toBe(true);
+  await threadDetails(rowIdle).evaluate((details: HTMLDetailsElement) => {
+    details.open = true;
+  });
+  await expect(
+    rowIdle.getByRole("article").filter({ hasText: "zebrafinch" }),
+  ).toBeVisible();
+  await resolvedLine(rowIdle).click();
+  await expect(threadDetails(rowIdle)).not.toHaveAttribute("open", "");
+
+  await resolvedLine(rowIdle).focus();
+  await expect(resolvedLine(rowIdle)).toBeFocused();
+  await writer.api.request(reopenCommentRoute, { params: { id: idleRoot.id } });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(resolvedLine(rowIdle)).toHaveCount(0);
+  await expect(
+    rowIdle.getByRole("button", { name: "Resolve thread", exact: true }),
+  ).toBeFocused();
 });
