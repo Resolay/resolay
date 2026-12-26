@@ -5,9 +5,11 @@ import {
   problemType,
   SavedView,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { type Credentials, type Sent, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   adminId,
@@ -371,6 +373,57 @@ test("a repeated create answers 404 to a narrower key of the same person", async
     "not-found",
   );
 }, 30_000);
+
+test.each([
+  ["deactivated", "UPDATE actor SET deactivated_at = now() WHERE id = $1"],
+  [
+    "no longer a workspace admin",
+    "UPDATE app_user SET role = 'member' WHERE actor_id = $1",
+  ],
+])(
+  "a key with admin in a public team reads no view once its person is %s, also when the request began before",
+  async (_, change) => {
+    const { workspace, lead, eng, open } = await world();
+    const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+    const as = await personalToken(workspace, ada.credentials, [
+      "read",
+      "tasks:write",
+      "admin",
+    ]);
+    const api = views(workspace, { as });
+    await open("public");
+    const body = { teamId: eng.id, shared: true };
+    const { id } = result(await lead.create(body), 201);
+    result(await api.get(id));
+    const own = { teamId: eng.id };
+    result(await api.create(own, "once"), 201);
+    const during = async (request: () => Promise<Sent>) => {
+      const sent = await requestDuringChange(workspace, {
+        lock: (tx) =>
+          tx.execute(
+            sql`LOCK TABLE rate_limit_bucket IN ACCESS EXCLUSIVE MODE`,
+          ),
+        request,
+        beforeCommit: () => workspace.pool.query(change, [ada.id]),
+      });
+      await workspace.pool.query(
+        "UPDATE actor SET deactivated_at = null WHERE id = $1",
+        [ada.id],
+      );
+      await workspace.pool.query(
+        "UPDATE app_user SET role = 'admin' WHERE actor_id = $1",
+        [ada.id],
+      );
+      return sent;
+    };
+    refused(await during(() => api.get(id)), "not-found");
+    refused(await during(() => api.create(own, "once")), "not-found");
+    const list = await during(() => api.list());
+    if (list.status === 200) expect(listed(list).ids).toEqual([]);
+    else refused(list, "not-found");
+  },
+  30_000,
+);
 
 test("a new view starts personal, with every display option and no condition, and a list pages through what the caller can read", async () => {
   const { lead, mia, eng, ops } = await world();
