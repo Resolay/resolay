@@ -60,12 +60,17 @@ export async function expectStalledWorkerLeavesLaterDeliveryIntact(
   const renewed = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const transaction = deps.db.transaction.bind(deps.db);
+  let renewing = false;
   let stalled = false;
   let now = 0;
-  deps.monotonicNow = () => now;
+  deps.monotonicNow = () => {
+    renewing = true;
+    return now;
+  };
   deps.db.transaction = async (work, config) => {
+    const isRenewal = renewing;
     const result = await transaction(work, config);
-    if (!stalled) {
+    if (isRenewal && !stalled) {
       stalled = true;
       renewed.resolve();
       await resume.promise;
@@ -179,18 +184,25 @@ export async function expectNoRequestAfterReceiverChange(
   await fanOut(deps.db);
   const renewing = Promise.withResolvers<void>();
   const changed = Promise.withResolvers<void>();
+  let isRenewal = false;
+  const monotonicNow = () => {
+    isRenewal = true;
+    return performance.now();
+  };
   const db = new Proxy(deps.db, {
     get(target, property) {
       const value = Reflect.get(target, property, target);
       if (property !== "transaction") return value;
       return async (...inputs: unknown[]) => {
-        renewing.resolve();
-        await changed.promise;
+        if (isRenewal) {
+          renewing.resolve();
+          await changed.promise;
+        }
         return Reflect.apply(value, target, inputs);
       };
     },
   });
-  const sent = sendDue({ ...deps, db });
+  const sent = sendDue({ ...deps, db, monotonicNow });
   await renewing.promise;
   await change();
   changed.resolve();
