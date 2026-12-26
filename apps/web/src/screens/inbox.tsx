@@ -715,7 +715,7 @@ export function useInboxUndo(
     if (online)
       setMessage((shown) =>
         typeof shown === "object" && shown?.error === offlineMessage
-          ? null
+          ? { step: shown.step }
           : shown,
       );
   }, [online, setMessage]);

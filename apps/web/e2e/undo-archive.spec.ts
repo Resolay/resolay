@@ -58,31 +58,38 @@ async function selectAll(page: Page) {
   await page.keyboard.press("Control+a");
 }
 
-test("with the keyboard alone, tasks that someone else archived or changed are counted and stay as they are", async ({
+test("with the keyboard alone, tasks that someone else archived or changed are counted and stay as they are, and a refused row that stays keeps its check mark", async ({
   page,
 }) => {
-  const { mate, tasks, archived } = await teamWith(page, 4);
-  const [first, second] = tasks as [Task, Task];
+  const { mate, tasks, archived } = await teamWith(page, 5);
+  const [first, second, raised] = tasks as [Task, Task, Task];
+  const raise = ({ id }: Task) =>
+    mate.api.request(updateTaskRoute, {
+      params: { ref: id },
+      body: { priority: 1 },
+    });
   await mate.api.request(archiveTaskRoute, { params: { ref: first.id } });
   await selectAll(page);
+  await raise(raised);
   await archiveButton(page).press("Enter");
-  await expect(notice(page)).toContainText("Archived 3 of 4 tasks");
+  await expect(notice(page)).toContainText("Archived 3 of 5 tasks");
   await expect(page.getByRole("alert")).toContainText(
-    `1 of 4 tasks not changed (${first.identifier})`,
+    /^2 of 5 tasks not changed \(/,
   );
-  expect(await archived()).toEqual([true, true, true, true]);
-  await mate.api.request(updateTaskRoute, {
-    params: { ref: second.id },
-    body: { priority: 1 },
-  });
+  await expect(links(page)).toHaveCount(1);
+  await expect(
+    page.getByRole("checkbox", { name: `Select ${raised.identifier}` }),
+  ).toBeChecked();
+  expect(await archived()).toEqual([true, true, false, true, true]);
+  await raise(second);
 
   await page.keyboard.press("Control+z");
   await expect(notice(page)).toHaveText(
     "Restored 2 of 3. One changed or is unavailable.",
   );
   await expect(undoButton(page)).toHaveCount(0);
-  await expect(links(page)).toHaveCount(2);
-  expect(await archived()).toEqual([true, true, false, false]);
+  await expect(links(page)).toHaveCount(3);
+  expect(await archived()).toEqual([true, true, false, false, false]);
 });
 
 test("Ctrl+Z before the answers restores one task that the command menu archived", async ({
@@ -165,4 +172,26 @@ test("at 390 pixels the notice fits, and Undo brings the rows back with the focu
   await expect(page.locator(`main a[href="${order[0]}"]`)).toBeFocused();
   await expect(notice(page)).toHaveCount(0);
   expect(await archived()).toEqual(tasks.map(() => false));
+});
+
+test("after Undo fails offline on another page, the notice keeps Undo once the connection is back", async ({
+  page,
+}) => {
+  const { tasks, archived } = await teamWith(page, 1);
+  await linkOf(page, tasks[0]).press("x");
+  await archiveButton(page).click();
+  await undoButton(page).focus();
+  await page.evaluate(() =>
+    document.querySelector<HTMLElement>('a[href^="/my-tasks"]')?.click(),
+  );
+  await expect(page).toHaveURL(/\/my-tasks/);
+  await page.context().setOffline(true);
+  await undoButton(page).press("Enter");
+  await expect(notice(page)).toContainText("You're offline.");
+  await undoButton(page).focus();
+  await page.context().setOffline(false);
+  await expect(notice(page)).not.toContainText("You're offline.");
+  await undoButton(page).press("Enter");
+  await expect.poll(archived).toEqual([false]);
+  await expect(notice(page)).toHaveCount(0);
 });
