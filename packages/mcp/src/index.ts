@@ -374,9 +374,20 @@ export function createMcpServer(
         "Projects (named outcomes in API version 1): an outcome that several teams share. To create, omit `id` and `version` and supply `name` and `leadTeamId`. To edit, supply `id` and its previously read `version` along with the fields to update.",
       inputSchema: z
         .strictObject({
-          id: getOutcomeRoute.request.params.shape.id,
-          version: z.int().positive(),
+          id: getOutcomeRoute.request.params.shape.id.describe(
+            "Required to edit. Omit to create.",
+          ),
+          version: z
+            .int()
+            .positive()
+            .describe(
+              "Required to edit: the version last read. Omit to create.",
+            ),
           ...UpdateOutcome.shape,
+          name: UpdateOutcome.shape.name.describe("Required to create."),
+          leadTeamId: UpdateOutcome.shape.leadTeamId.describe(
+            "Required to create.",
+          ),
         })
         .partial(),
     },

@@ -10,7 +10,7 @@ import { pullRequestUrlPattern } from "@resolay/schema";
 import { priorityOf } from "./ui/priority.tsx";
 
 export type Names = {
-  actor: (id: ActorId) => string;
+  actor: (id: ActorId, missing?: string) => string;
   status: (id: StatusId) => string;
   label: (id: LabelId) => string;
   task: (id: TaskId) => string | undefined;

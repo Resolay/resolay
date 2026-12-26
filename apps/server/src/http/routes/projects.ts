@@ -29,6 +29,7 @@ import { audit } from "../../auth/audit.ts";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
 import {
+  holdManagedTeam,
   holdMembership,
   holdTeamForVisibility,
   lockTeams,
@@ -201,14 +202,16 @@ export function registerProjectRoutes(
       | { problem: "project-key-taken" | "status-not-in-project" }
       | Project
     >(db, async (tx) => {
-      const delegates =
+      const held =
         visibility === undefined
-          ? []
+          ? null
           : await holdTeamForVisibility(tx, auth.caller, team, visibility);
       if (visibility === undefined) await holdCallerRole(tx, auth.caller);
-      const lookup = await projectFor(tx, auth.caller, team, "manage", {
-        lock: change.key === undefined ? "no key update" : "update",
-      });
+      const strength = change.key === undefined ? "no key update" : "update";
+      const lookup =
+        held?.lookup ??
+        (await holdManagedTeam(tx, auth.caller, team, strength));
+      const delegates = held?.delegates ?? [];
       if ("problem" in lookup) return { result: lookup, events: [] };
       const { row: before, myRole } = lookup.found;
       const own = await statusesOf(tx, before.id);
