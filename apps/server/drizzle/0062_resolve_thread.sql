@@ -1,0 +1,4 @@
+ALTER TABLE "comment" ADD COLUMN "resolved_by_id" uuid;--> statement-breakpoint
+ALTER TABLE "comment" ADD COLUMN "resolved_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "comment" ADD CONSTRAINT "comment_resolved_by_id_actor_id_fk" FOREIGN KEY ("resolved_by_id") REFERENCES "public"."actor"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "comment" ADD CONSTRAINT "comment_resolved_root_only" CHECK (("comment"."resolved_at" IS NULL) = ("comment"."resolved_by_id" IS NULL) AND ("comment"."resolved_at" IS NULL OR ("comment"."type" = 'comment' AND "comment"."parent_id" IS NULL AND "comment"."deleted_at" IS NULL)));

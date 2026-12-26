@@ -215,6 +215,10 @@ export const problemCatalog = {
     status: 422,
     title: "A reply answers a comment of the same task",
   },
+  "comment-not-thread": {
+    status: 422,
+    title: "Only a comment that starts a thread can be resolved",
+  },
   "idempotency-key-reused": {
     status: 422,
     title: "This Idempotency-Key came with a different request",

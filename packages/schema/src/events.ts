@@ -515,6 +515,21 @@ export const CommentDeletedEvent = z
   })
   .openapi("CommentDeletedEvent");
 
+export const CommentResolutionChangedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("comment.resolution_changed"),
+    data: z.object({
+      object: Comment,
+      previous: z.object({
+        resolvedById: z.nullable(ActorId),
+        resolvedAt: z.iso.datetime().nullable(),
+      }),
+      mentions,
+    }),
+  })
+  .openapi("CommentResolutionChangedEvent");
+
 export const Event = z
   .discriminatedUnion("type", [
     ActorCreatedEvent,
@@ -550,6 +565,7 @@ export const Event = z
     CommentCreatedEvent,
     CommentUpdatedEvent,
     CommentDeletedEvent,
+    CommentResolutionChangedEvent,
   ])
   .openapi("Event");
 export type Event = z.infer<typeof Event>;

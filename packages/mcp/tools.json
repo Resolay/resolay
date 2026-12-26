@@ -798,6 +798,9 @@
               }
             ]
           },
+          "resolved": {
+            "type": "boolean"
+          },
           "idempotencyKey": {
             "type": "string",
             "minLength": 1,

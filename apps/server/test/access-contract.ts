@@ -426,6 +426,11 @@ export const accessContract = defineAccessContract({
   createComment: operation("post /api/v1/tasks/{ref}/comments", writeComments),
   updateComment: operation("patch /api/v1/comments/{id}", writeComments),
   deleteComment: operation("delete /api/v1/comments/{id}", writeComments),
+  resolveComment: operation(
+    "post /api/v1/comments/{id}/resolve",
+    writeComments,
+  ),
+  reopenComment: operation("post /api/v1/comments/{id}/reopen", writeComments),
   listTaskSubscribers: operation("get /api/v1/tasks/{ref}/subscribers", read),
   subscribeToTask: operation(
     "put /api/v1/tasks/{ref}/subscribers/{userId}",
@@ -1741,6 +1746,8 @@ function requestFixtures(
       body: { body: "Revised comment" },
     },
     deleteComment: { params: { id: r.commentToDelete.id } },
+    resolveComment: { params: { id: r.comment.id } },
+    reopenComment: { params: { id: r.comment.id } },
     listTaskSubscribers: { params: { ref }, query: {} },
     subscribeToTask: { params: { ref, userId: r.operatorId } },
     unsubscribeFromTask: {

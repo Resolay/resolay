@@ -77,6 +77,7 @@ const toolFields = {
     "id",
     "ifMatch",
     "taskId",
+    "resolved",
     "idempotencyKey",
     ...fieldsOf(CreateComment),
     ...fieldsOf(UpdateComment),

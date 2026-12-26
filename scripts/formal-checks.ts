@@ -249,6 +249,20 @@ export const inventory = {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
   },
+  "thread-resolution": {
+    actions: [
+      "beginResolve",
+      "removeMember",
+      "lockComment",
+      "commitResolve",
+      "lockForDelete",
+      "commitDelete",
+    ],
+    invariants: [
+      "resolutionChangesOnceOnLiveThread",
+      "removedCallerCannotResolve",
+    ],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -718,6 +732,10 @@ export const checks = {
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
     minimumStates: 15,
+  },
+  "formal/thread-resolution.tla.ts": {
+    inventory: inventory["thread-resolution"],
+    minimumStates: 40,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1393,6 +1411,19 @@ export const checks = {
     "othersChangesStay",
     "send(*) changeByOther(*) undo",
     valueIs("changeLost", true),
+  ),
+  "formal/mutants/thread-resolution-read-before-lock.tla.ts": mutant(
+    "thread-resolution",
+    "resolutionChangesOnceOnLiveThread",
+    "beginResolve(*) lockForDelete commitDelete lockComment(*) commitResolve",
+    valueIs("badTransition", true),
+  ),
+  "formal/mutants/thread-resolution-unheld-access.tla.ts": mutant(
+    "thread-resolution",
+    "removedCallerCannotResolve",
+    "beginResolve(0) commitResolve",
+    valueIs("unauthorizedWrite", true),
+    valueIs("member0", false),
   ),
   "formal/mutants/label-undo-replace-labels.tla.ts": mutant(
     "label-undo",

@@ -164,3 +164,30 @@ export const deleteCommentRoute = createRoute({
     404: commentNotFound,
   },
 });
+
+const resolutionRoute = (action: "resolve" | "reopen", description: string) =>
+  createRoute({
+    method: "post",
+    path: `/api/v1/comments/{id}/${action}`,
+    operationId: `${action}Comment`,
+    security: authenticated,
+    request: { params: commentParams },
+    responses: {
+      200: { description, ...json(Comment) },
+      400: validationResponse,
+      401: unauthenticatedResponse,
+      403: missingScopeResponse,
+      404: commentNotFound,
+      409: problemResponse("The comment was deleted."),
+      422: problemResponse("`comment-not-thread`: not a plain root comment."),
+    },
+  });
+
+export const resolveCommentRoute = resolutionRoute(
+  "resolve",
+  "The root comment with `resolvedById` and `resolvedAt` set. Idempotent.",
+);
+export const reopenCommentRoute = resolutionRoute(
+  "reopen",
+  "The root comment with `resolvedById` and `resolvedAt` cleared. Idempotent.",
+);
