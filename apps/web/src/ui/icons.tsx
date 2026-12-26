@@ -1,4 +1,5 @@
 import type { NotificationType, PullRequestDetails } from "@resolay/schema";
+import type { Due } from "../due.ts";
 
 function LineIcon({
   d,
@@ -66,6 +67,16 @@ export function PullRequestIcon({
       }
     />
   );
+}
+
+const dueShapes: Record<Due, string> = {
+  overdue: "M8 2.5 14 13H2zM8 6.5v3M8 11.25v.01",
+  soon: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3l2 1.5",
+  later: "M3 3.5h10v10H3zM3 6.5h10M5.5 2v2.5m5-2.5v2.5",
+};
+
+export function DueIcon({ due }: { due: Due }) {
+  return <LineIcon className="size-3.5" d={dueShapes[due]} />;
 }
 
 const verdictShapes = {

@@ -21,6 +21,7 @@ export type ComposeDraft = {
   statusId: StatusId | null;
   priority: Priority;
   assigneeId: ActorId | null;
+  dueOn: string | null;
 };
 
 export type ComposeContext = { projectId: ProjectId; statusId?: StatusId };
@@ -33,6 +34,7 @@ export const emptyDraft: ComposeDraft = {
   statusId: null,
   priority: 0,
   assigneeId: null,
+  dueOn: null,
 };
 
 let keptDraft: { userId: ActorId; draft: ComposeDraft } | undefined;
@@ -51,7 +53,7 @@ export function forgetComposeDraft(): void {
 }
 
 export function hasContent(draft: ComposeDraft): boolean {
-  return draft.title.trim() !== "" || draft.description.trim() !== "";
+  return `${draft.title}${draft.description}${draft.dueOn ?? ""}`.trim() !== "";
 }
 
 export function inProject(
@@ -149,5 +151,6 @@ export function createBody(
     ...(outcomeId === null ? {} : { outcomeId }),
     ...(draft.statusId === null ? {} : { statusId: draft.statusId }),
     ...(draft.assigneeId === null ? {} : { assigneeId: draft.assigneeId }),
+    ...(draft.dueOn === null ? {} : { dueOn: draft.dueOn }),
   };
 }

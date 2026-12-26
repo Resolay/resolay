@@ -16,6 +16,7 @@ import {
   emptyDraft,
   firstProblem,
   forgetComposeDraft,
+  hasContent,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -38,6 +39,7 @@ const draft: ComposeDraft & { projectId: ProjectId } = {
   statusId: todo,
   priority: 2,
   assigneeId: ada,
+  dueOn: "2026-12-31",
 };
 
 function status(name: string, type: Status["type"], position: number): Status {
@@ -148,7 +150,10 @@ describe("problems", () => {
 describe("createBody", () => {
   test("sends a status and an assignee only when chosen, so the server's default status applies otherwise", () => {
     expect(
-      createBody({ ...draft, statusId: null, assigneeId: null }, []),
+      createBody(
+        { ...draft, statusId: null, assigneeId: null, dueOn: null },
+        [],
+      ),
     ).toEqual({
       projectId: garden,
       title: "Water the ferns",
@@ -158,6 +163,7 @@ describe("createBody", () => {
     expect(createBody(draft, [])).toMatchObject({
       statusId: todo,
       assigneeId: ada,
+      dueOn: "2026-12-31",
     });
   });
 
@@ -166,6 +172,11 @@ describe("createBody", () => {
     expect(createBody(linked, [{ id: outcome }]).outcomeId).toBe(outcome);
     expect(createBody(linked, [])).not.toHaveProperty("outcomeId");
   });
+});
+
+test("a draft holding only a due date has content to discard", () => {
+  expect(hasContent(emptyDraft)).toBe(false);
+  expect(hasContent({ ...emptyDraft, dueOn: "2026-12-31" })).toBe(true);
 });
 
 describe("the kept draft", () => {
