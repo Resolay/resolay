@@ -267,7 +267,7 @@ A later version can add fields, operators, values and other keys of a condition.
 
 An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
 
-An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. A write that changes nothing keeps the version. Views write no events.
+An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit or a deletion, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`, and nothing changes. A write that changes nothing keeps the version. Views write no events.
 
 ### Tasks of a view
 

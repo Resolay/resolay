@@ -27,6 +27,7 @@ import {
   auditEntryTypesQuery,
   identityProvidersQuery,
   meQuery,
+  projectsQuery,
   usersQuery,
   workspaceQuery,
 } from "../api.ts";
@@ -93,6 +94,7 @@ export async function loadAuditLog(
       queryClient.ensureQueryData(usersQuery),
       queryClient.ensureQueryData(agentsQuery),
       queryClient.ensureQueryData(identityProvidersQuery),
+      queryClient.ensureQueryData(projectsQuery),
     ]);
   } catch (error) {
     if (isProblem(error) && error.status === 403)
@@ -403,6 +405,7 @@ function useNames(): ReadonlyMap<string, string> {
   const { data: users } = useSuspenseQuery(usersQuery);
   const { data: agents } = useSuspenseQuery(agentsQuery);
   const { data: providers } = useSuspenseQuery(identityProvidersQuery);
+  const { data: teams } = useSuspenseQuery(projectsQuery);
   return new Map<string, string>([
     ...[...users, ...agents].map(
       ({ id, displayName, handle }) =>
@@ -410,6 +413,9 @@ function useNames(): ReadonlyMap<string, string> {
     ),
     ...providers.map(
       ({ id, displayName, slug }) => [id, `${displayName} (${slug})`] as const,
+    ),
+    ...teams.map(
+      ({ id, key, name }) => [id, `${key} · ${name} (${id})`] as const,
     ),
   ]);
 }

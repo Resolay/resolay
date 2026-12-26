@@ -70,11 +70,13 @@ function Marked({ text, query }: { text: string; query: string }) {
 export function CommandPalette({
   title = "Command menu",
   groups,
+  views = [],
   onOpenTask,
   onCloseAutoFocus,
 }: {
   title?: string;
   groups: () => CommandGroup[];
+  views?: Command[];
   onOpenTask: (identifier: TaskIdentifier) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
@@ -89,7 +91,8 @@ export function CommandPalette({
     queries: projectKeysOf(search.tasks, projects).map(statusesQuery),
   }).flatMap(({ data }) => data ?? []);
 
-  const matches = matchingCommands(commands, query).map(
+  const listed = [...commands, { label: "Views", commands: views }];
+  const matches = matchingCommands(listed, query).map(
     ({ label, commands, afterTasks }) => ({
       label,
       afterTasks,

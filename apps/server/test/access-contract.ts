@@ -1757,7 +1757,7 @@ function requestFixtures(
       headers: {},
       body: { name: "Updated" },
     },
-    deleteView: { params: { id: r.savedViewToDelete.id } },
+    deleteView: { params: { id: r.savedViewToDelete.id }, headers: {} },
     listViewPreferences: { query: { viewType: "myTasks" } },
     createViewPreferences: {
       body: {

@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { type Project, updateUserRoute } from "@resolay/schema";
+import {
+  createTeamRoute,
+  type Project,
+  updateTeamRoute,
+  updateUserRoute,
+} from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin, anAddressOfItsOwn } from "./instance.ts";
@@ -121,6 +126,49 @@ test("an admin sees six fractional digits and a visible muted time alongside ent
   await expect(signInMetadata).toContainText(
     `email: ${changer.credentials.email}`,
   );
+});
+
+test.describe("without the service worker", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a visibility change names the team by key and name beside its ID when the reader can see it, and shows the ID alone when not", async ({
+    page,
+  }) => {
+    const { api, project } = await workspace();
+    const owner = await newReader(api, project);
+    const suffix = randomUUID().slice(0, 8).toUpperCase();
+    const newTeam = async (key: string, name: string) => {
+      const team = await owner.api.request(createTeamRoute, {
+        body: { key, name, visibility: "public" },
+      });
+      await owner.api.request(updateTeamRoute, {
+        params: { key },
+        body: { visibility: "private" },
+      });
+      return team;
+    };
+    const seen = await newTeam(`Q${suffix}`, `Quay ${suffix}`);
+    const unseen = await newTeam(`W${suffix}`, `Wharf ${suffix}`);
+    await signIn(page, admin);
+    await page.route(/\/api\/v1\/projects\?/, async (route) => {
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      const body = await response.json();
+      const data = body.data.filter(({ id }: Project) => id !== unseen.id);
+      await route.fulfill({ response, json: { ...body, data } });
+    });
+    const table = await openAuditLog(
+      page,
+      `?type=teamVisibilityChange&actor=${owner.user.id}`,
+    );
+    const metadata = cellOf(entriesIn(table), "Metadata").locator(
+      "span.wrap-anywhere",
+      { hasText: "teamId:" },
+    );
+    await expect(metadata).toHaveText([
+      `teamId: ${unseen.id}`,
+      `teamId: ${seen.key} · ${seen.name} (${seen.id})`,
+    ]);
+  });
 });
 
 test("choosing a person and two types from the menu named Type keeps only that person's entries of those types, the URL holds the filters, and a reload keeps them", async ({

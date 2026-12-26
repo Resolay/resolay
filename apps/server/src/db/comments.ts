@@ -23,6 +23,7 @@ import {
 import type { Refusable } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { holdTask } from "./held-teams.ts";
+import { readAnsweredMentions } from "./notifications.ts";
 import { comment, task } from "./schema.ts";
 import { locateTask, resolveMentions, visibleTo } from "./tasks.ts";
 
@@ -119,6 +120,9 @@ export async function addComment(
     body: created.body,
     createdAt: new Date(created.createdAt),
   });
+  await readAnsweredMentions(tx, [
+    { id: created.id, beforeSeq: Number.MAX_SAFE_INTEGER },
+  ]);
   return { result: written, events: written.events };
 }
 

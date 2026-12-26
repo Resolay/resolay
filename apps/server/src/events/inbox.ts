@@ -1,7 +1,11 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { and, asc, gt, lte, max, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
-import { archivedNow, updateInIdOrder } from "../db/notifications.ts";
+import {
+  archivedNow,
+  readAnsweredMentions,
+  updateInIdOrder,
+} from "../db/notifications.ts";
 import {
   event,
   notification,
@@ -165,6 +169,14 @@ export async function fanOutEventsAfter(
   if (rows.length > 0) {
     await archivePastCap(tx, [...new Set(rows.map((row) => row.userId))]);
   }
+  await readAnsweredMentions(
+    tx,
+    events.flatMap(({ type, subject, seq, actorKind }) =>
+      type === "comment.created" && actorKind === "human"
+        ? [{ id: subject.id, beforeSeq: seq }]
+        : [],
+    ),
+  );
   await queuePushDeliveries(tx, inserted);
   await tx.update(notificationFanout).set({ fanoutSeq: lastRead.seq });
   return rows.length;

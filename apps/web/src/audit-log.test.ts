@@ -336,6 +336,10 @@ describe("the metadata of an entry", () => {
       { key: "role", value: "admin" },
       { key: "userId", value: graceId },
     ]);
+    const team = "ENG · Engineering";
+    expect(
+      metadataFieldsOf({ teamId: graceId }, new Map([[graceId, team]])),
+    ).toEqual([{ key: "teamId", value: team }]);
     expect(metadataFieldsOf({ providerId: graceId }, names)).toEqual([
       { key: "providerId", value: graceId },
     ]);
