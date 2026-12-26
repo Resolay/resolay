@@ -35,13 +35,15 @@ type Overlay =
   | { kind: "teamCreate" }
   | { kind: "composer"; context: ComposeContext | null };
 
-type PageCommand = Omit<Command, "icon">;
+type PageCommand = Omit<Command, "icon" | "run"> & {
+  run: (invoker: HTMLElement | null) => void | Promise<void>;
+};
 
 type PageCommands = { group: string; commands: () => PageCommand[] };
 
 type Closing =
   | { kind: "dismissed" }
-  | { kind: "ranPageCommand"; run: () => void | Promise<void> }
+  | { kind: "ranPageCommand"; run: PageCommand["run"] }
   | { kind: "navigated"; navigate: () => Promise<void> };
 
 const dismissed: Closing = { kind: "dismissed" };
@@ -169,7 +171,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         focusAfterDismissal(opener);
         return;
       case "ranPageCommand":
-        await how.run();
+        await how.run(opener);
         whenNothingHasFocus(() => focusAfterDismissal(opener));
         return;
       case "navigated":

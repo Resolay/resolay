@@ -2,11 +2,13 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
+  createLabelGroupRoute,
   createLabelRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
+  listStatusesRoute,
   restoreTaskRoute,
   type Task,
   updateTaskRoute,
@@ -382,7 +384,7 @@ async function runCommand(page: Page, name: string) {
   await page.keyboard.press("Enter");
 }
 
-test("L adds a label to every selected task or takes it from all, two quick choices are both kept, and other labels stay", async ({
+test("L marks a label that only some selected tasks have as mixed, adds a label to every one or takes it from all, two quick choices are both kept, and other labels stay", async ({
   page,
 }) => {
   const { api, project, me, newTasks, stored } = await team();
@@ -402,18 +404,24 @@ test("L adds a label to every selected task or takes it from all, two quick choi
   await selectAll(page);
   await page.keyboard.press("l");
   const choice = (name: string) => page.getByRole("menuitemcheckbox", { name });
-  await expect(choice("Rust")).not.toBeChecked();
+  for (const name of ["Rust", "Salt"]) {
+    await expect(choice(name)).toHaveAttribute("aria-checked", "mixed");
+    await expect(choice(name).locator("svg")).toBeVisible();
+  }
+  await expect(choice("Tar")).toHaveAttribute("aria-checked", "false");
+  await expect(choice("Tar").locator("svg")).toHaveCount(0);
+  const sent = patchesOf(page);
   await choice("Rust").click();
   await choice("Tar").click();
-  await expect(choice("Rust")).toBeChecked();
-  await expect(choice("Tar")).toBeChecked();
-  await expect(choice("Salt")).not.toBeChecked();
+  await expect(choice("Rust")).toHaveAttribute("aria-checked", "true");
+  await expect(choice("Tar")).toHaveAttribute("aria-checked", "true");
+  await expect(choice("Salt")).toHaveAttribute("aria-checked", "mixed");
   const labelsOf = async () =>
     (await stored([one, two])).map(({ labelIds }) => [...labelIds].sort());
-  expect(await labelsOf()).toEqual([
-    [rust.id, tar.id, salt.id].sort(),
-    [rust.id, tar.id].sort(),
-  ]);
+  await expect
+    .poll(labelsOf)
+    .toEqual([[rust.id, tar.id, salt.id].sort(), [rust.id, tar.id].sort()]);
+  expect(sent.filter((url) => url.endsWith(one.identifier))).toHaveLength(1);
   await choice("Rust").click();
   await expect(choice("Rust")).not.toBeChecked();
   await expect
@@ -482,6 +490,8 @@ test("the command menu and the bar set and clear the due date of the selected ta
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await selectAll(page);
+  await page.keyboard.press("ArrowDown");
+  await expect(links(page).last()).toBeFocused();
   await page.keyboard.press("Control+k");
   await expect(
     commands.getByRole("group", { name: "Selected tasks" }).getByRole("option"),
@@ -498,17 +508,65 @@ test("the command menu and the bar set and clear the due date of the selected ta
   await runCommand(page, "Change due date…");
   const input = page.getByLabel("Due date", { exact: true });
   await expect(input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(input).toHaveCount(0);
+  await expect(links(page).last()).toBeFocused();
+  await expectSelected(page, tasks);
+  await runCommand(page, "Change due date…");
+  await expect(input).toBeFocused();
   await input.fill("2027-03-01");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(input).toHaveCount(0);
+  await expect(links(page).last()).toBeFocused();
   const days = async () => (await stored(tasks)).map(({ dueOn }) => dueOn);
   await expect.poll(days).toEqual(["2027-03-01", "2027-03-01"]);
   await expectSelected(page, tasks);
 
   await bar(page).getByRole("button", { name: "Due date" }).click();
   await expect(input).toBeFocused();
-  await page.getByRole("menuitem", { name: "No due date" }).click();
+  await page.getByRole("button", { name: "No due date" }).click();
   await expect.poll(days).toEqual([null, null]);
+});
+
+test("Tab and Shift+Tab move between the due date field and both actions and stay in the picker", async ({
+  page,
+}) => {
+  const { project, me, newTasks, stored } = await team();
+  const tasks = await newTasks(2, { dueOn: "2027-03-01" });
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await selectAll(page);
+  await bar(page).getByRole("button", { name: "Due date" }).click();
+  const input = page.getByLabel("Due date", { exact: true });
+  await expect(input).toBeFocused();
+  await input.fill("2027-04-01");
+  const set = page.getByText("Set due date", { exact: true });
+  const none = page.getByText("No due date", { exact: true });
+  const reach = async (key: string, target: typeof set) => {
+    const reached = () =>
+      target.evaluate((each) => each === each.ownerDocument.activeElement);
+    for (let step = 0; step < 5; step += 1) {
+      await page.keyboard.press(key);
+      if (await reached()) return;
+    }
+    expect(await reached()).toBe(true);
+  };
+  await reach("Tab", set);
+  await reach("Tab", none);
+  await reach("Tab", input);
+  await reach("Shift+Tab", none);
+  await reach("Shift+Tab", set);
+  await reach("Shift+Tab", input);
+  await reach("Tab", none);
+  await page.keyboard.press("Enter");
+  await expect(input).toHaveCount(0);
+  await expect(
+    bar(page).getByRole("button", { name: "Due date" }),
+  ).toBeFocused();
+  await expect
+    .poll(async () => (await stored(tasks)).map(({ dueOn }) => dueOn))
+    .toEqual([null, null]);
+  await expectSelected(page, tasks);
 });
 
 async function holdPatches(page: Page) {
@@ -660,3 +718,125 @@ test("Ctrl+A on an archived row selects the tasks that can be selected and no te
   await expectSelected(page, tasks.slice(1));
   expect(await page.evaluate<string>("String(getSelection())")).toBe("");
 });
+
+test("a quick correction in a label group wins over the choice that still waits, and a label that someone else adds meanwhile stays", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks, stored } = await team();
+  const group = await api.request(createLabelGroupRoute, {
+    body: { name: `Hull ${project.key}`, projectId: project.id },
+  });
+  const label = (name: string, fields: object = {}) =>
+    api.request(createLabelRoute, {
+      body: { name, color: "#aa5500", projectId: project.id, ...fields },
+    });
+  const red = await label("Red", { groupId: group.id });
+  await label("Blue", { groupId: group.id });
+  const tar = await label("Tar");
+  const rust = await label("Rust");
+  const tasks = await newTasks(6, { labelIds: [red.id] });
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 6);
+  const { held, release } = await holdPatches(page);
+  await selectAll(page);
+  await page.keyboard.press("l");
+  const choice = (name: string) => page.getByRole("menuitemcheckbox", { name });
+  await expect(choice("Red")).toBeChecked();
+  await choice("Blue").click();
+  await expect.poll(() => held.length).toBe(4);
+  await expect(choice("Blue")).toBeChecked();
+  await expect(choice("Red")).not.toBeChecked();
+  await choice("Red").click();
+  await expect(choice("Red")).toBeChecked();
+  await expect(choice("Blue")).not.toBeChecked();
+  release();
+  const labelsOf = async () =>
+    (await stored(tasks)).map(({ labelIds }) => [...labelIds].sort());
+  await expect
+    .poll(async () => (await stored(tasks)).map(({ version }) => version))
+    .toEqual(tasks.map(({ version }) => version + 2));
+  expect(await labelsOf()).toEqual(tasks.map(() => [red.id]));
+  await expect(choice("Red")).toBeChecked();
+
+  await api.request(updateTaskRoute, {
+    params: { ref: tasks[0]?.id ?? "" },
+    body: { labelIds: [red.id, tar.id] },
+  });
+  await choice("Rust").click();
+  await expect
+    .poll(labelsOf)
+    .toEqual(
+      tasks.map((_, index) =>
+        [red.id, rust.id, ...(index === 0 ? [tar.id] : [])].sort(),
+      ),
+    );
+  await expect(choice("Rust")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expectSelected(page, tasks);
+});
+
+test("a second assignee chosen while the first choice gives the task to its delegate is saved", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks, stored } = await team();
+  const mate = await newReader(api, project, `Milo ${project.key}`);
+  const tasks = await newTasks(1, {
+    assigneeId: me.user.id,
+    delegateId: mate.user.id,
+  });
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 1);
+  const { held, release } = await holdPatches(page);
+  await links(page).first().focus();
+  for (const name of [mate.user.displayName, me.user.displayName]) {
+    await page.keyboard.press("a");
+    await page.getByRole("menuitem", { name }).click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect.poll(() => held.length).toBe(1);
+  }
+  release();
+  await expect
+    .poll(async () => (await stored(tasks))[0])
+    .toMatchObject({
+      assigneeId: me.user.id,
+      delegateId: null,
+      version: (tasks[0]?.version ?? 0) + 2,
+    });
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+for (const layout of ["list", "board"] as const)
+  for (const from of ["bar", "key"] as const)
+    test(`when a status chosen with the ${from} empties a filtered ${layout}, the page heading has the focus`, async ({
+      page,
+    }) => {
+      const { api, project, me, newTasks } = await team();
+      const [first] = await newTasks(6);
+      const { data: statuses } = await api.request(listStatusesRoute, {
+        params: { key: project.key },
+      });
+      await signIn(page, me.credentials);
+      await openTeam(
+        page,
+        `/teams/${project.key}?view=${layout}&status=${first?.statusId}`,
+        6,
+      );
+      await selectAll(page);
+      if (from === "key") {
+        await page.keyboard.press("p");
+        await page.getByRole("menuitem", { name: "High" }).click();
+        await page.keyboard.press("p");
+        await page.getByRole("menuitem", { name: "Low" }).click();
+        await page.keyboard.press("s");
+      } else await bar(page).getByRole("button", { name: "Status" }).click();
+      const other = statuses.find(({ id }) => id !== first?.statusId);
+      await page.getByRole("menuitem", { name: other?.name ?? "" }).click();
+      await expect(
+        page.getByText("No tasks match these filters"),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { level: 1, name: project.name }),
+      ).toBeFocused();
+    });

@@ -1,4 +1,6 @@
+import type { Label, LabelId } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { Popover } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import {
   actorsQuery,
@@ -16,7 +18,13 @@ import { eligibleActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  menuSurface,
+} from "./menu.tsx";
 import { PriorityChoices } from "./priority.tsx";
 import { StatusChoices } from "./status-dot.tsx";
 import {
@@ -43,28 +51,31 @@ type Props = {
   selection: TaskSelection;
 };
 
-const focusInput = (input: HTMLInputElement | null) => input?.focus();
+type Waiting = { ids: Set<string>; label: Label; on: boolean };
 
 function DueChoices({ onChoose }: { onChoose: (day: string | null) => void }) {
   const [day, setDay] = useState("");
   return (
-    <>
+    <form
+      className="grid gap-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onChoose(day);
+      }}
+    >
       <input
-        ref={focusInput}
         type="date"
         aria-label="Due date"
         onChange={(event) => setDay(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && day) onChoose(day);
-          if (event.key !== "Escape") event.stopPropagation();
-        }}
-        className="h-8 w-full rounded-md border border-field-boundary bg-surface px-2"
+        className="h-8 rounded-md border border-field-boundary bg-surface px-2"
       />
-      <MenuItem disabled={!day} onSelect={() => onChoose(day)}>
+      <Button type="submit" variant="ghost" disabled={!day}>
         Set due date
-      </MenuItem>
-      <MenuItem onSelect={() => onChoose(null)}>No due date</MenuItem>
-    </>
+      </Button>
+      <Button variant="ghost" onClick={() => onChoose(null)}>
+        No due date
+      </Button>
+    </form>
   );
 }
 
@@ -72,6 +83,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [open, setOpen] = useState(false);
+  const [waiting, setWaiting] = useState<Waiting[]>([]);
   useEffect(() => {
     const resized = new ResizeObserver(([entry]) => {
       const row = document.activeElement
@@ -99,8 +111,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     ),
   );
   const oneTeam = teams.length === 1;
-  const openForSelected = (key: Choice) => {
-    setOpened({ key, anchor: bar.current, from: document.activeElement });
+  const openForSelected = (key: Choice, from = document.activeElement) => {
+    setOpened({ key, anchor: bar.current, from });
     setOpen(true);
   };
   const actions = (
@@ -116,7 +128,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     label,
     command: `Change ${label.toLowerCase()}…`,
     on: write.available && fit,
-    run: () => openForSelected(id),
+    run: (from?: Element | null) => openForSelected(id, from),
   }));
   const offered = actions.filter(({ on }) => on);
   const archive = () => void selection.change(write, "archive");
@@ -152,19 +164,20 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     if (canTake && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
-  const key = opened?.key;
+  const key = open ? opened?.key : undefined;
   const members = useQueries({
     queries: teams.map((team) => ({
       ...membersQuery(team.key),
-      enabled: open && key === "assignee",
+      enabled: key === "assignee",
     })),
   });
   const labels = useQuery({
     ...labelsQuery(teams[0]?.key ?? ("" as never)),
-    enabled: open && key === "labels",
+    enabled: key === "labels",
   });
   const actors = useQuery(actorsQuery);
-  const eligible = teams.map(({ visibility }, index) => {
+  const assignable = key === "assignee" ? teams : [];
+  const eligible = assignable.map(({ visibility }, index) => {
     const team = members[index]?.data?.map(({ actor }) => actor) ?? [];
     return eligibleActors(visibility, team, actors.data ?? [], me.id);
   });
@@ -172,11 +185,17 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     eligible.every((team) =>
       [...team.members, ...team.others].some((actor) => actor.id === id),
     );
+  const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
+    ids.includes(label.id) === on
+      ? ids
+      : toggledLabel(ids, label, labels.data ?? []);
+  const shown = (key === "labels" ? rows : []).map(({ task }) =>
+    waiting
+      .filter(({ ids }) => ids.has(task.id))
+      .reduce(withLabel, task.labelIds),
+  );
   const onAll =
-    labels.data
-      ?.map(({ id }) => id)
-      .filter((id) => rows.every(({ task }) => task.labelIds.includes(id))) ??
-    [];
+    shown[0]?.filter((id) => shown.every((ids) => ids.includes(id))) ?? [];
   const task = rows[0]?.task;
   const same = (field: "statusId" | "priority" | "assigneeId") =>
     rows.every((row) => row.task[field] === task?.[field]);
@@ -188,9 +207,24 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         : await selection.change(write, body);
     if (!saved) setOpen(false);
   };
-  const place = opened?.anchor?.getBoundingClientRect();
+  const chooseLabel = async (label: Label) => {
+    const ids = new Set<string>(rows.map(({ task }) => task.id));
+    const choice = { ids, label, on: !onAll.includes(label.id) };
+    setWaiting((before) => [...before, choice]);
+    await choose(({ labelIds }) => {
+      const next = withLabel(labelIds, choice);
+      return next === labelIds ? null : { labelIds: next };
+    });
+    setWaiting((before) => before.filter((each) => each !== choice));
+  };
+  const place = open ? opened?.anchor?.getBoundingClientRect() : undefined;
+  const returnFocus = (event: Event) => {
+    event.preventDefault();
+    if (opened?.from instanceof HTMLElement) opened.from.focus();
+    if (task) write.followFocus(task);
+  };
   return (
-    <Menu open={open} onOpenChange={setOpen}>
+    <Menu open={open && key !== "due"} onOpenChange={setOpen}>
       <div
         ref={bar}
         className={
@@ -206,7 +240,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         {count > 0 && (
           <>
             {actions.map(({ id, label, on, run }) => (
-              <Button key={id} variant="ghost" disabled={!on} onClick={run}>
+              <Button
+                key={id}
+                variant="ghost"
+                disabled={!on}
+                onClick={() => run()}
+              >
                 {label}
               </Button>
             ))}
@@ -234,14 +273,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         className="fixed"
         style={{ left: place?.left, top: place?.top, height: place?.height }}
       />
-      <MenuContent
-        align="start"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          if (opened?.from instanceof HTMLElement) opened.from.focus();
-          if (task) write.followFocus(task);
-        }}
-      >
+      <MenuContent align="start" onCloseAutoFocus={returnFocus}>
         {key === "status" ? (
           <StatusChoices
             statuses={rows[0]?.statusChoices ?? []}
@@ -253,20 +285,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             current={same("priority") ? (task?.priority ?? null) : null}
             onChoose={(priority) => choose({ priority })}
           />
-        ) : key === "due" ? (
-          <DueChoices onChoose={(dueOn) => choose({ dueOn })} />
         ) : key === "labels" && labels.data ? (
           <LabelChoices
             labels={labels.data}
             selected={onAll}
-            onToggle={(label) =>
-              choose(({ labelIds }) => ({
-                labelIds:
-                  labelIds.includes(label.id) === onAll.includes(label.id)
-                    ? toggledLabel(labelIds, label, labels.data)
-                    : labelIds,
-              }))
-            }
+            mixed={shown.flat().filter((id) => !onAll.includes(id))}
+            onToggle={chooseLabel}
           />
         ) : key === "assignee" &&
           actors.data &&
@@ -288,6 +312,20 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           </MenuItem>
         )}
       </MenuContent>
+      <Popover.Root modal open={key === "due"} onOpenChange={setOpen}>
+        <Popover.Anchor virtualRef={{ current: opened?.anchor ?? null }} />
+        <Popover.Portal>
+          <Popover.Content
+            align="start"
+            sideOffset={4}
+            aria-label="Change due date"
+            className={menuSurface}
+            onCloseAutoFocus={returnFocus}
+          >
+            <DueChoices onChoose={(dueOn) => choose({ dueOn })} />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
     </Menu>
   );
 }

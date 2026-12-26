@@ -453,12 +453,11 @@ for (const layout of ["list", "board"] as const)
     await expect(choice("Tar")).not.toBeChecked();
     await choice("Tar").click();
     await expect(choice("Tar")).toBeChecked();
-    expect([...(await stored(task)).labelIds].sort()).toEqual(
-      [rust.id, tar.id].sort(),
-    );
+    const labelsOf = async () => [...(await stored(task)).labelIds].sort();
+    await expect.poll(labelsOf).toEqual([rust.id, tar.id].sort());
     await choice("Rust").click();
     await expect(choice("Rust")).not.toBeChecked();
-    expect((await stored(task)).labelIds).toEqual([tar.id]);
+    await expect.poll(labelsOf).toEqual([tar.id]);
     expect((await stored(other)).labelIds).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);

@@ -60,7 +60,7 @@ export type TaskPresentation = {
 
 export type TaskChange =
   | UpdateTask
-  | ((seen: ListedTask) => UpdateTask)
+  | ((seen: ListedTask) => UpdateTask | null)
   | "archive";
 
 export type TaskWrite = {
@@ -89,7 +89,10 @@ function focusAfterTheListMoves(
   task: ListedTask,
 ): MutationObserver | null {
   const container = region.current;
-  if (container === null) return null;
+  if (container === null) {
+    if (focusIsLost()) focusPageHeading();
+    return null;
+  }
   if (focusIsLost()) focusTheTask(container, task);
   const focusedAtSettle = document.activeElement;
   const listUpdated = new MutationObserver(() => {
@@ -129,10 +132,12 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
 async function send(
   seen: ListedTask,
   body: UpdateTask | "archive",
+  change: TaskChange,
 ): Promise<Task> {
   if (body === "archive")
     return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
-  return (await saveChange(seen, body)).task;
+  const changeOf = typeof change === "function" ? change : undefined;
+  return (await saveChange(seen, body, changeOf)).task;
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
@@ -161,9 +166,13 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       if (!own) written.current.delete(task.id);
       const seen = { ...task, ...own, version: task.version };
       const now = typeof body === "function" ? body(seen) : body;
-      const fields = now === "archive" ? {} : now;
-      const saved = await send(seen, now);
-      const sent = Object.entries(saved).filter(([name]) => name in fields);
+      if (now === null) return void changed.add(task.id);
+      const fields: UpdateTask = now === "archive" ? {} : now;
+      const saved = await send(seen, now, body);
+      const toDelegate = fields.assigneeId === seen.delegateId;
+      const sent = Object.entries(saved).filter(
+        ([name]) => name in fields || (toDelegate && name === "delegateId"),
+      );
       const kept = { ...own, ...Object.fromEntries(sent) };
       written.current.set(task.id, { ...kept, version: saved.version });
       changed.add(task.id);
