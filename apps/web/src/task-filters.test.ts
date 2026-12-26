@@ -22,6 +22,7 @@ import {
   filtersFromSearch,
   filterTasks,
   flipFilter,
+  forReader,
   hasFilters,
   isFilterKey,
   searchWithFilters,
@@ -355,6 +356,59 @@ test("filterTasks shows the tasks of each case of the table shared with the serv
     return { ...at, shows: shows.map(({ title }) => title) };
   });
   expect(observed).toEqual(cases);
+});
+
+describe("Me in the assignee filter", () => {
+  const delegated = makeTask({
+    title: "Delegated",
+    assigneeId: ada,
+    delegateId: grace,
+    holderId: grace,
+  });
+  const all = [...tasks, delegated];
+  const seenBy = (reader: typeof ada, assignee: string) =>
+    filterTasks(
+      all,
+      forReader(filtersFromSearch({ assignee }), reader),
+      statuses,
+      today,
+    ).map((t) => t.title);
+  const adas = ["Overdue bug", "Undated done", "Delegated"];
+  const graces = ["Soon docs", "Old done"];
+  const unassigned = ["Later unassigned", "Old canceled"];
+
+  test.each([
+    ["me", ada, adas],
+    ["me", grace, graces],
+    ["!me", ada, [...graces, ...unassigned].sort()],
+    ["!me", grace, [...adas, ...unassigned].sort()],
+    [`me,${ada}`, ada, adas],
+    [`!me,${ada}`, ada, [...graces, ...unassigned].sort()],
+    [`me,${ada}`, grace, [...adas, ...graces].sort()],
+    [`me,${grace}`, ada, [...adas, ...graces].sort()],
+    [ada, grace, adas],
+    ["me,none", grace, [...graces, ...unassigned].sort()],
+  ])("%s read by %s", (assignee, reader, expected) => {
+    expect(seenBy(reader, assignee).sort()).toEqual([...expected].sort());
+  });
+
+  test("the address keeps me, also with is not and other people", () => {
+    for (const assignee of ["me", "!me", `me,${ada}`, `!me,none`]) {
+      expect(teamSearchOf({ assignee })).toEqual({ assignee });
+    }
+    expect(teamSearchOf({ assignee: "ME" })).toEqual({ assignee: "me" });
+    const chosen = toggleFilter(filtersFromSearch({}), "assignee", "me");
+    expect(searchWithFilters(chosen)).toEqual({ assignee: "me" });
+  });
+
+  test("a new task starts with the reader, once, when Me is the one person", () => {
+    const from = (assignee: string) =>
+      startOf(forReader(filtersFromSearch({ assignee }), grace));
+    expect(from("me")).toEqual({ assigneeId: grace });
+    expect(from(`me,${grace}`)).toEqual({ assigneeId: grace });
+    expect(from(`me,${ada}`)).toEqual({});
+    expect(from("!me")).toEqual({});
+  });
 });
 
 describe("teamSearchOf and helpers", () => {

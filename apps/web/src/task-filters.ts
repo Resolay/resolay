@@ -26,7 +26,7 @@ export type TeamSearch = Partial<Record<FilterKey, string | number>> & {
 
 const valid: Record<FilterKey, (t: string) => boolean> = {
   status: (t) => StatusId.safeParse(t).success,
-  assignee: (t) => t === "none" || ActorId.safeParse(t).success,
+  assignee: (t) => t === "me" || t === "none" || ActorId.safeParse(t).success,
   priority: (t) => /^[0-4]$/.test(t) && Priority.safeParse(Number(t)).success,
   label: (t) => t === "none" || LabelId.safeParse(t).success,
   due: (t) => t === "overdue" || t === "soon" || t === "none",
@@ -87,6 +87,11 @@ export const toggleFilter = (f: TaskFilters, k: FilterKey, v: string) => {
 export const flipFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
   ...f,
   not: f.not.includes(k) ? f.not.filter((x) => x !== k) : [...f.not, k],
+});
+
+export const forReader = (f: TaskFilters, me: ActorId): TaskFilters => ({
+  ...f,
+  assignee: [...new Set(f.assignee.map((v) => (v === "me" ? me : v)))],
 });
 
 export const startOf = (f: TaskFilters): ComposeStart => {
