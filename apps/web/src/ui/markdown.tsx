@@ -69,6 +69,7 @@ export type MarkdownEditorProps = {
   onBlur?: () => void;
   onSubmit?: () => void;
   taskEnter?: boolean;
+  focusOnMount?: boolean;
   footer?: ReactNode;
   ref?: Ref<MarkdownEditorHandle>;
 };
