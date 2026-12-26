@@ -1889,6 +1889,92 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
     ).toBe(true);
     expect(loaded.id).not.toBe(newest?.id);
   });
+
+  test.each([
+    {
+      name: "without a body or content type",
+      restored: [false, false, true],
+    },
+    {
+      name: "without a body and with a JSON content type",
+      headers: { "content-type": "application/json" },
+      restored: [false, false, true],
+    },
+    {
+      name: "with an empty JSON body",
+      headers: { "content-type": "application/json" },
+      rawBody: "",
+      restored: [false, false, true],
+    },
+    {
+      name: "with archivedTogether in the query",
+      query: "?archivedTogether=true",
+      restored: [true, true, true],
+    },
+  ])(
+    "restoring $name keeps each notification's read and snooze state",
+    async ({ query = "", headers, rawBody, restored }) => {
+      const { workspace, ada, bob } = await team();
+      const create = (title: string) =>
+        newTask(workspace, ada.credentials, {
+          projectId: engId(workspace),
+          title,
+        });
+      const first = await create("First task");
+      const second = await create("Second task");
+      await comment(workspace, bob.credentials, first.id, "Earlier comment");
+      const [snoozed] = await inbox(workspace, ada.credentials);
+      const snoozedUntilAt = "2099-01-01T09:00:00.000Z";
+      await act(
+        workspace,
+        ada.credentials,
+        "PATCH",
+        `/api/v1/notifications/${snoozed?.id}`,
+        { snoozedUntilAt },
+      );
+      await comment(workspace, bob.credentials, first.id, "First comment");
+      await comment(workspace, bob.credentials, second.id, "Second comment");
+      const [newest, older] = await inbox(workspace, ada.credentials);
+      await workspace.pool.query(
+        "UPDATE notification SET read_at = now() WHERE id = ANY($1::uuid[])",
+        [[newest?.id, older?.id]],
+      );
+      const before = await rowsOf(workspace, ada.id);
+      await act(
+        workspace,
+        ada.credentials,
+        "POST",
+        "/api/v1/notifications/archive-read",
+        { upToId: newest?.id },
+      );
+      expect(
+        await inbox(workspace, ada.credentials, "includeSnoozed=true"),
+      ).toEqual([]);
+
+      const path = `/api/v1/notifications/${newest?.id}/restore${query}`;
+      const sent = await send(workspace.app, "POST", path, {
+        as: ada.credentials,
+        ...(headers && { headers }),
+        rawBody,
+      });
+      expect(sent.status, sent.text).toBe(204);
+      const after = await rowsOf(workspace, ada.id);
+      expect(after.map(({ archived_at }) => archived_at === null)).toEqual(
+        restored,
+      );
+      expect(
+        after.map(({ read_at, snoozed_until_at }) => [
+          read_at,
+          snoozed_until_at,
+        ]),
+      ).toEqual(
+        before.map(({ read_at, snoozed_until_at }) => [
+          read_at,
+          snoozed_until_at,
+        ]),
+      );
+    },
+  );
 });
 
 describe.each([
