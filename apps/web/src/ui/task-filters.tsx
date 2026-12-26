@@ -141,7 +141,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
               <DropdownMenu.SubContent
                 sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
-                className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)`}
+                className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
               >
                 {choices[k].map(([v, text]) => (
                   <MenuCheckboxItem

@@ -568,13 +568,14 @@ export const taskSorts = [
   "-createdAt",
   "priority",
   "-priority",
+  "priorityDueOn",
   "myActivityAt",
   "-myActivityAt",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 
@@ -768,7 +769,9 @@ export const TaskReadQuery = z.object({
   include: z
     .string()
     .optional()
-    .transform((value) => (value ? [...new Set(value.split(","))] : []))
+    .transform((value) =>
+      value ? [...new Set(value.split(",").map((s) => s.trim()))] : [],
+    )
     .pipe(z.array(TaskInclude))
     .openapi({
       type: "string",
@@ -793,6 +796,10 @@ export const TaskDetail = Task.extend({
     .openapi({
       description: `With \`include=comments\`: the latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
     }),
+  hasOlderComments: z.boolean().optional().openapi({
+    description:
+      "With `include=comments`: true when the task has discussion comments older than those in `comments`.",
+  }),
   pullRequests: z.array(PullRequestLink).optional().openapi({
     description:
       "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address.",

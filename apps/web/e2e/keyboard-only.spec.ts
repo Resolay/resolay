@@ -529,7 +529,7 @@ test("below 1024 pixels Tab reaches the Properties, Pull requests and Relay trai
   await keys.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await keys.expectFocusOn(toggle);
-  await keys.tabTo(properties.getByRole("button", { name: /^Status: / }));
+  await keys.tabTo(properties.getByRole("button", { name: /^Project: / }));
   await keys.tabBackTo(toggle);
   await keys.press("Space");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");

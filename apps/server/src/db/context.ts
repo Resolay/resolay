@@ -82,6 +82,7 @@ function withinCap(bundle: ContextBundle): ContextBundle {
       const oldest = bundle.comments.findIndex((each) => each.type === type);
       if (oldest < 0) break;
       bundle.comments.splice(oldest, 1);
+      bundle.hasOlderComments = true;
     }
   }
   if (!fits(bundle)) shortenDescriptions(bundle);
@@ -139,7 +140,7 @@ export async function contextBundle(
       blockers: nodes(blockers),
       blocking: nodes(blocking),
     },
-    comments: await latestDiscussion(tx, taskId),
+    ...(await latestDiscussion(tx, taskId)),
     guidance,
     truncated: false,
   });
