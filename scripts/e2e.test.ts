@@ -95,6 +95,7 @@ esac
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
       CI: ci ? "true" : "",
+      RESOLAY_RUN_PLACES: "0",
       GITHUB_OUTPUT: output,
       E2E_TIMEOUT: timeout ?? "30m",
       E2E_CPUS: "",

@@ -22,7 +22,7 @@
     "test": "node scripts/clean-run.ts vitest run",
     "formal": "node scripts/clean-run.ts node scripts/formal.ts",
     "api:check": "node scripts/clean-run.ts node scripts/api-check.ts",
-    "build": "node scripts/clean-run.ts sh -c \"tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build\"",
+    "build": "node scripts/clean-run.ts sh -c 'tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build \"$@\"' sh",
     "preflight": "node scripts/clean-run.ts --let-finish node scripts/preflight.ts",
     "docs:dev": "vitepress dev docs",
     "docs:build": "RESOLAY_RUN_PLACES=0 node scripts/clean-run.ts vitepress build docs"

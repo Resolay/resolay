@@ -6,7 +6,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -40,7 +43,9 @@ async function cleanRun(standIn: string, signals: NodeJS.Signals[]) {
   const cleaner = spawn(
     process.execPath,
     [script, process.execPath, "-e", code],
-    { env: { ...process.env, TMPDIR: temporary } },
+    {
+      env: { ...process.env, TMPDIR: temporary, RESOLAY_RUN_PLACES: "0" },
+    },
   );
   let output = "";
   cleaner.stderr.on("data", (chunk) => {
@@ -204,19 +209,68 @@ test.for(temporaryFolders)(
       { TMPDIR, EXPECTED_RUN_FOLDERS: folders },
     ).closed;
     expect(code, output + errors).toBe(0);
-    expect(readdirSync(folders)).toEqual(["place-0"]);
+    expect(readdirSync(folders)).toEqual([]);
   },
 );
 
-test("a directly started playwright runs through clean-run", async () => {
+const direct = JSON.stringify(
+  new URL("clean-run-direct.ts", import.meta.url).href,
+);
+const importsDirect = (then: string) => [
+  "--input-type=module",
+  "-e",
+  `import { spawnSync } from "node:child_process"; await import(${direct}); console.log(process.pid, process.env.TMPDIR); ${then}`,
+];
+
+test("a directly started program runs in its own process, and its workers keep its folder", async () => {
+  const { folders, start } = machine();
+  const worker = JSON.stringify(importsDirect(""));
+  const { run, closed } = start(
+    importsDirect(
+      `spawnSync(process.execPath, ${worker}, { stdio: "inherit" });`,
+    ),
+  );
+  const { code, output } = await closed;
+  const [first = "", second = ""] = output.trim().split("\n");
+  const [pid, folder = ""] = first.split(" ");
+  expect(code).toBe(0);
+  expect(Number(pid)).toBe(run.pid);
+  expect(dirname(folder)).toBe(folders);
+  expect(second.split(" ")[1]).toBe(folder);
+  expect(readdirSync(folders)).toEqual([]);
+});
+
+test("a signal ends a directly started program, and the next run removes its folder", async () => {
+  const { folders, start } = machine();
+  const { run, printed } = start(importsDirect(staysAlive));
+  const [, folder = ""] = (await printed).split(" ");
+  const ended = once(run, "exit");
+  run.kill("SIGTERM");
+  expect(await ended).toEqual([null, "SIGTERM"]);
+  expect(existsSync(folder)).toBe(true);
+  await start(importsDirect("")).closed;
+  expect(readdirSync(folders)).toEqual([]);
+});
+
+const endedPid = 2 ** 31 - 1;
+
+test("only folders in the cache are removed, and neither links nor files", async () => {
   const { home, folders, start } = machine();
-  const playwright = join(root, "node_modules/@playwright/test/cli.js");
-  const { code, output, errors } = await start(
-    [playwright, "test", "--config", "apps/web", "--list", "first-run"],
-    { TMPDIR: home },
-  ).closed;
-  expect(code, output + errors).toBe(0);
-  expect(readdirSync(folders)).toEqual(["place-0"]);
+  const name = `resolay-${endedPid}-abc123`;
+  const chosen = join(home, "chosen");
+  mkdirSync(join(chosen, name), { recursive: true });
+  mkdirSync(folders, { recursive: true });
+  symlinkSync(chosen, join(folders, `resolay-${endedPid}-linked`));
+  writeFileSync(join(folders, `resolay-${endedPid}-afile1`), "");
+  mkdirSync(join(folders, name));
+  await start(cleaned(""), { TMPDIR: chosen }).closed;
+  expect(readdirSync(chosen)).toEqual([name]);
+  await start(cleaned("")).closed;
+  expect(readdirSync(folders).sort()).toEqual([
+    "place-0",
+    `resolay-${endedPid}-afile1`,
+    `resolay-${endedPid}-linked`,
+  ]);
 });
 
 test("a TMPDIR on disk is respected", async () => {
@@ -232,6 +286,10 @@ test("the folder stays short enough for sockets in a checkout with a long path",
   mkdirSync(checkout);
   const copy = join(checkout, "clean-run.ts");
   copyFileSync(script, copy);
+  copyFileSync(
+    join(root, "scripts/clean-run-direct.ts"),
+    join(checkout, "clean-run-direct.ts"),
+  );
   const { output } = await start(cleaned(printsFolder, copy)).closed;
   expect(dirname(output.trim())).toBe(folders);
   expect(output.trim().length - home.length).toBeLessThanOrEqual(40);
@@ -252,19 +310,27 @@ test("a second run waits until the first has ended", async () => {
   });
 });
 
+const noLimit = { RESOLAY_RUN_PLACES: "0" };
+
 test("a run killed with SIGKILL frees its place, and its folder goes once nothing uses it", async () => {
   const { start } = machine();
   const first = start(
-    cleaned(`console.log(process.pid + " " + os.tmpdir()); ${staysAlive}`),
+    cleaned(
+      `const member = child_process.spawn(process.execPath, ["-e", "${staysAlive}"], { stdio: "ignore" });
+      console.log(process.pid + " " + member.pid + " " + os.tmpdir()); ${staysAlive}`,
+    ),
   );
-  const [pid, folder = ""] = (await first.printed).split(" ");
+  const [leader, member, folder = ""] = (await first.printed).split(" ");
   const second = start(cleaned(untilInputEnds));
   await second.complained;
   first.run.kill("SIGKILL");
   await second.printed;
-  expect(existsSync(folder)).toBe(true);
-  process.kill(Number(pid), "SIGKILL");
+  process.kill(Number(leader), "SIGKILL");
   await first.closed;
+  expect((await start(cleaned(""), noLimit).closed).code).toBe(0);
+  expect(existsSync(folder)).toBe(true);
+  process.kill(Number(member), "SIGKILL");
+  await vi.waitUntil(() => !groupExists(Number(leader)));
   second.run.stdin.end();
   await second.closed;
   expect((await start(cleaned(printsFolder)).closed).code).toBe(0);
@@ -306,5 +372,61 @@ test("a run that may finish is told of every signal and is not killed", async ()
   expect(await closed).toMatchObject({
     code: 130,
     output: expect.stringMatching(/\ntold\ntold\n$/),
+  });
+});
+
+test.for(["-1", "0.5", "bogus"])(
+  "RESOLAY_RUN_PLACES=%s stops with one line",
+  async (RESOLAY_RUN_PLACES) => {
+    const { start } = machine();
+    const run = start(cleaned(printsFolder), { RESOLAY_RUN_PLACES });
+    expect(await run.closed).toEqual({
+      code: 2,
+      output: "",
+      errors: expect.stringMatching(/^clean-run: RESOLAY_RUN_PLACES [^\n]+\n$/),
+    });
+  },
+);
+
+test("an empty RESOLAY_RUN_PLACES counts as not set", async () => {
+  const { folders, start } = machine();
+  const run = start(cleaned(""), { RESOLAY_RUN_PLACES: "" });
+  expect((await run.closed).code).toBe(0);
+  expect(readdirSync(folders).join()).toMatch(/^place-\d$/);
+});
+
+test("a run goes on when its marker cannot be written", async () => {
+  const { home, start } = machine();
+  const preload = join(home, "full.cjs");
+  writeFileSync(
+    preload,
+    `const fs = require("node:fs");
+const full = (path) => /runner/.test(path) && Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+const { writeFile, writeFileSync } = fs;
+fs.writeFile = (path, data, done) => full(path) ? done(full(path)) : writeFile(path, data, done);
+fs.writeFileSync = (path, data) => { if (full(path)) throw full(path); writeFileSync(path, data); };
+require("node:module").syncBuiltinESMExports();`,
+  );
+  const run = start(["--require", preload, ...cleaned(printsFolder)]);
+  expect(await run.closed).toMatchObject({ code: 0, errors: "" });
+});
+
+test("pnpm build passes its arguments to the web build and returns its exit code", async () => {
+  const { home, start } = machine();
+  for (const [name, body] of [
+    ["tsc", ""],
+    ["pnpm", 'echo "$*"; exit 7'],
+  ] as const)
+    writeFileSync(join(home, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const { scripts } = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  );
+  const shell = `child_process.spawnSync("sh", ["-c", process.argv[1] + ' --mode "a b"'], { stdio: "inherit" }).status`;
+  const run = start(["-e", `process.exit(${shell})`, scripts.build], {
+    PATH: `${home}:${process.env.PATH}`,
+  });
+  expect(await run.closed).toMatchObject({
+    code: 7,
+    output: "--filter @resolay/web build --mode a b\n",
   });
 });
