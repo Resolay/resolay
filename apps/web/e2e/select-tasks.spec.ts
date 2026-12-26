@@ -528,6 +528,40 @@ test("the command menu and the bar set and clear the due date of the selected ta
   await expect.poll(days).toEqual([null, null]);
 });
 
+test("when the command menu opens again before it gave the focus back, a due date field opened from it still returns the focus to the row", async ({
+  page,
+}) => {
+  const { project, me, newTasks } = await team();
+  await newTasks(2);
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await selectAll(page);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Control+k");
+  const commands = page.getByRole("dialog", { name: "Command menu" });
+  await expect(commands.getByRole("combobox")).toBeFocused();
+  const between = await page.evaluate<string>(`(async () => {
+    const press = (key, ctrlKey) =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true, cancelable: true }),
+      );
+    press("Escape", false);
+    for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+    const focused = document.activeElement.tagName;
+    press("k", true);
+    return focused;
+  })()`);
+  expect(between).toBe("BODY");
+  await expect(commands.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("Change due date…");
+  await page.keyboard.press("Enter");
+  const input = page.getByLabel("Due date", { exact: true });
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(input).toHaveCount(0);
+  await expect(links(page).last()).toBeFocused();
+});
+
 test("Tab and Shift+Tab move between the due date field and both actions and stay in the picker", async ({
   page,
 }) => {

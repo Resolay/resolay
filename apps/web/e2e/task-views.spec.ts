@@ -1951,6 +1951,7 @@ test("each My tasks tab has its own Display options without a layout, saved for 
   const tabs = page.getByRole("navigation", { name: "My tasks" });
   await tabs.getByRole("link", { name: "Created" }).click();
   await expect(page).toHaveURL("/my-tasks/created");
+  await expect(page.getByText("No tasks you created")).toBeVisible();
   const created = await openDisplay(page);
   await expect(option(created, "Grouping", "No grouping")).toHaveAttribute(
     "aria-checked",
@@ -1959,6 +1960,7 @@ test("each My tasks tab has its own Display options without a layout, saved for 
   await page.keyboard.press("Escape");
   await tabs.getByRole("link", { name: "Activity" }).click();
   await expect(page).toHaveURL("/my-tasks/activity");
+  await expect(page.getByText("No activity of yours yet")).toBeVisible();
   const activity = await openDisplay(page);
   await expect(option(activity, "Grouping", "Activity date")).toHaveAttribute(
     "aria-checked",
