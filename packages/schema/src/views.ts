@@ -5,17 +5,14 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
-import { brandedId } from "./branded-id.ts";
 import { LabelId } from "./labels.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusId } from "./status-id.ts";
 import { IdempotencyKey } from "./tasks.ts";
+import { ViewId } from "./view-id.ts";
 import { TeamViewType, viewPreferencesOf } from "./view-preferences.ts";
-
-export const ViewId = brandedId("ViewId");
-export type ViewId = z.infer<typeof ViewId>;
 
 const options = viewPreferencesOf.allTasks.shape;
 const display = {

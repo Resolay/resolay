@@ -219,6 +219,10 @@ export const problemCatalog = {
     status: 422,
     title: "This Idempotency-Key came with a different request",
   },
+  "view-filter-unsupported": {
+    status: 422,
+    title: "This server does not know a condition of the view's filter",
+  },
   "too-many-attempts": {
     status: 429,
     title: "Too many attempts in a short time",

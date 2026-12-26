@@ -13,7 +13,7 @@ import {
 } from "react";
 import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
-import type { ComposeContext } from "../compose-draft.ts";
+import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
 import {
   type CommandNotice,
   UndoNotice,
@@ -61,7 +61,7 @@ type Host = {
   openTeamCreate: () => void;
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
-  addComposeProject: (projectId: ProjectId) => () => void;
+  addComposeProject: (context: () => ComposeContext) => () => void;
 };
 
 const HostContext = createContext<Host | null>(null);
@@ -84,9 +84,17 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
   );
 }
 
-export function useComposeProject(id?: ProjectId) {
+export function useComposeProject(id?: ProjectId, start?: ComposeStart) {
   const { addComposeProject } = useCommandHost();
-  useEffect(() => id && addComposeProject(id), [addComposeProject, id]);
+  const latest = useRef(start);
+  useLayoutEffect(() => {
+    latest.current = start;
+  });
+  useEffect(
+    () =>
+      id && addComposeProject(() => ({ projectId: id, start: latest.current })),
+    [addComposeProject, id],
+  );
 }
 
 export const pageHeading = () => document.querySelector<HTMLElement>("main h1");
@@ -147,7 +155,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing>(dismissed);
   const pageCommands = useRef(new Set<PageCommands>());
-  const composeProjects = useRef<ProjectId[]>([]);
+  const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
   const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
@@ -191,8 +199,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }
 
   function pageContext(): ComposeContext | null {
-    const projectId = composeProjects.current.at(-1);
-    return projectId === undefined ? null : { projectId };
+    return [...composeProjects.current].at(-1)?.() ?? null;
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -200,7 +207,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     openOutcomeCreate: (teamId) =>
       show({
         kind: "outcomeCreate",
-        teamId: teamId ?? composeProjects.current.at(-1),
+        teamId: teamId ?? pageContext()?.projectId,
       }),
     openTeamCreate: () => show({ kind: "teamCreate" }),
     openComposer: (context) =>
@@ -209,14 +216,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
       pageCommands.current.add(entry);
       return () => pageCommands.current.delete(entry);
     },
-    addComposeProject: (projectId) => {
-      composeProjects.current = [...composeProjects.current, projectId];
-      return () => {
-        const at = composeProjects.current.lastIndexOf(projectId);
-        composeProjects.current = composeProjects.current.filter(
-          (_, index) => index !== at,
-        );
-      };
+    addComposeProject: (context) => {
+      composeProjects.current.add(context);
+      return () => composeProjects.current.delete(context);
     },
   }));
 

@@ -1,7 +1,7 @@
 import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
@@ -69,6 +69,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
+  const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
   const narrow =
     open &&
     window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
@@ -76,6 +77,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
     const onKey = (e: KeyboardEvent) => {
       if (!isFilterKey(e, singleKeyShortcutsOn)) return;
       e.preventDefault();
+      const from = document.activeElement as HTMLElement;
+      place.current = { from, y: scrollY, at: location.href };
+      focusFilterButton();
       setOpen(true);
     };
     window.addEventListener("keydown", onKey);
@@ -90,7 +94,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       me.id,
       ...members.flatMap((m) => (m.actor.deactivatedAt ? [] : [m.actor.id])),
       ...tasks.flatMap((t) => (t.assigneeId ? [t.assigneeId] : [])),
-      ...(filters.assignee.filter((id) => id !== "none") as ActorId[]),
+      ...(filters.assignee.filter(
+        (id) => id !== "me" && id !== "none",
+      ) as ActorId[]),
     ]),
   ];
   const dupes = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
@@ -99,6 +105,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       .sort((a, b) => a.position - b.position)
       .map((s) => [s.id, s.name]),
     assignee: [
+      ["me", "Me"],
       ["none", "No assignee"],
       ...ids.map((id): [string, string] => [
         id,
@@ -130,7 +137,21 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         </svg>
         <span className="max-lg:hidden">Filter</span>
       </MenuTrigger>
-      <MenuContent align="end" className="w-48">
+      <MenuContent
+        align="end"
+        className="w-48"
+        onInteractOutside={() => {
+          place.current = null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const back = place.current;
+          place.current = null;
+          if (back?.at !== location.href || !back.from.isConnected) return;
+          event.preventDefault();
+          back.from.focus({ preventScroll: true });
+          scrollTo(0, back.y);
+        }}
+      >
         {fields.map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>
@@ -172,12 +193,14 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
   const nameOf: Record<FilterKey, (v: string) => string> = {
     status: (v) => statuses.find((s) => s.id === v)?.name ?? "Unknown status",
     assignee: (v) =>
-      v === "none"
-        ? "No assignee"
-        : actorLabel(
-            actors.find((x) => x.id === v),
-            dupes,
-          ),
+      v === "me"
+        ? "Me"
+        : v === "none"
+          ? "No assignee"
+          : actorLabel(
+              actors.find((x) => x.id === v),
+              dupes,
+            ),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) =>
       v === "none"
