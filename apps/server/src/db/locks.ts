@@ -16,6 +16,7 @@ const lockSpace = {
   emailConfiguration: 4,
   emailStartup: 5,
   identitySubject: 6,
+  chatClaims: 7,
 } as const;
 
 export async function lockIdentitySubject(
@@ -31,6 +32,12 @@ export async function lockIdentitySubject(
 export async function lockTaskGraph(tx: Transaction): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(${lockSpace.taskGraph}::integer, 0)`,
+  );
+}
+
+export async function lockChatClaims(tx: Transaction): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(${lockSpace.chatClaims}::integer, 0)`,
   );
 }
 
