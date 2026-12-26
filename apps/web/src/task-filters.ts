@@ -6,6 +6,7 @@ import {
   type Status,
   StatusId,
 } from "@resolay/schema";
+import type { ComposeStart } from "./compose-draft.ts";
 import type { Layout } from "./display-options.ts";
 import { dueOf } from "./due.ts";
 import { composing, insideKeyOwner, type KeyPress } from "./shell-keys.ts";
@@ -87,6 +88,19 @@ export const flipFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
   ...f,
   not: f.not.includes(k) ? f.not.filter((x) => x !== k) : [...f.not, k],
 });
+
+export const startOf = (f: TaskFilters): ComposeStart => {
+  const only = (k: FilterKey) =>
+    f.not.includes(k) || f[k].length > 1 ? undefined : f[k][0];
+  const start = {
+    statusId: StatusId.safeParse(only("status")).data,
+    assigneeId: ActorId.safeParse(only("assignee")).data,
+    priority: Priority.safeParse(Number(only("priority"))).data,
+    labelIds: LabelId.array().safeParse([only("label")]).data,
+  };
+  const chosen = Object.entries(start).filter(([, v]) => v !== undefined);
+  return Object.fromEntries(chosen);
+};
 
 const pass = (f: TaskFilters, k: FilterKey, hit: boolean) =>
   !f[k].length || hit !== f.not.includes(k);

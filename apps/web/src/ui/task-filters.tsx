@@ -1,7 +1,7 @@
 import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
@@ -69,6 +69,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
+  const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
   const narrow =
     open &&
     window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
@@ -76,6 +77,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
     const onKey = (e: KeyboardEvent) => {
       if (!isFilterKey(e, singleKeyShortcutsOn)) return;
       e.preventDefault();
+      const from = document.activeElement as HTMLElement;
+      place.current = { from, y: scrollY, at: location.href };
+      focusFilterButton();
       setOpen(true);
     };
     window.addEventListener("keydown", onKey);
@@ -130,7 +134,21 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         </svg>
         <span className="max-lg:hidden">Filter</span>
       </MenuTrigger>
-      <MenuContent align="end" className="w-48">
+      <MenuContent
+        align="end"
+        className="w-48"
+        onInteractOutside={() => {
+          place.current = null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const back = place.current;
+          place.current = null;
+          if (back?.at !== location.href) return;
+          event.preventDefault();
+          back.from.focus({ preventScroll: true });
+          scrollTo(0, back.y);
+        }}
+      >
         {fields.map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>

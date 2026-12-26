@@ -38,6 +38,7 @@ import {
   filterTasks,
   hasFilters,
   searchWithFilters,
+  startOf,
   type TaskFilters,
   type TeamSearch,
 } from "../task-filters.ts";
@@ -114,9 +115,10 @@ export function ProjectScreen({
 function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const { project, viewType } = view;
   const navigate = useNavigate();
-  useComposeProject(project.id);
   const layout = search.view;
   const filters = filtersFromSearch(search);
+  const start = startOf(filters);
+  useComposeProject(project.id, start);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
     layout === undefined ? {} : { layout },
@@ -153,7 +155,8 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
     statuses.find(({ type }) => type === "unstarted");
   const newTask: ComposeContext = {
     projectId: project.id,
-    ...(status && { statusId: status.id }),
+    ...(status && !start.statusId && { statusId: status.id }),
+    start,
   };
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);
   const filtered = filterTasks(

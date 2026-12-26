@@ -104,11 +104,12 @@ function openingDraft(
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(
+  const draft = inProject(
     kept,
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
+  return typed ? draft : { ...draft, ...context?.start };
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -135,6 +136,7 @@ export function TaskComposeDialog({
   const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const keeping = useRef(hasContent(keptComposeDraft(me.id)));
   const [partDate, setPartDate] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
@@ -201,7 +203,8 @@ export function TaskComposeDialog({
       : undefined;
 
   useEffect(() => {
-    if (session?.isCurrent()) keepComposeDraft(session.userId, draft);
+    if (keeping.current && session?.isCurrent())
+      keepComposeDraft(session.userId, draft);
   }, [draft, session]);
 
   useEffect(() => {
@@ -269,6 +272,7 @@ export function TaskComposeDialog({
 
   const edit: Edit = (patch) => {
     if (create.isPending) return;
+    keeping.current = true;
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
     setDraft((current) => ({ ...current, ...patch }));

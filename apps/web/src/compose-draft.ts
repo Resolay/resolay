@@ -26,10 +26,12 @@ export type ComposeDraft = {
   dueOn: string | null;
 };
 
+export type ComposeStart = Partial<ComposeDraft>;
 export type ComposeContext = {
   projectId: ProjectId;
   statusId?: StatusId;
   assigneeId?: ActorId | null;
+  start?: ComposeStart | undefined;
 };
 
 export const emptyDraft: ComposeDraft = {

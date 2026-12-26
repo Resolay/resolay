@@ -195,10 +195,11 @@ test("crowded rows fit their details and ordinary rows keep room for the title",
       return { right, width };
     });
   const ordinaryWidths = [768, 1024, 1280];
-  for (const [view, path, holderName] of [
-    ["Project", `/project/${outcome.id}`, holder],
-    ["My tasks", "/my-tasks/assigned", "Delegated to you"],
-    ["Team", `/teams/${project.key}`, holder],
+  const holderName = "Delegated to you";
+  for (const [view, path] of [
+    ["Project", `/project/${outcome.id}`],
+    ["My tasks", "/my-tasks/assigned"],
+    ["Team", `/teams/${project.key}`],
   ] as const) {
     await page.goto(path);
     for (const [kind, shown, widths, label] of [
@@ -543,7 +544,7 @@ test("at 390 and 720 pixels holder names and roles start directly below their ta
       await expectHolderBelowTitle(page, first, short.displayName);
       await expectHolderBelowTitle(page, second, reader.user.displayName);
       await expectHolderBelowTitle(page, third, "Unassigned");
-      await expectHolderBelowTitle(page, fourth, reader.user.displayName);
+      await expectHolderBelowTitle(page, fourth, "Delegated to you");
 
       await page.goto("/my-tasks/assigned");
       await expect(rows(main(page))).toHaveCount(2);

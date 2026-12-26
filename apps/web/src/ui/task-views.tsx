@@ -65,6 +65,8 @@ export type TaskWrite = {
   change: (tasks: ListedTask[], body: TaskChange) => Promise<Set<string>>;
   problem: string | null;
   followFocus: (task: ListedTask) => void;
+  movedByKey: (task: ListedTask) => boolean;
+  noteInput: (event: { type: string }) => void;
 };
 
 function focusIsLost(): boolean {
@@ -116,10 +118,13 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
     region.current?.contains(row) &&
     row?.querySelector("a[data-row]")?.getAttribute("href");
   useLayoutEffect(() => {
-    if (focused && focusIsLost())
-      region.current
-        ?.querySelector<HTMLElement>(`a[href="${focused}"]`)
-        ?.focus({ preventScroll: true });
+    if (!focused || !focusIsLost()) return;
+    const same = `a[href="${focused}"]`;
+    const link = region.current?.querySelector<HTMLElement>(same);
+    link?.focus({ preventScroll: true });
+    if (link?.matches("[data-moved-by-key]"))
+      for (const part of [link.closest("li"), link])
+        part?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 }
 
@@ -135,6 +140,12 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const written = useRef(
     new Map<string, Partial<Task> & { version: number }>(),
   );
+  const pressed = useRef(false);
+  const keyed = useRef(new Map<string, number>());
+  const noteInput = ({ type }: { type: string }) => {
+    pressed.current = type === "keydown";
+  };
+  const movedByKey = (t: ListedTask) => keyed.current.get(t.id) === t.version;
   const followingFocus = useRef<MutationObserver | null>(null);
   const followFocus = (task: ListedTask) => {
     followingFocus.current?.disconnect();
@@ -143,6 +154,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const change = async (tasks: ListedTask[], body: TaskChange) => {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
+    const byKey = pressed.current;
     const fields = body === "archive" ? {} : body;
     const changed = new Set<string>();
     const reasons = new Set<string>();
@@ -158,6 +170,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const sent = Object.entries(saved).filter(([name]) => name in fields);
       const kept = { ...own, ...Object.fromEntries(sent) };
       written.current.set(task.id, { ...kept, version: saved.version });
+      if (byKey) keyed.current.set(task.id, saved.version);
       changed.add(task.id);
       showSavedTask(queryClient, saved, session, task);
     };
@@ -181,7 +194,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (tasks[0] && session.isCurrent()) followFocus(tasks[0]);
     return changed;
   };
-  return { available, change, problem, followFocus };
+  return { available, change, problem, followFocus, movedByKey, noteInput };
 }
 
 const pickerTrigger =
@@ -378,7 +391,7 @@ function Holder({
 }) {
   const actorName = useActorNames();
   if (!fields.fieldAssignee) return null;
-  if (holder === "name") {
+  if (holder === "name" && task.delegateId === null) {
     return (
       <span
         id={id}
@@ -391,7 +404,7 @@ function Holder({
   return task.delegateId === null ? null : (
     <span
       id={id}
-      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? "max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48" : ""}`}
+      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
       Delegated to{" "}
       {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}
@@ -499,6 +512,7 @@ function TaskRow(item: ItemProps) {
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row
+        data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
@@ -575,6 +589,7 @@ function TaskCard(
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row
+        data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(props)}
@@ -713,6 +728,8 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
     <div
       ref={listRef}
       data-selecting={selection.rows.length > 0 || undefined}
+      onKeyDownCapture={write.noteInput}
+      onPointerDownCapture={write.noteInput}
       className="mt-4 grid grid-cols-1 gap-6"
       style={
         {
@@ -814,6 +831,8 @@ export function TaskBoard({
   return (
     <div
       data-selecting={selection.rows.length > 0 || undefined}
+      onKeyDownCapture={write.noteInput}
+      onPointerDownCapture={write.noteInput}
       className="mt-4 grid grid-cols-1 gap-3"
     >
       {selection.rows.length === 0 && <WriteProblem write={write} />}
