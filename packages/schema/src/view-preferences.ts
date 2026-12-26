@@ -4,13 +4,11 @@ import {
   humansOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey, projectNotFoundResponse } from "./projects.ts";
 
-export const ViewPreferencesId = z
-  .uuid()
-  .brand<"ViewPreferencesId">()
-  .openapi("ViewPreferencesId");
+export const ViewPreferencesId = brandedId("ViewPreferencesId");
 export type ViewPreferencesId = z.infer<typeof ViewPreferencesId>;
 
 export const ViewPreferencesType = z

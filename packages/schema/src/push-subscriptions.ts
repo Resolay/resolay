@@ -6,6 +6,7 @@ import {
   sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { NotificationChannel, NotificationId } from "./notifications.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
@@ -14,10 +15,7 @@ import {
   validationResponse,
 } from "./problem.ts";
 
-export const PushSubscriptionId = z
-  .uuid()
-  .brand<"PushSubscriptionId">()
-  .openapi("PushSubscriptionId");
+export const PushSubscriptionId = brandedId("PushSubscriptionId");
 export type PushSubscriptionId = z.infer<typeof PushSubscriptionId>;
 
 export const PushChannel = NotificationChannel.extract([

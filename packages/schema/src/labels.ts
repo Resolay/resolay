@@ -4,18 +4,16 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { Color, ProjectId, ProjectKey } from "./projects.ts";
 import { teamAlias } from "./team-input.ts";
 
-export const LabelGroupId = z
-  .uuid()
-  .brand<"LabelGroupId">()
-  .openapi("LabelGroupId");
+export const LabelGroupId = brandedId("LabelGroupId");
 export type LabelGroupId = z.infer<typeof LabelGroupId>;
 
-export const LabelId = z.uuid().brand<"LabelId">().openapi("LabelId");
+export const LabelId = brandedId("LabelId");
 export type LabelId = z.infer<typeof LabelId>;
 
 const scopeDescription =

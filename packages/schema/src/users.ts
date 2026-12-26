@@ -14,11 +14,12 @@ import {
   PasswordSignIn,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { deprecatedOperation } from "./deprecation.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 
-export const InviteId = z.uuid().brand<"InviteId">().openapi("InviteId");
+export const InviteId = brandedId("InviteId");
 export type InviteId = z.infer<typeof InviteId>;
 
 export const Invite = z

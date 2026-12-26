@@ -38,6 +38,7 @@ import {
   type Queryable,
   type Transaction,
 } from "../../db/client.ts";
+import { holdMembership } from "../../db/held-teams.ts";
 import { holdCallerRole, lockLabelNames } from "../../db/locks.ts";
 import {
   type ProjectRefusal,
@@ -87,18 +88,20 @@ function toLabel(row: LabelRow): Label {
 }
 
 async function refusalFor(
-  db: Queryable,
+  tx: Transaction,
   caller: Caller,
   projectId: ProjectId | null,
 ): Promise<ProjectRefusal | null> {
   if (projectId === null) {
     return actsAsWorkspaceAdmin(caller) ? null : { problem: "forbidden" };
   }
+  const held = await holdMembership(tx, [projectId], caller.actor.id);
   const lookup = await projectFor(
-    db,
+    tx,
     caller,
     eq(project.id, projectId),
     "manage",
+    held,
   );
   return "problem" in lookup ? lookup : null;
 }
