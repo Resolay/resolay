@@ -11,6 +11,7 @@ import {
   problemType,
   setProjectMemberRoute,
   type Task,
+  updateProjectRoute,
   updateTaskRoute,
   updateUserRoute,
   updateViewRoute,
@@ -291,6 +292,41 @@ test("a row with one span says its holder and time once at 390 px and to screen 
     await expect(link(page, row)).toHaveAccessibleDescription(
       new RegExp(`${[words, ...others].join(" ")}$`),
     );
+  }
+});
+
+test("at 768 px the controls stay whole in one row with a long team name, and the heading is shortened", async ({
+  page,
+}) => {
+  const { api, key, mira, task } = await seed();
+  await task("Paint the shed");
+  const name = "Orchard and greenhouse care across every northern garden";
+  await api.request(updateProjectRoute, { params: { key }, body: { name } });
+  await signIn(page, mira.credentials);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await showTimeline(page, key);
+  await expectNoHorizontalScroll(page);
+  const heading = page.getByRole("heading", { level: 1, name, exact: true });
+  await expect(heading).toHaveAttribute("title", name);
+  const placed = await heading.evaluate((h1) => {
+    const header = h1.closest("header");
+    const shapeOf = (element: Element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      const cut = element.scrollWidth > element.clientWidth;
+      return { left, right, middle: (top + bottom) / 2, cut };
+    };
+    const row = [...(header?.querySelectorAll("h1, button") ?? [])];
+    return row
+      .filter((element) => element.closest("nav") === null)
+      .map(shapeOf);
+  });
+  expect(placed).toHaveLength(7);
+  expect(placed.map(({ cut }) => cut)).toEqual([true, ...Array(6).fill(false)]);
+  const [title, ...rest] = placed;
+  expect((title?.right ?? 0) - (title?.left ?? 0)).toBeGreaterThan(48);
+  for (const [index, { left, middle }] of rest.entries()) {
+    expect(left).toBeGreaterThanOrEqual(placed[index]?.right ?? 0);
+    expect(Math.abs(middle - (title?.middle ?? 0))).toBeLessThanOrEqual(1);
   }
 });
 
