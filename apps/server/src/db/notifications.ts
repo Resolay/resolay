@@ -508,8 +508,8 @@ export async function archiveReadUpTo(
   reader: Reader,
   eventSeq: number,
   tab: InboxTab | undefined,
-): Promise<void> {
-  await updateInIdOrder(
+): Promise<{ id: NotificationId }[]> {
+  return updateInIdOrder(
     db,
     and(
       shownUpTo(reader, eventSeq, tab),
@@ -523,7 +523,7 @@ export async function archiveReadUpTo(
             AND ${awake(sql.raw("other.snoozed_until_at"))})`,
     ),
     archivedNow,
-  );
+  ).returning({ id: notification.id });
 }
 
 export async function storedSettings(
