@@ -3,10 +3,12 @@ import {
   createAgentRoute,
   createCommentRoute,
   createTaskRoute,
+  createTeamRoute,
   listAgentTokensRoute,
   listOAuthGrantsRoute,
   listStatusesRoute,
   meRoute,
+  problemType,
   setAgentWebhookRoute,
   setProjectMemberRoute,
   updateAgentRoute,
@@ -379,6 +381,88 @@ test("at 390 pixels wide an agent's access token table exposes its rows and cell
     await showsPrefix(rows, kept.prefix),
     "the other token's row stays",
   ).toBe(true);
+});
+
+test("an admin who is not an owner opens an agent that is in a private team they have not joined, revokes its token, renames and deactivates it, and is told who can use the webhook and the secret, while any other refusal of the webhook stays an error", async ({
+  page,
+}) => {
+  const { api, agent } = await agentWithToken("Closed");
+  const { project } = await workspace();
+  const reader = await newReader(api, project);
+  await api.request(updateUserRoute, {
+    params: { id: reader.user.id },
+    body: { role: "admin" },
+  });
+  const team = await api.request(createTeamRoute, {
+    body: {
+      key: `C${randomBytes(4).toString("hex").toUpperCase()}`,
+      name: agent.displayName,
+      visibility: "private",
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  await api.request(setAgentWebhookRoute, {
+    params: { id: agent.id },
+    body: { url: "http://127.0.0.1:9/closed" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
+
+  const webhook = page.getByRole("region", { name: "Webhook" });
+  await expect(webhook).toContainText(
+    "Only a workspace owner, or an admin who has joined every private team of this agent, can see or change its webhook.",
+  );
+  await expect(webhook.getByRole("textbox")).toHaveCount(0);
+  await expect(webhook.getByRole("button")).toHaveCount(0);
+  const clientId = page.getByRole("region", { name: "Client ID" });
+  await expect(clientId).toContainText(agent.clientId);
+  await expect(clientId).toContainText(
+    "Only a workspace owner, or an admin who has joined every private team of this agent, can rotate its secret.",
+  );
+  await expect(
+    clientId.getByRole("button", { name: "Rotate secret" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "App connections" }),
+  ).toContainText("No app connections.");
+  const tokens = page.getByRole("region", { name: "Access tokens" });
+  await tokens.getByRole("button", revokeButtons).click();
+  await expect(tokens.getByText("No access tokens.")).toBeVisible();
+
+  const displayName = `Renamed ${agent.handle}`;
+  await reader.api.request(updateAgentRoute, {
+    params: { id: agent.id },
+    body: { displayName },
+  });
+  const deactivated = await reader.api.request(updateAgentRoute, {
+    params: { id: agent.id },
+    body: { deactivated: true },
+  });
+  expect(deactivated.deactivatedAt).not.toBeNull();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { level: 1, name: displayName }),
+  ).toBeVisible();
+  await expect(webhook).toContainText("Only a workspace owner,");
+
+  await page.route(/\/webhook$/, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: problemType("forbidden"),
+        title: "Refused for another reason",
+        status: 403,
+      },
+    }),
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Something went wrong" }),
+  ).toBeVisible();
 });
 
 test("setting an agent's webhook URL shows its signing secret once", async ({
