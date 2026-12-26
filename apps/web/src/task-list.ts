@@ -6,7 +6,6 @@ import type {
   ProjectMember,
   Status,
   StatusType,
-  Task,
   TaskSort,
   TeamViewType,
   TeamVisibility,
@@ -105,13 +104,11 @@ export type TaskGroup<Row> = {
   rows: Row[];
 };
 
-export type HoldingRole = "assignee" | "delegate";
-
 export type TaskRowData = {
   task: ListedTask;
   status: Status | null;
   statusChoices: Status[];
-  role: HoldingRole | null;
+  delegatedToMe: boolean;
 };
 
 export function identifierWidth(
@@ -125,12 +122,6 @@ export function identifierWidth(
       ),
     0,
   );
-}
-
-export function holdingRole(task: Task, me: ActorId): HoldingRole | null {
-  if (task.delegateId === me) return "delegate";
-  if (task.assigneeId === me) return "assignee";
-  return null;
 }
 
 export function taskRows(
@@ -150,7 +141,7 @@ export function taskRows(
     task,
     status: statusById.get(task.statusId) ?? null,
     statusChoices: choicesByProject.get(task.projectId) ?? [],
-    role: holdingRole(task, me),
+    delegatedToMe: task.delegateId === me,
   }));
 }
 

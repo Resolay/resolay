@@ -27,7 +27,6 @@ import { problemMessage } from "../problem-message.ts";
 import type {
   CardDrop,
   GroupHeading,
-  HoldingRole,
   TaskGroup,
   TaskRowData,
 } from "../task-list.ts";
@@ -151,11 +150,6 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   };
 }
 
-const roleLabels: Record<HoldingRole, string> = {
-  assignee: "Assignee",
-  delegate: "Delegate",
-};
-
 const pickerTrigger =
   "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50";
 
@@ -251,11 +245,11 @@ type RowIds = ReturnType<typeof useRowIds>;
 
 function describedBy(
   ids: RowIds,
-  { role }: TaskRowData,
+  { task }: TaskRowData,
   { fields, holder }: TaskPresentation,
 ): string {
   const holderShown =
-    fields.fieldAssignee && (holder === "name" || role !== null);
+    fields.fieldAssignee && (holder === "name" || task.delegateId !== null);
   return [
     fields.fieldPriority ? ids.priority : null,
     ids.status,
@@ -335,7 +329,7 @@ export function TaskPropertySummary({
 
 function Holder({
   id,
-  row: { task, role },
+  row: { task, delegatedToMe },
   presentation: { fields, holder },
   inRow = false,
 }: {
@@ -356,12 +350,13 @@ function Holder({
       </span>
     );
   }
-  return role === null ? null : (
+  return task.delegateId === null ? null : (
     <span
       id={id}
-      className={`w-18 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted ${inRow ? "shrink-0 max-md:ml-[calc(-0.5rem-1px)] max-md:w-auto md:order-1" : "min-w-0 truncate"}`}
+      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? "max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48" : ""}`}
     >
-      {roleLabels[role]}
+      Delegated to{" "}
+      {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}
     </span>
   );
 }

@@ -255,7 +255,7 @@ const myTasksAssignedRoute = createRoute({
   getParentRoute: () => myTasksRoute,
   path: "/my-tasks/assigned",
   validateSearch: (search: Record<string, unknown>): AssignedSearch =>
-    search.holder === "any" ? { holder: "any" } : {},
+    search.holder === "me" ? { holder: "me" } : {},
   loaderDeps: ({ search }) => ({ view: assignedView(search) }),
   loader: ({ context: { queryClient }, deps }) =>
     loadMyTasks(queryClient, deps.view),
