@@ -56,6 +56,7 @@ export type TaskPresentation = {
   fields: Pick<Display, "fieldPriority" | "fieldAssignee" | "fieldLabels">;
   statusInHeading: boolean;
   holder: "name" | "role";
+  timeZone?: string | undefined;
 };
 
 export type TaskChange =
@@ -341,8 +342,16 @@ const dueLooks = {
   later: { words: "due", color: "text-ink-muted" },
 };
 
-function DueDate({ dueOn, status }: { dueOn: string; status: Status | null }) {
-  const today = calendarDay(new Date());
+function DueDate({
+  dueOn,
+  status,
+  timeZone,
+}: {
+  dueOn: string;
+  status: Status | null;
+  timeZone: string | undefined;
+}) {
+  const today = calendarDay(new Date(), timeZone);
   const finished = status?.type === "completed" || status?.type === "canceled";
   const due = dueOf(dueOn, today, finished);
   const { words, color } = dueLooks[due];
@@ -358,7 +367,7 @@ function DueDate({ dueOn, status }: { dueOn: string; status: Status | null }) {
 export function TaskPropertySummary({
   id,
   row: { task, status },
-  presentation: { statusInHeading },
+  presentation: { statusInHeading, timeZone },
 }: {
   id: string;
   row: TaskRowData;
@@ -381,7 +390,7 @@ export function TaskPropertySummary({
         </span>
       ) : null}
       {task.dueOn === null ? null : (
-        <DueDate dueOn={task.dueOn} status={status} />
+        <DueDate dueOn={task.dueOn} status={status} timeZone={timeZone} />
       )}
       {task.pullRequestCount === 0 ? null : (
         <span className="flex shrink-0 items-center gap-0.5 text-xs text-ink-muted">

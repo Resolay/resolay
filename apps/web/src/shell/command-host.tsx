@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
+import { meQuery, projectsQuery, viewsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
 import {
@@ -151,6 +151,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
     }, 8000);
     return () => clearInterval(timer);
   }, [message]);
+  const { data: views = [] } = useQuery({
+    ...viewsQuery(),
+    enabled: overlay.kind === "commandMenu",
+  });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing>(dismissed);
@@ -243,6 +247,23 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const closeAndNavigate = (go: () => Promise<void>) =>
     close({ kind: "navigated", navigate: go });
+
+  const viewCommands = projects
+    .filter(({ myRole }) => myRole !== null)
+    .flatMap(({ id: teamId, key }) =>
+      views
+        .filter((view) => view.teamId === teamId)
+        .map(({ id, name }) => ({
+          id,
+          label: `Go to view: ${name}`,
+          icon: <Chevron className="-rotate-90" />,
+          run: () => {
+            const params = { key, id };
+            const to = "/teams/$key/views/{-$id}";
+            closeAndNavigate(() => navigate({ to, params }));
+          },
+        })),
+    );
 
   function commandGroups(): CommandGroup[] {
     const goTo = (id: string, page: string, to: string) => ({
@@ -397,6 +418,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         {overlay.kind === "commandMenu" ? (
           <CommandPalette
             groups={commandGroups}
+            views={viewCommands}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),

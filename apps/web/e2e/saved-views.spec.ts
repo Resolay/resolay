@@ -1,0 +1,643 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  type CreateView,
+  createLabelRoute,
+  createProjectRoute,
+  createStatusRoute,
+  createTaskRoute,
+  createViewRoute,
+  deleteLabelRoute,
+  deleteStatusRoute,
+  deleteViewRoute,
+  type Label,
+  listStatusesRoute,
+  type SavedView,
+  type Task,
+  updateProjectRoute,
+  updateTaskRoute,
+  updateViewRoute,
+} from "@resolay/schema";
+import { reflowFaults } from "./acceptance/zoom.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { type Browser, expect, type Page, type Route, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block", locale: "en-US" });
+
+const farEast = "Pacific/Kiritimati";
+const farWest = "Pacific/Pago_Pago";
+const widths = [1280, 390];
+
+const dayIn = (timeZone: string, days = 0) =>
+  new Date(Date.now() + days * 86_400_000).toLocaleDateString("sv-SE", {
+    timeZone,
+  });
+
+async function seed() {
+  const { api } = await workspace();
+  const key = `V${randomBytes(3).toString("hex").toUpperCase()}`;
+  const team = await api.request(createProjectRoute, {
+    body: { key, name: `Harbor ${key}` },
+  });
+  const ada = await newReader(api, team, `Ada ${key}`);
+  const ben = await newReader(api, team, `Ben ${key}`);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key },
+  });
+  const status = (name: string) => {
+    const found = statuses.find((each) => each.name === name);
+    if (!found) throw new Error(`No status ${name}`);
+    return found.id;
+  };
+  const bug = await api.request(createLabelRoute, {
+    body: { name: "Bug", color: "#cc2222", projectId: team.id },
+  });
+  const task = async (title: string, body: object = {}) =>
+    (
+      await api.request(createTaskRoute, {
+        body: {
+          projectId: team.id,
+          title,
+          statusId: status("Todo"),
+          ...body,
+        },
+      })
+    ).task;
+  const view = (
+    owner: Reader,
+    name: string,
+    body: Partial<CreateView> = {},
+  ): Promise<SavedView> =>
+    owner.api.request(createViewRoute, {
+      body: { teamId: team.id, name, shared: true, ...body },
+    });
+  return { api, team, key, ada, ben, statuses, status, bug, task, view };
+}
+
+const display: CreateView["display"] = {
+  layout: "list",
+  taskGrouping: "status",
+  viewOrdering: "priority",
+  fieldPriority: true,
+  fieldAssignee: true,
+  fieldLabels: true,
+  showEmptyGroupsList: false,
+  showEmptyGroupsBoard: true,
+};
+
+const main = (page: Page) => page.getByRole("main");
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+const conditions = (page: Page) =>
+  page.getByRole("region", { name: "Filter of this view" });
+const taskLink = (page: Page, { identifier }: Task) =>
+  main(page).getByRole("link", { name: identifier });
+const tab = (page: Page) =>
+  main(page).getByRole("link", { name: "Views", exact: true });
+const bugs = (label: Label["id"]): CreateView["filter"] => [
+  { field: "label", operator: "is", values: [label] },
+];
+
+async function openAs(
+  browser: Browser,
+  reader: Reader,
+  path: string,
+  options: object = {},
+) {
+  const context = await browser.newContext({
+    serviceWorkers: "block",
+    locale: "en-US",
+    ...options,
+  });
+  const page = await context.newPage();
+  await signIn(page, reader.credentials);
+  await page.goto(path);
+  return page;
+}
+
+async function expectWholeText(page: Page) {
+  const faults = await page.evaluate(reflowFaults);
+  expect(Object.values(faults).flat()).toEqual([]);
+}
+
+for (const width of widths)
+  test(`the tab lists shared and personal views by name, and a view opens by keyboard with the days of its own time zone at ${width} px`, async ({
+    browser,
+  }, testInfo) => {
+    const { key, ada, ben, status, bug, task, view } = await seed();
+    const late = await task("Rust on the crane", {
+      labelIds: [bug.id],
+      dueOn: dayIn(farEast, -1),
+    });
+    const later = await task("Loose bollard", {
+      labelIds: [bug.id],
+      dueOn: dayIn(farEast, 1),
+    });
+    const done = await task("Old rope", {
+      labelIds: [bug.id],
+      statusId: status("Done"),
+      dueOn: dayIn(farEast, -3),
+    });
+    const overdue = await view(ada, "Overdue bugs", {
+      viewType: "activeTasks",
+      filter: [
+        ...bugs(bug.id),
+        { field: "due", operator: "is", values: ["overdue"] },
+      ],
+      display: { ...display, viewOrdering: "dateCreated" },
+      timeZone: farEast,
+    });
+    await view(ada, "Backlog", { viewType: "backlog" });
+    await view(ada, "Ada alone", { shared: false });
+    await view(ben, "Mine", {
+      shared: false,
+      filter: [{ field: "assignee", operator: "isNot", values: ["me"] }],
+    });
+    const viewport = { width, height: 800 };
+    const page = await openAs(browser, ben, `/teams/${key}`, {
+      viewport,
+      timezoneId: farWest,
+    });
+    await tab(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`/teams/${key}/views`);
+    await expect(tab(page)).toHaveAttribute("aria-current", "page");
+    await expect(tab(page)).toBeFocused();
+    const shared = page.getByRole("region", { name: "Shared" });
+    const personal = page.getByRole("region", { name: "Personal" });
+    await expect(shared.getByRole("link")).toHaveText([
+      "Backlog",
+      "Overdue bugs",
+    ]);
+    await expect(personal.getByRole("link")).toHaveText(["Mine"]);
+    await expect(personal).toContainText("Assignee is not Me");
+    const row = shared.getByRole("listitem").nth(1);
+    await expect(row).toContainText(
+      "Active, Labels is Bug, Due date is Overdue",
+    );
+    const owner = row.getByText(ada.user.displayName);
+    if (width === 1280) await expect(owner).toBeVisible();
+    else await expect(owner).toBeHidden();
+    await expectWholeText(page);
+    await page.screenshot({ path: testInfo.outputPath("list.png") });
+
+    const asked: URL[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/v1/tasks") asked.push(url);
+    });
+    await row.getByRole("link").focus();
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Overdue bugs");
+    await expect(page).toHaveURL(`/teams/${key}/views/${overdue.id}`);
+    await expect(tab(page)).toHaveAttribute("aria-current", "page");
+    await expect(taskLink(page, late)).toBeVisible();
+    await expect(taskLink(page, later)).toHaveCount(0);
+    await expect(taskLink(page, done)).toHaveCount(0);
+    await expect(main(page).getByRole("listitem")).toContainText("overdue");
+    await expect(conditions(page)).toHaveText(
+      "ActiveLabels is BugDue date is Overdue",
+    );
+    await expect(conditions(page).getByRole("button")).toHaveCount(0);
+    for (const name of ["Filter", "Display", "Board"])
+      await expect(
+        main(page).getByRole("button", { name, exact: true }),
+      ).toHaveCount(0);
+    expect(asked.map((url) => url.searchParams.get("view"))).toEqual([
+      overdue.id,
+    ]);
+    expect(asked[0]?.searchParams.get("sort")).toBe("-createdAt");
+    await expectWholeText(page);
+    await page.screenshot({ path: testInfo.outputPath("view.png") });
+    await page.context().close();
+  });
+
+test("Me in a view is whoever opens it", async ({ browser }) => {
+  const { key, ada, ben, task, view } = await seed();
+  const adas = await task("Order paint", { assigneeId: ada.user.id });
+  const bens = await task("Order sand", { assigneeId: ben.user.id });
+  const { id } = await view(ada, "My work", {
+    filter: [{ field: "assignee", operator: "is", values: ["me"] }],
+  });
+  for (const [reader, own, others] of [
+    [ada, adas, bens],
+    [ben, bens, adas],
+  ] as const) {
+    const page = await openAs(browser, reader, `/teams/${key}/views/${id}`);
+    await expect(conditions(page)).toHaveText("Assignee is Me");
+    await expect(taskLink(page, own)).toBeVisible();
+    await expect(taskLink(page, others)).toHaveCount(0);
+    await page.context().close();
+  }
+});
+
+for (const layout of ["list", "board"] as const)
+  test(`a view as ${layout} keeps the task keys, and a task that stops matching leaves with the focus on the next one, then on the heading`, async ({
+    page,
+  }) => {
+    const { key, ada, bug, status, task, view } = await seed();
+    const urgent = await task("Pump", { labelIds: [bug.id], priority: 1 });
+    const low = await task("Hose", { labelIds: [bug.id], priority: 4 });
+    const { id } = await view(ada, "To do", {
+      filter: [
+        { field: "status", operator: "is", values: [status("Todo")] },
+        { field: "priority", operator: "isNot", values: ["0"] },
+      ],
+      display: { ...display, layout, taskGrouping: "priority" },
+    });
+    await signIn(page, ada.credentials);
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(
+      page.getByRole("region", { name: "Board", exact: true }),
+    ).toHaveCount(layout === "board" ? 1 : 0);
+    await expect(
+      page
+        .getByRole("region", { name: "Urgent" })
+        .getByRole("link", { name: urgent.identifier }),
+    ).toBeVisible();
+    await taskLink(page, urgent).focus();
+    for (const left of [urgent, low]) {
+      await page.keyboard.press("s");
+      const menu = page.getByRole("dialog").or(page.getByRole("menu"));
+      await expect(menu).toBeVisible();
+      await page.keyboard.type("Done");
+      await page.keyboard.press("Enter");
+      await expect(taskLink(page, left)).toHaveCount(0);
+      if (left === urgent) await expect(taskLink(page, low)).toBeFocused();
+    }
+    await expect(page.getByText("No tasks in this view")).toBeVisible();
+    await expect(heading(page)).toBeFocused();
+  });
+
+test("a view takes several selected tasks at once, and a card that is dragged to another column", async ({
+  page,
+}) => {
+  const { key, ada, bug, task, view } = await seed();
+  const first = await task("Cleat", { labelIds: [bug.id], priority: 1 });
+  const second = await task("Fender", { labelIds: [bug.id], priority: 1 });
+  const { id } = await view(ada, "Bugs", {
+    filter: [
+      ...bugs(bug.id),
+      { field: "priority", operator: "isNot", values: ["4"] },
+    ],
+    display: { ...display, layout: "board", taskGrouping: "priority" },
+  });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  const column = (name: string) => page.getByRole("region", { name });
+  await taskLink(page, first).dragTo(column("High"));
+  await expect(
+    column("High").getByRole("link", { name: first.identifier }),
+  ).toBeVisible();
+  for (const each of [first, second]) {
+    await taskLink(page, each).focus();
+    await page.keyboard.press("x");
+  }
+  await page.keyboard.press("p");
+  await expect(
+    page.getByRole("dialog").or(page.getByRole("menu")),
+  ).toBeVisible();
+  await page.keyboard.type("Low");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No tasks in this view")).toBeVisible();
+  await expect(main(page).getByRole("listitem")).toHaveCount(0);
+});
+
+for (const [look, viewport] of [
+  ["at 390 px", { width: 390, height: 800 }],
+  ["at 200% zoom of a 1280x800 window", { width: 640, height: 400 }],
+] as const)
+  test(`long names stay whole ${look}`, async ({ page }) => {
+    const { api, team, key, ada, statuses, view } = await seed();
+    const long = await api.request(createLabelRoute, {
+      body: {
+        name: "Waterproofing".repeat(3),
+        color: "#226644",
+        projectId: team.id,
+      },
+    });
+    const { id, name } = await view(ada, "Breakwater".repeat(8), {
+      viewType: "backlog",
+      filter: [
+        {
+          field: "status",
+          operator: "isNot",
+          values: statuses.map((each) => each.id),
+        },
+        ...bugs(long.id),
+      ],
+    });
+    await page.setViewportSize(viewport);
+    await signIn(page, ada.credentials);
+    await page.goto(`/teams/${key}/views`);
+    await expect(page.getByRole("link", { name })).toBeVisible();
+    await expect(main(page)).toContainText(`Labels is ${long.name}`);
+    await expectWholeText(page);
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(heading(page)).toHaveText(name);
+    await expect(conditions(page)).toContainText(`Labels is ${long.name}`);
+    await expectWholeText(page);
+  });
+
+test("an open view follows changes of other people, and says so when it is deleted", async ({
+  page,
+}) => {
+  const { api, key, ada, ben, bug, task, view } = await seed();
+  const shown = await task("Anchor", { labelIds: [bug.id] });
+  const plain = await task("Buoy");
+  const { id } = await view(ben, "Bugs", { filter: bugs(bug.id) });
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, shown)).toBeVisible();
+  await expect(taskLink(page, plain)).toHaveCount(0);
+  const change = (ref: string, labelIds: (typeof bug.id)[]) =>
+    api.request(updateTaskRoute, { params: { ref }, body: { labelIds } });
+  await change(plain.identifier, [bug.id]);
+  await change(shown.identifier, []);
+  await page.clock.fastForward(5_000);
+  await expect(taskLink(page, plain)).toBeVisible();
+  await expect(taskLink(page, shown)).toHaveCount(0);
+
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: {
+      name: "No label",
+      filter: [{ field: "label", operator: "is", values: ["none"] }],
+    },
+  });
+  await change(plain.identifier, [bug.id]);
+  await task("Chain", { labelIds: [bug.id] });
+  await page.clock.fastForward(5_000);
+  await expect(heading(page)).toHaveText("No label");
+  await expect(taskLink(page, shown)).toBeVisible();
+  await expect(taskLink(page, plain)).toHaveCount(0);
+
+  await taskLink(page, shown).focus();
+  await ben.api.request(deleteViewRoute, { params: { id } });
+  await task("Dinghy");
+  await page.clock.fastForward(5_000);
+  await expect(page.getByText(notFound)).toBeVisible();
+  await expect(main(page).getByRole("listitem")).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+});
+
+const notFound = "This view does not exist, or you cannot open it.";
+
+test("an absent view, a personal view of someone else, a view of another team and a broken address get the same text", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const elsewhere = await seed();
+  const hidden = await view(ben, "Ben alone", { shared: false });
+  const otherTeam = await elsewhere.view(elsewhere.ada, "Elsewhere");
+  await signIn(page, ada.credentials);
+  for (const id of [randomUUID(), hidden.id, otherTeam.id, "nothing"]) {
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(page.getByText(notFound)).toBeVisible();
+    await expect(heading(page)).toHaveText(`Harbor ${key}`);
+    await expect(main(page)).not.toContainText("Ben alone");
+  }
+  await page.getByRole("link", { name: `Views of Harbor ${key}` }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await expect(
+    page.getByText("Filter the team's tasks, then choose Save view."),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "All tasks" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/teams/${key}`);
+});
+
+test("someone who has not joined a public team opens its shared views", async ({
+  page,
+}) => {
+  const { api, team, key, ada, bug, task, view } = await seed();
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { visibility: "public" },
+  });
+  const shown = await task("Pier", { labelIds: [bug.id] });
+  await view(ada, "Bugs", { filter: bugs(bug.id) });
+  await view(ada, "Ada alone", { shared: false });
+  const suffix = randomBytes(4).toString("hex");
+  const visitor = {
+    email: `visitor-${suffix}@example.test`,
+    password: passphrases.reader,
+  };
+  await joinByInvite(api, {
+    ...visitor,
+    handle: `visitor-${suffix}`,
+    displayName: `Visitor ${suffix}`,
+    role: "member",
+  });
+  await signIn(page, visitor);
+  await page.goto(`/teams/${team.key}/views`);
+  const rows = main(page).getByRole("listitem");
+  await expect(rows).toHaveCount(1);
+  await rows.getByRole("link", { name: "Bugs" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(taskLink(page, shown)).toBeVisible();
+});
+
+test("a deleted status and label show as unknown, match nothing, and the page says so", async ({
+  page,
+}) => {
+  const { api, key, ada, bug, status, task, view } = await seed();
+  const extra = await api.request(createStatusRoute, {
+    params: { key },
+    body: { name: "Waiting", type: "started", color: "#884422" },
+  });
+  await task("Net", { statusId: extra.id, labelIds: [bug.id] });
+  const gone = await view(ada, "Gone", {
+    filter: [
+      { field: "status", operator: "is", values: [extra.id] },
+      ...bugs(bug.id),
+    ],
+  });
+  await api.request(deleteStatusRoute, {
+    params: { id: extra.id },
+    query: { moveTo: status("Todo") },
+  });
+  await api.request(deleteLabelRoute, { params: { id: bug.id } });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${gone.id}`);
+  await expect(conditions(page)).toHaveText(
+    "Status is Unknown statusLabels is Unknown labelPart of this filter no longer exists.",
+  );
+  await expect(page.getByText("No tasks in this view")).toBeVisible();
+});
+
+type Json = Record<string, unknown>;
+
+async function answering(
+  page: Page,
+  path: RegExp,
+  change: (answer: Json) => Json,
+  headers: Record<string, string> = {},
+) {
+  await page.route(path, async (route: Route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: change((await response.json()) as Json),
+      headers: { ...response.headers(), ...headers },
+    });
+  });
+}
+
+const oneView = /\/api\/v1\/views\/[^/?]+$/;
+const viewTasks = /\/api\/v1\/tasks\?.*view=/;
+const condition = { field: "due", operator: "is", values: ["none"] };
+const changedView = (change: Json) => (answer: Json) => ({
+  ...answer,
+  ...change,
+});
+
+for (const [what, path, change, headers] of [
+  [
+    "a field",
+    oneView,
+    changedView({ filter: [condition, { ...condition, field: "estimate" }] }),
+  ],
+  [
+    "an operator",
+    oneView,
+    changedView({ filter: [{ ...condition, operator: "before" }] }),
+  ],
+  [
+    "a display key",
+    oneView,
+    changedView({ display: { ...display, density: "high" } }),
+  ],
+  ["an answer without a view", viewTasks, changedView({ view: undefined })],
+  [
+    "an answer of another view",
+    viewTasks,
+    changedView({ view: { id: randomUUID(), version: 1 } }),
+  ],
+  [
+    "a kept answer",
+    viewTasks,
+    changedView({}),
+    { "resolay-saved-answer": "network" },
+  ],
+] as const)
+  test(`a view shows no task and asks for a reload when it gets ${what} that it does not know`, async ({
+    page,
+  }) => {
+    const { key, ada, task, view } = await seed();
+    await task("Lantern");
+    const { id } = await view(ada, "Everything");
+    await signIn(page, ada.credentials);
+    await answering(page, path, change, headers);
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(page.getByText("Reload to use this view.")).toBeVisible();
+    await expect(main(page).getByRole("listitem")).toHaveCount(0);
+    await expect(main(page)).not.toContainText("Lantern");
+    await page.unroute(path);
+    await page.getByRole("button", { name: "Reload" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      main(page).getByRole("link", { name: "Lantern" }),
+    ).toBeVisible();
+  });
+
+test("a list with a display that the page does not know asks for a reload, and one with another field names the view", async ({
+  page,
+}) => {
+  const { key, ada, view } = await seed();
+  await view(ada, "Everything");
+  await signIn(page, ada.credentials);
+  const list = /\/api\/v1\/views\?/;
+  const eachView = (change: Json) => (answer: Json) => ({
+    ...answer,
+    data: (answer.data as Json[]).map((view) => ({ ...view, ...change })),
+  });
+  await answering(page, list, eachView({ display: { layout: "timeline" } }));
+  await page.goto(`/teams/${key}/views`);
+  await expect(page.getByText("Reload to see these views.")).toBeVisible();
+  await page.unroute(list);
+  const filter = [{ ...condition, field: "estimate" }];
+  await answering(page, list, eachView({ filter }));
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(main(page).getByRole("listitem")).toHaveText(
+    /^EverythingReload to use this view\./,
+  );
+});
+
+test("a failed load and a lost connection show an error with Try again", async ({
+  page,
+}) => {
+  const { key, ada, task, view } = await seed();
+  await task("Winch");
+  const { id } = await view(ada, "Everything");
+  await signIn(page, ada.credentials);
+  const again = page.getByRole("button", { name: "Try again" });
+  for (const [path, address, shown] of [
+    [viewTasks, `/teams/${key}/views/${id}`, "Winch"],
+    [oneView, `/teams/${key}/views/${id}`, "Winch"],
+    [/\/api\/v1\/views\?/, `/teams/${key}/views`, "Everything"],
+  ] as const) {
+    for (const fail of [
+      (route: Route) => route.fulfill({ status: 400, body: "Unavailable" }),
+      (route: Route) => route.abort("internetdisconnected"),
+    ]) {
+      await page.route(path, fail);
+      await page.goto(address);
+      await expect(page.getByText("Something went wrong")).toBeVisible();
+      await page.unroute(path);
+      await again.focus();
+      await page.keyboard.press("Enter");
+      await expect(main(page).getByRole("link", { name: shown })).toBeVisible();
+    }
+  }
+});
+
+test("more than one page of views and of tasks loads whole, also when the view changes between two pages", async ({
+  page,
+}) => {
+  const { key, ada, bug, task, view } = await seed();
+  const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
+  const views = [];
+  for (const name of names)
+    views.push(await view(ada, name, { filter: bugs(bug.id) }));
+  const tasks = [];
+  for (const name of names)
+    tasks.push(await task(`Bolt ${name}`, { labelIds: [bug.id] }));
+  const id = views[0]?.id ?? "";
+  await signIn(page, ada.credentials);
+  let pages = 0;
+  await page.route(/limit=200/, async (route) => {
+    const url = route.request().url();
+    if (viewTasks.test(url)) pages += 1;
+    if (viewTasks.test(url) && pages === 2)
+      await ada.api.request(updateViewRoute, {
+        params: { id: id as SavedView["id"] },
+        body: { name: "Alpha again" },
+      });
+    await route.fallback({ url: url.replace("limit=200", "limit=2") });
+  });
+  await page.goto(`/teams/${key}/views`);
+  await expect(main(page).getByRole("listitem")).toHaveCount(names.length);
+  await page.getByRole("link", { name: "Alpha" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(main(page).getByRole("listitem")).toHaveCount(tasks.length);
+  await expect(heading(page)).toHaveText("Alpha again");
+  expect(pages).toBeGreaterThan(3);
+});
+
+test("the command menu opens a view of a joined team, with the focus on its heading", async ({
+  page,
+}) => {
+  const { ada, view } = await seed();
+  const { name } = await view(ada, `Night shift ${randomUUID()}`);
+  await signIn(page, ada.credentials);
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill(name);
+  await expect(menu.getByRole("option")).toHaveText([`Go to view: ${name}`]);
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText(name);
+  await expect(heading(page)).toBeFocused();
+});
