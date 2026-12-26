@@ -26,10 +26,12 @@ import {
   useState,
 } from "react";
 import {
+  actorsQuery,
   api,
   captureSession,
   discardRefusedOutcome,
   invalidateOutcomeProgress,
+  labelsQuery,
   membersQuery,
   meQuery,
   outcomesQuery,
@@ -55,11 +57,13 @@ import {
   refusedFields,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
+import { useTeamActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
+import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { useMentionSource } from "./markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
@@ -74,6 +78,16 @@ function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   );
 }
 
+function lastTeam(userId: ActorId, used?: ProjectId): string | null {
+  const key = `resolay.last-team.${userId}`;
+  try {
+    if (used) localStorage.setItem(key, used);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function openingDraft(
   queryClient: QueryClient,
   userId: ActorId,
@@ -81,16 +95,20 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const stillVisible =
-    kept.projectId === null || projectById(projects, kept.projectId)
-      ? kept
-      : inProject(kept, null, new Set());
-  if (context === null) return stillVisible;
-  const project = projectById(projects, context.projectId);
-  if (project === undefined) return stillVisible;
+  const typed = hasContent(kept);
+  const last = typed ? kept.projectId : lastTeam(userId);
+  const wanted = context?.projectId ?? last;
+  const project =
+    projects.find(({ id }) => id === wanted) ??
+    projects.find((a) => !typed && a.myRole && a.visibility === "public");
+  if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(stillVisible, project.id, activeMemberIds(members));
+  return inProject(
+    kept,
+    project.id,
+    project.visibility === "private" ? activeMemberIds(members) : undefined,
+  );
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -114,8 +132,10 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
+  const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const [partDate, setPartDate] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -133,20 +153,37 @@ export function TaskComposeDialog({
   const [statuses] = useQueries({
     queries: selectedTeams.map(({ key }) => statusesQuery(key)),
   });
+  const [teamLabels] = useQueries({
+    queries: selectedTeams.map(({ key }) => labelsQuery(key)),
+  });
+  const labels = teamLabels?.data ?? [];
+  const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
     )?.id ?? null;
+  const chosenAssigneeId =
+    columnAssignee === undefined ? draft.assigneeId : columnAssignee;
+  const actors = useQuery(actorsQuery);
+  const assigneeGroups = useTeamActors(project, members?.data ?? []);
+  const assigneeOutsideMembers =
+    chosenAssigneeId !== null &&
+    project?.visibility === "public" &&
+    members?.isSuccess === true &&
+    !assigneeGroups.members.some(({ id }) => id === chosenAssigneeId);
+  const checkingActors =
+    assigneeOutsideMembers && (actors.isPending || actors.isFetching);
+  const actorsFailed = assigneeOutsideMembers && actors.isError;
   const checkingAssignee =
-    draft.assigneeId !== null && (members?.isPending || members?.isFetching);
+    chosenAssigneeId !== null &&
+    (members?.isPending || members?.isFetching || checkingActors);
   const assigneeId =
     members?.isSuccess &&
-    !members.isFetching &&
-    members.data.some(
-      ({ actor }) =>
-        actor.id === draft.assigneeId && actor.deactivatedAt === null,
+    !checkingAssignee &&
+    [...assigneeGroups.members, ...assigneeGroups.others].some(
+      ({ id }) => id === chosenAssigneeId,
     )
-      ? draft.assigneeId
+      ? chosenAssigneeId
       : null;
   const outcomes = useQuery({
     ...outcomesQuery(me.id, project?.key),
@@ -169,8 +206,10 @@ export function TaskComposeDialog({
 
   useEffect(() => {
     if (
+      columnAssignee !== undefined ||
       !members?.isSuccess ||
       checkingAssignee ||
+      actorsFailed ||
       draft.assigneeId === assigneeId
     )
       return;
@@ -181,8 +220,10 @@ export function TaskComposeDialog({
         : current,
     );
   }, [
+    columnAssignee,
     members?.isSuccess,
     checkingAssignee,
+    actorsFailed,
     draft.projectId,
     draft.assigneeId,
     assigneeId,
@@ -227,25 +268,33 @@ export function TaskComposeDialog({
   }
 
   const edit: Edit = (patch) => {
+    if (create.isPending) return;
     if ("statusId" in patch) setStartingStatusId(undefined);
+    if ("assigneeId" in patch) setColumnAssignee(undefined);
     setDraft((current) => ({ ...current, ...patch }));
     clearProblems(Object.keys(patch));
   };
 
   function chooseProject(projectId: ProjectId | null) {
+    if (create.isPending) return;
     setStartingStatusId(undefined);
+    setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
+    clearProblems(["labelIds"]);
   }
 
   const create = useMutation({
     mutationFn: (body: CreateTask) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
+      if (teamLabels?.isSuccess && body.labelIds)
+        body.labelIds = chosenLabels.map(({ id }) => id);
       return api.request(createTaskRoute, { body });
     },
     onSuccess: async ({ task }) => {
       if (!session?.isCurrent()) return;
+      lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
@@ -280,11 +329,13 @@ export function TaskComposeDialog({
     create.isPending ||
     checkingOutcomes ||
     checkingAssignee ||
+    actorsFailed ||
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
     !create.isPending &&
     (checkingOutcomes ||
+      checkingActors ||
       members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
@@ -297,6 +348,10 @@ export function TaskComposeDialog({
       showProblems(missing);
       return;
     }
+    const date =
+      formRef.current?.querySelector<HTMLInputElement>("[type=date]");
+    setPartDate(date?.validity.badInput === true);
+    if (date?.validity.badInput) return date.focus();
     setProblems({});
     create.mutate(
       createBody(
@@ -312,9 +367,18 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField(draft.projectId === null ? "projectId" : "title");
+        focusField("title");
       }}
       onCloseAutoFocus={onCloseAutoFocus}
+      onKeyDownCapture={(event) => {
+        const ownKeys = '[data-link-popover], [role="menu"]';
+        if (event.key !== "Enter" || composing(event.nativeEvent)) return;
+        if (!event.ctrlKey && !event.metaKey) return;
+        if ((event.target as Element).closest(ownKeys)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        formRef.current?.requestSubmit();
+      }}
       onEscapeKeyDown={(event) => {
         if (create.isPending) event.preventDefault();
       }}
@@ -376,6 +440,7 @@ export function TaskComposeDialog({
             <TextField
               label="Title"
               value={draft.title}
+              readOnly={create.isPending}
               onChange={(event) => edit({ title: event.target.value })}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !composing(event.nativeEvent)) {
@@ -394,18 +459,18 @@ export function TaskComposeDialog({
                 <DescriptionEditor
                   mentions={noMentions}
                   draft={draft}
+                  readOnly={create.isPending}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               ) : (
                 <ProjectDescription
                   key={project.id}
                   project={project}
                   draft={draft}
+                  readOnly={create.isPending}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               )}
             </Suspense>
@@ -413,15 +478,62 @@ export function TaskComposeDialog({
           <div className="flex flex-wrap items-start gap-2">
             <PropertyRow
               statuses={statuses?.data ?? []}
-              members={members?.data ?? []}
-              draft={{ ...draft, statusId }}
+              assigneeGroups={assigneeGroups}
+              draft={{ ...draft, statusId, assigneeId: chosenAssigneeId }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}
               membersError={members?.isError ?? false}
+              actorsError={actorsFailed}
               retryStatuses={() => void statuses?.refetch()}
-              retryMembers={() => void members?.refetch()}
+              retryMembers={() => {
+                if (members?.isError) void members.refetch();
+                if (actors.isError) void actors.refetch();
+              }}
             />
+            <PropertyChip
+              field="labelIds"
+              label="Labels"
+              value={
+                chosenLabels.map(({ name }) => name).join(", ") || "Labels"
+              }
+              disabled={!teamLabels?.isSuccess || create.isPending}
+              problem={problems.labelIds}
+              retry={
+                teamLabels?.isError
+                  ? () => void teamLabels.refetch()
+                  : undefined
+              }
+            >
+              <LabelChoices
+                labels={labels}
+                selected={draft.labelIds}
+                onToggle={(label) =>
+                  edit({
+                    labelIds: toggledLabel(draft.labelIds, label, labels),
+                  })
+                }
+              />
+            </PropertyChip>
+            <label
+              data-field="dueOn"
+              className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
+            >
+              Due date
+              <input
+                type="date"
+                readOnly={create.isPending}
+                value={draft.dueOn ?? ""}
+                onChange={(event) =>
+                  edit({ dueOn: event.target.value || null })
+                }
+              />
+            </label>
+            {(problems.dueOn || (partDate && draft.dueOn === null)) && (
+              <p role="alert" className="basis-full text-xs text-danger">
+                {problems.dueOn ?? "The due date is not complete."}
+              </p>
+            )}
             <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
               <SelectField
                 label="Project"
@@ -517,9 +629,9 @@ function ProjectDescription({
 }: {
   project: Project;
   draft: ComposeDraft;
+  readOnly: boolean;
   error: string | undefined;
   edit: Edit;
-  onSubmit: () => void;
 }) {
   return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
 }
@@ -527,22 +639,22 @@ function ProjectDescription({
 function DescriptionEditor({
   mentions,
   draft,
+  readOnly,
   error,
   edit,
-  onSubmit,
 }: {
   mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
-  onSubmit: () => void;
   draft: ComposeDraft;
+  readOnly: boolean;
   error: string | undefined;
   edit: Edit;
 }) {
   return (
     <MarkdownField
       label="Description"
-      onSubmit={onSubmit}
       placeholder="Add description…"
       defaultValue={draft.description}
+      readOnly={readOnly}
       mentions={mentions}
       error={error}
       onChange={(description) => edit({ description })}
@@ -552,22 +664,24 @@ function DescriptionEditor({
 
 function PropertyRow({
   statuses,
-  members,
+  assigneeGroups,
   draft,
   problems,
   edit,
   statusError,
   membersError,
+  actorsError,
   retryStatuses,
   retryMembers,
 }: {
   statuses: readonly Status[];
-  members: readonly ProjectMember[];
+  assigneeGroups: ReturnType<typeof useTeamActors>;
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
   statusError: boolean;
   membersError: boolean;
+  actorsError: boolean;
   retryStatuses: () => void;
   retryMembers: () => void;
 }) {
@@ -575,9 +689,7 @@ function PropertyRow({
   const defaultLabel =
     fallback === null ? "Default" : `Default (${fallback.name})`;
   const status = statuses.find(({ id }) => id === draft.statusId);
-  const active = members
-    .map(({ actor }) => actor)
-    .filter(({ deactivatedAt }) => deactivatedAt === null);
+  const allAssignees = [...assigneeGroups.members, ...assigneeGroups.others];
   return (
     <>
       <PropertyChip
@@ -589,12 +701,16 @@ function PropertyRow({
         problem={problems.statusId}
         retry={statusError ? retryStatuses : undefined}
       >
-        <MenuItem onSelect={() => edit({ statusId: null })}>
+        <MenuItem
+          current={draft.statusId === null}
+          onSelect={() => edit({ statusId: null })}
+        >
           <StatusDot status={fallback ?? undefined} />
           <span className="truncate">{defaultLabel}</span>
         </MenuItem>
         <StatusChoices
           statuses={statuses}
+          current={draft.statusId}
           onChoose={(statusId) => edit({ statusId })}
         />
       </PropertyChip>
@@ -605,7 +721,10 @@ function PropertyRow({
         value={priorityOf(draft.priority).label}
         problem={problems.priority}
       >
-        <PriorityChoices onChoose={(priority) => edit({ priority })} />
+        <PriorityChoices
+          current={draft.priority}
+          onChoose={(priority) => edit({ priority })}
+        />
       </PropertyChip>
       <PropertyChip
         field="assigneeId"
@@ -626,16 +745,19 @@ function PropertyRow({
           </svg>
         }
         value={
-          active.find(({ id }) => id === draft.assigneeId)?.displayName ??
+          allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
           "No assignee"
         }
-        disabled={membersError || members.length === 0}
+        disabled={membersError}
         problem={problems.assigneeId}
-        retry={membersError ? retryMembers : undefined}
+        retry={membersError || actorsError ? retryMembers : undefined}
       >
         <ActorChoices
-          actors={active}
+          actors={assigneeGroups.members}
+          others={assigneeGroups.others}
+          current={draft.assigneeId}
           emptyLabel="No assignee"
+          emptyMessage="No active people can be assigned here."
           onChoose={(assigneeId) => edit({ assigneeId })}
         />
       </PropertyChip>
@@ -655,7 +777,7 @@ function PropertyChip({
 }: {
   field: ComposeField;
   label: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   value: string;
   disabled?: boolean;
   problem: string | undefined;
@@ -672,7 +794,7 @@ function PropertyChip({
       <Menu>
         <MenuTrigger
           disabled={disabled}
-          aria-label={`${label}: ${value}`}
+          aria-label={label === value ? label : `${label}: ${value}`}
           title={value}
           aria-invalid={message === undefined ? undefined : true}
           aria-describedby={message === undefined ? undefined : messageId}

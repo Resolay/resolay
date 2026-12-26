@@ -5,6 +5,7 @@ import {
   type PullRequestStatuses,
   type StatusId,
   type Task,
+  type TaskChange,
 } from "@resolay/schema";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
@@ -14,6 +15,7 @@ import {
   storeRead,
 } from "../src/db/pull-requests.ts";
 import { followName } from "../src/db/tasks.ts";
+import { fanOut } from "../src/events/dispatcher.ts";
 import { systemActor, transactWithEvents } from "../src/events/log.ts";
 import { githubLink } from "../src/github/client.ts";
 import { repositoryLister } from "../src/http/routes/github.ts";
@@ -30,7 +32,9 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import {
+  act,
   eventsAfter,
+  inboxOf,
   lastSeq,
   newTask,
   patchTask,
@@ -171,11 +175,26 @@ test("by default an open pull request starts its task and the merge completes it
   );
   expect(rows[0].changes).toEqual({
     statusId: { from: named("Todo"), to: named("In Progress") },
-    pullRequest: { from: address(1), to: address(1) },
+    pullRequest: { from: address(1), to: address(1), stage: "opened" },
   });
 
   await read(1, merged());
   expect(await statusOf(one)).toBe("Done");
+
+  const history = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/tasks/${one.id}/timeline`,
+    { as: workspace.admin },
+  );
+  const changes = Object(history.body)
+    .data.map(Object)
+    .map(({ change }: { change: TaskChange }) => [
+      change.byServer,
+      change.changes.pullRequest?.stage,
+    ]);
+  expect(changes).toContainEqual([true, "merged"]);
+  expect(changes).toContainEqual([undefined, undefined]);
 });
 
 test("each stage uses the status that the team chose, a stage without one uses the stage before it, and a merge without one changes nothing", async () => {
@@ -521,4 +540,63 @@ test("the upgrade records the stage of each open pull request that the server ha
   expect(await statusOf(old)).toBe("Todo");
   await read(1, merged());
   expect(await statusOf(one)).toBe("Done");
+});
+
+test("a notification names the status and the pull request that moved the task, keeps back the status of a team the reader left, and names neither for a person's change or a pruned event", async () => {
+  const { workspace, project, task, read, write, named } = await team();
+  const { admin, pool } = workspace;
+  const bob = await person(workspace, "bob");
+  const other = await createProject(workspace, admin, "OPS");
+  for (const key of ["ENG", "OPS"]) await setMember(workspace, key, bob.id);
+  const subscribed = async (one: Task) => {
+    const path = `/api/v1/tasks/${one.id}/subscribers/${bob.id}`;
+    await act(workspace, admin, "PUT", path);
+    return one;
+  };
+  const merging = await subscribed(await task());
+  const byHand = await subscribed(await task("Todo", []));
+  await read(1, merged());
+  await write(byHand, { statusId: named("Done") });
+  const shown = async () => {
+    await fanOut(database(pool));
+    const items = await inboxOf(workspace, bob.credentials);
+    return new Map(items.map((item) => [item.task.id, item]));
+  };
+  const pullRequest = {
+    url: address(1),
+    repository: "acme/web",
+    number: 1,
+  };
+
+  const before = await shown();
+  expect(before.get(merging.id)).toMatchObject({
+    type: "taskStatusChanged",
+    actor: null,
+    status: { id: named("Done"), name: "Done", type: "completed" },
+    pullRequest,
+  });
+  expect(before.get(byHand.id)).toMatchObject({
+    type: "taskStatusChanged",
+    status: null,
+    pullRequest: null,
+  });
+
+  await write(merging, { projectId: other.id });
+  expect((await shown()).get(merging.id)?.status?.name).toBe("Done");
+  await act(
+    workspace,
+    admin,
+    "DELETE",
+    `/api/v1/projects/${project.key}/members/${bob.id}`,
+  );
+  const after = await shown();
+  expect([...after.keys()]).toEqual([merging.id]);
+  expect(after.get(merging.id)).toMatchObject({ status: null, pullRequest });
+
+  await pool.query("DELETE FROM event WHERE task_id = $1", [merging.id]);
+  expect((await shown()).get(merging.id)).toMatchObject({
+    type: "taskStatusChanged",
+    status: null,
+    pullRequest: null,
+  });
 });

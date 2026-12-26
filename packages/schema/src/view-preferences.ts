@@ -42,6 +42,7 @@ const preferenceValues = {
     "status",
     "statusType",
     "priority",
+    "assignee",
     "activityDate",
     "none",
   ]),
@@ -55,6 +56,7 @@ const preferenceValues = {
   showCompletedTasks: z.enum(["all", "none"]),
   fieldPriority: z.boolean(),
   fieldAssignee: z.boolean(),
+  fieldLabels: z.boolean(),
   showEmptyGroupsList: z.boolean(),
   showEmptyGroupsBoard: z.boolean(),
 };
@@ -67,6 +69,7 @@ const {
   showCompletedTasks,
   fieldPriority,
   fieldAssignee,
+  fieldLabels,
   showEmptyGroupsList,
   showEmptyGroupsBoard,
 } = preferenceValues;
@@ -84,6 +87,7 @@ const myTasksPreferences = {
   showCompletedTasks,
   fieldPriority,
   fieldAssignee,
+  fieldLabels,
 };
 
 const myTasksTab = z.strictObject(myTasksPreferences).partial();
@@ -91,11 +95,17 @@ const myTasksTab = z.strictObject(myTasksPreferences).partial();
 const teamView = z
   .strictObject({
     layout,
-    taskGrouping: taskGrouping.extract(["status", "priority", "none"]),
+    taskGrouping: taskGrouping.extract([
+      "status",
+      "priority",
+      "assignee",
+      "none",
+    ]),
     viewOrdering: taskViewOrdering,
     viewOrderingDirection,
     fieldPriority,
     fieldAssignee,
+    fieldLabels,
     showEmptyGroupsList,
     showEmptyGroupsBoard,
   })

@@ -73,7 +73,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | API stability         | `pnpm api:check`                                                                  | `openapi.json` or `tools.json` shows a breaking change since the previous release.                          |
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
-| Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails. Firefox and WebKit run the Inbox, push, and offline tests.                         |
+| Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails. Firefox and WebKit run the Inbox, push, offline, card drag and wide box tests.     |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
 | Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token from an earlier release does not work after the upgrade to the built image.      |
 

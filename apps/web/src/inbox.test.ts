@@ -1,4 +1,9 @@
-import { ActorId, Handle, NotificationId } from "@resolay/schema";
+import {
+  ActivityStatus,
+  ActorId,
+  Handle,
+  NotificationId,
+} from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   everyItemHasATab,
@@ -294,5 +299,27 @@ describe("inboxSentence", () => {
         pullRequest,
       }),
     ).toBe("Checks failed on acme/web#7");
+  });
+
+  test("names the status and the pull request that moved the task, and the pull request alone when the status is not shown", () => {
+    const pullRequest = {
+      url: "https://github.com/acme/web/pull/128",
+      repository: "acme/web",
+      number: 128,
+    };
+    const status = ActivityStatus.parse({
+      id: "0190f6a0-0000-7000-8000-00000000000b",
+      name: "In Review",
+      type: "started",
+      color: "#4170e9",
+    });
+    const moved = { actor: null, type: "taskStatusChanged" } as const;
+    expect(inboxSentence({ ...moved, pullRequest, status })).toBe(
+      "Resolay moved it to In Review · acme/web#128",
+    );
+    expect(inboxSentence({ ...moved, pullRequest, status: null })).toBe(
+      "Resolay changed the status · acme/web#128",
+    );
+    expect(inboxSentence(moved)).toBe("Resolay changed the status");
   });
 });

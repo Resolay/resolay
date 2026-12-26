@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type Actor,
   ActorId,
@@ -12,18 +13,22 @@ import {
   type ProjectId,
   PullRequestUrl,
   StatusId,
-  type StatusType,
+  StatusType,
   Task,
   type TaskChange,
   TaskChangeId,
   TaskId,
   TaskIdentifier,
+  TaskListPage,
   type TaskListQuery,
   type TaskRef,
   type TaskSort,
+  type TeamViewType,
   taskIdentifierPattern,
   type UpdateTask,
   type ValidationIssue,
+  ViewFilter,
+  type ViewId,
 } from "@resolay/schema";
 import {
   type AnyColumn,
@@ -37,6 +42,8 @@ import {
   isNotNull,
   isNull,
   ne,
+  not,
+  notExists,
   notInArray,
   or,
   type SQL,
@@ -111,6 +118,7 @@ import {
   pullRequestStateOf,
   saveLinks,
   saveStage,
+  splitDraft,
   stageOf,
   wasRemoved,
 } from "./pull-requests.ts";
@@ -133,6 +141,7 @@ import {
   taskPullRequest,
   taskSubscriber,
 } from "./schema.ts";
+import { readableView } from "./views.ts";
 
 export type TaskWriteRefusal =
   | TaskRefusal
@@ -202,11 +211,14 @@ type TaskRow = Awaited<
 const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
 
 const pullRequestStateColumn = (db: Queryable) =>
-  sql<Task["pullRequestState"]>`(${pullRequestStateOf(db, task.id)})`;
+  sql<string | null>`(${pullRequestStateOf(db, task.id)})`;
 
-export function toTask(row: TaskRow & Pick<Task, "pullRequestState">): Task {
+export function toTask(
+  row: TaskRow & { pullRequestState?: string | null },
+): Task {
   return Task.parse({
     ...row,
+    ...splitDraft(row.pullRequestState),
     identifier: `${row.key}-${row.number}`,
     isBlocked: blockedState(row.statusType, row.waitsOnBlocker),
     childCounts: { ...noChildren, ...row.childCounts },
@@ -1246,7 +1258,8 @@ export async function followStages(
     const statusId = statusForStage(before.task, last, stage, chosen, statuses);
     if (!statusId) continue;
     const by = await systemWriter(tx);
-    const extra = { movedBy: link.url };
+    const { url, stage: at } = link;
+    const extra = { movedBy: { from: url, to: url, stage: at } };
     events.push(
       ...(await writeTaskOrThrow(
         tx,
@@ -1477,6 +1490,14 @@ function sortKeyOf(
         keyOf: (row) => (row.priority === 0 ? 5 : row.priority),
         param: (key) => sql`${key}::integer`,
       };
+    case "priorityDueOn":
+      return {
+        expression: sql`((CASE WHEN ${task.priority} = 0 THEN '5' ELSE ${task.priority}::text END) || CASE WHEN ${task.dueOn} IS NULL THEN '1' ELSE '0' || to_char(${task.dueOn}::timestamp, 'YYYY-MM-DD') END) COLLATE "C"`,
+        cursorKey: z.string().regex(/^[1-5](?:1|0\d{4}-\d{2}-\d{2})$/),
+        keyOf: (row) =>
+          `${row.priority === 0 ? 5 : row.priority}${row.dueOn === null ? "1" : `0${row.dueOn}`}`,
+        param: (key) => sql`${key}::text COLLATE "C"`,
+      };
     case "myActivityAt":
       return (
         activity && instantKey(sql`${activity.at}`, (row) => row.myActivityAt)
@@ -1495,6 +1516,7 @@ const TaskCursor = z.object({
   sort: z.string(),
   key: z.union([z.string(), z.number()]),
   id: TaskId,
+  view: TaskListPage.shape.view,
 });
 
 type CursorStart =
@@ -1505,6 +1527,7 @@ function decodeTaskCursor(
   cursor: string | undefined,
   sort: TaskSort,
   key: SortKey,
+  view: TaskListPage["view"],
 ): CursorStart {
   if (cursor === undefined) return { valid: true, after: null };
   const invalid: CursorStart = {
@@ -1513,7 +1536,8 @@ function decodeTaskCursor(
       {
         in: "query",
         pointer: "/cursor",
-        detail: "Unknown cursor, or a cursor of another sort.",
+        detail:
+          "Unknown cursor, or a cursor of another sort, view or version of the view.",
       },
     ],
   };
@@ -1525,12 +1549,11 @@ function decodeTaskCursor(
   }
   const parsed = TaskCursor.safeParse(decoded);
   if (!parsed.success || parsed.data.sort !== sort) return invalid;
+  if (!isDeepStrictEqual(parsed.data.view, view)) return invalid;
   const after = key.cursorKey.safeParse(parsed.data.key);
   if (!after.success) return invalid;
   return { valid: true, after: { key: after.data, id: parsed.data.id } };
 }
-
-export type TaskPage = { data: ListedTask[]; nextCursor: string | null };
 
 function toListedTask(row: ListedRow): ListedTask {
   return row.myActivityAt === null
@@ -1569,19 +1592,21 @@ function linksTo(url: string): SQL {
 
 function searchCondition(q: string): SQL | undefined {
   const text = sql`${task.title} || ' ' || ${task.description}`;
-  const lowered = (value: SQL | string) =>
-    sql`lower((${value}) collate pg_c_utf8)`;
   const terms = q.split(/\s+/);
   const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
   const patterns = terms
     .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
     .join(" ");
+  const normalized = q.normalize("NFKC");
   const words = sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`;
-  const identifier = TaskIdentifier.safeParse(q);
+  const identifier = TaskIdentifier.safeParse(normalized);
   return or(
     wholeWords
       ? undefined
-      : sql`${lowered(text)} like all (string_to_array(${lowered(patterns)}, ' '))`,
+      : sql`${task.searchText} like all (string_to_array(lower((${patterns}) collate pg_c_utf8), ' '))`,
+    wholeWords || normalized === q
+      ? undefined
+      : sql`(normalize(${q}, NFKC) <> ${q} and ${task.searchText} like all (string_to_array('%' || regexp_replace(replace(replace(replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '\\s+', '% %', 'g') || '%', ' ')))`,
     wholeWords
       ? words
       : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
@@ -1594,12 +1619,88 @@ function descendantsOf(ancestorId: TaskId): SQL {
   return sql`(WITH RECURSIVE subtree(id) AS (SELECT id FROM ${task} WHERE parent_id = ${ancestorId} UNION SELECT below.id FROM ${task} AS below JOIN subtree ON below.parent_id = subtree.id) SELECT id FROM subtree)`;
 }
 
-export function listTasks(db: Database, caller: Caller, query: TaskListQuery) {
-  if (query.outcome === undefined) return taskPage(db, caller, query);
+const startingTypes: Record<TeamViewType, readonly StatusType[]> = {
+  allTasks: StatusType.options,
+  activeTasks: ["unstarted", "started"],
+  backlog: ["triage", "backlog"],
+};
+
+function meets(
+  db: Queryable,
+  condition: ViewFilter[number],
+  me: ActorId,
+  today: string,
+): SQL {
+  switch (condition.field) {
+    case "status":
+      return inArray(task.statusId, condition.values);
+    case "assignee":
+      return inArray(
+        sql`coalesce(${task.assigneeId}::text, 'none')`,
+        condition.values.map((value) => (value === "me" ? me : value)),
+      );
+    case "priority":
+      return inArray(task.priority, condition.values.map(Number));
+    case "label": {
+      const ids = condition.values.flatMap((value) =>
+        value === "none" ? [] : [value],
+      );
+      const labelled = db.select({ id: taskLabel.taskId }).from(taskLabel);
+      return or(
+        inArray(task.id, labelled.where(inArray(taskLabel.labelId, ids))),
+        ids.length < condition.values.length
+          ? notExists(
+              db
+                .select({ found: sql`1` })
+                .from(taskLabel)
+                .where(eq(taskLabel.taskId, task.id)),
+            )
+          : undefined,
+      ) as SQL;
+    }
+    case "due": {
+      const day = sql`${today}::date`;
+      return inArray(
+        sql`case when ${task.dueOn} is null then 'none' when ${inArray(status.type, resolvedTypes)} or ${task.dueOn} > ${day} + 7 then 'later' when ${task.dueOn} < ${day} then 'overdue' else 'soon' end`,
+        condition.values,
+      );
+    }
+  }
+}
+
+async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
+  const [view] = await readableView(db, caller, id);
+  if (!view) return { problem: "not-found" } as const;
+  const filter = ViewFilter.safeParse(view.filter);
+  if (!filter.success) return { problem: "view-filter-unsupported" } as const;
+  const { timeZone } = view;
+  const today = now.toLocaleDateString("sv-SE", { timeZone });
+  const conditions = filter.data.map((condition) => {
+    const met = meets(db, condition, caller.actor.id, today);
+    return condition.operator === "is" ? met : not(met);
+  });
+  return {
+    shown: { id: view.id, version: view.version },
+    matching: and(
+      eq(task.projectId, view.projectId),
+      inArray(status.type, startingTypes[view.viewType]),
+      ...conditions,
+    ),
+  };
+}
+
+export function listTasks(
+  db: Database,
+  caller: Caller,
+  query: TaskListQuery,
+  now: Date,
+) {
+  if (query.outcome === undefined && query.view === undefined)
+    return taskPage(db, caller, query, now);
   return db.transaction(async (tx) => {
     const current = await callerInSnapshot(tx, caller);
     if (!current) return { problem: "not-found" } as const;
-    return taskPage(tx, current, query);
+    return taskPage(tx, current, query, now);
   }, readSnapshot);
 }
 
@@ -1607,11 +1708,14 @@ async function taskPage(
   db: Queryable,
   caller: Caller,
   query: TaskListQuery,
+  now: Date,
 ): Promise<
-  | TaskPage
-  | { problem: "not-found" }
+  | TaskListPage
+  | { problem: "not-found" | "view-filter-unsupported" }
   | { problem: "validation"; errors: ValidationIssue[] }
 > {
+  const view = query.view && (await readView(db, caller, query.view, now));
+  if (view?.problem) return { problem: view.problem };
   const reader = caller.actor;
   const activity =
     query.activity === undefined ? null : myActivity(db, reader.id);
@@ -1629,7 +1733,7 @@ async function taskPage(
     };
   }
   const { descending, key } = sorted;
-  const start = decodeTaskCursor(query.cursor, query.sort, key);
+  const start = decodeTaskCursor(query.cursor, query.sort, key, view?.shown);
   if (!start.valid) return { problem: "validation", errors: start.errors };
   const named = await locateNamedTasks(db, caller, {
     parent: query.parent,
@@ -1679,6 +1783,7 @@ async function taskPage(
     .where(
       and(
         visibleTo(caller),
+        view?.matching,
         inProject,
         inOutcome,
         named.parent === undefined
@@ -1710,7 +1815,12 @@ async function taskPage(
           : sql`${isBlockedColumn} = ${query.blocked}`,
         query.pullRequestState === undefined
           ? undefined
-          : eq(pullRequestState, query.pullRequestState),
+          : inArray(
+              pullRequestState,
+              query.pullRequestState === "open"
+                ? ["open", "draft"]
+                : [query.pullRequestState],
+            ),
         query.pullRequest === undefined
           ? undefined
           : linksTo(query.pullRequest),
@@ -1798,8 +1908,10 @@ async function taskPage(
               sort: query.sort,
               key: key.keyOf(last),
               id: last.id,
+              view: view?.shown,
             }),
           ).toString("base64url")
         : null,
+    ...(view && { view: view.shown }),
   };
 }

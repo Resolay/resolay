@@ -35,9 +35,9 @@ describe("offlineRuleFor", () => {
 
   test.each([
     "/api/v1/projects?limit=200",
-    "/api/v1/tasks?holder=me&open=true&sort=priority&limit=200",
-    "/api/v1/tasks?holder=me&open=true&sort=priority&limit=200&cursor=abc",
-    "/api/v1/tasks?holder=me&sort=-updatedAt&limit=200",
+    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
+    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
+    "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
     "/api/v1/notifications?includeSnoozed=true&limit=200",
     "/api/v1/notifications?unreadOnly=true&limit=200",
     "/api/v1/actors?limit=200",
@@ -127,8 +127,10 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
     "/api/v1/tasks?activity=me&sort=-myActivityAt&limit=200",
-    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
-    "/api/v1/tasks?delegate=me&open=true&sort=priority&limit=200",
+    "/api/v1/tasks?assignee=0190f6a0-0000-7000-8000-00000000000a&limit=200",
+    "/api/v1/tasks?view=0190f6a0-0000-7000-8000-00000000000b",
+    "/api/v1/tasks?view=0190f6a0-0000-7000-8000-00000000000b&assignee=me",
+    "/api/v1/tasks?delegate=me&view=0190f6a0-0000-7000-8000-00000000000b",
   ])(
     "the task list %s is not saved, because only the Assigned list of My tasks is offline",
     (path) => {

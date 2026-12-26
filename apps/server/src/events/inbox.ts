@@ -1,5 +1,5 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
-import { and, asc, gt, inArray, lte, max, sql } from "drizzle-orm";
+import { and, asc, gt, lte, max, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
 import { archivedNow, updateInIdOrder } from "../db/notifications.ts";
 import {
@@ -176,14 +176,11 @@ async function archivePastCap(
 ): Promise<void> {
   await updateInIdOrder(
     tx,
-    inArray(
-      notification.id,
-      sql`(SELECT id FROM (
+    sql`${notification.archivedAt} IS NULL AND ${notification.id} IN (SELECT id FROM (
           SELECT n.id, row_number() OVER (PARTITION BY n.user_id ORDER BY n.event_seq DESC) AS newer
           FROM ${notification} n
           WHERE n.user_id IN ${userIds} AND n.archived_at IS NULL
         ) ranked WHERE ranked.newer > ${inboxCap})`,
-    ),
     archivedNow,
   );
 }

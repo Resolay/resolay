@@ -250,6 +250,7 @@ export async function projectFor(
       and(
         eq(projectMember.projectId, project.id),
         eq(projectMember.actorId, reader.actor.id),
+        held && inArray(projectMember.projectId, held),
       ),
     )
     .where(where);

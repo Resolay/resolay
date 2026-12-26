@@ -4,6 +4,7 @@ import {
   type Project,
 } from "@resolay/schema";
 import {
+  QueryObserver,
   useMutation,
   useQuery,
   useQueryClient,
@@ -36,6 +37,7 @@ import {
   unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
+import { changesQuery } from "../follow-changes.ts";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
@@ -67,6 +69,7 @@ export function AppShell() {
   const queryClient = useQueryClient();
   useEffect(() => {
     void renewPushAtStart(queryClient);
+    return new QueryObserver(queryClient, changesQuery).subscribe(() => {});
   }, [queryClient]);
   const inSettings =
     useMatch({
