@@ -410,6 +410,47 @@ test.describe("on a touch screen", () => {
   });
 });
 
+test("the closed menu of a row returns the focus to the row, but not after a key has moved it", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Order the desks");
+  await assign("Paint the wall");
+  await untilInbox(reader, [
+    { title: "Paint the wall", type: "taskAssignedToYou" },
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  const row = await openInbox(page, reader);
+  const actions = page.getByRole("button", {
+    name: "Actions for Order the desks",
+  });
+  const menu = page.getByRole("menu");
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row("Order the desks")).toBeFocused();
+
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  const between = await page.evaluate<string[]>(`(async () => {
+    const press = (key) =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    press("Escape");
+    for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+    const before = document.activeElement.tagName;
+    press("j");
+    const after = document.activeElement.tagName;
+    await new Promise((done) => setTimeout(done));
+    return [before, after];
+  })()`);
+  expect(between).toEqual(["BODY", "A"]);
+  await expect(row("Paint the wall")).toBeFocused();
+});
+
 test("by key the actions open from the row's button, and Undo gives a snoozed row in Other back its snooze after an archive", async ({
   page,
 }) => {
@@ -516,9 +557,19 @@ test.describe("while the server's answer to an Undo is held back", () => {
     const status = page.getByRole("status").filter({ has: undo });
     await expect(status).toContainText("Forbidden");
     await expect(row("Order the desks")).toHaveCount(0);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(restore, async (route) => {
+      await held;
+      await route.fulfill({ status: 403, json: {} });
+    });
     await undo.click();
-    await expect(status).toContainText("Forbidden");
+    await expect(undo).toBeDisabled();
+    answer();
     await expect(undo).toBeEnabled();
+    await expect(status).toContainText("Forbidden");
     await page.clock.fastForward(8_001);
     await expect(undo).toHaveCount(0);
     await page.unroute(restore);
