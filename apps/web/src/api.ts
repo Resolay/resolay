@@ -78,6 +78,7 @@ import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import {
   infiniteQueryOptions,
   type QueryClient,
+  type QueryFunctionContext,
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
@@ -383,27 +384,31 @@ const clientFor = (understands: (answer: unknown) => boolean) =>
     },
   });
 
-const readAgain = {
+const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
+  queryFn: async (context: QueryFunctionContext) => {
+    if (!navigator.onLine) throw new TypeError("Failed to fetch");
+    return read(context);
+  },
   refetchInterval: () => (navigator.onLine ? 30_000 : false),
-  refetchOnReconnect: "always",
-} as const;
+  refetchOnReconnect: "always" as const,
+});
 
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({
     queryKey: ["views", "of", team ?? null],
-    queryFn: ({ signal }) =>
+    ...readAgain(({ signal }) =>
       clientFor(isKnownList).requestAll(listViewsRoute, {
         query: { team, limit: 200 },
         signal,
       }),
-    ...readAgain,
+    ),
   });
 }
 
 export function viewQuery(id: string) {
   return queryOptions({
     queryKey: ["views", id],
-    queryFn: async ({ signal }) => {
+    ...readAgain(async ({ signal }) => {
       try {
         const client = clientFor(isKnownView);
         return await client.request(getViewRoute, { params: { id }, signal });
@@ -412,8 +417,7 @@ export function viewQuery(id: string) {
           return null;
         throw error;
       }
-    },
-    ...readAgain,
+    }),
   });
 }
 
