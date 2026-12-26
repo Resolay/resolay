@@ -36,6 +36,7 @@ import {
   payloadKey,
   people,
   projectId,
+  standingFixture,
   statusId,
   system,
   targets,
@@ -145,7 +146,7 @@ export async function domainCases() {
             if (member >= 2) members.add(actorIds[2]);
             const writePatch = (request: TaskPatch) =>
               applyTaskPatch(
-                { kind: "update", task },
+                { kind: "update", task, standing: standingFixture },
                 request,
                 departure ? system : human,
                 members,
@@ -342,7 +343,7 @@ export async function domainCases() {
           for (const line of lines) {
             const task = { ...node(tasks[from]).task, parentId: idOf(current) };
             const result = applyTaskPatch(
-              { kind: "update", task },
+              { kind: "update", task, standing: standingFixture },
               { parentId: idOf(to) },
               human,
               new Set(),

@@ -284,6 +284,8 @@ export function createMcpServer(
     priority,
     dueOn,
     isBlocked,
+    holderSince,
+    isWaiting,
     myActivityAt,
   }: ListedTask) => ({
     identifier,
@@ -292,6 +294,8 @@ export function createMcpServer(
     priority,
     dueOn,
     isBlocked,
+    holderSince,
+    isWaiting,
     ...(myActivityAt !== undefined ? { myActivityAt } : {}),
   });
 
@@ -302,19 +306,21 @@ export function createMcpServer(
       inputSchema: TaskListInput.extend({
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
+        waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return only identifier, title, statusId, priority, dueOn, and isBlocked for each task, plus myActivityAt when activity is set.",
+          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set.",
         ),
       }),
     },
-    ({ open, blocked, archived, compact, ...query }) =>
+    ({ open, blocked, waiting, archived, compact, ...query }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
             ...query,
             open: flag(open),
             blocked: flag(blocked),
+            waiting: flag(waiting),
             archived: flag(archived),
           },
         });
