@@ -959,7 +959,7 @@ async function twoTeams() {
 async function visit(page: Page, name: string) {
   await page
     .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name })
+    .getByRole("link", { name, exact: true })
     .click();
   await expect(
     page.getByRole("heading", { level: 1, name, exact: true }),
