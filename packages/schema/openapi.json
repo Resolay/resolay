@@ -7078,6 +7078,10 @@
           "lastSeq": {
             "type": "integer",
             "minimum": 0
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it."
           }
         },
         "required": [
@@ -26552,6 +26556,21 @@
             },
             "required": false,
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "false",
+              "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again."
+            },
+            "required": false,
+            "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again.",
+            "name": "changesOnly",
             "in": "query"
           }
         ],

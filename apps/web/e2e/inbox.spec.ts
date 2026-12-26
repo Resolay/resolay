@@ -7,7 +7,7 @@ import {
   page as pageOf,
   updateTaskRoute,
 } from "@resolay/schema";
-import { answered } from "./api.ts";
+import { answered, stopFollowingChanges } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -632,57 +632,93 @@ test("an address such as /inbox?tab=priority marks the shown tab as current", as
   await expect(priority).not.toHaveAttribute("aria-current");
 });
 
-test("on an open Inbox page, the next light poll updates both counts after a new notification and leaves the list alone when nothing changed", async ({
-  page,
-}) => {
-  const { reader, assign, commentOnTaskOfReader } = await setUp();
-  await assign("Sign the lease");
-  await untilInbox(reader, [
-    { title: "Sign the lease", type: "taskAssignedToYou" },
-  ]);
+test.describe("while the test can answer the page's requests", () => {
+  test.use({ serviceWorkers: "block" });
 
-  let listReads = 0;
-  page.on("request", (request) => {
-    if (
-      request.method() === "GET" &&
-      request.url().includes("/api/v1/notifications?includeSnoozed=true")
-    ) {
-      listReads++;
-    }
+  test("on an open Inbox page, the light poll and the question for changes each update both counts after a new notification and leave the list alone when nothing changed", async ({
+    page,
+  }) => {
+    const { reader, assign, commentOnTaskOfReader } = await setUp();
+    await assign("Sign the lease");
+    await untilInbox(reader, [
+      { title: "Sign the lease", type: "taskAssignedToYou" },
+    ]);
+
+    let listReads = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "GET" &&
+        request.url().includes("/api/v1/notifications?includeSnoozed=true")
+      ) {
+        listReads++;
+      }
+    });
+
+    await page.clock.install();
+    await openInbox(page, reader);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const tabs = page.getByRole("navigation", { name: "Inbox" });
+    const priority = tabs.getByRole("link", { name: /^Priority/ });
+    const other = tabs.getByRole("link", { name: /^Other/ });
+    await expect(
+      nav.getByRole("link", { name: "Inbox 1 unread" }),
+    ).toBeVisible();
+    await expect(priority).toHaveAccessibleName("Priority 1 unread");
+    await expect(other).toHaveAccessibleName("Other");
+    const readsAfterTheNextQuestions = () =>
+      expect.poll(async () => {
+        await page.clock.fastForward(5_000);
+        return listReads;
+      });
+    await readsAfterTheNextQuestions().toBe(2);
+    const readsAfterOpen = listReads;
+    const followAgain = await stopFollowingChanges(page);
+
+    const unchangedPoll = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        response.url().includes("/api/v1/notifications?unreadOnly=true"),
+    );
+    await page.clock.fastForward(30_000);
+    expect((await unchangedPoll).status()).toBe(200);
+    expect(listReads).toBe(readsAfterOpen);
+
+    await commentOnTaskOfReader("Paint the lobby");
+    await untilInbox(reader, [
+      { title: "Paint the lobby", type: "taskNewComment" },
+      { title: "Sign the lease", type: "taskAssignedToYou" },
+    ]);
+
+    await page.clock.fastForward(30_000);
+
+    await expect(
+      nav.getByRole("link", { name: "Inbox 2 unread" }),
+    ).toBeVisible();
+    await expect(priority).toHaveAccessibleName("Priority 1 unread");
+    await expect(other).toHaveAccessibleName("Other 1 unread");
+    expect(listReads).toBe(readsAfterOpen + 1);
+
+    const nextAnswer = async () => {
+      const answer = page.waitForResponse(/changesOnly=true/);
+      await page.clock.fastForward(5_000);
+      return (await answer).json();
+    };
+    await followAgain();
+    await readsAfterTheNextQuestions().toBe(readsAfterOpen + 3);
+    expect(await nextAnswer()).toMatchObject({ changed: false });
+    expect(await nextAnswer()).toMatchObject({ changed: false });
+    expect(listReads).toBe(readsAfterOpen + 3);
+
+    await commentOnTaskOfReader("Sweep the stairs");
+    await expect
+      .poll(async () => (await inboxOf(reader)).length, { timeout: 15_000 })
+      .toBe(3);
+    await page.clock.fastForward(5_000);
+    await expect(other).toHaveAccessibleName("Other 2 unread");
+    await expect(
+      nav.getByRole("link", { name: "Inbox 3 unread" }),
+    ).toBeVisible();
   });
-
-  await page.clock.install();
-  await openInbox(page, reader);
-  const nav = page.getByRole("navigation", { name: "Main" });
-  const tabs = page.getByRole("navigation", { name: "Inbox" });
-  const priority = tabs.getByRole("link", { name: /^Priority/ });
-  const other = tabs.getByRole("link", { name: /^Other/ });
-  await expect(nav.getByRole("link", { name: "Inbox 1 unread" })).toBeVisible();
-  await expect(priority).toHaveAccessibleName("Priority 1 unread");
-  await expect(other).toHaveAccessibleName("Other");
-  const readsAfterOpen = listReads;
-
-  const unchangedPoll = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      response.url().includes("/api/v1/notifications?unreadOnly=true"),
-  );
-  await page.clock.fastForward(30_000);
-  expect((await unchangedPoll).status()).toBe(200);
-  expect(listReads).toBe(readsAfterOpen);
-
-  await commentOnTaskOfReader("Paint the lobby");
-  await untilInbox(reader, [
-    { title: "Paint the lobby", type: "taskNewComment" },
-    { title: "Sign the lease", type: "taskAssignedToYou" },
-  ]);
-
-  await page.clock.fastForward(30_000);
-
-  await expect(nav.getByRole("link", { name: "Inbox 2 unread" })).toBeVisible();
-  await expect(priority).toHaveAccessibleName("Priority 1 unread");
-  await expect(other).toHaveAccessibleName("Other 1 unread");
-  expect(listReads).toBe(readsAfterOpen + 1);
 });
 
 test.describe("while the server's answer names no tab", () => {
