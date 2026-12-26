@@ -46,6 +46,9 @@ const web = "https://github.com/acme/web/pull/7";
 const sha = (letter: string) => letter.repeat(40);
 const repositoryPath =
   /^\/repos\/([^/]+)\/([^/]+)\/(pulls|commits)\/([^/?]+)(?:\/([a-z-]+))?/;
+const reviewLogin = (user: number) => `reviewer-${user}-who-stays-on-github`;
+const permissionPath = (user: number) =>
+  `/repos/acme/web/collaborators/${reviewLogin(user)}/permission`;
 
 type Review = { user: number; state: string; association?: string };
 type Run = { status: string; conclusion: string | null };
@@ -102,7 +105,7 @@ function bodyOf(pull: HostedPull, repositoryId: number, part: string) {
   }
   if (part === "reviews") {
     return pull.reviews.map(({ user, state, association = "MEMBER" }) => ({
-      user: { id: user, login: "reviewer-who-stays-on-github" },
+      user: { id: user, login: reviewLogin(user) },
       state,
       author_association: association,
       body: "A review comment that stays on GitHub",
@@ -435,6 +438,92 @@ test.each([
     expect(await detailsOf(setup, task)).toMatchObject(expected);
   },
 );
+
+test.each([
+  ["CONTRIBUTOR", "write", "custom-role"],
+  ["NONE", "admin", "admin"],
+])(
+  "an approval reported as %s counts with repository permission %s",
+  async (association, permission, role_name) => {
+    const setup = await readerWithGitHub();
+    const { github } = setup.hosted;
+    const answer = github.answer;
+    github.answer = (request) =>
+      request.path === permissionPath(1)
+        ? { status: 200, body: { permission, role_name } }
+        : answer(request);
+    setup.change({
+      reviews: [
+        { user: 1, state: "CHANGES_REQUESTED", association },
+        { ...approved, association },
+        { user: 2, state: "COMMENTED", association },
+      ],
+    });
+
+    const task = await readOnce(setup);
+
+    expect(await detailsOf(setup, task)).toMatchObject({ review: "approved" });
+    expect(
+      github.requests.filter(({ path }) => path.endsWith("/permission")),
+    ).toMatchObject([
+      {
+        path: permissionPath(1),
+        grant: {
+          repository_ids: [42],
+          permissions: {
+            metadata: "read",
+            pull_requests: "read",
+            checks: "read",
+            statuses: "read",
+          },
+        },
+      },
+    ]);
+  },
+);
+
+test("read access and a refused permission lookup leave the usual review and check results", async () => {
+  const setup = await readerWithGitHub();
+  const { github } = setup.hosted;
+  const answer = github.answer;
+  let refused = true;
+  github.answer = (request) => {
+    if (request.path === permissionPath(1)) {
+      return { status: 200, body: { permission: "read", role_name: "triage" } };
+    }
+    if (request.path === permissionPath(2)) {
+      return refused
+        ? { status: 403, body: { message: "Forbidden" } }
+        : { status: 200, body: { permission: "write", role_name: "maintain" } };
+    }
+    return answer(request);
+  };
+  const task = await readOnce(setup);
+  setup.change({
+    title: "Add export options",
+    requestedReviewers: 1,
+    runs: [passed],
+    reviews: [
+      { ...approved, association: "CONTRIBUTOR" },
+      { user: 2, state: "CHANGES_REQUESTED", association: "NONE" },
+      { user: 2, state: "APPROVED", association: "NONE" },
+    ],
+  });
+
+  expect(await setup.read()).toBe(true);
+  expect(await detailsOf(setup, task)).toMatchObject({
+    title: "Add export options",
+    review: "requested",
+    checks: "passing",
+  });
+  refused = false;
+
+  expect(await setup.read()).toBe(true);
+  expect(await detailsOf(setup, task)).toMatchObject({ review: "approved" });
+  expect(
+    github.requests.filter(({ path }) => path === permissionPath(2)),
+  ).toHaveLength(2);
+});
 
 test.each([
   ["an open pull request is read again in 5 minutes", {}, 5],

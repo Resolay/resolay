@@ -57,23 +57,41 @@ const Pull = z
   }));
 
 const Review = z.object({
-  user: z.object({ id: z.number().int() }).nullable(),
+  user: z
+    .object({ id: z.number().int(), login: z.string().optional() })
+    .nullable(),
   state: z.string(),
   author_association: z.string(),
 });
 
-const Reviews = z.array(Review).transform((reviews): ReadValues => {
+const Reviews = z.array(Review);
+const WritePermission = z.object({ permission: z.enum(["write", "admin"]) });
+
+async function reviewValues(
+  reviews: z.infer<typeof Reviews>,
+  canWrite: (login: string) => Promise<boolean>,
+): Promise<ReadValues> {
+  if (reviews.length >= pageSize) return { reviewDecision: "none" };
+  const allowed = new Map<number, Promise<boolean>>();
+  const eligible = await Promise.all(
+    reviews.map(async ({ user, state, author_association: by }) => {
+      if (!user || !decides.test(state)) return null;
+      if (counted.test(by)) return { user, state };
+      if (!user.login) return null;
+      const permission = allowed.get(user.id) ?? canWrite(user.login);
+      allowed.set(user.id, permission);
+      return (await permission) ? { user, state } : null;
+    }),
+  );
   const newest = new Map<number, string>();
-  for (const { user, state, author_association: by } of reviews) {
-    if (user && decides.test(state) && counted.test(by)) {
-      newest.set(user.id, state);
-    }
+  for (const review of eligible) {
+    if (review) newest.set(review.user.id, review.state);
   }
-  const decisions = reviews.length < pageSize ? [...newest.values()] : [];
+  const decisions = [...newest.values()];
   const approved = decisions.includes("APPROVED") ? "approved" : "none";
   const changes = decisions.includes("CHANGES_REQUESTED");
   return { reviewDecision: changes ? "changesRequested" : approved };
-});
+}
 
 const Run = z.object({ status: z.string(), conclusion: z.string().nullable() });
 
@@ -199,12 +217,16 @@ export async function readDuePullRequest(
   const { githubId: repositoryId, owner, name } = repository;
   const etags: Record<string, string> = {};
   const refused: GitHubAnswer[] = [];
-  const ask = async <Schema extends z.ZodType>(at: string, schema: Schema) => {
+  const ask = async <Schema extends z.ZodType>(
+    at: string,
+    schema: Schema,
+    key = at,
+  ) => {
     if (refused.length > 0) return null;
-    const etag = row.etags[at] ?? null;
+    const etag = row.etags[key] ?? null;
     const path = `/repos/${owner}/${name}${at}`;
     const answer = await github({ path, etag });
-    etags[at] = (answer.kind === "answered" ? answer.etag : etag) ?? "";
+    etags[key] = (answer.kind === "answered" ? answer.etag : etag) ?? "";
     if (answer.kind === "unchanged") return null;
     const ok = answer.kind === "answered" && answer.status === 200;
     const parsed = schema.safeParse(ok ? answer.body : null);
@@ -220,13 +242,27 @@ export async function readDuePullRequest(
   if (first?.kind === "redirected" || code === 200) await listRepositories();
   const commit = `/commits/${pull?.headSha ?? row.headSha}`;
   const pages = `?per_page=${pageSize}`;
-  const reviews = await ask(`${pulls}/reviews${pages}`, Reviews);
+  const reviewKey = "reviewDecision";
+  const reviews = await ask(`${pulls}/reviews${pages}`, Reviews, reviewKey);
   const runs = await ask(`${commit}/check-runs${pages}`, CheckRuns);
   const status = await ask(`${commit}/status`, Status);
   const failed = refused.length > 0 && !missing;
+  const review =
+    reviews && !failed
+      ? await reviewValues(reviews, async (login) => {
+          delete etags[reviewKey];
+          const path = `/repos/${owner}/${name}/collaborators/${encodeURIComponent(login)}/permission`;
+          const answer = await github({ path });
+          return (
+            answer.kind === "answered" &&
+            answer.status === 200 &&
+            WritePermission.safeParse(answer.body).success
+          );
+        })
+      : null;
   const read = missing
     ? noDetails
-    : { ...pull, ...reviews, ...runs, ...status, etags };
+    : { ...pull, ...review, ...runs, ...status, etags };
   const { state = row.state, closedAt = row.closedAt } = read;
   const closed = closedAt?.getTime() ?? Date.now();
   const over = state === "merged" || closed < Date.now() - closedReadMs;
