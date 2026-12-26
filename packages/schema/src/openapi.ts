@@ -70,7 +70,7 @@ import {
   updateLabelRoute,
 } from "./labels.ts";
 import { mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
-import { meRoute } from "./me.ts";
+import { meRoute, updateMeRoute } from "./me.ts";
 import {
   archiveNotificationRoute,
   archiveReadNotificationsRoute,
@@ -323,6 +323,7 @@ export const contractRoutes = [
   samlLinkRoute,
   samlMetadataRoute,
   meRoute,
+  updateMeRoute,
   listTokensRoute,
   createTokenRoute,
   revokeTokenRoute,
