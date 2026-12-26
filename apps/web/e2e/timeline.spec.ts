@@ -361,6 +361,81 @@ test("from 768 px on, the columns at the right are at least as wide as in the li
   }
 });
 
+test("the bars and the days of all groups stand below each other at 1280 px, also beside full and empty columns, and names shorten before the axis", async ({
+  page,
+}) => {
+  const { key, mira, agent, status, task } = await seed();
+  const blocker = await task("Order new rope", { statusId: status("Backlog") });
+  const title =
+    "Repair the long ladder behind the old cider press before anybody climbs it again";
+  const full = await task(title, {
+    assigneeId: mira.user.id,
+    delegateId: agent.id,
+    dueOn: `${new Date().getUTCFullYear() + 1}-12-31`,
+    blockedBy: [blocker.id],
+    pullRequests: [{ url: "https://github.com/example/orchard/pull/1" }],
+  });
+  const bare = await task("Paint the gate", { statusId: status("Todo") });
+  const rows = [blocker, full, bare];
+  await answerSpans(
+    page,
+    rows.map((task) => ({ task, holdings: [[45 * 24, null]] })),
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page, mira.credentials);
+  await showTimeline(page, key);
+  const marks = main(page).locator("li[aria-hidden]");
+  await expect(marks).toHaveCount(3);
+  for (const grouping of ["Status", "Assignee"]) {
+    if (grouping === "Assignee") {
+      await page.getByRole("button", { name: "Display options" }).click();
+      await page
+        .getByRole("group", { name: "Grouping" })
+        .getByRole("menuitemradio", { name: grouping })
+        .click();
+      await page.keyboard.press("Escape");
+      await expect(marks).toHaveCount(2);
+    }
+    const edges = await Promise.all(
+      rows.map((row) =>
+        bars(page, row).evaluate((bar) => {
+          const { left, right } = bar.getBoundingClientRect();
+          return [Math.round(left), Math.round(right)];
+        }),
+      ),
+    );
+    expect(edges[1]).toEqual(edges[0]);
+    expect(edges[2]).toEqual(edges[0]);
+    const days = await marks.evaluateAll((all) =>
+      all.map((group) =>
+        [...group.querySelectorAll("span span")].map((mark) =>
+          Math.round(mark.getBoundingClientRect().right),
+        ),
+      ),
+    );
+    for (const group of days) expect(group).toEqual(days[0]);
+    expect(
+      await item(page, full).evaluate((li) => {
+        const axis = li.querySelector("a[aria-hidden]");
+        const name = li.querySelector("[id$=holder] > :last-child");
+        const title = li.querySelector("a[data-row]");
+        if (!axis || !name || !title) throw new Error("The row is not whole");
+        const start = axis.getBoundingClientRect().left;
+        return {
+          clear: [...li.querySelectorAll("[id$=held], time, [id$=holder]")]
+            .map((part) => part.getBoundingClientRect())
+            .every(
+              ({ left, right }) =>
+                right <= start && left >= title.getBoundingClientRect().right,
+            ),
+          named: name.getBoundingClientRect().width >= 24,
+          titled: title.getBoundingClientRect().width >= 152,
+        };
+      }),
+    ).toEqual({ clear: true, named: true, titled: true });
+  }
+});
+
 test("Delegated to stands before the name as a whole or not at all, on the list and on the timeline", async ({
   page,
 }) => {

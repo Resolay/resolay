@@ -444,7 +444,7 @@ export function TaskPropertySummary({
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
         <span
-          className={`min-w-0 shrink-[99] truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "xl:max-w-20" : ""}`}
+          className={`min-w-0 shrink-[99] truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "xl:max-w-20 xl:shrink" : ""}`}
         >
           {status.name}
         </span>
@@ -483,7 +483,7 @@ export function TaskPropertySummary({
 function Holder({
   id,
   row: { task, delegatedToMe },
-  presentation: { fields, holder, axis },
+  presentation: { fields, holder },
   inRow = false,
 }: {
   id: string;
@@ -515,7 +515,7 @@ function Holder({
     <span
       id={id}
       title={`Delegated to ${name}`}
-      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 lg:max-w-56 ${axis ? "xl:max-w-44" : ""} ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
       <span className="order-2 shrink-0 whitespace-nowrap">Delegated to</span>
       <span className="order-1 grow basis-0.5 overflow-hidden whitespace-pre">
@@ -955,7 +955,7 @@ export function TaskList({
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
     <ul
-      className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(9.5rem,1fr)_max-content_minmax(8rem,40%)]" : ""}`}
+      className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(9.5rem,1fr)_minmax(0,max-content)_20.5rem]" : ""}`}
     >
       {presentation.axis && (
         <AxisMarks days={presentation.axis.days} className={rowPadding} />
