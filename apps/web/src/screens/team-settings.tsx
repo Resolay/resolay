@@ -436,7 +436,7 @@ function AddMember({
   );
 }
 
-const nameCell = "min-w-0 flex-1 max-md:basis-[calc(100%-2rem)]";
+const nameCell = "min-w-0 flex-1 max-md:basis-[calc(100%-2rem)] md:min-w-40";
 
 function NameInPlace({
   project,
@@ -447,7 +447,7 @@ function NameInPlace({
   name: string;
   write: (name: string) => Promise<unknown>;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [started, setStarted] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const messageId = useId();
@@ -455,17 +455,17 @@ function NameInPlace({
   const close = () => {
     const focused = document.activeElement === field.current;
     rename.reset();
-    flushSync(() => setEditing(false));
+    flushSync(() => setStarted(null));
     if (focused) trigger.current?.focus();
   };
   const save = (again: boolean) => {
     const text = field.current?.value.trim();
     if (rename.isPending) return;
-    if (!text || text === name) close();
+    if (!text || text === name || text === started) close();
     else if (again || text !== rename.variables)
       rename.mutate(text, { onSuccess: close });
   };
-  if (!editing)
+  if (started === null)
     return (
       <span className={`flex ${nameCell}`}>
         <button
@@ -474,7 +474,7 @@ function NameInPlace({
           aria-label={`Rename ${name}`}
           className="-mx-2 min-h-8 min-w-0 cursor-text truncate rounded-md px-2 text-left hover:bg-hover"
           onClick={() => {
-            flushSync(() => setEditing(true));
+            flushSync(() => setStarted(name));
             field.current?.select();
           }}
         >
@@ -491,7 +491,7 @@ function NameInPlace({
         aria-describedby={rename.isError ? messageId : undefined}
         maxLength={50}
         autoComplete="off"
-        defaultValue={name}
+        defaultValue={started}
         readOnly={rename.isPending}
         className="-mx-2 h-8 min-w-0 rounded-md border border-field-boundary bg-surface px-2 aria-invalid:border-danger"
         onBlur={() => save(false)}
@@ -786,6 +786,7 @@ function DeleteStatus({
 function Labels({ project }: { project: Project }) {
   const { data: groups } = useSuspenseQuery(labelGroupsQuery(project.key));
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const { data: me } = useSuspenseQuery(meQuery);
   const groupName = new Map(groups.map((group) => [group.id, group.name]));
   const createGroup = useSettingsWrite(project, (form: FormData) =>
     api.request(createLabelGroupRoute, {
@@ -819,17 +820,21 @@ function Labels({ project }: { project: Project }) {
                 className="size-2.5 rounded-full"
                 style={{ backgroundColor: label.color }}
               />
-              <NameInPlace
-                project={project}
-                name={label.name}
-                write={(name) =>
-                  api.request(updateLabelRoute, {
-                    params: { id: label.id },
-                    body: { name },
-                  })
-                }
-              />
-              <span className="mr-auto text-xs text-ink-muted">
+              {label.projectId !== null || me.role === "admin" ? (
+                <NameInPlace
+                  project={project}
+                  name={label.name}
+                  write={(name) =>
+                    api.request(updateLabelRoute, {
+                      params: { id: label.id },
+                      body: { name },
+                    })
+                  }
+                />
+              ) : (
+                <span className={nameCell}>{label.name}</span>
+              )}
+              <span className="mr-auto truncate text-xs text-ink-muted">
                 {label.groupId === null
                   ? "No group"
                   : groupName.get(label.groupId)}

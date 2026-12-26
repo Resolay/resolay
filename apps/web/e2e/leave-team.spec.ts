@@ -322,6 +322,49 @@ test("the dialog that removes a member says when no open task is assigned to the
   await hide(owner, team.key);
 });
 
+test("after a failed count, the dialog that removes a member opens again with the count under way and not with the old error", async ({
+  page,
+}) => {
+  const { owner, member, team } = await joinedTeam("private");
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings#members`);
+  const { displayName } = member.user;
+  const remove = page.getByRole("button", { name: `Remove ${displayName}` });
+  const dialog = page.getByRole("dialog");
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const count = dialog.getByRole("status");
+  await remove.click();
+  await expect(count).toContainText("No open tasks");
+  await cancel.click();
+
+  const openTasks = /\/api\/v1\/tasks\?.*open=true/;
+  await page.route(openTasks, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: problemMediaType,
+      json: { type: problemType("forbidden"), title: "Not now", status: 403 },
+    }),
+  );
+  await remove.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await cancel.click();
+
+  await page.unroute(openTasks);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(openTasks, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await remove.click();
+  await expect(count).toHaveText("Counting open tasks…");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  release();
+  await expect(count).toContainText("No open tasks");
+});
+
 test("at 390 pixels the New label and New status fields use the width of the form", async ({
   page,
 }) => {

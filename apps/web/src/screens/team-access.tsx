@@ -225,7 +225,7 @@ export function AssignedOpenTasks({
     ...openTasksQuery(project.key),
     ...readAgain,
   });
-  if (error) return <ErrorAlert error={error} />;
+  if (error && isFetchedAfterMount) return <ErrorAlert error={error} />;
   const count = data?.filter(
     ({ assigneeId }) => assigneeId === assignee.id,
   ).length;

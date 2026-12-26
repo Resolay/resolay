@@ -8,6 +8,7 @@ import {
   listLabelsRoute,
   listStatusesRoute,
   setProjectMemberRoute,
+  updateStatusRoute,
 } from "@resolay/schema";
 import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -191,7 +192,7 @@ test("a label may take the name of a label group", async ({ page }) => {
   await expect(nameOf(page, "Weight")).toBeFocused();
 });
 
-test("a workspace label is renamed by a workspace admin alone, and a name that a team label has is refused without changing that label", async ({
+test("a workspace label is plain text for a team owner and renamed by a workspace admin, and a name that a team label has is refused without changing that label", async ({
   page,
   browser,
 }) => {
@@ -204,12 +205,11 @@ test("a workspace label is renamed by a workspace admin alone, and a name that a
   try {
     await signIn(page, owner.credentials);
     await page.goto(`/teams/${team.key}/settings#labels`);
-    await nameOf(page, name).click();
-    await fieldOf(page, name).fill(`Common ${suffix}`);
-    await fieldOf(page, name).press("Enter");
-    await expect(page.getByRole("alert")).toHaveText(/\S/);
-    await expect(fieldOf(page, name)).toHaveValue(`Common ${suffix}`);
-    expect(await names()).toContain(name);
+    await expect(nameOf(page, `Fragile ${suffix}`)).toBeVisible();
+    await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: new RegExp(name) }),
+    ).toHaveCount(0);
 
     const asAdmin = await elsewhere.newPage();
     await signIn(asAdmin, admin);
@@ -266,3 +266,74 @@ test("a member who does not manage the team finds no name to change", async ({
   );
   await expect(page.getByRole("button", { name: /^Rename / })).toHaveCount(0);
 });
+
+test("at 768 pixels a long group name leaves room for the name of its label, also while it is edited", async ({
+  page,
+}) => {
+  const { owner, team } = await newTeam();
+  const projectId = team.id;
+  const group = await owner.api.request(createLabelGroupRoute, {
+    body: { name: "G".repeat(50), projectId },
+  });
+  const name = "L".repeat(50);
+  await owner.api.request(createLabelRoute, {
+    body: { name, color, projectId, groupId: group.id },
+  });
+  await page.setViewportSize({ width: 768, height: 844 });
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings#labels`);
+  const row = page.getByRole("listitem").filter({ hasText: group.name });
+  const remove = page.getByRole("button", { name: `Delete label ${name}` });
+  const rightEdge = async (of: typeof row) => {
+    const box = await of.boundingBox();
+    return box === null ? Number.NaN : box.x + box.width;
+  };
+  const fits = async (shown: typeof row) => {
+    expect((await shown.boundingBox())?.width).toBeGreaterThanOrEqual(160);
+    expect(await rightEdge(remove)).toBeLessThanOrEqual(await rightEdge(row));
+  };
+  await expect(nameOf(page, name)).toBeVisible();
+  await fits(nameOf(page, name));
+  await nameOf(page, name).click();
+  await expect(fieldOf(page, name)).toBeFocused();
+  await fits(fieldOf(page, name));
+});
+
+for (const typed of [false, true]) {
+  test(`a field opened before someone else renamed the status and left with ${typed ? "the old name typed again" : "nothing typed"} keeps their name`, async ({
+    page,
+  }) => {
+    const { owner, team, statuses, names } = await newTeam();
+    const todo = (await statuses()).find(({ name }) => name === "Todo");
+    if (!todo) throw new Error("A team starts with Todo");
+    await signIn(page, owner.credentials);
+    await page.goto(`/teams/${team.key}/settings#statuses`);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/v1/statuses/*", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const sent = renamesFrom(page);
+    await page.getByRole("button", { name: "Move Canceled up" }).click();
+    await nameOf(page, "Todo").click();
+    if (typed) {
+      await fieldOf(page, "Todo").fill("Up next");
+      await fieldOf(page, "Todo").fill("Todo");
+    }
+    await owner.api.request(updateStatusRoute, {
+      params: { id: todo.id },
+      body: { name: "Later" },
+    });
+    release();
+    await expect(fieldOf(page, "Later")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(nameOf(page, "Later")).toBeVisible();
+    await page.reload();
+    await expect(nameOf(page, "Later")).toBeVisible();
+    expect(sent).toHaveLength(1);
+    expect(await names()).toContain("Later");
+  });
+}
