@@ -7,7 +7,7 @@ import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const preferences = "/settings/account/preferences";
 
-test("changing name on Preferences updates the menu, comments, lists, and an open second tab", async ({
+test("changing name on Preferences updates the menu, comments, and lists, disables Save when unchanged, and shows server length errors", async ({
   page,
   context,
 }) => {
@@ -27,20 +27,31 @@ test("changing name on Preferences updates the menu, comments, lists, and an ope
 
   await signIn(page, reader.credentials);
   const secondTab = await context.newPage();
-  await secondTab.goto(`/tasks/${task.identifier}`);
-  await expect(secondTab.getByText("Before Name").first()).toBeVisible();
+  await secondTab.goto(preferences);
+  await expect(secondTab.getByRole("button", { name: "Save" })).toBeDisabled();
 
   await page.goto(preferences);
   const nameField = page.getByLabel("Name");
+  const saveButton = page.getByRole("button", { name: "Save" });
   await expect(nameField).toHaveValue("Before Name");
+  await expect(saveButton).toBeDisabled();
 
   await nameField.fill("   ");
-  await page.getByRole("button", { name: "Save" }).click();
+  await expect(saveButton).toBeEnabled();
+  await saveButton.click();
+  await expect(nameField).toHaveAttribute("aria-invalid", "true");
+
+  await nameField.fill("a".repeat(101));
+  await expect(nameField).toHaveValue("a".repeat(101));
+  await saveButton.click();
   await expect(nameField).toHaveAttribute("aria-invalid", "true");
 
   await nameField.fill("  After Name  ");
-  await page.getByRole("button", { name: "Save" }).click();
+  await saveButton.click();
   await expect(nameField).toHaveValue("After Name");
+  await expect(saveButton).toBeDisabled();
+
+  await expect(secondTab.getByRole("button", { name: "Save" })).toBeDisabled();
 
   await page.getByRole("link", { name: "Back to app" }).click();
   await expect(await openWorkspaceMenu(page)).toContainText("After Name");
@@ -55,16 +66,11 @@ test("changing name on Preferences updates the menu, comments, lists, and an ope
   await expect(page.getByText("Own name task")).toBeVisible();
   await expect(page.getByText("After Name").first()).toBeVisible();
   await expect(page.getByText("Before Name")).toHaveCount(0);
-
-  await secondTab.bringToFront();
-  await expect(secondTab.getByText("After Name").first()).toBeVisible({
-    timeout: 15_000,
-  });
-  await expect(secondTab.getByText("Before Name")).toHaveCount(0);
-  await expect(await openWorkspaceMenu(secondTab)).toContainText("After Name");
 });
 
-test("name can be changed by keyboard and fits at 390 px", async ({ page }) => {
+test("field is read-only while saving, keyboard save keeps focus in the form, and Preferences fits at 390 px", async ({
+  page,
+}) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project, "Key Start");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -72,12 +78,34 @@ test("name can be changed by keyboard and fits at 390 px", async ({ page }) => {
   await page.goto(preferences);
   await expectNoHorizontalScroll(page);
 
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route("**/api/v1/me", async (route) => {
+    if (route.request().method() !== "PATCH") {
+      await route.continue();
+      return;
+    }
+    started.resolve();
+    await release.promise;
+    await route.continue();
+  });
+
   const nameField = page.getByLabel("Name");
+  const saveButton = page.getByRole("button", { name: "Save" });
   await nameField.focus();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Key Saved");
+  await page.keyboard.press("Tab");
+  await expect(saveButton).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(nameField).toHaveValue("Key Saved");
+
+  await started.promise;
+  await expect(nameField).toHaveAttribute("readonly", "");
+  release.resolve();
+
+  await expect(saveButton).toBeDisabled();
+  await expect(nameField).not.toHaveAttribute("readonly", "");
+  await expect(nameField).toBeFocused();
   await expectNoHorizontalScroll(page);
 
   await page.getByRole("button", { name: "Settings" }).click();

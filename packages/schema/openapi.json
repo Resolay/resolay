@@ -16016,9 +16016,6 @@
         "operationId": "updateMe",
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "sessionCookie": []
           }
         ],
@@ -16064,7 +16061,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {

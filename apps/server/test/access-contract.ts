@@ -234,7 +234,7 @@ export const accessContract = defineAccessContract({
     publicAccess(200),
   ),
   getMe: operation("get /api/v1/me", read),
-  updateMe: operation("patch /api/v1/me", peopleWriteTasks),
+  updateMe: operation("patch /api/v1/me", sessionRead),
   listPersonalAccessTokens: operation("get /api/v1/me/tokens", peopleRead),
   createPersonalAccessToken: operation("post /api/v1/me/tokens", sessionRead),
   revokePersonalAccessToken: operation(

@@ -4,9 +4,9 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { useRef, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { actorsQuery, api, meQuery } from "../api.ts";
-import { fieldErrors, textOf } from "../forms.ts";
+import { fieldErrors } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -19,20 +19,23 @@ function subscribe(changed: () => void) {
 
 export function PreferencesScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
+  const [name, setName] = useState(me.displayName);
   const input = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
   const update = useMutation({
     mutationFn: (displayName: string) =>
       api.request(updateMeRoute, { body: { displayName } }),
     onSuccess: ({ displayName }) => {
-      if (input.current) input.current.value = displayName;
+      setName(displayName);
       queryClient.setQueryData(
         meQuery.queryKey,
         (current) => current && { ...current, displayName },
       );
       void queryClient.invalidateQueries({ queryKey: actorsQuery.queryKey });
+      input.current?.focus();
     },
   });
+  const unchanged = name === me.displayName;
   const error = fieldErrors(update.error).get("/displayName");
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
@@ -43,15 +46,17 @@ export function PreferencesScreen() {
         className="grid max-w-md gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          update.mutate(textOf(new FormData(event.currentTarget), "name"));
+          if (unchanged || update.isPending) return;
+          update.mutate(name);
         }}
       >
         <TextField
           ref={input}
           label="Name"
           name="name"
-          maxLength={100}
-          defaultValue={me.displayName}
+          readOnly={update.isPending}
+          value={name}
+          onChange={(event) => setName(event.currentTarget.value)}
           error={error}
         />
         {!error && <ErrorAlert error={update.error} />}
@@ -59,7 +64,8 @@ export function PreferencesScreen() {
           type="submit"
           variant="primary"
           className="justify-self-start"
-          disabled={update.isPending}
+          disabled={unchanged}
+          aria-disabled={update.isPending || undefined}
         >
           Save
         </Button>

@@ -8,8 +8,9 @@ import {
 } from "./actors.ts";
 import {
   authenticated,
-  humansOnlyResponse,
   missingScopeResponse,
+  sessionOnly,
+  sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
 import { validationResponse } from "./problem.ts";
@@ -77,7 +78,7 @@ export const updateMeRoute = createRoute({
   method: "patch",
   path: "/api/v1/me",
   operationId: "updateMe",
-  security: authenticated,
+  security: sessionOnly,
   request: {
     body: {
       required: true,
@@ -86,8 +87,8 @@ export const updateMeRoute = createRoute({
           schema: z
             .object({
               displayName: DisplayName.refine(
-                (s) => !/\p{Cc}/u.test(s),
-                "Display name cannot contain control characters.",
+                (s) => !/[\p{Cc}\u2028\u2029]/u.test(s),
+                "Display name cannot contain control characters or line separators.",
               ),
             })
             .openapi("UpdateMe"),
@@ -102,6 +103,6 @@ export const updateMeRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humansOnlyResponse,
+    403: sessionOnlyResponse,
   },
 });

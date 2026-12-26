@@ -7,7 +7,10 @@ import {
   User,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import { endSession } from "../src/auth/sessions.ts";
+import { lockUserAccount } from "../src/db/locks.ts";
 import { send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   addUser,
@@ -70,7 +73,7 @@ describe("PATCH /api/v1/me", () => {
     });
   });
 
-  test("rejects empty, too-long, and control-character names, and accepts max length", async () => {
+  test("rejects empty, too-long, control-character, and line/paragraph-separator names, and accepts max length", async () => {
     const workspace = await setUpWorkspace();
     const member = await addUser(workspace, "ada");
 
@@ -81,6 +84,8 @@ describe("PATCH /api/v1/me", () => {
       "Ada\nByron",
       "Ada\u0000Byron",
       "Ada\u007fByron",
+      "Ada\u2028Byron",
+      "Ada\u2029Byron",
     ]) {
       const res = await send(workspace.app, "PATCH", "/api/v1/me", {
         as: member.credentials,
@@ -130,7 +135,7 @@ describe("PATCH /api/v1/me", () => {
     expect(page(AuditEntry).parse(entries.body).data).toHaveLength(0);
   });
 
-  test("refuses agents, tokens without tasks:write, and suspended people, and allows a human token with tasks:write", async () => {
+  test("refuses agents, personal tokens, suspended people, and a session that ends while waiting on the account lock", async () => {
     const workspace = await setUpWorkspace();
     const member = await addUser(workspace, "ada");
 
@@ -145,39 +150,54 @@ describe("PATCH /api/v1/me", () => {
     });
     expect(byAgent.status).toBe(403);
     expect((byAgent.body as { type: string }).type).toBe(
-      problemType("humans-only"),
+      problemType("session-required"),
     );
 
-    const readOnly = await personalToken(workspace, member.credentials, [
-      "read",
-    ]);
-    const byReadOnly = await send(workspace.app, "PATCH", "/api/v1/me", {
-      as: readOnly,
-      body: { displayName: "Ada Read" },
-    });
-    expect(byReadOnly.status).toBe(403);
-    expect((byReadOnly.body as { type: string }).type).toBe(
-      problemType("forbidden"),
-    );
-
-    const writable = await personalToken(workspace, member.credentials, [
+    const token = await personalToken(workspace, member.credentials, [
       "read",
       "tasks:write",
     ]);
-    const byWritable = await send(workspace.app, "PATCH", "/api/v1/me", {
-      as: writable,
+    const byToken = await send(workspace.app, "PATCH", "/api/v1/me", {
+      as: token,
       body: { displayName: "Ada Token" },
     });
-    expect(byWritable.status).toBe(200);
-    expect(User.parse(byWritable.body).displayName).toBe("Ada Token");
+    expect(byToken.status).toBe(403);
+    expect((byToken.body as { type: string }).type).toBe(
+      problemType("session-required"),
+    );
 
-    await send(workspace.app, "PATCH", `/api/v1/users/${member.id}`, {
+    if (member.credentials.kind !== "session") {
+      throw new Error("Expected session credentials");
+    }
+    const { sessionId } = member.credentials;
+    const duringLogout = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, member.id, "change"),
+      request: () =>
+        send(workspace.app, "PATCH", "/api/v1/me", {
+          as: member.credentials,
+          body: { displayName: "Too Late" },
+        }),
+      beforeCommit: (tx) => endSession(tx, sessionId),
+    });
+    expect(duringLogout.status).toBe(401);
+    expect((duringLogout.body as { type: string }).type).toBe(
+      problemType("unauthenticated"),
+    );
+
+    const { rows } = await workspace.pool.query<{ display_name: string }>(
+      "SELECT display_name FROM actor WHERE id = $1",
+      [member.id],
+    );
+    expect(rows[0]?.display_name).toBe("ada");
+
+    const second = await addUser(workspace, "grace");
+    await send(workspace.app, "PATCH", `/api/v1/users/${second.id}`, {
       as: workspace.admin,
       body: { deactivated: true },
     });
     const bySuspended = await send(workspace.app, "PATCH", "/api/v1/me", {
-      as: member.credentials,
-      body: { displayName: "Ada Gone" },
+      as: second.credentials,
+      body: { displayName: "Grace Gone" },
     });
     expect(bySuspended.status).toBe(401);
     expect((bySuspended.body as { type: string }).type).toBe(
