@@ -320,9 +320,16 @@ for (const [where, first, middle, last] of [
       });
       await expect(entry(middle)).not.toBeChecked();
     }
-    await atOnce(page, ["End", "Home", "Enter"]);
+    const end = page.getByRole("menuitemcheckbox").last();
+    await expect(entry(first)).toBeFocused();
+    await atOnce(page, ["End", "Enter"]);
+    await expect(end).toBeFocused();
+    await expect(end).toBeChecked();
+    await expect(entry(first)).not.toBeChecked();
+    await atOnce(page, ["Home", "Enter"]);
     await expect(entry(first)).toBeFocused();
     await expect(entry(first)).toBeChecked();
+    await expect(end).toBeChecked();
   });
 }
 
