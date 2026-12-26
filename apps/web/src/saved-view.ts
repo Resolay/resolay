@@ -1,4 +1,5 @@
 import {
+  type CreateView,
   page,
   SavedView,
   type ViewCondition,
@@ -49,5 +50,24 @@ const KnownView = SavedView.extend({
 
 export const isKnownView = (at: unknown) => KnownView.safeParse(at).success;
 
+const parts = { version: true, filter: true, display: true } as const;
+const KnownDraft = KnownView.pick(parts).strict().optional();
+export type ViewDraft = Pick<CreateView, "filter" | "display"> &
+  Pick<SavedView, "version">;
+
+export const isKnownDraft = (at: unknown): at is ViewDraft | undefined =>
+  KnownDraft.safeParse(at).success;
+
 export const displayOf = ({ viewType, display }: SavedView) =>
   ({ ...displayViews[viewType].builtIn, ...display }) as Display;
+
+const comparable = (filter: readonly ViewCondition[]) =>
+  `${filter.map((c) => [c.field, c.operator, c.values.toSorted()].join()).toSorted()}`;
+
+export const sameFilter = (a: SavedView, b: SavedView | ViewDraft) =>
+  comparable(a.filter) === comparable(b.filter);
+
+export const isChanged = (view: SavedView, draft: ViewDraft) =>
+  !sameFilter(view, draft) ||
+  JSON.stringify(displayOf(view)) !==
+    JSON.stringify(displayOf({ ...view, ...draft }));

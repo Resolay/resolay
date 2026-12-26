@@ -24,11 +24,11 @@ const saveDelay = 500;
 export type DisplayOptions = {
   view: DisplayView;
   display: Display;
-  hasPersonal: boolean;
+  hasPersonal?: boolean;
   saved: boolean;
   change: <Key extends keyof Display>(key: Key, value: Display[Key]) => void;
-  setAsDefault: () => void;
-  resetToDefault: () => void;
+  setAsDefault?: () => void;
+  resetToDefault?: () => void;
 };
 
 export function useDisplayOptions(
