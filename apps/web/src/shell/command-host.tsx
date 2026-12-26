@@ -54,7 +54,7 @@ type Host = {
   openTeamCreate: () => void;
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
-  addComposeProject: (context: ComposeContext) => () => void;
+  addComposeProject: (context: () => ComposeContext) => () => void;
 };
 
 const HostContext = createContext<Host | null>(null);
@@ -79,9 +79,14 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
 
 export function useComposeProject(id?: ProjectId, start?: ComposeStart) {
   const { addComposeProject } = useCommandHost();
+  const latest = useRef(start);
+  useLayoutEffect(() => {
+    latest.current = start;
+  });
   useEffect(
-    () => id && addComposeProject({ projectId: id, start }),
-    [addComposeProject, id, start],
+    () =>
+      id && addComposeProject(() => ({ projectId: id, start: latest.current })),
+    [addComposeProject, id],
   );
 }
 
@@ -139,7 +144,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing>(dismissed);
   const pageCommands = useRef(new Set<PageCommands>());
-  const composeProjects = useRef(new Set<ComposeContext>());
+  const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
   const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
@@ -183,7 +188,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }
 
   function pageContext(): ComposeContext | null {
-    return [...composeProjects.current].at(-1) ?? null;
+    return [...composeProjects.current].at(-1)?.() ?? null;
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({

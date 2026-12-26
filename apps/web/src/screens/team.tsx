@@ -153,9 +153,10 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const status =
     viewType === "activeTasks" &&
     statuses.find(({ type }) => type === "unstarted");
+  const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
   const newTask: ComposeContext = {
     projectId: project.id,
-    ...(status && !start.statusId && { statusId: status.id }),
+    ...(status && !filterHasStatus && { statusId: status.id }),
     start,
   };
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);

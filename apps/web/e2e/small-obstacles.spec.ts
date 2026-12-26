@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   createLabelRoute,
   createOutcomeRoute,
@@ -10,7 +10,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
-import { propertyChip } from "./property-chips.ts";
+import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
@@ -237,7 +237,7 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   ).toBeVisible();
 });
 
-test("the command menu moves a task to another team", async ({ page }) => {
+test("the command menu opens Move to team", async ({ page }) => {
   const { api, me, newTask } = await team();
   const tag = randomBytes(3).toString("hex").toUpperCase();
   const target = await api.request(createProjectRoute, {
@@ -306,4 +306,216 @@ test("a long delegate wraps on the task page, with Hand back below it", async ({
     if (!words || !back) throw new Error("The delegate is not shown");
     expect(back.y >= words.y + words.height).toBe(below);
   }
+});
+
+test("an assignee chosen alone is a draft that a filter does not replace, and Discard ends it", async ({
+  page,
+}) => {
+  const { project, me, other } = await team();
+  await signIn(page, me.credentials);
+  const dialog = composer(page);
+  const assignee = propertyChip(dialog, "Assignee");
+  const shows = (name: string) =>
+    expect(assignee).toHaveAccessibleName(`Assignee: ${name}`);
+  await page.goto(`/teams/${project.key}?assignee=${me.user.id}&priority=1`);
+  await page.getByRole("button", { name: "Clear filters" }).first().click();
+  await expect(page).toHaveURL(new RegExp(`/teams/${project.key}$`));
+  await page.keyboard.press("c");
+  await chooseFromChip(assignee, other.user.displayName);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/assignee=/);
+  await page.keyboard.press("c");
+  await shows(other.user.displayName);
+  await expect(propertyChip(dialog, "Priority")).toHaveAccessibleName(
+    "Priority: No priority",
+  );
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("c");
+  await shows(me.user.displayName);
+});
+
+test("filter values that nobody edited go when the team of a new task changes, also in a reopened draft, and edited ones stay", async ({
+  page,
+}) => {
+  const { api, project, me } = await team();
+  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const target = await api.request(createProjectRoute, {
+    body: { key: `T${tag}`, name: `Press ${tag}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: target.key, actorId: me.user.id },
+    body: { role: "member" },
+  });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?assignee=${me.user.id}&priority=1`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const dialog = composer(page);
+  const chip = (name: "Assignee" | "Priority") => propertyChip(dialog, name);
+  for (const steps of ["at once", "reopened", "edited"]) {
+    await page.keyboard.press("c");
+    await expect(chip("Priority")).toHaveAccessibleName("Priority: Urgent");
+    await expect(chip("Assignee")).toHaveAccessibleName(
+      `Assignee: ${me.user.displayName}`,
+    );
+    if (steps === "reopened") {
+      await dialog.getByLabel("Title").fill("Oil the hinge");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await page.keyboard.press("c");
+      await expect(chip("Priority")).toHaveAccessibleName("Priority: Urgent");
+    }
+    if (steps === "edited") await chooseFromChip(chip("Priority"), "High");
+    await dialog.getByLabel("Team").selectOption(target.id);
+    await expect(chip("Priority")).toHaveAccessibleName(
+      `Priority: ${steps === "edited" ? "High" : "No priority"}`,
+    );
+    await expect(chip("Assignee")).toHaveAccessibleName(
+      "Assignee: No assignee",
+    );
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
+async function holdChange(page: Page, task: Task) {
+  const release = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    held.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  await linkOf(page, task).focus();
+  await page.keyboard.press("s");
+  await page.keyboard.type("Done");
+  await expect(page.locator('[role="menuitem"]:focus')).toHaveText("Done");
+  await page.keyboard.press("Enter");
+  await held.promise;
+  await expect(linkOf(page, task)).toBeFocused();
+  return () => release.resolve();
+}
+
+for (const leaving of ["wheel", "pointer", "PageDown"] as const)
+  test(`the page does not follow a change by key after the person left with ${leaving}`, async ({
+    page,
+  }) => {
+    const { project, me, status, newTask, newTasks } = await team();
+    await newTasks(30, { statusId: status("Todo").id });
+    const task = await newTask("Prune the quince");
+    await signIn(page, me.credentials);
+    await page.goto(`/teams/${project.key}`);
+    const release = await holdChange(page, task);
+    await page.evaluate(() =>
+      document.addEventListener("scrollend", () => {
+        document.body.dataset.scrolled = "";
+      }),
+    );
+    await page.mouse.move(1275, 300);
+    if (leaving === "wheel") await page.mouse.wheel(0, 300);
+    else if (leaving === "PageDown") await page.keyboard.press("PageDown");
+    else {
+      await page.evaluate(() =>
+        document.addEventListener("mousedown", (e) => e.preventDefault()),
+      );
+      await page.mouse.down();
+      await page.mouse.up();
+    }
+    if (leaving !== "pointer")
+      await expect(page.locator("body[data-scrolled]")).toBeAttached();
+    release();
+    await expect(
+      page
+        .getByRole("region", { name: "Done", exact: true })
+        .locator(`a[href="/tasks/${task.identifier}"]`),
+    ).toBeFocused();
+    await expect(linkOf(page, task)).not.toBeInViewport();
+  });
+
+test("at 768 pixels a crowded row gives up the words before the name of the delegate", async ({
+  page,
+}) => {
+  const { api, project, me, newTask } = await team();
+  const name = "Samantha Montgomery";
+  const holder = await newReader(api, project, name);
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Bug", color: "#cc2222" },
+  });
+  const task = await newTask("Mend the long ladder behind the old press", {
+    assigneeId: me.user.id,
+    delegateId: holder.user.id,
+    labelIds: [label.id],
+    dueOn: "2030-12-31",
+  });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const seen = (text: string) =>
+    itemOf(page, task)
+      .locator('[id$="holder"]')
+      .evaluate((box, text) => {
+        const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const node = texts.currentNode as Text;
+          const at = node.data.indexOf(text);
+          if (at < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + text.length);
+          const part = range.getBoundingClientRect();
+          const { left, right, top, bottom } = box.getBoundingClientRect();
+          return (
+            part.left >= left - 1 &&
+            part.right <= right + 1 &&
+            part.top >= top - 1 &&
+            part.bottom <= bottom + 1
+          );
+        }
+        return false;
+      }, text);
+  await page.setViewportSize({ width: 768, height: 600 });
+  await expect.poll(() => seen("Samantha")).toBe(true);
+  await expect.poll(() => seen("Delegated to")).toBe(false);
+  await expect(linkOf(page, task)).toHaveAccessibleDescription(
+    new RegExp(`Delegated to ${name}$`),
+  );
+  await expect(
+    itemOf(page, task).getByTitle(`Delegated to ${name}`),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await expect.poll(() => seen("Samantha")).toBe(true);
+  await expect.poll(() => seen("Delegated to")).toBe(true);
+});
+
+test("a status that the team does not have leaves New task in Active at its default", async ({
+  page,
+}) => {
+  const { project, me } = await team();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}/active?status=${randomUUID()}`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await expect(propertyChip(composer(page), "Status")).toHaveAccessibleName(
+    "Status: Todo",
+  );
+});
+
+test("Esc after F returns to the Filter button when the row is gone", async ({
+  page,
+}) => {
+  const { project, me, status, newTask, newTasks } = await team();
+  await newTasks(2);
+  const task = await newTask("Rake the path");
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?status=${status("Backlog").id}`);
+  const release = await holdChange(page, task);
+  await page.keyboard.press("f");
+  await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
+  release();
+  await expect(linkOf(page, task)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Filter", exact: true }),
+  ).toBeFocused();
 });

@@ -66,7 +66,6 @@ export type TaskWrite = {
   problem: string | null;
   followFocus: (task: ListedTask) => void;
   movedByKey: (task: ListedTask) => boolean;
-  noteInput: (event: { type: string }) => void;
 };
 
 function focusIsLost(): boolean {
@@ -142,9 +141,18 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   );
   const pressed = useRef(false);
   const keyed = useRef(new Map<string, number>());
-  const noteInput = ({ type }: { type: string }) => {
-    pressed.current = type === "keydown";
-  };
+  useEffect(() => {
+    const ended = new AbortController();
+    const options = { capture: true, passive: true, signal: ended.signal };
+    const note = (event: Event) => {
+      const key = event instanceof KeyboardEvent ? event.key : "";
+      pressed.current = key !== "";
+      if (/^($|Page|Home|End|Arrow| )/.test(key)) keyed.current = new Map();
+    };
+    for (const type of ["keydown", "pointerdown", "touchmove", "wheel"])
+      document.addEventListener(type, note, options);
+    return () => ended.abort();
+  }, []);
   const movedByKey = (t: ListedTask) => keyed.current.get(t.id) === t.version;
   const followingFocus = useRef<MutationObserver | null>(null);
   const followFocus = (task: ListedTask) => {
@@ -154,7 +162,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const change = async (tasks: ListedTask[], body: TaskChange) => {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
-    const byKey = pressed.current;
+    const byKey = pressed.current ? keyed.current : null;
     const fields = body === "archive" ? {} : body;
     const changed = new Set<string>();
     const reasons = new Set<string>();
@@ -170,7 +178,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const sent = Object.entries(saved).filter(([name]) => name in fields);
       const kept = { ...own, ...Object.fromEntries(sent) };
       written.current.set(task.id, { ...kept, version: saved.version });
-      if (byKey) keyed.current.set(task.id, saved.version);
+      byKey?.set(task.id, saved.version);
       changed.add(task.id);
       showSavedTask(queryClient, saved, session, task);
     };
@@ -194,7 +202,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (tasks[0] && session.isCurrent()) followFocus(tasks[0]);
     return changed;
   };
-  return { available, change, problem, followFocus, movedByKey, noteInput };
+  return { available, change, problem, followFocus, movedByKey };
 }
 
 const pickerTrigger =
@@ -401,13 +409,20 @@ function Holder({
       </span>
     );
   }
-  return task.delegateId === null ? null : (
+  if (task.delegateId === null) return null;
+  const name = delegatedToMe
+    ? "you"
+    : actorName(task.delegateId, "a former member");
+  return (
     <span
       id={id}
-      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      title={`Delegated to ${name}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
-      Delegated to{" "}
-      {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}
+      <span className="order-1 grow basis-16 overflow-hidden whitespace-pre">
+        Delegated to{" "}
+      </span>
+      <span className="max-w-full truncate">{name}</span>
     </span>
   );
 }
@@ -728,8 +743,6 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
     <div
       ref={listRef}
       data-selecting={selection.rows.length > 0 || undefined}
-      onKeyDownCapture={write.noteInput}
-      onPointerDownCapture={write.noteInput}
       className="mt-4 grid grid-cols-1 gap-6"
       style={
         {
@@ -831,8 +844,6 @@ export function TaskBoard({
   return (
     <div
       data-selecting={selection.rows.length > 0 || undefined}
-      onKeyDownCapture={write.noteInput}
-      onPointerDownCapture={write.noteInput}
       className="mt-4 grid grid-cols-1 gap-3"
     >
       {selection.rows.length === 0 && <WriteProblem write={write} />}

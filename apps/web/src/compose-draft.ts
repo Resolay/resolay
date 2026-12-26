@@ -24,6 +24,7 @@ export type ComposeDraft = {
   assigneeId: ActorId | null;
   labelIds: LabelId[];
   dueOn: string | null;
+  start?: ComposeStart | undefined;
 };
 
 export type ComposeStart = Partial<ComposeDraft>;
@@ -76,6 +77,7 @@ export function inProject(
   if (projectId === draft.projectId) return draft;
   return {
     ...draft,
+    start: undefined,
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,
     statusId: null,
