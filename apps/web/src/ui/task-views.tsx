@@ -1,5 +1,6 @@
 import type {
   ActorId,
+  Label,
   ListedTask,
   Status,
   StatusId,
@@ -22,7 +23,7 @@ import {
 import { captureSession, saveChange, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
-import { useActorNames } from "../names.ts";
+import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import type {
   CardDrop,
@@ -44,7 +45,7 @@ import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 
 export type TaskPresentation = {
-  fields: Pick<Display, "fieldPriority" | "fieldAssignee">;
+  fields: Pick<Display, "fieldPriority" | "fieldAssignee" | "fieldLabels">;
   statusInHeading: boolean;
   holder: "name" | "role";
 };
@@ -238,6 +239,7 @@ function useRowIds() {
     status: `${base}status`,
     summary: `${base}summary`,
     holder: `${base}holder`,
+    labels: `${base}labels`,
   };
 }
 
@@ -254,6 +256,7 @@ function describedBy(
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
+    fields.fieldLabels ? ids.labels : null,
     holderShown ? ids.holder : null,
   ]
     .filter((id) => id !== null)
@@ -292,7 +295,7 @@ export function TaskPropertySummary({
   return (
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
-        <span className="min-w-0 truncate text-xs text-ink-muted max-sm:sr-only">
+        <span className="min-w-0 shrink-[99] truncate text-xs text-ink-muted max-sm:sr-only">
           {status.name}
         </span>
       )}
@@ -344,7 +347,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:shrink-0 max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
       >
         {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
       </span>
@@ -366,12 +369,54 @@ const stretchedLink =
 
 type ItemProps = {
   row: TaskRowData;
+  labels: readonly Label[];
   presentation: TaskPresentation;
   write: TaskWrite;
   onOpen: ReturnType<typeof useReturnFocus>;
 };
 
-function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
+function taskLabels(id: string, item: ItemProps, inRow = false) {
+  const { row, labels, presentation } = item;
+  if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
+    return <span id={id} hidden />;
+  const size = inRow ? "w-28 min-w-0 shrink-[999] md:w-48 lg:w-64" : "min-w-12";
+  const names = inRow
+    ? "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
+    : "";
+  return (
+    <span id={id} className={`@container h-4 text-xs ${size}`}>
+      <span className="sr-only">
+        {labels.map(({ name }) => name).join(", ")}
+      </span>
+      <span
+        aria-hidden
+        className={`flex gap-1 ${inRow ? "@max-[3rem]:hidden md:justify-end" : ""}`}
+      >
+        {labels.slice(0, 2).map(({ id, name, color }, index) => (
+          <span
+            key={id}
+            title={name}
+            className={`h-4 max-w-28 truncate rounded border-l-4 pl-1 ${names} ${inRow && index ? "max-lg:hidden" : ""}`}
+            style={{ borderColor: color }}
+          >
+            {name}
+          </span>
+        ))}
+        {inRow && labels.length > 1 && (
+          <span className="shrink-0 lg:hidden">+{labels.length - 1}</span>
+        )}
+        {labels.length > 2 && (
+          <span className={inRow ? "shrink-0 max-lg:hidden" : "shrink-0"}>
+            +{labels.length - 2}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
+
+function TaskRow(item: ItemProps) {
+  const { row, presentation, write, onOpen } = item;
   const { task } = row;
   const ids = useRowIds();
   return (
@@ -393,7 +438,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-24 md:flex-1 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -402,12 +447,15 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
           {task.title}
         </span>
       </Link>
-      <Holder id={ids.holder} row={row} presentation={presentation} inRow />
-      <TaskPropertySummary
-        id={ids.summary}
-        row={row}
-        presentation={presentation}
-      />
+      <div className="flex w-full min-w-0 items-center gap-2 md:contents">
+        <Holder id={ids.holder} row={row} presentation={presentation} inRow />
+        {taskLabels(ids.labels, item, true)}
+        <TaskPropertySummary
+          id={ids.summary}
+          row={row}
+          presentation={presentation}
+        />
+      </div>
     </li>
   );
 }
@@ -467,6 +515,7 @@ function TaskCard(
           {task.title}
         </span>
       </Link>
+      {taskLabels(ids.labels, props)}
       <div className="flex items-center gap-1.5">
         {presentation.fields.fieldPriority ? (
           <PriorityPicker id={ids.priority} task={task} write={write} />
@@ -569,6 +618,7 @@ type ViewProps = {
 };
 
 export function TaskList({ groups, presentation, empty }: ViewProps) {
+  const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const listRef = useRowNavigation<HTMLDivElement>();
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
@@ -580,6 +630,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
         <TaskRow
           key={row.task.id}
           row={row}
+          labels={labelsOf(row.task)}
           presentation={presentation}
           write={write}
           onOpen={onOpen}
@@ -622,6 +673,7 @@ export function TaskBoard({
 }: ViewProps & {
   onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
 }) {
+  const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
   const boardRef = useRowNavigation<HTMLElement>("column");
   const lanesRef = useRef<HTMLDivElement>(null);
@@ -764,6 +816,7 @@ export function TaskBoard({
                       <TaskCard
                         key={row.task.id}
                         row={row}
+                        labels={labelsOf(row.task)}
                         presentation={presentation}
                         write={row.task.id in moves ? lockedWrite : write}
                         onOpen={onOpen}
