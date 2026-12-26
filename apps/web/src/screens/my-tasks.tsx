@@ -9,8 +9,7 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { createContext, Suspense, useContext, useState } from "react";
-import { createPortal } from "react-dom";
+import { createContext, Suspense, useContext } from "react";
 import {
   meQuery,
   myTasksQuery,
@@ -75,12 +74,14 @@ export async function loadMyTasks(
   );
 }
 
-const Header = createContext<HTMLElement | null>(null);
+const DisplayContext = createContext<Display | null>(null);
 
 export function MyTasksLayout() {
   const { pathname } = useLocation();
   const current = myTasksTabs.find((tab) => tab.path === pathname);
-  const [controls, setControls] = useState<HTMLElement | null>(null);
+  const view =
+    !current || current.tab === "assigned" ? "assigneeOrDelegate" : current.tab;
+  const options = useDisplayOptions({ viewType: myTasksViews[view].viewType });
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -94,7 +95,7 @@ export function MyTasksLayout() {
             {current?.label}
           </>
         }
-        controls={<div ref={setControls} className="contents" />}
+        controls={<DisplayMenu options={options} />}
         links={myTasksTabs.map(({ tab, label, path }) => (
           <Link
             key={tab}
@@ -106,9 +107,9 @@ export function MyTasksLayout() {
           </Link>
         ))}
       />
-      <Header value={controls}>
+      <DisplayContext value={options.display}>
         <Outlet />
-      </Header>
+      </DisplayContext>
     </div>
   );
 }
@@ -151,14 +152,13 @@ export function MyTasksError({ error }: ErrorComponentProps) {
 
 export function MyTasksList({ view }: { view: MyTasksView }) {
   const { viewType } = myTasksViews[view];
-  const options = useDisplayOptions({ viewType });
-  const controls = useContext(Header);
+  const display = useContext(DisplayContext);
+  if (display === null) return null;
   return (
     <>
-      {controls && createPortal(<DisplayMenu options={options} />, controls)}
       {viewType === "myTasks" && <OnlyWhatIHold on={view === "holder"} />}
       <Suspense fallback={<LoadingRows />}>
-        <MyTasksResults view={view} display={options.display} />
+        <MyTasksResults view={view} display={display} />
       </Suspense>
     </>
   );
@@ -181,7 +181,11 @@ function MyTasksResults({
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
-  const rows = taskRows(shown, statuses, me.id);
+  const rows = taskRows(shown, statuses, me.id).filter(
+    (row) =>
+      display.showCompletedTasks !== "none" ||
+      (row.status?.type !== "completed" && row.status?.type !== "canceled"),
+  );
   const grouped = (some: typeof rows) =>
     groupRows(some, display.taskGrouping, {
       statuses,

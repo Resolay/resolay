@@ -531,3 +531,75 @@ test("a task that somebody hands over shows in Waiting for you within one readin
     task.title,
   ]);
 });
+
+test("setting a task to a finished status by key focuses the next row, or the one before when there is no next one", async ({
+  page,
+}) => {
+  const { reader, give } = await ownTeam();
+  const first = await give("First active", "started", { priority: 1 });
+  const second = await give("Second active", "started", { priority: 2 });
+  const third = await give("Third todo", "unstarted", { priority: 3 });
+  const fourth = await give("Fourth todo", "unstarted", { priority: 4 });
+  await signIn(page, reader.credentials);
+  await page.goto("/my-tasks/assigned");
+  const linkOf = (id: string) =>
+    page.getByRole("main").getByRole("link", { name: id });
+  await expect(linkOf(first.identifier)).toBeVisible();
+
+  const finish = async () => {
+    await page.keyboard.press("s");
+    await page
+      .getByRole("menuitem", { name: "Done", exact: true })
+      .press("Enter");
+  };
+
+  await linkOf(first.identifier).focus();
+  await finish();
+  await expect(linkOf(first.identifier)).toHaveCount(0);
+  await expect(linkOf(second.identifier)).toBeFocused();
+
+  await finish();
+  await expect(linkOf(second.identifier)).toHaveCount(0);
+  await expect(linkOf(third.identifier)).toBeFocused();
+
+  await linkOf(fourth.identifier).focus();
+  await finish();
+  await expect(linkOf(fourth.identifier)).toHaveCount(0);
+  await expect(linkOf(third.identifier)).toBeFocused();
+});
+
+test("an open Display menu stays open with its focus when a tab finishes loading", async ({
+  page,
+}) => {
+  const { reader, give } = await ownTeam();
+  await give("Assigned task", "started");
+  await signIn(page, reader.credentials);
+  await page.goto("/my-tasks/assigned");
+  await expect(rows(page)).toHaveCount(1);
+
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks?*", async (route) => {
+    if (new URL(route.request().url()).searchParams.has("creator"))
+      await release.promise;
+    await route.continue();
+  });
+
+  try {
+    await tabs(page).getByRole("link", { name: "Created" }).click();
+    await page.getByRole("button", { name: "Display options" }).click();
+    const priority = page
+      .getByRole("group", { name: "Grouping" })
+      .getByRole("menuitemradio", { name: "Priority" });
+    await priority.focus();
+    await expect(priority).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+
+  await expectTab(page, "Created", "/my-tasks/created");
+  await expect(
+    page
+      .getByRole("group", { name: "Grouping" })
+      .getByRole("menuitemradio", { name: "Priority" }),
+  ).toBeFocused();
+});
