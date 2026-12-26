@@ -112,7 +112,8 @@ function openingDraft(
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
-  return isKept ? draft : { ...draft, start: context?.start };
+  const filter = context?.start;
+  return isKept ? draft : { ...draft, start: filter, filter };
 }
 
 const unavailableAssignee = "Choose another assignee or No assignee.";
@@ -359,10 +360,10 @@ export function TaskComposeDialog({
       setEdited(false);
       setStartingStatusId(undefined);
       setColumnAssignee(undefined);
-      setDraft({
-        ...emptyDraft,
-        projectId: task.projectId,
-        assigneeId: task.assigneeId,
+      setDraft(({ filter }) => {
+        const { assigneeId: _, ...start } = filter ?? {};
+        const { projectId, assigneeId } = task;
+        return { ...emptyDraft, projectId, assigneeId, start, filter };
       });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);

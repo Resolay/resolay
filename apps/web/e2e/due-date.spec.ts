@@ -4,6 +4,7 @@ import {
   createTaskRoute,
   getTaskRoute,
   listStatusesRoute,
+  updateTaskRoute,
 } from "@resolay/schema";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -41,7 +42,9 @@ async function team() {
   };
   const stored = async (id: string) =>
     (await api.request(getTaskRoute, { params: { ref: id }, query: {} })).dueOn;
-  return { project, reader, newTask, stored };
+  const update = (id: string, body: { dueOn: string | null }) =>
+    api.request(updateTaskRoute, { params: { ref: id }, body });
+  return { project, reader, newTask, stored, update };
 }
 
 async function open(page: Page, path: string) {
@@ -227,6 +230,73 @@ test.describe("at 390 pixels by touch", () => {
     await page.getByRole("button", { name: "Clear due date" }).tap();
     await expect(dueButton(page)).toHaveText("No due date");
     await expect.poll(() => stored(task.id)).toBeNull();
+  });
+});
+
+test.describe("the collapsed properties at 390 pixels", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  const toggle = (page: Page) =>
+    page.getByRole("button", { name: /^Properties/ });
+
+  test("show the due date as rows do, and only where there is one", async ({
+    page,
+  }) => {
+    const { reader, newTask } = await team();
+    const expected = [
+      [await newTask("Overdue", "2026-12-25", "Todo"), "overdue Dec 25"],
+      [await newTask("Soon", "2026-12-28", "Todo"), "due soon Dec 28"],
+      [await newTask("Later", "2027-01-15", "Todo"), "due Jan 15, 2027"],
+      [await newTask("Done", "2026-12-01", "Done"), "due Dec 1"],
+    ] as const;
+    const undated = await newTask("Undated", null, "Todo");
+    await signIn(page, reader.credentials);
+
+    for (const [task, words] of expected) {
+      await open(page, `/tasks/${task.identifier}`);
+      await expect(toggle(page).locator("time").locator("xpath=..")).toHaveText(
+        words,
+      );
+      await expect(toggle(page)).toHaveAccessibleName(
+        new RegExp(`^Properties ?${words}$`),
+      );
+      await expectNoHorizontalScroll(page);
+    }
+    await open(page, `/tasks/${undated.identifier}`);
+    await expect(toggle(page)).toHaveAccessibleName("Properties");
+    await expect(toggle(page).locator("time")).toHaveCount(0);
+  });
+
+  test("follow a changed date by keyboard and leave it to the open section", async ({
+    page,
+  }) => {
+    const { reader, newTask, update } = await team();
+    const task = await newTask("Tie the vines", null, "Todo");
+    await signIn(page, reader.credentials);
+    await open(page, `/tasks/${task.identifier}`);
+    const shown = toggle(page).locator("time");
+    const followed = { timeout: 15_000 };
+    await expect(shown).toHaveCount(0);
+
+    await update(task.id, { dueOn: "2026-12-28" });
+    await expect(shown.locator("xpath=..")).toHaveText(
+      "due soon Dec 28",
+      followed,
+    );
+    await update(task.id, { dueOn: "2026-12-20" });
+    await expect(shown.locator("xpath=..")).toHaveText(
+      "overdue Dec 20",
+      followed,
+    );
+
+    await toggle(page).press("Enter");
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(shown).toHaveCount(0);
+    await expect(dueButton(page)).toHaveText("Dec 20");
+    await toggle(page).press("Enter");
+    await expect(shown.locator("xpath=..")).toHaveText("overdue Dec 20");
+
+    await update(task.id, { dueOn: null });
+    await expect(shown).toHaveCount(0, followed);
   });
 });
 
