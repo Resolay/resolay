@@ -207,6 +207,13 @@ import {
   updateViewPreferencesRoute,
 } from "./view-preferences.ts";
 import {
+  createViewRoute,
+  deleteViewRoute,
+  getViewRoute,
+  listViewsRoute,
+  updateViewRoute,
+} from "./views.ts";
+import {
   createWebhookRoute,
   deleteWebhookRoute,
   getWebhookRoute,
@@ -427,6 +434,11 @@ export const contractRoutes = [
   createViewPreferencesRoute,
   updateViewPreferencesRoute,
   deleteViewPreferencesRoute,
+  listViewsRoute,
+  createViewRoute,
+  getViewRoute,
+  updateViewRoute,
+  deleteViewRoute,
   listEventsRoute,
   listConnectionEventsRoute,
   listWebhooksRoute,

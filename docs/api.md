@@ -230,6 +230,44 @@ When a task moves to another team, it keeps its project only if the destination 
 
 Use `GET /tasks?outcome=<id>` to list the linked tasks you can see, or `GET /tasks?outcome=none` for tasks with no visible project link. Over MCP, a project ID filter lists tasks in participating teams you belong to. A hidden project and an unknown project both return `404 not-found`. The default list and the project totals exclude archived tasks. Use `archived=true` to list archived tasks instead.
 
+## Saved views
+
+A saved view keeps a filter and display options of one team's task list under a name. A view is personal, for its owner only, or shared, for everyone who can read the team. It never gives access to a task. Reads require `read` and writes require `tasks:write`.
+
+| Request under `/api/v1` | Result                                                                                                                                                                                                                                                   |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /views`            | A page of the shared views and your own, newest first. Filter by `team` using a current or earlier key.                                                                                                                                                  |
+| `POST /views`           | Creates a view and returns it with status `201`. Send `teamId` and `name`. You can also send `shared`, `viewType`, `filter`, `display` and `timeZone`. The defaults are a personal view of `allTasks` with no condition, the standard display and `UTC`. |
+| `GET /views/{id}`       | The view and its `ETag`.                                                                                                                                                                                                                                 |
+| `PATCH /views/{id}`     | Replaces `name`, `shared`, `filter` or `display`, each one whole. A display option that you leave out gets its default.                                                                                                                                  |
+| `DELETE /views/{id}`    | Deletes the view and returns `204`. Tasks stay as they are.                                                                                                                                                                                              |
+
+| Action                                                    | Who                                                        |
+| --------------------------------------------------------- | ---------------------------------------------------------- |
+| Read a shared view, create a personal one                 | Everyone who can read the team                             |
+| Change or delete a personal view                          | Its owner                                                  |
+| Create a shared view, or change its name, filter, display | Members and Managers of the team                           |
+| Switch a view between shared and personal                 | Its owner, as a Member or Manager                          |
+| Delete a shared view                                      | Its owner, as a Member or Manager, and the team's Managers |
+
+Through a session or a personal token with the `admin` scope, you can also read the shared views of public teams that you have not joined, and keep personal views there. Workspace owners act as Managers of every team in the same way. With any other token, as an agent, and over MCP, only teams that the account has joined count. A view that you cannot read, a deleted view and an unknown one all return the same `404 not-found`. If you can read a view and may not make the change, the answer is `403 forbidden`.
+
+`filter` is a list of conditions that must all hold. Each has a `field`, an `operator` and 1 to 100 `values`, and each field appears at most once. With `is` a task matches any of the values, and with `isNot` none of them.
+
+| `field`    | `values`                                                                             |
+| ---------- | ------------------------------------------------------------------------------------ |
+| `status`   | IDs of the team's statuses                                                           |
+| `assignee` | IDs of people and agents, `me` for whoever reads the view, `none`                    |
+| `priority` | `"0"` to `"4"`                                                                       |
+| `label`    | IDs of labels of the team or the workspace, `none`                                   |
+| `due`      | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
+
+A later version can add fields and operators. If you do not know a field or an operator of a view, show no tasks instead of leaving the condition out. `timeZone` is the IANA name of the zone whose days `due` uses, and it cannot be changed later.
+
+An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
+
+An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. A write that changes nothing keeps the version. Views write no events.
+
 ## Safe retries
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.
