@@ -119,7 +119,7 @@ test("reloading the tab keeps the started new task draft without reopening the d
   await expect(dialog.getByLabel("Project")).toHaveValue(outcome.id);
 });
 
-test("a draft begun in a board column keeps its status after reload in another team and from another column", async ({
+test("a draft begun in a board column keeps its status after reload in another team, and another column replaces it only while the dialog is open", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -162,6 +162,12 @@ test("a draft begun in a board column keeps its status after reload in another t
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Column draft",
   );
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: Todo",
+  );
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("c");
   await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
     "Status: In Progress",
   );
