@@ -858,7 +858,11 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
 test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
   openByKeyboard,
 }) => {
-  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const { project, driller } = await drillProject();
+  const keys = await openByKeyboard({
+    as: driller.credentials,
+    at: "/my-tasks/assigned",
+  });
   await keys.tabTo(
     keys.screen.getByRole("button", { name: workspaceName, exact: true }),
   );
@@ -877,8 +881,8 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
       heading: "Security & access",
     },
     {
-      name: world.project.name,
-      url: `/teams/${world.project.key}/settings`,
+      name: project.name,
+      url: `/teams/${project.key}/settings`,
       heading: "Settings",
     },
   ]) {

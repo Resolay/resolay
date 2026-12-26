@@ -14,11 +14,11 @@ test.use({ locale: "en-US", serviceWorkers: "block" });
 
 const rounds = Array.from({ length: 20 }, (_, index) => index);
 
-async function newTeam(visibility: "private" | "public" = "private") {
+async function createTeam() {
   const { api } = await workspace();
   const key = `Q${randomBytes(3).toString("hex").toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
-    body: { key, name: `Quick ${key}`, visibility },
+    body: { key, name: `Quick ${key}` },
   });
   const labels = [];
   for (const name of ["Alpha", "QA", "Support"])
@@ -32,7 +32,15 @@ async function newTeam(visibility: "private" | "public" = "private") {
   return { api, project, labels, reader, colleague };
 }
 
+let shared: ReturnType<typeof createTeam> | undefined;
+
+function sharedTeam() {
+  shared ??= createTeam();
+  return shared;
+}
+
 async function slowDown(page: Page) {
+  test.slow();
   const session = await page.context().newCDPSession(page);
   await session.send("Emulation.setCPUThrottlingRate", { rate: 6 });
 }
@@ -59,7 +67,7 @@ for (const [field, next] of [
   test(`escape in the ${field} menu and tab at once lead to ${next}`, async ({
     page,
   }) => {
-    const { project, reader } = await newTeam();
+    const { project, reader } = await sharedTeam();
     await signIn(page, reader.credentials);
     await page.goto(`/teams/${project.key}`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -91,7 +99,7 @@ for (const [field, name] of [
   test(`the ${field} menu of a task started in a filtered list opens at ${name}`, async ({
     page,
   }) => {
-    const { api, project, labels, reader, colleague } = await newTeam();
+    const { api, project, labels, reader, colleague } = await sharedTeam();
     const { data: statuses } = await api.request(listStatusesRoute, {
       params: { key: project.key },
     });
@@ -124,7 +132,7 @@ for (const [field, name] of [
 test("an arrow that directly follows F moves in the filter menu", async ({
   page,
 }) => {
-  const { project, reader } = await newTeam();
+  const { project, reader } = await sharedTeam();
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${project.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -143,8 +151,7 @@ test("an arrow that directly follows F moves in the filter menu", async ({
 test("fifteen tasks in a row by keyboard keep their labels and dates", async ({
   page,
 }) => {
-  test.slow();
-  const { api, project, labels, reader } = await newTeam();
+  const { api, project, labels, reader } = await sharedTeam();
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${project.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -181,8 +188,7 @@ test("fifteen tasks in a row by keyboard keep their labels and dates", async ({
 test("sub-tasks take labels and a due date by keyboard, and the next one starts without them", async ({
   page,
 }) => {
-  test.slow();
-  const { api, project, labels, reader } = await newTeam();
+  const { api, project, labels, reader } = await sharedTeam();
   const { task: parent } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Prepare pickup" },
   });
@@ -237,7 +243,7 @@ for (const field of ["Status", "Assignee"] as const) {
   test(`two arrows and enter at once choose the third entry of the ${field} menu`, async ({
     page,
   }) => {
-    const { api, project, reader } = await newTeam();
+    const { api, project, reader } = await sharedTeam();
     const { data: statuses } = await api.request(listStatusesRoute, {
       params: { key: project.key },
     });
@@ -281,7 +287,7 @@ for (const [where, first, middle, last] of [
   test(`two arrows and enter at once switch the third entry of the ${where}`, async ({
     page,
   }) => {
-    const { api, project, reader } = await newTeam();
+    const { api, project, reader } = await sharedTeam();
     const { task } = await api.request(createTaskRoute, {
       body: { projectId: project.id, title: "Sort mail" },
     });
@@ -323,25 +329,27 @@ for (const [where, first, middle, last] of [
 test("arrows and enter at once choose a person below the filter field", async ({
   page,
 }) => {
-  const { api, project, reader } = await newTeam("public");
+  const { api, project, reader } = await sharedTeam();
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Sort mail" },
   });
-  await page.route(/\/api\/v1\/actors/, async (route) => {
-    const answer = await fetchFromItsOwnAddress(route, page.context());
-    const { data } = await answer.json();
-    const more = Array.from({ length: 55 }, (_, index) => ({
-      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-      kind: "human",
-      handle: `person-${index + 1}`,
-      displayName: `Person ${index + 1}`,
-      ownerId: null,
-      deactivatedAt: null,
-    }));
-    await route.fulfill({
-      json: { data: [...data, ...more], nextCursor: null },
-    });
-  });
+  await page.route(
+    `**/api/v1/projects/${project.key}/members?*`,
+    async (route) => {
+      const answer = await fetchFromItsOwnAddress(route, page.context());
+      const { data, nextCursor } = await answer.json();
+      const more = Array.from({ length: 55 }, (_, index) => ({
+        ...data[0],
+        actor: {
+          ...data[0].actor,
+          id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+          handle: `person-${index + 1}`,
+          displayName: `Zoe ${index + 1}`,
+        },
+      }));
+      await route.fulfill({ json: { data: [...data, ...more], nextCursor } });
+    },
+  );
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
   const chip = page.getByRole("button", { name: /^Assignee: / });
@@ -349,9 +357,7 @@ test("arrows and enter at once choose a person below the filter field", async ({
   const field = menu.getByRole("searchbox", { name: "Filter people" });
   await chip.press("Enter");
   await expect(field).toBeFocused();
-  const names = (await menu.getByRole("menuitem").allTextContents()).map(
-    (name) => name.replace(/@.*/, ""),
-  );
+  const names = await menu.getByRole("menuitem").allTextContents();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowUp");
   await expect(field).toBeFocused();
@@ -378,7 +384,7 @@ for (const [field, names] of [
   test(`a typed name and enter at once choose that entry of the ${field} menu`, async ({
     page,
   }) => {
-    const { api, project, reader } = await newTeam();
+    const { api, project, reader } = await sharedTeam();
     const { task } = await api.request(createTaskRoute, {
       body: { projectId: project.id, title: "Sort mail" },
     });
