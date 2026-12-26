@@ -179,6 +179,67 @@ for (const { list, query } of lists) {
   });
 }
 
+test("a person's save hides the old relationships until an in-flight list supplies readable counts", async () => {
+  const client = signedIn();
+  const query = projectTasksQuery("ENG" as ProjectKey, "priority");
+  const before = ListedTask.parse({
+    ...task(1, "Before"),
+    parentId: task(1, "Parent", "02").id,
+    parentIdentifier: "ENG-2",
+  });
+  answers(listed(before), "the server");
+  await client.fetchQuery(query);
+  const answer = answersLater(listed(before));
+  const reading = client.fetchQuery(query);
+  const saved = {
+    ...task(2, "Saved"),
+    parentId: before.parentId,
+    childCounts: { ...before.childCounts, unstarted: 3 },
+  };
+  showSavedTask(client, saved, captureSession(client));
+  expect(
+    client.getQueryData(query.queryKey)?.[0]?.parentIdentifier,
+  ).toBeUndefined();
+  answer();
+  expect(await reading).toEqual([
+    { ...before, title: saved.title, version: saved.version },
+  ]);
+});
+
+test("a reordered list keeps a newer parent choice and takes counts from the returned row", async () => {
+  const client = signedIn();
+  const query = projectTasksQuery("ENG" as ProjectKey, "priority");
+  const other = task(1, "Another task", "02");
+  const older = ListedTask.parse({
+    ...task(1, "Before"),
+    parentId: task(1, "Previous parent", "03").id,
+    parentIdentifier: "ENG-3",
+    childCounts: { ...other.childCounts, completed: 1 },
+  });
+  const moved = ListedTask.parse({
+    ...older,
+    version: 2,
+    parentId: task(1, "Current parent", "04").id,
+    parentIdentifier: "ENG-4",
+  });
+  answers(listed(moved, other), "the server");
+  await client.fetchQuery(query);
+
+  const refreshed = {
+    ...older,
+    childCounts: { ...older.childCounts, completed: 0 },
+  };
+  answers(listed(other, refreshed), "the server");
+  expect(await client.fetchQuery(query)).toEqual([
+    other,
+    {
+      ...moved,
+      parentIdentifier: undefined,
+      childCounts: refreshed.childCounts,
+    },
+  ]);
+});
+
 test("a saved task changes neither a newer row nor when its list is read again, and keeps the time of the person's activity", () => {
   const client = signedIn();
   const activity = { myActivityAt: at };

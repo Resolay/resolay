@@ -32,7 +32,9 @@ export type DisplayChoices = {
   showCompletedTasks: Choices<Display["showCompletedTasks"]> | null;
 };
 
-const timeDefaults = {
+const optionalDefaults = {
+  fieldParent: true,
+  fieldSubTasks: true,
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
@@ -44,7 +46,7 @@ const commonDefaults = {
   fieldLabels: true,
   showEmptyGroupsList: false,
   showEmptyGroupsBoard: true,
-  ...timeDefaults,
+  ...optionalDefaults,
 } as const;
 
 export const emptyGroupsKey = {
@@ -219,7 +221,7 @@ export function savable(
 }
 
 export function viewDisplay(viewType: ViewType, display: Display) {
-  const builtIn: Partial<Display> = timeDefaults;
+  const builtIn: Partial<Display> = optionalDefaults;
   return Object.fromEntries(
     Object.entries(savable(viewType, display)).filter(
       ([key, value]) => builtIn[key as keyof Display] !== value,
