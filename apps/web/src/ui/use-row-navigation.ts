@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import {
   composing,
   insideKeyOwner,
@@ -26,6 +26,11 @@ function rowsAround(
   return Array.from(region?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
 }
 
+export function rowLinkAt<Row extends HTMLElement>(target: EventTarget | null) {
+  const item = target instanceof Element ? target.closest("li") : null;
+  return item?.querySelector<Row>("[data-row]") ?? null;
+}
+
 function cardBeside(from: HTMLElement, key: string): HTMLElement {
   const column = from.closest("[data-row-column]");
   const columns = Array.from(column?.parentElement?.children ?? []);
@@ -42,8 +47,10 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 
 export function useRowNavigation<List extends HTMLElement>(
   scope: RowScope = "list",
+  onExtend?: (rows: HTMLElement[]) => void,
 ) {
   const listRef = useRef<List>(null);
+  const extend = useEffectEvent((rows: HTMLElement[]) => onExtend?.(rows));
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const sideways =
@@ -63,11 +70,13 @@ export function useRowNavigation<List extends HTMLElement>(
       ) {
         return;
       }
-      const focused =
+      const active =
         document.activeElement instanceof HTMLElement &&
         listRef.current?.contains(document.activeElement)
           ? document.activeElement
           : null;
+      const focused =
+        active?.role === "checkbox" ? rowLinkAt<HTMLElement>(active) : active;
       const rows = rowsAround(listRef.current, focused, scope);
       const current = focused === null ? -1 : rows.indexOf(focused);
       if (current === -1 && arrow) return;
@@ -80,6 +89,7 @@ export function useRowNavigation<List extends HTMLElement>(
       if (!row) return;
       event.preventDefault();
       row.focus();
+      if (event.shiftKey && focused && !sideways) extend([focused, row]);
       if (sideways)
         row
           .closest("li")
