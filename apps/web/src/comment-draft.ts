@@ -37,7 +37,7 @@ export function keptCommentDraft(user: ActorId, slot: DraftSlot): string {
 }
 
 export const keptDetail = (user: ActorId, slot: DraftSlot) =>
-  draftsOf(user)[`detail/${slot}`] ?? "";
+  draftsOf(user)[`recipient/${slot}`] ?? "";
 export function keptTaskDrafts(user: ActorId, task: TaskId) {
   return Object.entries(draftsOf(user)).filter(([slot]) =>
     slot.startsWith(task),
@@ -47,8 +47,8 @@ export function keptTaskDrafts(user: ActorId, task: TaskId) {
 export function keepCommentDraft(user: ActorId, slot: DraftSlot, draft: Draft) {
   const [text, detail] = typeof draft === "string" ? [draft] : draft;
   const drafts = { ...draftsOf(user) };
-  if (detail && text.trim()) drafts[`detail/${slot}`] = detail;
-  else delete drafts[`detail/${slot}`];
+  if (detail && text.trim()) drafts[`recipient/${slot}`] = detail;
+  else delete drafts[`recipient/${slot}`];
   if (text.trim() === "") delete drafts[slot];
   else drafts[slot] = text;
   write({ userId: user, drafts });

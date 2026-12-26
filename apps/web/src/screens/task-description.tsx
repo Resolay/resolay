@@ -230,6 +230,7 @@ export function TaskDescription({
       />
       {shown.conflict === null ? null : (
         <NewerVersion
+          key={shown.conflict.version}
           of="description"
           source={shown.conflict.description}
           onUse={sync.takeNewer}

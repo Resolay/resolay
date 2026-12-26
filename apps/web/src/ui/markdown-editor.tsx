@@ -220,6 +220,7 @@ export function MarkdownEditor({
       view.current?.focus();
       view.current?.dom.scrollIntoView({ block: "center" });
     },
+    normalize: (markdown) => serializeMarkdown(parseMarkdown(markdown)),
     setMarkdown: (markdown) => {
       const current = view.current;
       if (current === null) return;

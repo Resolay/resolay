@@ -59,6 +59,7 @@ export function useWorkspaceMentionSource(): MentionSource {
 export type MarkdownEditorHandle = {
   hasFocus: () => boolean;
   setMarkdown: (markdown: string) => void;
+  normalize: (markdown: string) => string;
   focus: () => void;
 };
 
@@ -83,7 +84,7 @@ const LoadedEditor = lazy(async () => ({
   default: (await import("./markdown-editor.tsx")).MarkdownEditor,
 }));
 
-const LoadedView = lazy(async () => ({
+export const LoadedView = lazy(async () => ({
   default: (await import("./markdown-view.tsx")).MarkdownView,
 }));
 

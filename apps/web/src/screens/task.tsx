@@ -1635,9 +1635,10 @@ function OwnComment({
       return saved;
     },
     onSuccess: (saved, sent) => {
-      const text = keptCommentDraft(authorId, slot) || edit.text;
+      const text = form.current ? edit.text : keptCommentDraft(authorId, slot);
       if (!saved || text === sent?.text) close();
-      else hold({ base: saved.editedAt ?? saved.createdAt, text });
+      else if (form.current || text)
+        hold({ base: saved.editedAt ?? saved.createdAt, text });
     },
     onError: (error) =>
       isProblem(error, "precondition-failed") ? readAgain() : undefined,
@@ -1687,13 +1688,19 @@ function OwnComment({
             focusOnMount={edit.text === null}
             label="Edit comment"
             defaultValue={edit.text ?? comment.body}
-            onChange={(text) => hold({ ...edit, text })}
+            onChange={(text) => {
+              const current = !write.isPending && edit.base === newest;
+              const same = text === editor.current?.normalize(comment.body);
+              hold({ ...edit, text: current && same ? null : text });
+            }}
             onSubmit={() => form.current?.requestSubmit()}
             mentions={mentions}
           />
           {conflict ? (
             <NewerVersion
+              key={newest}
               of="comment"
+              blank={!edit.text?.trim()}
               source={comment.body}
               onUse={() => {
                 showNewest();
