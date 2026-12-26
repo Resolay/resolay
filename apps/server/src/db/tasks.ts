@@ -1790,7 +1790,7 @@ export function listTasks(
   }, readSnapshot);
 }
 
-async function taskPage(
+export async function taskPage(
   db: Queryable,
   caller: Caller,
   query: TaskListQuery,
