@@ -26,7 +26,7 @@ export type DisplayOptions = {
   display: Display;
   hasPersonal?: boolean;
   saved: boolean;
-  change: <Key extends keyof Display>(key: Key, value: Display[Key]) => void;
+  change: (changes: Partial<Display>) => void;
   setAsDefault?: () => void;
   resetToDefault?: () => void;
 };
@@ -106,10 +106,10 @@ export function useDisplayOptions(
       (local.base === "personal" && current.personal !== null) ||
       Object.keys(local.changes).length > 0,
     saved,
-    change(key, value) {
+    change(changes) {
       update({
         ...latest.current,
-        changes: { ...latest.current.changes, [key]: value },
+        changes: { ...latest.current.changes, ...changes },
       });
       cancelPending();
       pending.current = setTimeout(() => flush.current(), saveDelay);

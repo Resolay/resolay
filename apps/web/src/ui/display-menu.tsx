@@ -18,6 +18,7 @@ import {
   MenuTrigger,
   menuItem,
 } from "./menu.tsx";
+import type { TaskPresentation } from "./task-views.tsx";
 import type { DisplayOptions } from "./use-display-options.ts";
 
 function ChoiceGroup<Value extends string>({
@@ -83,13 +84,17 @@ export function CheckChoice({
 }
 
 const fields: readonly {
-  key: "fieldPriority" | "fieldAssignee" | "fieldLabels";
+  key: keyof TaskPresentation["fields"];
   label: string;
 }[] = [
   { key: "fieldPriority", label: "Priority" },
   { key: "fieldAssignee", label: "Assignee" },
   { key: "fieldLabels", label: "Labels" },
+  { key: "fieldTimeInStatus", label: "Time in status" },
+  { key: "fieldTimeWithHolder", label: "Time with holder" },
 ];
+
+const timeInStatus = "timeInStatus";
 
 export function LayoutSwitch({
   options: { display, change, saved },
@@ -110,7 +115,7 @@ export function LayoutSwitch({
             key={value}
             type="button"
             aria-pressed={display.layout === value}
-            onClick={() => change("layout", value)}
+            onClick={() => change({ layout: value })}
             className="min-h-6.5 min-w-0 rounded px-2 text-[13px] font-medium text-ink-muted [overflow-wrap:anywhere] hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
           >
             {label}
@@ -150,6 +155,7 @@ export function DisplayMenu({
   localOnly?: boolean;
 }) {
   const { display, change } = options;
+  const { viewOrdering } = display;
   const choices = localOnly
     ? {
         ...displayViews.allTasks.choices,
@@ -179,7 +185,7 @@ export function DisplayMenu({
             label="Layout"
             value={display.layout}
             choices={choices.layout}
-            onChoose={(layout) => change("layout", layout)}
+            onChoose={(layout) => change({ layout })}
           />
         )}
         <ChoiceGroup
@@ -188,27 +194,35 @@ export function DisplayMenu({
             onBoard ? boardGrouping(display.taskGrouping) : display.taskGrouping
           }
           choices={groupings}
-          onChoose={(grouping) => change("taskGrouping", grouping)}
+          onChoose={(grouping) => change({ taskGrouping: grouping })}
         />
         <ChoiceGroup
           label="Ordering"
-          value={display.viewOrdering}
-          choices={choices.viewOrdering}
-          onChoose={(ordering) => change("viewOrdering", ordering)}
+          value={display.orderByTimeInStatus ? timeInStatus : viewOrdering}
+          choices={[
+            ...choices.viewOrdering,
+            { value: timeInStatus, label: "Time in status" },
+          ]}
+          onChoose={(chosen) =>
+            change({
+              viewOrdering: chosen === timeInStatus ? viewOrdering : chosen,
+              orderByTimeInStatus: chosen === timeInStatus,
+            })
+          }
         />
         {choices.showCompletedTasks === null ? null : (
           <ChoiceGroup
             label="Completed tasks"
             value={display.showCompletedTasks}
             choices={choices.showCompletedTasks}
-            onChoose={(completed) => change("showCompletedTasks", completed)}
+            onChoose={(completed) => change({ showCompletedTasks: completed })}
           />
         )}
         {offersEmptyGroups ? (
           <CheckChoice
             label="Show empty groups"
             checked={display[emptyGroups]}
-            onChange={(shown) => change(emptyGroups, shown)}
+            onChange={(shown) => change({ [emptyGroups]: shown })}
           />
         ) : null}
         <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
@@ -218,7 +232,7 @@ export function DisplayMenu({
               key={key}
               label={label}
               checked={display[key]}
-              onChange={(shown) => change(key, shown)}
+              onChange={(shown) => change({ [key]: shown })}
             />
           ))}
         </DropdownMenu.Group>

@@ -33,6 +33,7 @@ import {
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import {
   groupRows,
+  inDisplayOrder,
   localActivityDate,
   taskRows,
   withoutEmptyGroups,
@@ -176,7 +177,7 @@ function MyTasksResults({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
-  const shown = tasks.filter(
+  const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
   const groups = withoutEmptyGroups(

@@ -1,0 +1,57 @@
+import type { TimelineItem } from "@resolay/schema";
+import { afterEach, expect, test, vi } from "vitest";
+import { elapsed, millisecondsSince, statusTotals } from "./elapsed.ts";
+
+const minute = 60_000;
+const hour = 60 * minute;
+const day = 24 * hour;
+
+afterEach(() => vi.useRealTimers());
+
+test.each([
+  [0, "now"],
+  [minute - 1, "now"],
+  [minute, "1 min"],
+  [hour - 1, "59 min"],
+  [hour, "1 h"],
+  [day - 1, "23 h"],
+  [day, "1 day"],
+  [2 * day - 1, "1 day"],
+  [2 * day, "2 days"],
+  [400 * day, "400 days"],
+])("%i ms are written as %s", (milliseconds, words) => {
+  expect(elapsed(milliseconds)).toBe(words);
+});
+
+test("a clock that is behind the server shows no negative time", () => {
+  vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
+  expect(millisecondsSince("2026-12-26T10:05:00.000Z")).toBe(0);
+  expect(millisecondsSince("2026-12-26T09:00:00.000Z")).toBe(hour);
+});
+
+const change = (at: string, statusId?: string) =>
+  ({
+    kind: "change",
+    change: {
+      createdAt: at,
+      changes: statusId ? { statusId: { from: null, to: statusId } } : {},
+    },
+  }) as unknown as TimelineItem;
+
+test("the total of a status adds up every stay, also of a reopened task and of a status that is gone", () => {
+  const timeline = [
+    change("2026-12-01T00:00:00.000Z", "todo"),
+    change("2026-12-02T00:00:00.000Z", "deleted"),
+    change("2026-12-02T12:00:00.000Z"),
+    { kind: "comment" } as TimelineItem,
+    change("2026-12-04T00:00:00.000Z", "done"),
+    change("2026-12-05T00:00:00.000Z", "todo"),
+    change("2026-12-08T00:00:00.000Z", "done"),
+  ];
+  expect(statusTotals(timeline)).toEqual([
+    { statusId: "todo", past: 4 * day, since: null },
+    { statusId: "deleted", past: 2 * day, since: null },
+    { statusId: "done", past: day, since: "2026-12-08T00:00:00.000Z" },
+  ]);
+  expect(statusTotals([])).toEqual([]);
+});
