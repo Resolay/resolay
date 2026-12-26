@@ -72,15 +72,21 @@ export function MenuCheckboxItem({
 export function MenuItemCheck() {
   return (
     <span className="grid size-4 shrink-0 place-items-center">
-      <DropdownMenu.ItemIndicator>
-        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+      <DropdownMenu.ItemIndicator className="group">
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden
+          className="size-3.5 fill-none stroke-current stroke-[1.75]"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <path
             d="m3.5 8.5 3 3 6-7"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+            className="group-data-[state=indeterminate]:hidden"
+          />
+          <path
+            d="M4 8h8"
+            className="hidden group-data-[state=indeterminate]:inline"
           />
         </svg>
       </DropdownMenu.ItemIndicator>
