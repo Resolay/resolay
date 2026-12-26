@@ -1,6 +1,8 @@
 import {
   createTaskRoute,
   type GraphNode,
+  type LabelId,
+  type Project,
   type TaskDetail,
   type TaskRef,
   type UpdateTask,
@@ -11,11 +13,23 @@ import {
   useMutation,
   useMutationState,
   useQueryClient,
+  useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import {
+  createContext,
+  type KeyboardEvent,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
-import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import {
+  api,
+  captureSession,
+  invalidateOutcomeProgress,
+  labelsQuery,
+} from "../api.ts";
 import { connectivity } from "../connectivity.ts";
 import { problemMessage } from "../problem-message.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
@@ -26,7 +40,9 @@ import { Button } from "../ui/button.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
+import { PropertyChip } from "../ui/task-compose-dialog.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
 
@@ -55,16 +71,29 @@ export function ParentLink({ task }: { task: TaskDetail }) {
   ));
 }
 
-type Picker = { title: string; change: (ref: TaskRef) => UpdateTask };
+type Picker = {
+  title: string;
+  change: (ref: TaskRef) => UpdateTask;
+  focus: () => void;
+};
 
-export function useRelations(task: TaskDetail, focusOpener: () => void) {
+type Open = (focus: () => void) => void;
+export const BlockerOpener = createContext<Open | null>(null);
+
+export function useRelations(task: TaskDetail) {
   const editable = useOnline();
+  const trigger = useRef<HTMLButtonElement>(null);
   const { mutate, error } = useTaskWrite(task);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const open = (
+    title: string,
+    change: Picker["change"],
+    focus = () => trigger.current?.focus(),
+  ) => setPicker({ title, change, focus });
   const pick = (title: string, change: Picker["change"]) => ({
     id: title,
     label: `${title}…`,
-    run: () => setPicker({ title, change }),
+    run: () => open(title, change),
   });
   const id = "Remove parent";
   const remove = () => mutate(() => ({ parentId: null }));
@@ -76,7 +105,10 @@ export function useRelations(task: TaskDetail, focusOpener: () => void) {
   ].filter(() => editable);
   usePageCommands("Relations", () => commands);
   return {
+    trigger,
     commands,
+    addBlocker: (focus: () => void) =>
+      open("Add blocker", (ref) => ({ blockedBy: [ref] }), focus),
     dialog: (
       <>
         <Dialog open={picker !== null} onOpenChange={() => setPicker(null)}>
@@ -88,7 +120,10 @@ export function useRelations(task: TaskDetail, focusOpener: () => void) {
                 setPicker(null);
                 mutate(() => picker.change(ref));
               }}
-              onCloseAutoFocus={focusOpener}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                picker.focus();
+              }}
             />
           )}
         </Dialog>
@@ -100,11 +135,13 @@ export function useRelations(task: TaskDetail, focusOpener: () => void) {
   };
 }
 
-export function TaskRelations({ task }: { task: TaskDetail }) {
+type Shown = { task: TaskDetail; project: Project };
+
+export function TaskRelations({ task, project }: Shown) {
   return (
     <section tabIndex={-1} aria-label="Relations" className="mt-6 grid gap-4">
       <RelatedTasks task={task} label="Sub-tasks" />
-      <AddSubtask task={task} />
+      <AddSubtask task={task} project={project} />
       <RelatedTasks task={task} label="Blocked by" />
       <RelatedTasks task={task} label="Blocks" />
       {task.graph?.truncated && (
@@ -177,15 +214,22 @@ function TaskLink({ node }: { node: GraphNode }) {
   );
 }
 
-type Submission = { title: string; key: string; parent?: TaskDetail };
+type Draft = { title: string; labelIds: LabelId[]; dueOn: string | null };
+type Submission = Draft & { key: string; parent?: TaskDetail };
 type Sent = Mutation<unknown, Error, Submission>;
 
-function AddSubtask({ task }: { task: TaskDetail }) {
+function AddSubtask({ task, project }: Shown) {
   const queryClient = useQueryClient();
   const editable = useOnline();
+  const openBlocker = useContext(BlockerOpener);
   const button = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const date = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const edit = (patch: Partial<Draft>) =>
+    setDraft((current) => current && { ...current, ...patch });
+  const chosen = labels.filter(({ id }) => draft?.labelIds.includes(id));
   const mutationKey = ["add-sub-task", task.id];
   const everyTask = { queryKey: ["tasks"] };
   const create = useMutation({
@@ -205,7 +249,8 @@ function AddSubtask({ task }: { task: TaskDetail }) {
         const assigneeId = parent.assigneeId === me ? me : null;
         const sub = { projectId, parentId, priority, outcomeId };
         const headers = { "idempotency-key": sent.key };
-        const body = { ...sub, title: sent.title, assigneeId };
+        const { title, labelIds, dueOn } = sent;
+        const body = { ...sub, title, labelIds, dueOn, assigneeId };
         return api.request(createTaskRoute, { headers, body });
       }),
     onMutate: () => captureSession(queryClient),
@@ -235,16 +280,27 @@ function AddSubtask({ task }: { task: TaskDetail }) {
     button.current?.focus();
   };
   const press = () => {
-    const title = draft?.trim();
+    const title = draft?.title.trim();
+    if (date.current?.reportValidity() === false) return;
+    if (title === "" && (draft?.labelIds.length || draft?.dueOn))
+      return field.current?.focus();
     if (title === "") return create.isPending ? undefined : close();
-    flushSync(() => setDraft(""));
+    flushSync(() => setDraft({ title: "", labelIds: [], dueOn: null }));
     field.current?.focus();
-    if (title) create.mutate({ title, key: idempotencyKey() });
+    if (draft && title)
+      create.mutate({ ...draft, title, key: idempotencyKey() });
   };
-  const add = () => (draft ? field.current?.focus() : press());
+  const add = () => (draft?.title ? field.current?.focus() : press());
   usePageCommands(task.identifier, () =>
     editable ? [{ id: "add-sub-task", label: "Add sub-task", run: add }] : [],
   );
+  const onKeyDown = ({ key, nativeEvent }: KeyboardEvent) => {
+    if (composing(nativeEvent)) return;
+    if (key === "Escape") close();
+    if (key !== "Enter") return;
+    nativeEvent.preventDefault();
+    press();
+  };
   return (
     <div className="grid gap-2">
       {draft !== null && (
@@ -254,14 +310,36 @@ function AddSubtask({ task }: { task: TaskDetail }) {
           placeholder="Sub-task title"
           maxLength={500}
           className="h-9 min-w-0 rounded-md border border-field-boundary bg-surface px-2.5 text-sm placeholder:text-ink-muted"
-          value={draft}
-          onChange={({ target }) => setDraft(target.value)}
-          onKeyDown={({ key, nativeEvent }) => {
-            if (composing(nativeEvent)) return;
-            if (key === "Escape") close();
-            if (key === "Enter") press();
-          }}
+          value={draft.title}
+          onChange={({ target }) => edit({ title: target.value })}
+          onKeyDown={onKeyDown}
         />
+      )}
+      {draft !== null && editable && (
+        <div className="flex flex-wrap gap-2">
+          <PropertyChip
+            field="labelIds"
+            label="Labels"
+            value={chosen.map(({ name }) => name).join(", ") || "Labels"}
+          >
+            <LabelChoices
+              labels={labels}
+              selected={draft.labelIds}
+              onToggle={(label) =>
+                edit({ labelIds: toggledLabel(draft.labelIds, label, labels) })
+              }
+            />
+          </PropertyChip>
+          <input
+            ref={date}
+            type="date"
+            aria-label="Sub-task due date"
+            className="h-9 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
+            value={draft.dueOn ?? ""}
+            onChange={({ target }) => edit({ dueOn: target.value || null })}
+            onKeyDown={onKeyDown}
+          />
+        </div>
       )}
       {unsaved.map((sent) => (
         <div key={sent.mutationId} className="wrap-anywhere *:m-1">
@@ -274,9 +352,20 @@ function AddSubtask({ task }: { task: TaskDetail }) {
         </div>
       ))}
       {editable && (
-        <Button ref={button} className="justify-self-start" onClick={press}>
-          Add sub-task
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button ref={button} onClick={press}>
+            Add sub-task
+          </Button>
+          {openBlocker && (
+            <Button
+              onClick={({ currentTarget }) =>
+                openBlocker(() => currentTarget.focus())
+              }
+            >
+              Add blocker
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

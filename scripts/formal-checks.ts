@@ -129,6 +129,16 @@ export const inventory = {
     actions: ["beginPass", "claimDue", "finishSend"],
     invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
   },
+  "chat-claims": {
+    actions: [
+      "fanOutNotice",
+      "queuePing",
+      "beginClaim",
+      "commitClaim",
+      "finishSend",
+    ],
+    invariants: ["oneMessageAtATime"],
+  },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
@@ -230,6 +240,10 @@ export const inventory = {
   "label-writes": {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
+  },
+  "label-undo": {
+    actions: ["addLabel", "send", "readLatest", "retry"],
+    invariants: ["laterLabelsStay"],
   },
   visibility: {
     actions: [
@@ -625,6 +639,11 @@ export const checks = {
     minimumStates: 170,
     singleWorker: true,
   },
+  "formal/chat-claims.tla.ts": {
+    inventory: inventory["chat-claims"],
+    minimumStates: 150,
+    singleWorker: true,
+  },
   "formal/inbox-restore.tla.ts": {
     inventory: inventory["inbox-restore"],
     minimumStates: 330,
@@ -687,6 +706,10 @@ export const checks = {
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
     minimumStates: 10,
+  },
+  "formal/label-undo.tla.ts": {
+    inventory: inventory["label-undo"],
+    minimumStates: 15,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1168,10 +1191,16 @@ export const checks = {
     valueIs("sending", 2, "slow"),
     valueIs("sending", 2, "quiet"),
   ),
+  "formal/mutants/chat-claims-no-lock.tla.ts": mutant(
+    "chat-claims",
+    "oneMessageAtATime",
+    'fanOutNotice beginClaim(*,"notice") queuePing beginClaim(*,"ping") commitClaim(*) commitClaim(*)',
+    valueIs("overlapped", true),
+  ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",
     "restoreMatchesArchive",
-    "arrive arrive viewGroup archiveViewed restore(0)",
+    "arrive(*) arrive(*) viewGroup archiveViewed(*) restore(0,*)",
     valueIs("wrongRestore", true),
   ),
   "formal/mutants/mention-answers-only-with-reply.tla.ts": mutant(
@@ -1350,6 +1379,12 @@ export const checks = {
     "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
     valueIs("made", 1, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/label-undo-replace-labels.tla.ts": mutant(
+    "label-undo",
+    "laterLabelsStay",
+    "addLabel(*) send readLatest retry",
+    valueIs("labels", 1),
   ),
   "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
     "label-writes",

@@ -20408,6 +20408,20 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set."
+            },
+            "required": false,
+            "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
+            "name": "includeDeactivated",
+            "in": "query"
           }
         ],
         "responses": {
@@ -26135,11 +26149,23 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "archivedTogether",
+            "in": "query"
           }
         ],
         "responses": {
           "204": {
-            "description": "The notifications of this task that were archived together with this one are back in the inbox. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
+            "description": "The notifications of this task that were archived together with this one are back in the inbox. With archivedTogether=true, restores the same archive across all of the caller's tasks. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
           },
           "400": {
             "description": "The request failed validation.",

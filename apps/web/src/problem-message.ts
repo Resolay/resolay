@@ -18,7 +18,12 @@ const teamMessages: Partial<Record<ProblemSlug, string>> = {
 };
 
 export function problemMessage(error: Error): string {
-  return isProblem(error) && error.slug !== null
-    ? (teamMessages[error.slug] ?? error.message)
-    : error.message;
+  if (!isProblem(error) || error.slug === null) return error.message;
+  if (
+    error.slug === "name-taken" &&
+    error.message.includes("replaceProjectLabels")
+  ) {
+    return "A team already uses this label name.";
+  }
+  return teamMessages[error.slug] ?? error.message;
 }

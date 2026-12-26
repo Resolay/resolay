@@ -19,6 +19,8 @@ import {
   showSavedTask,
   taskQuery,
   unreadInboxBadgeQuery,
+  viewQuery,
+  viewsQuery,
 } from "./api.ts";
 import { connectivity } from "./connectivity.ts";
 import { savedAnswerHeader } from "./offline.ts";
@@ -96,6 +98,25 @@ describe("apiFetch", () => {
     const send = answers(201);
     await expect(apiFetch(tasksUrl, comment)).rejects.toThrow(offlineMessage);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  test("saved views are not asked for while navigator.onLine is false, and are asked for again after that", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, networkMode: "always" } },
+    });
+    const read = () =>
+      Promise.allSettled([
+        client.fetchQuery(viewsQuery()),
+        client.fetchQuery(viewQuery("a")),
+      ]);
+    inABrowser({ onLine: false });
+    const send = answers(500);
+    const failed = { status: "rejected", reason: expect.any(TypeError) };
+    expect(await read()).toEqual([failed, failed]);
+    expect(send).not.toHaveBeenCalled();
+    inABrowser();
+    await read();
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   test("a write whose fetch fails at the network level fails with the offline message, and the next write is not sent", async () => {

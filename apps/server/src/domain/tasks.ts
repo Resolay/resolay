@@ -756,9 +756,11 @@ export function markdownReader(html: boolean) {
   reader.inline.ruler.enable("linkify");
   applyLinkRules(reader);
   reader.block.ruler.push(
-    "limit_lazy_lines",
-    ({ parentType, env }, _line, _end, silent) => {
-      if (!silent || parentType !== "blockquote") return false;
+    "end_table_or_quote",
+    ({ parentType, tokens, src, env }, _line, _end, silent) => {
+      if (!silent) return false;
+      if (parentType === "table") return tokens.length > 3 * src.length;
+      if (parentType !== "blockquote") return false;
       const lazyLines = Number(env.lazyLines ?? 0) + 1;
       env.lazyLines = lazyLines;
       return lazyLines > lazyLineLimit;

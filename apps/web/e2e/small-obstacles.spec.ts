@@ -56,6 +56,270 @@ const itemOf = (page: Page, task: Task) =>
 const scrolled = (page: Page) => page.evaluate(() => scrollY);
 const composer = (page: Page) => page.getByRole("dialog", { name: "New task" });
 
+test("a task shows the name of someone who joined while it was open", async ({
+  page,
+}) => {
+  const { api, project, me, newTask } = await team();
+  const task = await newTask("Check the press", { assigneeId: me.user.id });
+  await signIn(page, me.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const assignee = propertyChip(page.getByRole("main"), "Assignee");
+  await expect(assignee).toHaveAccessibleName(
+    `Assignee: ${me.user.displayName}`,
+  );
+
+  const newcomer = await newReader(api, project, "New teammate");
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { assigneeId: newcomer.user.id },
+  });
+  await page.getByRole("textbox", { name: "Comment" }).fill("Check assignment");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(assignee).toHaveAccessibleName("Assignee: New teammate");
+});
+
+test("fifty rows share one refresh for a former member", async ({ page }) => {
+  const { project, me, other, newTasks } = await team();
+  await newTasks(50, { assigneeId: other.user.id });
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
+  await signIn(page, me.credentials);
+  const release = Promise.withResolvers<void>();
+  const refresh = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/api/v1/actors?*", async (route) => {
+    const { searchParams } = new URL(route.request().url());
+    if (!searchParams.has("cursor")) {
+      reads++;
+      if (reads === 2) await release.promise;
+      if (reads === 3) await refresh.promise;
+    }
+    const response = await route.fetch();
+    const json: { data: { id: string }[] } = await response.json();
+    json.data = json.data.filter(({ id }) => id !== other.user.id);
+    await route.fulfill({ response, json });
+  });
+  const main = page.getByRole("main");
+  const former = main.getByText("A former member", { exact: true });
+  try {
+    await page.goto(`/teams/${project.key}?view=list`);
+    await expect(main.locator("a[data-row]")).toHaveCount(50);
+    await expect.poll(() => reads).toBe(2);
+    await expect(main.getByText("…", { exact: true })).toHaveCount(50);
+    await expect(former).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(former).toHaveCount(50);
+  const layout = page.getByRole("group", { name: "Layout" });
+  await layout.getByRole("button", { name: "Board" }).click();
+  const board = page.getByRole("region", { name: "Board" });
+  await expect(board.getByText("A former member", { exact: true })).toHaveCount(
+    50,
+  );
+  expect(reads).toBe(2);
+  await page.clock.setFixedTime(now + 31_000);
+  try {
+    await layout.getByRole("button", { name: "List" }).click();
+    await expect.poll(() => reads).toBe(3);
+    await expect(board).toHaveCount(0);
+    await expect(former).toHaveCount(50);
+  } finally {
+    refresh.resolve();
+  }
+});
+
+for (const layout of ["wide", "narrow", "resized"] as const)
+  test(`returning a delegation restores focus in the ${layout} layout`, async ({
+    page,
+  }) => {
+    const { me, other, newTask } = await team();
+    const task = await newTask("Check the press", {
+      assigneeId: layout === "wide" ? other.user.id : me.user.id,
+      delegateId: layout === "wide" ? me.user.id : other.user.id,
+    });
+    if (layout === "narrow")
+      await page.setViewportSize({ width: 800, height: 600 });
+    await signIn(page, me.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    if (layout === "narrow")
+      await page.getByRole("button", { name: "Properties" }).click();
+    await page.getByRole("button", { name: "Hand back" }).click();
+    const dialog = page.getByRole("dialog", { name: "Hand back" });
+    if (layout === "resized")
+      await page.setViewportSize({ width: 800, height: 600 });
+    await dialog.getByRole("button", { name: "Hand back" }).click();
+    await expect(dialog).toHaveCount(0);
+    const next =
+      layout === "resized"
+        ? page.getByRole("heading", { level: 1 })
+        : page.getByRole("button", { name: "Delegate to…" });
+    await expect(next).toBeFocused();
+  });
+
+test("closing Labels after removing a matching label focuses the next row", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks } = await team();
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Rust", color: "#cc2222" },
+  });
+  await newTasks(6, { labelIds: [label.id] });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?label=${label.id}`);
+  const rows = page.locator("main a[data-row]");
+  await expect(rows).toHaveCount(6);
+  const next = await rows.nth(3).getAttribute("href");
+  await rows.nth(2).focus();
+  await page.keyboard.press("l");
+  const choice = page.getByRole("menuitemcheckbox", { name: "Rust" });
+  await expect(choice).toBeChecked();
+  await choice.press("Enter");
+  await expect(rows).toHaveCount(5);
+  await expect(choice).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows.and(page.locator(`[href="${next}"]`))).toBeFocused();
+});
+
+test("when the last task leaves Active, focus goes to the Active tab", async ({
+  page,
+}) => {
+  const { project, me, status, newTask } = await team();
+  const task = await newTask("Check the press", {
+    statusId: status("Todo").id,
+  });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}/active`);
+  await linkOf(page, task).focus();
+  await page.keyboard.press("s");
+  await page
+    .getByRole("menuitem", { name: "Done", exact: true })
+    .press("Enter");
+  await expect(page.getByText("No active tasks")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Active", exact: true }),
+  ).toBeFocused();
+});
+
+test("completing a card by key reveals the next column on a narrow board", async ({
+  page,
+}) => {
+  const { project, me, status, newTask } = await team();
+  const first = await newTask("Check the press", {
+    statusId: status("Todo").id,
+  });
+  const second = await newTask("Oil the hinge", {
+    statusId: status("In Progress").id,
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}/active?view=board`);
+  const firstLink = linkOf(page, first);
+  const nextLink = linkOf(page, second);
+  await expect(firstLink).toBeInViewport();
+  await expect(nextLink).not.toBeInViewport();
+
+  const release = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${first.identifier}`, async (route) => {
+    if (route.request().method() === "PATCH") await release.promise;
+    await route.continue();
+  });
+  try {
+    await firstLink.focus();
+    await page.keyboard.press("s");
+    const done = page.getByRole("menuitem", { name: "Done", exact: true });
+    await done.press("Enter");
+    await expect(done).toHaveCount(0);
+    await expect(firstLink).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+  await expect(firstLink).toHaveCount(0);
+  await expect(nextLink).toBeFocused();
+  await expect(nextLink).toBeInViewport({ ratio: 1 });
+});
+
+test("a card removed by someone else gives focus to its previous neighbour in the same column", async ({
+  page,
+}) => {
+  const { api, project, me, status, newTasks } = await team();
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Rust", color: "#cc2222" },
+  });
+  await newTasks(20, { statusId: status("Backlog").id, labelIds: [label.id] });
+  await newTasks(20, { statusId: status("Todo").id, labelIds: [label.id] });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?view=board&label=${label.id}`);
+  const board = page.getByRole("region", { name: "Board" });
+  const rows = board
+    .getByRole("region", { name: "Backlog" })
+    .locator("a[data-row]");
+  await expect(rows).toHaveCount(20);
+  const path = await rows.last().getAttribute("href");
+  await rows.last().focus();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+  await api.request(updateTaskRoute, {
+    params: { ref: path?.split("/").pop() ?? "" },
+    body: { labelIds: [] },
+  });
+  await expect(rows).toHaveCount(19, { timeout: 20_000 });
+  await expect(rows.last()).toBeFocused();
+  await expect(rows.last()).toBeInViewport();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+});
+
+test("Back uses the archive result before the team list is read again", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  const task = await newTask("Archive the press");
+  const other = await newTask("Keep the press");
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const taskLink = linkOf(page, task);
+  await taskLink.click();
+  const archive = async () => {
+    await page.getByRole("button", { name: "Task actions" }).click();
+    await page.getByRole("menuitem", { name: "Archive task" }).click();
+  };
+  const archivePath = `**/api/v1/tasks/${task.identifier}/archive`;
+  await page.route(archivePath, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: "The archive was refused.",
+      },
+    }),
+  );
+  await archive();
+  await expect(page.getByText("The archive was refused.")).toBeVisible();
+  await page.goBack();
+  await expect(taskLink).toBeVisible();
+  await taskLink.click();
+  await page.unroute(archivePath);
+
+  const list = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks?*", async (route) => {
+    if (!new URL(route.request().url()).searchParams.has("project"))
+      return route.fallback();
+    await list.promise;
+    await route.continue();
+  });
+  try {
+    await archive();
+    await expect(page.getByText("This task is archived.")).toBeVisible();
+    await page.goBack();
+    await expect(linkOf(page, other)).toBeVisible();
+    await expect(taskLink).toHaveCount(0);
+  } finally {
+    list.resolve();
+  }
+});
+
 test("F far down a list shows the filter menu, and Esc goes back to the same place", async ({
   page,
 }) => {
@@ -91,6 +355,63 @@ test("F far down a list shows the filter menu, and Esc goes back to the same pla
   await page.mouse.click(20, 580);
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await scrolled(page)).toBe(shown);
+});
+
+test("a task leaving a filtered list gives focus to the nearest remaining row", async ({
+  page,
+}) => {
+  const { project, me, status, newTasks, newTask } = await team();
+  const todo = status("Todo").id;
+  const count = 38;
+  await newTasks(count, { statusId: todo });
+  await newTask("Check the press", { statusId: status("Backlog").id });
+  await signIn(page, me.credentials);
+  const rows = page.locator("main a[data-row]");
+  const change = async () => {
+    await page.keyboard.press("s");
+    await page.keyboard.type("Done");
+    await expect(
+      page.getByRole("menuitem", { name: "Done", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+  };
+  await page.goto(`/teams/${project.key}?status=${todo}`);
+  await expect(rows).toHaveCount(count);
+  const start = 17;
+  const paths = await rows.evaluateAll((links) =>
+    links.map((link) => link.getAttribute("href")),
+  );
+  await rows
+    .nth(start)
+    .evaluate((row) => row.scrollIntoView({ block: "center" }));
+  await rows.nth(start).focus();
+  const scroll = await scrolled(page);
+  expect(scroll).toBeGreaterThan(400);
+  for (let step = 0; step < 5; step++) {
+    await change();
+    await expect(rows).toHaveCount(count - step - 1);
+    const next = rows.and(page.locator(`[href="${paths[start + step + 1]}"]`));
+    await expect(next).toBeFocused();
+    await expect(next).toBeInViewport({ ratio: 1 });
+    expect(await scrolled(page)).toBe(scroll);
+  }
+  await rows.nth(count - 7).focus();
+  await change();
+  await expect(rows).toHaveCount(count - 6);
+  await expect(rows.last()).toBeFocused();
+  await expect(rows.last()).toBeInViewport();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+  await change();
+  await expect(rows).toHaveCount(count - 7);
+  await expect(rows.last()).toBeFocused();
+  expect(await scrolled(page)).toBeGreaterThan(400);
+
+  await page.goto(`/teams/${project.key}?status=${status("Backlog").id}`);
+  await expect(rows).toHaveCount(1);
+  await rows.first().focus();
+  await change();
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
 
 for (const layout of ["list", "board"] as const)
