@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { narrowE2eSpecs, narrowServerTests } from "./preflight-related.ts";
 
 export const checkOrder = [
   "lint",
@@ -613,6 +614,7 @@ export type Change = { path: string; kind: ChangeKind };
 export type TestScope = {
   projects: Project[];
   related: string[];
+  serverTests?: string[];
 };
 
 export type Plan = {
@@ -620,6 +622,7 @@ export type Plan = {
   everything: string[];
   tests: TestScope;
   e2eSpecs: string[] | undefined;
+  e2eAllReason?: string;
 };
 
 const narrowable = /\.(?:ts|tsx)$/;
@@ -629,6 +632,7 @@ const specThatE2eRuns =
 export function plan(
   changes: readonly Change[],
   formalPaths: FormalPaths,
+  root?: string,
 ): Plan {
   const selected = new Map<CheckId, Set<string>>();
   const select = (id: CheckId, why: string) => {
@@ -683,18 +687,47 @@ export function plan(
   }
 
   const e2eWhy = [...(selected.get("e2e") ?? [])];
-  const e2eSpecs =
+  const e2eAddedOrModified = changes.every(
+    (c) =>
+      !e2eWhy.includes(c.path) || c.kind === "added" || c.kind === "modified",
+  );
+  const narrowedE2e =
+    everything.length > 0 || e2eWhy.length === 0
+      ? {}
+      : e2eAddedOrModified && e2eWhy.every((p) => specThatE2eRuns.test(p))
+        ? { specs: e2eWhy.map((p) => p.slice("apps/web/".length)) }
+        : root === undefined
+          ? {}
+          : e2eAddedOrModified
+            ? narrowE2eSpecs(root, e2eWhy)
+            : { reason: "a changed file was deleted or renamed" };
+
+  let serverTests: string[] | undefined;
+  if (
+    root !== undefined &&
     everything.length === 0 &&
-    e2eWhy.length > 0 &&
-    e2eWhy.every((path) => specThatE2eRuns.test(path)) &&
-    changes.every(
-      (change) =>
-        !e2eWhy.includes(change.path) ||
-        change.kind === "added" ||
-        change.kind === "modified",
-    )
-      ? e2eWhy.map((path) => path.slice("apps/web/".length))
-      : undefined;
+    !projects.has("@resolay/server")
+  ) {
+    const srvRelated = [...related].filter((p) =>
+      areas.some(
+        (a) => inArea(p, a) && a.tests?.projects.includes("@resolay/server"),
+      ),
+    );
+    const srvSrc = srvRelated.filter((p) => p.startsWith("apps/server/src/"));
+    const srvDirect = srvRelated.filter(
+      (p) => p.startsWith("apps/server/test/") && p.endsWith(".test.ts"),
+    );
+    if (
+      srvSrc.length > 0 &&
+      srvSrc.length + srvDirect.length === srvRelated.length
+    ) {
+      const matched = narrowServerTests(root, srvSrc);
+      if (matched !== undefined) {
+        serverTests = [...new Set([...matched, ...srvDirect])].sort();
+        for (const p of srvDirect) related.delete(p);
+      }
+    }
+  }
 
   return {
     checks: new Map(
@@ -707,8 +740,12 @@ export function plan(
     tests: {
       projects: [...projects].sort(),
       related: [...related].sort(),
+      ...(serverTests === undefined ? {} : { serverTests }),
     },
-    e2eSpecs,
+    e2eSpecs: narrowedE2e.specs,
+    ...(narrowedE2e.reason === undefined
+      ? {}
+      : { e2eAllReason: narrowedE2e.reason }),
   };
 }
 

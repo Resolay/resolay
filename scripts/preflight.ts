@@ -284,18 +284,26 @@ function testCommands(
   selection: Plan,
   exists: (path: string) => boolean,
 ): string[][] {
-  const { projects, related } = selection.tests;
+  const { projects, related, serverTests } = selection.tests;
   const relatedOnDisk = related.filter(exists);
+  const serverTestsOnDisk = (serverTests ?? []).filter(exists);
+  const excludedProjects = [
+    ...projects,
+    ...(serverTestsOnDisk.length > 0 ? ["@resolay/server"] : []),
+  ];
   const commands = [
     ...(projects.length === 0
       ? []
       : [vitest("run", ...projects.map((project) => `--project=${project}`))]),
+    ...(serverTestsOnDisk.length === 0
+      ? []
+      : [vitest("run", "--project=@resolay/server", ...serverTestsOnDisk)]),
     ...(relatedOnDisk.length === 0
       ? []
       : [
           [
             ...vitest("related", "--run", "--passWithNoTests"),
-            ...projects.map((project) => `--project=!${project}`),
+            ...excludedProjects.map((project) => `--project=!${project}`),
             ...relatedOnDisk,
           ],
         ]),
@@ -572,6 +580,8 @@ export function renderPlan(
       for (const command of commands) {
         lines.push(`${indent}runs ${commandLine(command)}`);
       }
+    } else if (id === "e2e" && selection.e2eAllReason !== undefined) {
+      lines.push(`${indent}all: ${selection.e2eAllReason}`);
     }
   }
   return `${lines.join("\n")}\n`;
@@ -1313,7 +1323,7 @@ async function main(): Promise<void> {
       ? planForUnknownChange(changeSet.reason)
       : changeSet.source === "merged"
         ? planForMerged
-        : plan(changeSet.changes, readFormalPaths(root));
+        : plan(changeSet.changes, readFormalPaths(root), root);
   const echo = (text: string) => {
     (parsed.json ? process.stderr : process.stdout).write(text);
   };
