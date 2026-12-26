@@ -452,20 +452,17 @@ function ProjectTaskResults({
       />
     );
   }
-  if (layout === "timeline" && tasks.length > 0) {
-    return (
-      <div className="mx-auto max-w-248">
+  return (
+    <div className="mx-auto max-w-248">
+      {layout === "timeline" && tasks.length > 0 ? (
         <TaskAxis
           groups={groups}
           presentation={presentation}
           onList={() => onLayout(layoutChange("list", display))}
         />
-      </div>
-    );
-  }
-  return (
-    <div className="mx-auto max-w-248">
-      <TaskList groups={groups} presentation={presentation} empty={empty} />
+      ) : (
+        <TaskList groups={groups} presentation={presentation} empty={empty} />
+      )}
     </div>
   );
 }

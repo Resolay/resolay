@@ -67,11 +67,7 @@ import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
-import {
-  type SelectedIds,
-  type TaskSelection,
-  useTaskSelection,
-} from "./use-task-selection.ts";
+import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 
 export type TaskPresentation = {
   fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
@@ -944,7 +940,7 @@ export function TaskList({
   presentation,
   empty,
   selected,
-}: ViewProps & { selected?: SelectedIds }) {
+}: ViewProps & { selected?: Parameters<typeof useTaskSelection>[2] }) {
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(
     groups,

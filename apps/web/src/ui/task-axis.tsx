@@ -11,7 +11,7 @@ import { FormAlert } from "./form-alert.tsx";
 import { Legend } from "./row-spans.tsx";
 import { TaskList } from "./task-views.tsx";
 import { useOnline } from "./use-online.ts";
-import type { SelectedIds } from "./use-task-selection.ts";
+import { useSelectedIds } from "./use-task-selection.ts";
 
 const pageSize = 50;
 const dayChoices = [
@@ -26,7 +26,7 @@ export function TaskAxis({
 }: Parameters<typeof TaskList>[0] & { onList: () => void }) {
   const [days, setDays] = useState<AxisDays>(7);
   const [asked, setAsked] = useState(pageSize);
-  const selected = useState<SelectedIds[0]>(null);
+  const selected = useSelectedIds();
   const region = useRef<HTMLDivElement>(null);
   const online = useOnline();
   const all = groups.flatMap((group) => group.rows);

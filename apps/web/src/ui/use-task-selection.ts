@@ -1,7 +1,5 @@
 import type { ListedTask } from "@resolay/schema";
 import {
-  type Dispatch,
-  type SetStateAction,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -29,15 +27,14 @@ const idsOf = (rows: TaskRowData[]) =>
 
 type Range = { anchor: string; focus: string; base: ReadonlySet<string> };
 
-type Ids = ReadonlySet<string> | null;
-export type SelectedIds = [Ids, Dispatch<SetStateAction<Ids>>];
+export const useSelectedIds = () => useState<ReadonlySet<string> | null>(null);
 
 export function useTaskSelection(
   groups: TaskGroup<TaskRowData>[],
   followFocus: (task: ListedTask) => void,
-  held?: SelectedIds,
+  held?: ReturnType<typeof useSelectedIds>,
 ) {
-  const own = useState<Ids>(null);
+  const own = useSelectedIds();
   const [ids, setIds] = held ?? own;
   const range = useRef<Range | null>(null);
   const every = groups.flatMap((group) => group.rows);

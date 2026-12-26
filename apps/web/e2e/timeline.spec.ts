@@ -385,7 +385,7 @@ test("Delegated to stands before the name as a whole or not at all, on the list 
     await expect(layout(page, name)).toHaveAttribute("aria-pressed", "true");
     const holder = item(page, row).locator("[id$=holder]");
     const seen = new Set<string>();
-    for (let width = name === "List" ? 320 : 768; width <= 1400; width += 12) {
+    for (let width = name === "List" ? 320 : 768; width <= 1400; width += 6) {
       await page.setViewportSize({ width, height: 600 });
       seen.add(
         await holder.evaluate((box) => {
@@ -395,8 +395,12 @@ test("Delegated to stands before the name as a whole or not at all, on the list 
           );
           if (!words || !name) return "missing";
           if (words.top >= outer.bottom - 1) return "none";
+          const [text] = box.children;
           const whole =
-            words.left >= outer.left - 0.5 && words.right <= name.left;
+            text !== undefined &&
+            text.scrollWidth <= Math.ceil(words.width) &&
+            words.left >= outer.left - 0.5 &&
+            words.right <= name.left;
           return whole ? "whole" : "cut";
         }),
       );
