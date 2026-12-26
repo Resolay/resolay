@@ -99,11 +99,11 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
-    onSettled: async (_answer, error, { undo }) => {
+    onSettled: async (answer, error, { undo }) => {
+      const changed = error === null && answer !== null;
+      if (undo) undo.waiting = changed ? undefined : "refused";
       await queryClient.invalidateQueries(notifications);
-      if (undo === undefined) return;
-      undo.waiting = error === null ? undefined : "refused";
-      if (error === null && !undo.sent) {
+      if (undo && changed && !undo.sent) {
         notice?.show(undo);
         onDone?.(undo);
       }
@@ -150,24 +150,27 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
     readAll: (body: NotificationsUpTo) =>
       send(() => api.request(readAllNotificationsRoute, { body })),
     archiveRead: (body: NotificationsUpTo) => {
-      send(async () => {
-        const id = await api.request(archiveReadNotificationsRoute, {
-          body,
-          query: { returnId: "true" },
-        });
-        if (!id) return;
-        const undo = {
+      let id: NotificationId | undefined;
+      send(
+        async () => {
+          id = await api.request(archiveReadNotificationsRoute, {
+            body,
+            query: { returnId: "true" },
+          });
+          return id ?? null;
+        },
+        {
           done: "Archived read notifications",
           paths: ["/inbox"],
-          request: () =>
-            api.request(restoreNotificationRoute, {
+          request: async () => {
+            if (id === undefined) return;
+            await api.request(restoreNotificationRoute, {
               params: { id },
               query: { archivedTogether: "true" },
-            }),
-        };
-        notice?.steps.push(undo);
-        notice?.show(undo);
-      });
+            });
+          },
+        },
+      );
     },
   };
 }

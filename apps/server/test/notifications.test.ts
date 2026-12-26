@@ -1778,6 +1778,38 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
     ]);
   });
 
+  test("archiving read groups returns an archived ID when the cutoff notification stays unread", async () => {
+    const { workspace, ada, bob } = await team();
+    for (const title of ["Review the quote", "Confirm the booking"]) {
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title,
+      });
+      await comment(workspace, bob.credentials, task.id, title);
+    }
+    const [cutoff, earlier] = await inbox(workspace, ada.credentials);
+    if (!cutoff || !earlier) throw new Error("Expected two notifications");
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${earlier.id}`,
+      { read: true },
+    );
+    const sent = await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      "/api/v1/notifications/archive-read?returnId=true",
+      { upToId: cutoff.id },
+    );
+    expect(sent.status).toBe(200);
+    expect(sent.body).toBe(earlier.id);
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { id: cutoff.id, readAt: null },
+    ]);
+  });
+
   async function snoozedThenNewer() {
     const setup = await team();
     const { workspace, ada, bob } = setup;

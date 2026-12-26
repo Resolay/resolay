@@ -1234,6 +1234,67 @@ test.describe("while the test can hold the archive request", () => {
     });
   }
 
+  for (const undoWith of ["key", "button", "pending key"] as const) {
+    test(`Archive read keeps Undo order with the ${undoWith}`, async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      await assign("Review the quote");
+      const single = await assign("Confirm the booking");
+      const expected = [
+        { title: single.title, type: "taskAssignedToYou" },
+        { title: "Review the quote", type: "taskAssignedToYou" },
+      ] as const;
+      await untilInbox(reader, [...expected]);
+      const [, read] = await inboxOf(reader);
+      if (!read) throw new Error("Expected a notification to mark read");
+      await reader.api.request(updateNotificationRoute, {
+        params: { id: read.id },
+        body: { read: true },
+      });
+      await stopFollowingChanges(page);
+      const row = await openInbox(page, reader);
+      await expect(row("Review the quote")).toBeVisible();
+      const archived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route(
+        "**/api/v1/notifications/archive-read?*",
+        async (route) => {
+          const response = await route.fetch();
+          archived.resolve();
+          await release.promise;
+          await route.fulfill({ response });
+        },
+      );
+      await page.keyboard.press("Shift+Delete");
+      try {
+        await archived.promise;
+        await untilInbox(reader, [expected[0]]);
+        if (undoWith === "pending key") {
+          await page.keyboard.press("Control+z");
+        } else {
+          await row(single.title).focus();
+          await page.keyboard.press("Delete");
+        }
+      } finally {
+        release.resolve();
+      }
+      if (undoWith !== "pending key") {
+        const undo = page.getByRole("button", { name: "Undo", exact: true });
+        await expect(
+          page.getByRole("status").filter({ has: undo }),
+        ).toContainText(`Archived ${single.identifier}`);
+        if (undoWith === "button") await undo.click();
+        else await page.keyboard.press("Control+z");
+        await expect(row(single.title)).toBeVisible();
+        await expect(row("Review the quote")).toHaveCount(0);
+        await page.keyboard.press("Control+z");
+      }
+      await untilInbox(reader, [...expected]);
+      await expect(row("Review the quote")).toBeVisible();
+    });
+  }
+
   test("Shift+Delete queues behind Delete and each Ctrl+Z restores its own archive", async ({
     page,
   }) => {
@@ -1300,33 +1361,52 @@ test.describe("while the test can hold the archive request", () => {
     await expect(row("File the expense report")).toBeVisible();
   });
 
-  test("a refused bulk archive leaves the read row and offers no Undo", async ({
-    page,
-  }) => {
-    const { reader, assign } = await setUp();
-    await assign("Check the reservations");
-    await untilInbox(reader, [
-      { title: "Check the reservations", type: "taskAssignedToYou" },
-    ]);
-    const [notification] = await inboxOf(reader);
-    if (!notification) throw new Error("Expected a notification");
-    await reader.api.request(updateNotificationRoute, {
-      params: { id: notification.id },
-      body: { read: true },
+  for (const status of [204, 403]) {
+    test(`Archive read keeps the earlier Undo after a ${status} response`, async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      const older = await assign("Confirm the booking");
+      await assign("Check the reservations");
+      await untilInbox(reader, [
+        { title: "Check the reservations", type: "taskAssignedToYou" },
+        { title: older.title, type: "taskAssignedToYou" },
+      ]);
+      const [notification] = await inboxOf(reader);
+      if (!notification) throw new Error("Expected a notification");
+      await reader.api.request(updateNotificationRoute, {
+        params: { id: notification.id },
+        body: { read: true },
+      });
+      await stopFollowingChanges(page);
+      const row = await openInbox(page, reader);
+      const undo = page.getByRole("button", { name: "Undo", exact: true });
+      const notice = page.getByRole("status").filter({ has: undo });
+      await row(older.title).focus();
+      await page.keyboard.press("Delete");
+      await expect(notice).toContainText(`Archived ${older.identifier}`);
+      await page.route("**/api/v1/notifications/archive-read?*", (route) =>
+        route.fulfill({ status }),
+      );
+      const refreshed = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/notifications" &&
+          url.searchParams.get("includeSnoozed") === "true"
+        );
+      });
+      await page.keyboard.press("Shift+Backspace");
+      await refreshed;
+      if (status === 403)
+        await expect(page.getByRole("main").getByRole("alert")).toContainText(
+          "Forbidden",
+        );
+      await expect(row("Check the reservations")).toBeVisible();
+      await expect(notice).toContainText(`Archived ${older.identifier}`);
+      await page.keyboard.press("Control+z");
+      await expect(row(older.title)).toBeVisible();
     });
-    const row = await openInbox(page, reader);
-    await page.route("**/api/v1/notifications/archive-read?*", (route) =>
-      route.fulfill({ status: 403, json: {} }),
-    );
-    await page.keyboard.press("Shift+Backspace");
-    await expect(page.getByRole("main").getByRole("alert")).toContainText(
-      "Forbidden",
-    );
-    await expect(row("Check the reservations")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Undo", exact: true }),
-    ).toHaveCount(0);
-  });
+  }
 });
 
 test("bulk Inbox shortcuts send with rows shown even when their menu entries are disabled", async ({
