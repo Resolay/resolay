@@ -897,7 +897,7 @@ test("a draft with only an assignee keeps its team and assignee when New task op
   }
 });
 
-test("a draft with only a label keeps it when New task opens in another team and closes without an edit", async ({
+test("a draft with only a label keeps its team and label when New task opens from another team and closes without an edit", async ({
   page,
 }) => {
   const { api, project, second, me } = await twoTeams();
@@ -918,8 +918,8 @@ test("a draft with only a label keeps it when New task opens in another team and
 
   await visit(page, second.name);
   await page.keyboard.press("c");
-  await expect(dialog.getByLabel("Team")).toHaveValue(second.id);
-  await expect(labels).toHaveAccessibleName("Labels");
+  await expect(dialog.getByLabel("Team")).toHaveValue(project.id);
+  await expect(labels).toHaveAccessibleName("Labels: Bug");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
