@@ -673,17 +673,16 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Backlog" }),
-  ).toBeVisible();
+  const firstInside = properties(page).getByRole("button", {
+    name: "No due date",
+  });
+  await expect(firstInside).toBeVisible();
   await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
   await expect
     .poll(() => top(activity(page)))
     .toBeGreaterThan(await top(properties(page)));
   await page.keyboard.press("Tab");
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Backlog" }),
-  ).toBeFocused();
+  await expect(firstInside).toBeFocused();
   await expectNoHorizontalScroll(page);
 
   await toggle.focus();

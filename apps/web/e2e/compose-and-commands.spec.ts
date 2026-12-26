@@ -1220,7 +1220,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   ).toBeFocused();
   await expect(
     page.getByRole("button", { name: "Properties" }),
-  ).toHaveAttribute("aria-expanded", "true");
+  ).toHaveAttribute("aria-expanded", "false");
 });
 
 test("on the board, arrows and J and K move within the focused column, Enter opens the card, and arrows do nothing until a card has focus; on the list they move through every row", async ({
@@ -1275,6 +1275,88 @@ test("on the board, arrows and J and K move within the focused column, Enter ope
       page.getByRole("link", { name: new RegExp(task.identifier) }),
     ).toBeVisible();
   }
+});
+
+test("on the board, the left and right arrows move to the nearest card of the next column with cards, stop at the first and last, show the whole card, and do nothing in a menu, a text field or during a drag", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  for (const status of ["Backlog", "In Progress"])
+    for (const name of ["Rake", "Hoe", "Spade"])
+      await newTask(api, garden, name, status);
+  await newTask(api, garden, "Trowel", "Done");
+  await page.setViewportSize({ width: 900, height: 700 });
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}?view=board`);
+
+  const cards = (name: string) =>
+    page
+      .getByRole("region", { name: "Board" })
+      .getByRole("region", { name, exact: true })
+      .getByRole("listitem");
+  const expectOn = async (card: Locator) => {
+    await expect(card.locator("a[data-row]")).toBeFocused();
+    await expect(card).toBeInViewport({ ratio: 1 });
+  };
+  const backlog = cards("Backlog");
+  const progress = cards("In Progress");
+  const done = cards("Done");
+  await expect(progress).toHaveCount(3);
+  await expect(cards("Todo")).toHaveCount(0);
+  await backlog.nth(1).locator("a[data-row]").focus();
+
+  await page.keyboard.press("ArrowRight");
+  await expectOn(progress.nth(1));
+  await page.keyboard.press("ArrowRight");
+  await expectOn(done.first());
+  await page.keyboard.press("ArrowRight");
+  await expectOn(done.first());
+  await page.keyboard.press("ArrowLeft");
+  await expectOn(progress.first());
+  await page.keyboard.press("ArrowLeft");
+  await expectOn(backlog.first());
+  await page.keyboard.press("ArrowLeft");
+  await expectOn(backlog.first());
+
+  await page.keyboard.press("p");
+  const menu = page.getByRole("menu");
+  await expect(menu.locator(":focus")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(menu.locator(":focus")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expectOn(backlog.first());
+
+  await page.keyboard.press("Control+k");
+  const field = commandMenu(page).getByRole("combobox");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(commandMenu(page)).toHaveCount(0);
+  await expectOn(backlog.first());
+
+  const drag = (type: "dragstart" | "dragend") =>
+    backlog.first().evaluate(
+      (card, name) =>
+        card.dispatchEvent(
+          new DragEvent(name, {
+            bubbles: true,
+            dataTransfer: new DataTransfer(),
+          }),
+        ),
+      type,
+    );
+  await drag("dragstart");
+  await expect(page.locator("[data-dragging]")).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
+  await expect(backlog.first().locator("a[data-row]")).toBeFocused();
+  await drag("dragend");
+  await expect(page.locator("[data-dragging]")).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await expectOn(progress.first());
 });
 
 test("single-key shortcuts turn off and on from the command menu and stay so after a reload, while Ctrl+K and the buttons keep working", async ({

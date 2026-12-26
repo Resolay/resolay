@@ -558,3 +558,122 @@ test("offline the keys of a task page do nothing and the command menu leaves out
   await page.keyboard.press("i");
   await expect(property(page, "Assignee")).toHaveText(me.user.displayName);
 });
+
+test.describe("at 390 pixels", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  const names = ["Status", "Priority", "Assignee"] as const;
+  const toggle = (page: Page) =>
+    page.getByRole("button", { name: "Properties" });
+
+  async function expectUnderTitle(page: Page) {
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+    const bottom = async (item: Locator) => {
+      const box = await item.boundingBox();
+      return (box?.y ?? 0) + (box?.height ?? 0);
+    };
+    for (const name of names) {
+      await expect(property(page, name)).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: new RegExp(`^${name}: `),
+          includeHidden: true,
+        }),
+      ).toHaveCount(1);
+      const at = await bottom(property(page, name));
+      expect(at).toBeGreaterThan(
+        await bottom(page.getByRole("heading", { level: 1 })),
+      );
+      expect(at).toBeLessThan(
+        await bottom(page.getByRole("region", { name: "Description" })),
+      );
+    }
+  }
+
+  test("status, priority and assignee stand once under the title, and their menus and keys work without unfolding the properties", async ({
+    page,
+  }) => {
+    const { me, newTask, stored } = await team();
+    const task = await newTask("Tar the planks");
+    await signIn(page, me.credentials);
+    await open(page, `/tasks/${task.identifier}`);
+    await expectUnderTitle(page);
+
+    for (const [name, choice] of [
+      ["Status", "Todo"],
+      ["Priority", "High"],
+      ["Assignee", me.user.displayName],
+    ] as const) {
+      await property(page, name).click();
+      await page.getByRole("menuitem", { name: choice, exact: true }).click();
+      await expect(property(page, name)).toHaveText(choice);
+    }
+    expect(await stored(task)).toMatchObject({
+      priority: 2,
+      assigneeId: me.user.id,
+    });
+    for (const [key, name] of [
+      ["s", "Status"],
+      ["p", "Priority"],
+      ["a", "Assignee"],
+    ] as const) {
+      await page.keyboard.press(key);
+      await expect(
+        page.getByRole("menu", { name: new RegExp(`^${name}`) }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(property(page, name)).toBeFocused();
+    }
+    await expectUnderTitle(page);
+    expect(
+      await page.evaluate<boolean>(
+        "document.documentElement.scrollWidth > window.innerWidth",
+      ),
+    ).toBe(false);
+
+    await toggle(page).click();
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
+    const inside = page.getByRole("region", { name: "Properties" });
+    await expect(
+      inside.getByRole("button", { name: "No due date" }),
+    ).toBeVisible();
+    for (const name of names) await expect(property(page, name)).toHaveCount(1);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const name of names) {
+      await expect(property(page, name)).toHaveCount(1);
+      await expect(
+        inside.getByRole("button", { name: new RegExp(`^${name}: `) }),
+      ).toBeVisible();
+    }
+  });
+
+  test("on an archived task the menus under the title still save, and offline a choice there says why it was not saved", async ({
+    page,
+    context,
+  }) => {
+    const { api, me, newTask, stored } = await team();
+    const task = await newTask("Sell the old mast");
+    await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+    await signIn(page, me.credentials);
+    await open(page, `/tasks/${task.identifier}`);
+    await expect(page.getByText("This task is archived.")).toBeVisible();
+    await expectUnderTitle(page);
+    await property(page, "Priority").click();
+    await page.getByRole("menuitem", { name: "High" }).click();
+    await expect(property(page, "Priority")).toHaveText("High");
+
+    await context.setOffline(true);
+    await expect(
+      page.getByRole("status").filter({ hasText: "You're offline" }),
+    ).toBeVisible();
+    await expectUnderTitle(page);
+    await property(page, "Priority").click();
+    await page.getByRole("menuitem", { name: "Low" }).click();
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(page.getByRole("alert")).toBeInViewport();
+    await expect(page.getByRole("alert")).toContainText("You're offline");
+    await expect(property(page, "Priority")).toHaveText("High");
+    await context.setOffline(false);
+    expect((await stored(task)).priority).toBe(2);
+  });
+});
