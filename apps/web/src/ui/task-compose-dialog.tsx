@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   actorsQuery,
   api,
@@ -793,7 +794,7 @@ function PropertyRow({
   );
 }
 
-function PropertyChip({
+export function PropertyChip({
   field,
   label,
   icon,
@@ -808,19 +809,26 @@ function PropertyChip({
   icon?: ReactNode;
   value: string;
   disabled?: boolean;
-  problem: string | undefined;
+  problem?: string | undefined;
   retry?: (() => void) | undefined;
   children: ReactNode;
 }) {
   const messageId = useId();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const changeOpen = (next: boolean) => {
+    flushSync(() => setOpen(next));
+    if (!next) trigger.current?.focus();
+  };
   const message = problem ?? (retry ? "Couldn't load options." : undefined);
   return (
     <div
       data-field={field}
       className="flex max-w-56 flex-col items-start gap-1"
     >
-      <Menu>
+      <Menu open={open} onOpenChange={changeOpen}>
         <MenuTrigger
+          ref={trigger}
           disabled={disabled}
           aria-label={label === value ? label : `${label}: ${value}`}
           title={value}
@@ -834,6 +842,7 @@ function PropertyChip({
         <MenuContent
           align="start"
           collisionPadding={8}
+          onCloseAutoFocus={(event) => event.preventDefault()}
           className="max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
         >
           {children}

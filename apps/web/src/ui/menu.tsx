@@ -4,10 +4,20 @@ import type { ComponentProps } from "react";
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
-export function focusMenuStart(item: HTMLDivElement | null) {
+export function focusMenuStart(item: HTMLElement | null) {
   const menu = item?.closest<HTMLElement>('[role="menu"]');
   if (!item || !menu) return;
-  requestAnimationFrame(() => item.focus({ preventScroll: true }));
+  const focus = () => item.focus({ preventScroll: true });
+  focus();
+  if (document.activeElement !== item)
+    menu.addEventListener(
+      "focusin",
+      (event) => {
+        event.stopPropagation();
+        focus();
+      },
+      { once: true },
+    );
   const observer = new ResizeObserver(() => {
     if (document.activeElement === item)
       menu.scrollTop =

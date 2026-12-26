@@ -341,6 +341,7 @@ test("keyboard-only filtering opens the menu with F, toggles a filter, and remov
   await page.keyboard.press("f");
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Assignee" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Priority" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
