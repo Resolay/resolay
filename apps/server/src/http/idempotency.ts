@@ -99,9 +99,13 @@ async function remember(
     });
 }
 
+export function expectedTag(ifMatch: string | undefined): string | null {
+  return ifMatch === undefined || ifMatch === "*" ? null : ifMatch.slice(1, -1);
+}
+
 export function expectedVersion(ifMatch: string | undefined): number | null {
-  if (ifMatch === undefined || ifMatch === "*") return null;
-  return Number(ifMatch.slice(1, -1));
+  const tag = expectedTag(ifMatch);
+  return tag === null ? null : Number(tag);
 }
 
 export function replayHeaders(

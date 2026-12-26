@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "./button.tsx";
 import {
   Dialog,
@@ -16,6 +17,7 @@ export function ConfirmRevoke({
   actionLabel,
   title,
   description,
+  children,
 }: {
   confirming: boolean;
   setConfirming: (confirming: boolean) => void;
@@ -25,6 +27,7 @@ export function ConfirmRevoke({
   actionLabel: string;
   title: string;
   description: string;
+  children?: ReactNode;
 }) {
   return (
     <Dialog
@@ -42,6 +45,7 @@ export function ConfirmRevoke({
       {confirming ? (
         <DialogContent title={title} description={description}>
           <div className="grid gap-4">
+            {children}
             <ErrorAlert error={revoke.error} />
             <div className="flex justify-end gap-2">
               <DialogClose asChild>

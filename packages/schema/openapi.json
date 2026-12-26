@@ -6117,6 +6117,14 @@
             "type": "boolean",
             "description": "`true` while the group has an unread notification of a mention."
           },
+          "unreadMentionCommentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one."
+          },
           "snoozedUntilAt": {
             "type": [
               "string",
@@ -20379,6 +20387,20 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set."
+            },
+            "required": false,
+            "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
+            "name": "includeDeactivated",
+            "in": "query"
           }
         ],
         "responses": {
@@ -25269,6 +25291,17 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z\")$",
+              "description": "The `editedAt` of the comment the client last saw, or its `createdAt` when `editedAt` is null, in double quotes. A comment edited since answers 412."
+            },
+            "required": false,
+            "description": "The `editedAt` of the comment the client last saw, or its `createdAt` when `editedAt` is null, in double quotes. A comment edited since answers 412.",
+            "name": "if-match",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -25283,7 +25316,7 @@
         },
         "responses": {
           "200": {
-            "description": "The edited comment, with `editedAt` set. The same body again changes nothing.",
+            "description": "The edited comment, with a later `editedAt`. The same body again changes nothing, whatever `If-Match` names.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25334,6 +25367,16 @@
           },
           "409": {
             "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`If-Match` named an earlier text. The problem carries the current `comment`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27651,6 +27694,17 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$",
+              "description": "The view's ETag or *."
+            },
+            "required": false,
+            "description": "The view's ETag or *.",
+            "name": "if-match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -27689,6 +27743,16 @@
           },
           "404": {
             "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed carries the current version.",
             "content": {
               "application/problem+json": {
                 "schema": {

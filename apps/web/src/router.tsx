@@ -26,6 +26,8 @@ import {
   projectsQuery,
   pushSubscriptionsQuery,
   signedInUser,
+  viewQuery,
+  viewsQuery,
 } from "./api.ts";
 import { auditLogSearchOf } from "./audit-log.ts";
 import { returnAfterSignIn } from "./forms.ts";
@@ -81,12 +83,14 @@ import { SignInScreen } from "./screens/sign-in.tsx";
 import { SignInAgain } from "./screens/sign-in-again.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
-import { loadProject, ProjectScreen } from "./screens/team.tsx";
+import { loadProject, loadTeam, ProjectScreen } from "./screens/team.tsx";
+import { TeamMembersScreen } from "./screens/team-members.tsx";
 import {
   loadProjectSettings,
   ProjectSettingsScreen,
 } from "./screens/team-settings.tsx";
 import { TeamsScreen } from "./screens/teams.tsx";
+import { ViewsScreen } from "./screens/views.tsx";
 import {
   loadTeamWebhook,
   loadWebhook,
@@ -366,6 +370,39 @@ function teamViewRoute<Path extends string>(
     },
   });
 }
+
+const viewsRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/views/{-$id}",
+  validateSearch: ({ draft }: Record<string, unknown>): { draft?: unknown } =>
+    draft === undefined ? {} : { draft },
+  loader: async ({ context: { queryClient, project }, params: { id } }) => {
+    if (!project) return;
+    await Promise.all([
+      loadTeam(queryClient, project),
+      id
+        ? queryClient.prefetchQuery(viewQuery(id))
+        : queryClient.prefetchQuery(viewsQuery(project.key)),
+    ]);
+  },
+  component: function ViewsRoute() {
+    const { project } = projectRoute.useRouteContext();
+    const { id } = viewsRoute.useParams();
+    return <ViewsScreen projectId={project?.id ?? null} id={id} />;
+  },
+});
+
+const teamMembersRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/members",
+  loader: ({ context: { queryClient, project } }) =>
+    project && loadTeam(queryClient, project),
+  component: function TeamMembersRoute() {
+    return (
+      <TeamMembersScreen id={projectRoute.useRouteContext().project?.id} />
+    );
+  },
+});
 
 const legacyProjectRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -676,6 +713,8 @@ const routeTree = rootRoute.addChildren([
       teamViewRoute("/", "allTasks"),
       teamViewRoute("/active", "activeTasks"),
       teamViewRoute("/backlog", "backlog"),
+      viewsRoute,
+      teamMembersRoute,
     ]),
     legacyProjectRoute,
     taskRoute,

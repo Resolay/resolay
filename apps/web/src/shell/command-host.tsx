@@ -1,6 +1,11 @@
 import type { ProjectId } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -11,7 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
+import { meQuery, projectsQuery, viewsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
 import {
@@ -123,7 +128,7 @@ function focusAfterDismissal(invoker: HTMLElement | null) {
   else focusPageHeading();
 }
 
-function whenNothingHasFocus(focus: () => void) {
+export function whenNothingHasFocus(focus = focusPageHeading) {
   requestAnimationFrame(() => {
     if (document.activeElement === document.body) focus();
   });
@@ -131,6 +136,7 @@ function whenNothingHasFocus(focus: () => void) {
 
 export function CommandHost({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const routeKey = useParams({ strict: false, select: (params) => params.key });
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
   const isAdmin = me.role === "admin";
@@ -139,6 +145,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: !isAdmin,
   });
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
+  const href = useLocation({ select: (location) => location.href });
+  const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
@@ -151,9 +159,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
     }, 8000);
     return () => clearInterval(timer);
   }, [message]);
+  const { data: views = [] } = useQuery({
+    ...viewsQuery(),
+    enabled: overlay.kind === "commandMenu",
+  });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
-  const closing = useRef<Closing>(dismissed);
+  const closing = useRef<Closing | null>(null);
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
@@ -162,10 +174,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
   function show(next: Overlay) {
     if (current.current.kind === "closed") {
       const focused = document.activeElement;
-      invoker.current =
-        focused instanceof HTMLElement && focused !== document.body
-          ? focused
-          : null;
+      if (focused instanceof HTMLElement && focused !== document.body)
+        invoker.current = focused;
+      else if (closing.current === null) invoker.current = null;
+      closing.current = null;
     }
     current.current = next;
     setOverlay(next);
@@ -177,11 +189,20 @@ export function CommandHost({ children }: { children: ReactNode }) {
     setOverlay(current.current);
   }
 
+  useEffect(() => {
+    if (lastHref.current === href) return;
+    lastHref.current = href;
+    if (current.current.kind !== "commandMenu") return;
+    closing.current = dismissed;
+    current.current = { kind: "closed" };
+    setOverlay(current.current);
+  }, [href]);
+
   async function settleFocus(event: Event) {
     event.preventDefault();
-    if (current.current.kind !== "closed") return;
     const how = closing.current;
-    closing.current = dismissed;
+    if (current.current.kind !== "closed" || how === null) return;
+    closing.current = null;
     const opener = invoker.current;
     switch (how.kind) {
       case "dismissed":
@@ -200,6 +221,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   function pageContext(): ComposeContext | null {
     return [...composeProjects.current].at(-1)?.() ?? null;
+  }
+
+  function searchTeam() {
+    const projectId = pageContext()?.projectId;
+    const pageTeam = projects.find(
+      ({ id, key }) => key === routeKey || id === projectId,
+    );
+    const joined = projects.filter(({ myRole }) => myRole !== null);
+    return pageTeam?.key ?? (joined.length === 1 ? joined[0]?.key : undefined);
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -243,6 +273,23 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const closeAndNavigate = (go: () => Promise<void>) =>
     close({ kind: "navigated", navigate: go });
+
+  const viewCommands = projects
+    .filter(({ myRole }) => myRole !== null)
+    .flatMap(({ id: teamId, key }) =>
+      views
+        .filter((view) => view.teamId === teamId)
+        .map(({ id, name }) => ({
+          id,
+          label: `Go to view: ${name}`,
+          icon: <Chevron className="-rotate-90" />,
+          run: () => {
+            const params = { key, id };
+            const to = "/teams/$key/views/{-$id}";
+            closeAndNavigate(() => navigate({ to, params }));
+          },
+        })),
+    );
 
   function commandGroups(): CommandGroup[] {
     const goTo = (id: string, page: string, to: string) => ({
@@ -397,6 +444,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
         {overlay.kind === "commandMenu" ? (
           <CommandPalette
             groups={commandGroups}
+            views={viewCommands}
+            teamKey={searchTeam()}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),

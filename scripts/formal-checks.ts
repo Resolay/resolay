@@ -129,9 +129,29 @@ export const inventory = {
     actions: ["beginPass", "claimDue", "finishSend"],
     invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
   },
+  "chat-claims": {
+    actions: [
+      "fanOutNotice",
+      "queuePing",
+      "beginClaim",
+      "commitClaim",
+      "finishSend",
+    ],
+    invariants: ["oneMessageAtATime"],
+  },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
+  },
+  "mention-answers": {
+    actions: [
+      "mention",
+      "beginAnswer",
+      "commitAnswer",
+      "beginFanOut",
+      "commitFanOut",
+    ],
+    invariants: ["answeredMentionsAreRead", "openMentionsStayUnread"],
   },
   inbox: {
     actions: [
@@ -188,6 +208,16 @@ export const inventory = {
     ],
     invariants: ["unseenChangeStays"],
   },
+  "comment-edits": {
+    actions: [
+      "passMillisecond",
+      "showComment",
+      "requestSave",
+      "lockComment",
+      "commitSave",
+    ],
+    invariants: ["unseenTextStays"],
+  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
@@ -210,6 +240,10 @@ export const inventory = {
   "label-writes": {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
+  },
+  "label-undo": {
+    actions: ["addLabel", "send", "readLatest", "retry"],
+    invariants: ["laterLabelsStay"],
   },
   visibility: {
     actions: [
@@ -605,9 +639,19 @@ export const checks = {
     minimumStates: 170,
     singleWorker: true,
   },
+  "formal/chat-claims.tla.ts": {
+    inventory: inventory["chat-claims"],
+    minimumStates: 150,
+    singleWorker: true,
+  },
   "formal/inbox-restore.tla.ts": {
     inventory: inventory["inbox-restore"],
     minimumStates: 330,
+    singleWorker: true,
+  },
+  "formal/mention-answers.tla.ts": {
+    inventory: inventory["mention-answers"],
+    minimumStates: 4100,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
@@ -644,6 +688,11 @@ export const checks = {
     minimumStates: 2000,
     singleWorker: true,
   },
+  "formal/comment-edits.tla.ts": {
+    inventory: inventory["comment-edits"],
+    minimumStates: 700,
+    singleWorker: true,
+  },
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
@@ -657,6 +706,10 @@ export const checks = {
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
     minimumStates: 10,
+  },
+  "formal/label-undo.tla.ts": {
+    inventory: inventory["label-undo"],
+    minimumStates: 15,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1138,11 +1191,29 @@ export const checks = {
     valueIs("sending", 2, "slow"),
     valueIs("sending", 2, "quiet"),
   ),
+  "formal/mutants/chat-claims-no-lock.tla.ts": mutant(
+    "chat-claims",
+    "oneMessageAtATime",
+    'fanOutNotice beginClaim(*,"notice") queuePing beginClaim(*,"ping") commitClaim(*) commitClaim(*)',
+    valueIs("overlapped", true),
+  ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",
     "restoreMatchesArchive",
     "arrive arrive viewGroup archiveViewed restore(0)",
     valueIs("wrongRestore", true),
+  ),
+  "formal/mutants/mention-answers-only-with-reply.tla.ts": mutant(
+    "mention-answers",
+    "answeredMentionsAreRead",
+    "mention(*) beginAnswer(*) commitAnswer beginFanOut commitFanOut",
+    valueIs("rows", false, 0, "read"),
+  ),
+  "formal/mutants/mention-answers-later-mention.tla.ts": mutant(
+    "mention-answers",
+    "openMentionsStayUnread",
+    "beginAnswer(*) commitAnswer mention(*) beginFanOut commitFanOut",
+    valueIs("rows", true, 0, "read"),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
@@ -1260,6 +1331,20 @@ export const checks = {
     valueIs("unseenChangeLost", true),
     valueIs("savedByRepeat", true),
   ),
+  "formal/mutants/comment-edits-read-before-lock.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("saved", 2),
+  ),
+  "formal/mutants/comment-edits-same-moment.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("comment", 0, "at"),
+  ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",
     "endedSessionAnswersStayDeleted",
@@ -1294,6 +1379,12 @@ export const checks = {
     "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
     valueIs("made", 1, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/label-undo-replace-labels.tla.ts": mutant(
+    "label-undo",
+    "laterLabelsStay",
+    "addLabel(*) send readLatest retry",
+    valueIs("labels", 1),
   ),
   "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
     "label-writes",

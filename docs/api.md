@@ -99,7 +99,7 @@ An error answer carries a problem document with the media type `application/prob
 - `type` is `urn:resolay:problem:` followed by the name of the problem. Branch on `type`, not on `title`.
 - `status` repeats the HTTP status.
 - `detail` is an optional sentence about this occurrence.
-- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
+- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, or `comment` for an edit of a comment, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
 
 An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token`, `POST /oauth/revoke`, and `POST /oauth/register` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`. `GET /oauth/authorize` and `POST /oauth/authorize` answer a page for the person in the browser, or redirect to the MCP client with `error`.
 
@@ -267,7 +267,7 @@ A later version can add fields, operators, values and other keys of a condition.
 
 An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
 
-An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. A write that changes nothing keeps the version. Views write no events.
+An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit or a deletion, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`, and nothing changes. A write that changes nothing keeps the version. Views write no events.
 
 ### Tasks of a view
 
@@ -280,6 +280,8 @@ A cursor continues only the list it came from: the same version of the same view
 ## Safe retries
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.
+
+`PATCH /api/v1/comments/{id}` accepts `If-Match` too. Send the comment's `editedAt`, or its `createdAt` when `editedAt` is `null`, in double quotes and as the API returned it, such as `If-Match: "2026-01-05T09:30:00.000Z"`. Every edit that changes the text sets a later `editedAt`. When the comment was edited after the time you name, the answer is `412 precondition-failed` with the current `comment`, and nothing is saved. Without the header, or with `*`, the edit replaces any text. An edit to the text that the comment already has changes nothing and answers `200`, whatever time you name.
 
 ## Stability and deprecation
 

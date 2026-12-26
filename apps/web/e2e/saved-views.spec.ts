@@ -1,0 +1,2098 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  type CreateView,
+  createLabelRoute,
+  createProjectRoute,
+  createStatusRoute,
+  createTaskRoute,
+  createViewRoute,
+  deleteLabelRoute,
+  deleteStatusRoute,
+  deleteViewRoute,
+  getViewRoute,
+  type Label,
+  listStatusesRoute,
+  listViewsRoute,
+  problemType,
+  removeProjectMemberRoute,
+  type SavedView,
+  setProjectMemberRoute,
+  type Task,
+  updateProjectRoute,
+  updateTaskRoute,
+  updateViewRoute,
+} from "@resolay/schema";
+import { reflowFaults } from "./acceptance/zoom.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { type Browser, expect, type Page, type Route, test } from "./test.ts";
+
+test.use({
+  serviceWorkers: "block",
+  locale: "en-US",
+  permissions: ["clipboard-read", "clipboard-write"],
+});
+
+const farEast = "Pacific/Kiritimati";
+const farWest = "Pacific/Pago_Pago";
+const widths = [1280, 390];
+
+const dayIn = (timeZone: string, days = 0) =>
+  new Date(Date.now() + days * 86_400_000).toLocaleDateString("sv-SE", {
+    timeZone,
+  });
+
+async function seed() {
+  const { api } = await workspace();
+  const key = `V${randomBytes(3).toString("hex").toUpperCase()}`;
+  const team = await api.request(createProjectRoute, {
+    body: { key, name: `Harbor ${key}` },
+  });
+  const ada = await newReader(api, team, `Ada ${key}`);
+  const ben = await newReader(api, team, `Ben ${key}`);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key },
+  });
+  const status = (name: string) => {
+    const found = statuses.find((each) => each.name === name);
+    if (!found) throw new Error(`No status ${name}`);
+    return found.id;
+  };
+  const bug = await api.request(createLabelRoute, {
+    body: { name: "Bug", color: "#cc2222", projectId: team.id },
+  });
+  const task = async (title: string, body: object = {}) =>
+    (
+      await api.request(createTaskRoute, {
+        body: {
+          projectId: team.id,
+          title,
+          statusId: status("Todo"),
+          ...body,
+        },
+      })
+    ).task;
+  const view = (
+    owner: Reader,
+    name: string,
+    body: Partial<CreateView> = {},
+  ): Promise<SavedView> =>
+    owner.api.request(createViewRoute, {
+      body: { teamId: team.id, name, shared: true, ...body },
+    });
+  return { api, team, key, ada, ben, statuses, status, bug, task, view };
+}
+
+const display: CreateView["display"] = {
+  layout: "list",
+  taskGrouping: "status",
+  viewOrdering: "priority",
+  fieldPriority: true,
+  fieldAssignee: true,
+  fieldLabels: true,
+  showEmptyGroupsList: false,
+  showEmptyGroupsBoard: true,
+};
+
+async function newVisitor(api: Reader["api"]) {
+  const suffix = randomBytes(4).toString("hex");
+  const credentials = {
+    email: `visitor-${suffix}@example.test`,
+    password: passphrases.reader,
+  };
+  await joinByInvite(api, {
+    ...credentials,
+    handle: `visitor-${suffix}`,
+    displayName: `Visitor ${suffix}`,
+    role: "member",
+  });
+  return credentials;
+}
+
+const main = (page: Page) => page.getByRole("main");
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+const conditions = (page: Page) =>
+  page.getByRole("region", { name: "Active filters" });
+const goneNote = "Part of this filter no longer exists.";
+const taskLink = (page: Page, { identifier }: Task) =>
+  main(page).getByRole("link", { name: identifier });
+const tab = (page: Page) =>
+  main(page).getByRole("link", { name: "Views", exact: true });
+const bugs = (label: Label["id"]): CreateView["filter"] => [
+  { field: "label", operator: "is", values: [label] },
+];
+
+async function openAs(
+  browser: Browser,
+  reader: Reader,
+  path: string,
+  options: object = {},
+) {
+  const context = await browser.newContext({
+    serviceWorkers: "block",
+    locale: "en-US",
+    ...options,
+  });
+  const page = await context.newPage();
+  await signIn(page, reader.credentials);
+  await page.goto(path);
+  return page;
+}
+
+async function expectWholeText(page: Page) {
+  const faults = await page.evaluate(reflowFaults);
+  expect(Object.values(faults).flat()).toEqual([]);
+}
+
+for (const width of widths)
+  test(`the tab lists shared and personal views by name, and a view opens by keyboard with the days of its own time zone at ${width} px`, async ({
+    browser,
+  }, testInfo) => {
+    const { key, ada, ben, status, bug, task, view } = await seed();
+    const late = await task("Rust on the crane", {
+      labelIds: [bug.id],
+      dueOn: dayIn(farEast, -1),
+    });
+    const later = await task("Loose bollard", {
+      labelIds: [bug.id],
+      dueOn: dayIn(farEast, 1),
+    });
+    const done = await task("Old rope", {
+      labelIds: [bug.id],
+      statusId: status("Done"),
+      dueOn: dayIn(farEast, -3),
+    });
+    const overdue = await view(ada, "Overdue bugs", {
+      viewType: "activeTasks",
+      filter: [
+        ...bugs(bug.id),
+        { field: "due", operator: "is", values: ["overdue"] },
+      ],
+      display: { ...display, viewOrdering: "dateCreated" },
+      timeZone: farEast,
+    });
+    await view(ada, "Backlog", { viewType: "backlog" });
+    await view(ada, "Ada alone", { shared: false });
+    await view(ben, "Mine", {
+      shared: false,
+      filter: [{ field: "assignee", operator: "isNot", values: ["me"] }],
+    });
+    const viewport = { width, height: 800 };
+    const page = await openAs(browser, ben, `/teams/${key}`, {
+      viewport,
+      timezoneId: farWest,
+    });
+    await tab(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`/teams/${key}/views`);
+    await expect(tab(page)).toHaveAttribute("aria-current", "page");
+    await expect(tab(page)).toBeFocused();
+    const shared = page.getByRole("region", { name: "Shared" });
+    const personal = page.getByRole("region", { name: "Personal" });
+    await expect(shared.getByRole("link")).toHaveText([
+      "Backlog",
+      "Overdue bugs",
+    ]);
+    await expect(personal.getByRole("link")).toHaveText(["Mine"]);
+    await expect(personal).toContainText("Assignee is not Me");
+    const row = shared.getByRole("listitem").nth(1);
+    await expect(row).toContainText(
+      "Active, Labels is Bug, Due date is Overdue",
+    );
+    const owner = row.getByText(ada.user.displayName);
+    if (width === 1280) await expect(owner).toBeVisible();
+    else await expect(owner).toBeHidden();
+    await expectWholeText(page);
+    await page.screenshot({ path: testInfo.outputPath("list.png") });
+
+    const asked: URL[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/v1/tasks") asked.push(url);
+    });
+    await row.getByRole("link").focus();
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Overdue bugs");
+    await expect(heading(page)).toBeFocused();
+    await expect(page).toHaveURL(`/teams/${key}/views/${overdue.id}`);
+    await expect(tab(page)).toHaveAttribute("aria-current", "page");
+    await expect(taskLink(page, late)).toBeVisible();
+    await expect(taskLink(page, later)).toHaveCount(0);
+    await expect(taskLink(page, done)).toHaveCount(0);
+    await expect(main(page).getByRole("listitem")).toContainText("overdue");
+    await expect(conditions(page)).toContainText(
+      "ActiveLabels is Bug×Due date is Overdue×",
+    );
+    expect(asked.map((url) => url.searchParams.get("view"))).toEqual([
+      overdue.id,
+    ]);
+    expect(asked[0]?.searchParams.get("sort")).toBe("-createdAt");
+    await expectWholeText(page);
+    await page.screenshot({ path: testInfo.outputPath("view.png") });
+    await page.goBack();
+    await expect(row.getByRole("link")).toBeFocused();
+    await page.context().close();
+  });
+
+test("Me in a view is whoever opens it", async ({ browser }) => {
+  const { key, ada, ben, task, view } = await seed();
+  const adas = await task("Order paint", { assigneeId: ada.user.id });
+  const bens = await task("Order sand", { assigneeId: ben.user.id });
+  const { id } = await view(ada, "My work", {
+    filter: [{ field: "assignee", operator: "is", values: ["me"] }],
+  });
+  for (const [reader, own, others] of [
+    [ada, adas, bens],
+    [ben, bens, adas],
+  ] as const) {
+    const page = await openAs(browser, reader, `/teams/${key}/views/${id}`);
+    await expect(conditions(page)).toContainText("Assignee is Me×");
+    await expect(taskLink(page, own)).toBeVisible();
+    await expect(taskLink(page, others)).toHaveCount(0);
+    await page.context().close();
+  }
+});
+
+for (const layout of ["list", "board"] as const)
+  test(`a view as ${layout} keeps the task keys, and a task that stops matching leaves with the focus on the next one, then on the heading`, async ({
+    page,
+  }) => {
+    const { key, ada, bug, status, task, view } = await seed();
+    const urgent = await task("Pump", { labelIds: [bug.id], priority: 1 });
+    const low = await task("Hose", { labelIds: [bug.id], priority: 4 });
+    const { id } = await view(ada, "To do", {
+      filter: [
+        { field: "status", operator: "is", values: [status("Todo")] },
+        { field: "priority", operator: "isNot", values: ["0"] },
+      ],
+      display: { ...display, layout, taskGrouping: "priority" },
+    });
+    await signIn(page, ada.credentials);
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(
+      page.getByRole("region", { name: "Board", exact: true }),
+    ).toHaveCount(layout === "board" ? 1 : 0);
+    await expect(
+      page
+        .getByRole("region", { name: "Urgent" })
+        .getByRole("link", { name: urgent.identifier }),
+    ).toBeVisible();
+    await taskLink(page, urgent).focus();
+    for (const left of [urgent, low]) {
+      await page.keyboard.press("s");
+      const menu = page.getByRole("dialog").or(page.getByRole("menu"));
+      await expect(menu).toBeVisible();
+      await page.keyboard.type("Done");
+      await page.keyboard.press("Enter");
+      await expect(taskLink(page, left)).toHaveCount(0);
+      if (left === urgent) await expect(taskLink(page, low)).toBeFocused();
+    }
+    await expect(page.getByText("No tasks in this view")).toBeVisible();
+    await expect(heading(page)).toBeFocused();
+  });
+
+test("a view takes several selected tasks at once, and a card that is dragged to another column", async ({
+  page,
+}) => {
+  const { key, ada, bug, task, view } = await seed();
+  const first = await task("Cleat", { labelIds: [bug.id], priority: 1 });
+  const second = await task("Fender", { labelIds: [bug.id], priority: 1 });
+  const { id } = await view(ada, "Bugs", {
+    filter: [
+      ...bugs(bug.id),
+      { field: "priority", operator: "isNot", values: ["4"] },
+    ],
+    display: { ...display, layout: "board", taskGrouping: "priority" },
+  });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  const column = (name: string) => page.getByRole("region", { name });
+  await taskLink(page, first).dragTo(column("High"));
+  await expect(
+    column("High").getByRole("link", { name: first.identifier }),
+  ).toBeVisible();
+  for (const each of [first, second]) {
+    await taskLink(page, each).focus();
+    await page.keyboard.press("x");
+  }
+  await page.keyboard.press("p");
+  await expect(
+    page.getByRole("dialog").or(page.getByRole("menu")),
+  ).toBeVisible();
+  await page.keyboard.type("Low");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No tasks in this view")).toBeVisible();
+  await expect(main(page).getByRole("listitem")).toHaveCount(0);
+});
+
+for (const [look, viewport] of [
+  ["at 390 px", { width: 390, height: 800 }],
+  ["at 200% zoom of a 1280x800 window", { width: 640, height: 400 }],
+] as const)
+  test(`long names stay whole ${look}`, async ({ page }) => {
+    const { api, team, key, ada, statuses, view } = await seed();
+    const long = await api.request(createLabelRoute, {
+      body: {
+        name: "W".repeat(50),
+        color: "#226644",
+        projectId: team.id,
+      },
+    });
+    const { id, name } = await view(ada, "Breakwater".repeat(8), {
+      viewType: "backlog",
+      filter: [
+        {
+          field: "status",
+          operator: "isNot",
+          values: statuses.map((each) => each.id),
+        },
+        ...bugs(long.id),
+      ],
+    });
+    await page.setViewportSize(viewport);
+    await signIn(page, ada.credentials);
+    await page.goto(`/teams/${key}/views`);
+    await expect(page.getByRole("link", { name })).toBeVisible();
+    await expect(main(page)).toContainText(`Labels is ${long.name}`);
+    await expectWholeText(page);
+    for (const action of ["Rename", "Delete…"]) {
+      await choose(page, name, action);
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText(name);
+      expect(
+        await dialog.evaluate((at) => at.scrollWidth - at.clientWidth),
+      ).toBe(0);
+      await expectWholeText(page);
+      await page.keyboard.press("Escape");
+      await expect(actions(page, name)).toBeFocused();
+    }
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(heading(page)).toHaveText(name);
+    await expect(conditions(page)).toContainText(`Labels is ${long.name}`);
+    await expectWholeText(page);
+  });
+
+test("an open view follows changes of other people, and says so when it is deleted", async ({
+  page,
+}) => {
+  const { api, team, key, ada, ben, bug, task, view } = await seed();
+  const shown = await task("Anchor", { labelIds: [bug.id] });
+  const plain = await task("Buoy");
+  const docs = await api.request(createLabelRoute, {
+    body: { name: "Docs", color: "#2266cc", projectId: team.id },
+  });
+  const { id } = await view(ben, "Bugs", { filter: bugs(bug.id) });
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, shown)).toBeVisible();
+  await expect(taskLink(page, plain)).toHaveCount(0);
+  const other = await view(ben, "Not docs", {
+    filter: [{ field: "label", operator: "isNot", values: [docs.id] }],
+  });
+  const change = (ref: string, labelIds: (typeof bug.id)[]) =>
+    api.request(updateTaskRoute, { params: { ref }, body: { labelIds } });
+  await change(plain.identifier, [bug.id]);
+  await change(shown.identifier, []);
+  await page.clock.fastForward(5_000);
+  await expect(taskLink(page, plain)).toBeVisible();
+  await expect(taskLink(page, shown)).toHaveCount(0);
+
+  await page.goto(`/teams/${key}/views/${other.id}`);
+  await expect(conditions(page)).toContainText("Labels is not Docs×");
+  await api.request(deleteLabelRoute, { params: { id: docs.id } });
+  await page.clock.fastForward(5_000);
+  await expect(conditions(page)).toContainText("Labels is not Unknown label×");
+  await expect(conditions(page)).toContainText(goneNote);
+
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, plain)).toBeVisible();
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: {
+      name: "No label",
+      filter: [{ field: "label", operator: "is", values: ["none"] }],
+    },
+  });
+  await page.clock.fastForward(30_000);
+  await expect(heading(page)).toHaveText("No label");
+  await expect(taskLink(page, shown)).toBeVisible();
+  await expect(taskLink(page, plain)).toHaveCount(0);
+
+  await taskLink(page, shown).focus();
+  await ben.api.request(deleteViewRoute, { params: { id } });
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText(notFound)).toBeVisible();
+  await expect(main(page).getByRole("listitem")).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+});
+
+test("the list of views and an open command menu follow changes of other people, but not without a connection", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id, name } = await view(ben, `Bugs ${key}`);
+  const share = (shared: boolean) =>
+    ben.api.request(updateViewRoute, { params: { id }, body: { shared } });
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views`);
+  const link = main(page).getByRole("link", { name });
+  await expect(link).toBeVisible();
+  await share(false);
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await share(true);
+  await page.clock.fastForward(30_000);
+  await expect(link).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill(name);
+  await expect(menu.getByRole("option")).toHaveText([`Go to view: ${name}`]);
+  await share(false);
+  await page.clock.fastForward(30_000);
+  await expect(menu.getByRole("option", { name })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("No views yet.")).toBeVisible();
+
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/views")) asked.push(request.url());
+  });
+  await page.context().setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await page.clock.runFor(120_000);
+  expect(asked).toEqual([]);
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await share(true);
+  await page.context().setOffline(false);
+  await expect(link).toBeVisible();
+  expect(asked).toHaveLength(1);
+});
+
+const notFound = "This view does not exist, or you cannot open it.";
+
+test("an absent view, a personal view of someone else, a view of another team and a broken address get the same text", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const elsewhere = await seed();
+  const hidden = await view(ben, "Ben alone", { shared: false });
+  const otherTeam = await elsewhere.view(elsewhere.ada, "Elsewhere");
+  await elsewhere.api.request(setProjectMemberRoute, {
+    params: { key: elsewhere.key, actorId: ada.user.id },
+    body: { role: "member" },
+  });
+  await signIn(page, ada.credentials);
+  for (const id of [randomUUID(), hidden.id, otherTeam.id, "nothing"]) {
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(page.getByText(notFound)).toBeVisible();
+    await expect(heading(page)).toHaveText(`Harbor ${key}`);
+    await expect(main(page)).not.toContainText("Ben alone");
+  }
+  await page.getByRole("link", { name: `Views of Harbor ${key}` }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await expect(
+    page.getByText("Filter the team's tasks, then choose Save view."),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "All tasks" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/teams/${key}`);
+});
+
+test("someone who has not joined a public team opens its shared views", async ({
+  page,
+}) => {
+  const { api, team, key, ada, bug, task, view } = await seed();
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { visibility: "public" },
+  });
+  const shown = await task("Pier", { labelIds: [bug.id] });
+  await view(ada, "Bugs", { filter: bugs(bug.id) });
+  await view(ada, "Ada alone", { shared: false });
+  await signIn(page, await newVisitor(api));
+  await page.goto(`/teams/${team.key}/views`);
+  const rows = main(page).getByRole("listitem");
+  await expect(rows).toHaveCount(1);
+  await rows.getByRole("link", { name: "Bugs" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(taskLink(page, shown)).toBeVisible();
+});
+
+test("a deleted status and label show as unknown, match nothing, and the page says so", async ({
+  page,
+}) => {
+  const { api, key, ada, bug, status, task, view } = await seed();
+  const extra = await api.request(createStatusRoute, {
+    params: { key },
+    body: { name: "Waiting", type: "started", color: "#884422" },
+  });
+  await task("Net", { statusId: extra.id, labelIds: [bug.id] });
+  const gone = await view(ada, "Gone", {
+    filter: [
+      { field: "status", operator: "is", values: [extra.id] },
+      ...bugs(bug.id),
+    ],
+  });
+  await api.request(deleteStatusRoute, {
+    params: { id: extra.id },
+    query: { moveTo: status("Todo") },
+  });
+  await api.request(deleteLabelRoute, { params: { id: bug.id } });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${gone.id}`);
+  await expect(conditions(page)).toContainText(
+    "Status is Unknown status×Labels is Unknown label×",
+  );
+  await expect(conditions(page)).toContainText(goneNote);
+  await expect(page.getByText("No tasks in this view")).toBeVisible();
+});
+
+type Json = Record<string, unknown>;
+
+async function answering(
+  page: Page,
+  path: RegExp,
+  change: (answer: Json) => Json,
+  headers: Record<string, string> = {},
+) {
+  await page.route(path, async (route: Route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: change((await response.json()) as Json),
+      headers: { ...response.headers(), ...headers },
+    });
+  });
+}
+
+const oneView = /\/api\/v1\/views\/[^/?]+$/;
+const viewTasks = /\/api\/v1\/tasks\?.*view=/;
+const condition = { field: "due", operator: "is", values: ["none"] };
+const changedView = (change: Json) => (answer: Json) => ({
+  ...answer,
+  ...change,
+});
+
+for (const [what, path, change, headers] of [
+  [
+    "a field",
+    oneView,
+    changedView({ filter: [condition, { ...condition, field: "estimate" }] }),
+  ],
+  [
+    "an operator",
+    oneView,
+    changedView({ filter: [{ ...condition, operator: "before" }] }),
+  ],
+  [
+    "a display key",
+    oneView,
+    changedView({ display: { ...display, density: "high" } }),
+  ],
+  ["an answer without a view", viewTasks, changedView({ view: undefined })],
+  [
+    "an answer of another view",
+    viewTasks,
+    changedView({ view: { id: randomUUID(), version: 1 } }),
+  ],
+  [
+    "a kept answer",
+    viewTasks,
+    changedView({}),
+    { "resolay-saved-answer": "network" },
+  ],
+] as const)
+  test(`a view shows no task and asks for a reload when it gets ${what} that it does not know`, async ({
+    page,
+  }) => {
+    const { key, ada, task, view } = await seed();
+    await task("Lantern");
+    const { id } = await view(ada, "Everything");
+    await signIn(page, ada.credentials);
+    await answering(page, path, change, headers);
+    await page.goto(`/teams/${key}/views/${id}`);
+    await expect(page.getByText("Reload to use this view.")).toBeVisible();
+    await expect(main(page).getByRole("listitem")).toHaveCount(0);
+    await expect(main(page)).not.toContainText("Lantern");
+    await page.unroute(path);
+    await page.getByRole("button", { name: "Reload" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      main(page).getByRole("link", { name: "Lantern" }),
+    ).toBeVisible();
+  });
+
+test("a view with a filter that the server does not know asks for a reload", async ({
+  page,
+}) => {
+  const { key, ada, view } = await seed();
+  const { id } = await view(ada, "Everything");
+  await signIn(page, ada.credentials);
+  await page.route(viewTasks, (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      json: {
+        type: problemType("view-filter-unsupported"),
+        title: "Unsupported filter",
+        status: 422,
+      },
+    }),
+  );
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(page.getByText("Reload to use this view.")).toBeVisible();
+});
+
+test("a list with a display that the page does not know asks for a reload, and one with another field names the view", async ({
+  page,
+}) => {
+  const { key, ada, view } = await seed();
+  await view(ada, "Everything");
+  await signIn(page, ada.credentials);
+  const list = /\/api\/v1\/views\?/;
+  const eachView = (change: Json) => (answer: Json) => ({
+    ...answer,
+    data: (answer.data as Json[]).map((view) => ({ ...view, ...change })),
+  });
+  await answering(page, list, eachView({ display: { layout: "timeline" } }));
+  await page.goto(`/teams/${key}/views`);
+  await expect(page.getByText("Reload to see these views.")).toBeVisible();
+  await page.unroute(list);
+  const filter = [{ ...condition, field: "estimate" }];
+  await answering(page, list, eachView({ filter }));
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(main(page).getByRole("listitem")).toHaveText(
+    /^EverythingReload to use this view\./,
+  );
+});
+
+test("a failed load and a lost connection show an error with Try again", async ({
+  page,
+}) => {
+  const { key, ada, task, view } = await seed();
+  await task("Winch");
+  const { id } = await view(ada, "Everything");
+  await signIn(page, ada.credentials);
+  const again = page.getByRole("button", { name: "Try again" });
+  for (const [path, address, shown] of [
+    [viewTasks, `/teams/${key}/views/${id}`, "Winch"],
+    [oneView, `/teams/${key}/views/${id}`, "Winch"],
+    [/\/api\/v1\/views\?/, `/teams/${key}/views`, "Everything"],
+  ] as const) {
+    for (const fail of [
+      (route: Route) => route.fulfill({ status: 400, body: "Unavailable" }),
+      (route: Route) => route.abort("internetdisconnected"),
+    ]) {
+      await page.route(path, fail);
+      await page.goto(address);
+      await expect(page.getByText("Something went wrong")).toBeVisible();
+      await page.unroute(path);
+      await again.focus();
+      await page.keyboard.press("Enter");
+      await expect(main(page).getByRole("link", { name: shown })).toBeVisible();
+    }
+  }
+});
+
+test("more than one page of views and of tasks loads whole, also when the view changes between two pages", async ({
+  page,
+}) => {
+  const { key, ada, bug, task, view } = await seed();
+  const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
+  const views = [];
+  for (const name of names)
+    views.push(await view(ada, name, { filter: bugs(bug.id) }));
+  const tasks = [];
+  for (const name of names)
+    tasks.push(await task(`Bolt ${name}`, { labelIds: [bug.id] }));
+  const id = views[0]?.id ?? "";
+  await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  let pages = 0;
+  await page.route(/limit=200/, async (route) => {
+    const url = route.request().url();
+    if (viewTasks.test(url)) pages += 1;
+    if (viewTasks.test(url) && pages === 2)
+      await ada.api.request(updateViewRoute, {
+        params: { id: id as SavedView["id"] },
+        body: { name: "Alpha again" },
+      });
+    await route.fallback({ url: url.replace("limit=200", "limit=2") });
+  });
+  await page.goto(`/teams/${key}/views`);
+  await expect(main(page).getByRole("listitem")).toHaveCount(names.length);
+  await page.getByRole("link", { name: "Alpha" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Alpha again");
+  for (const each of tasks) await expect(taskLink(page, each)).toBeVisible();
+  expect(pages).toBeGreaterThan(3);
+});
+
+test("the command menu opens a view of a joined team, with the focus on its heading", async ({
+  page,
+}) => {
+  const { ada, view } = await seed();
+  const { name } = await view(ada, `Night shift ${randomUUID()}`);
+  await signIn(page, ada.credentials);
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill(name);
+  await expect(menu.getByRole("option")).toHaveText([`Go to view: ${name}`]);
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText(name);
+  await expect(heading(page)).toBeFocused();
+});
+
+const actions = (page: Page, name: string) =>
+  main(page).getByRole("button", { name: `${name} actions` });
+const listed = (page: Page, section: string) =>
+  page.getByRole("region", { name: section }).getByRole("link");
+
+async function choose(page: Page, name: string, action: string) {
+  await actions(page, name).focus();
+  await page.keyboard.press("Enter");
+  const items = page.getByRole("menuitem");
+  await expect(items.first()).toBeFocused();
+  const at = (await items.allTextContents()).indexOf(action);
+  expect(at).toBeGreaterThanOrEqual(0);
+  for (let next = 1; next <= at; next += 1) {
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(next)).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+}
+
+for (const width of widths)
+  test(`a filtered board is saved, opened by a second person elsewhere, renamed, made personal, shared and deleted by keyboard at ${width} px`, async ({
+    browser,
+  }, testInfo) => {
+    const { key, ada, ben, bug, status, task } = await seed();
+    const shown = await task("Rust on the crane", {
+      labelIds: [bug.id],
+      assigneeId: ben.user.id,
+      dueOn: dayIn(farEast, -1),
+    });
+    const adas = await task("Loose bollard", {
+      labelIds: [bug.id],
+      assigneeId: ada.user.id,
+      dueOn: dayIn(farEast, -1),
+    });
+    const viewport = { width, height: 800 };
+    const page = await openAs(
+      browser,
+      ada,
+      `/teams/${key}/active?view=board&label=${bug.id}&assignee=me&due=overdue&status=!${status("Done")}`,
+      { viewport, timezoneId: farEast },
+    );
+    await taskLink(page, adas).focus();
+    const saves: Json[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().endsWith("/api/v1/views")
+      )
+        saves.push(request.postDataJSON() as Json);
+    });
+    await page.keyboard.press("Alt+KeyV");
+    const dialog = page.getByRole("dialog", { name: "Save view" });
+    await expect(dialog.getByLabel("Name")).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath("save.png") });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(taskLink(page, adas)).toBeFocused();
+    await page.keyboard.press("Alt+KeyV");
+    await page.keyboard.type("Late");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("Everyone");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Late");
+    await expect(heading(page)).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await expect(taskLink(page, adas)).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Board", exact: true }),
+    ).toBeVisible();
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({
+      name: "Late",
+      shared: true,
+      viewType: "activeTasks",
+      timeZone: farEast,
+      display: { layout: "board" },
+      filter: [
+        { field: "status", operator: "isNot", values: [status("Done")] },
+        { field: "assignee", operator: "is", values: ["me"] },
+        { field: "label", operator: "is", values: [bug.id] },
+        { field: "due", operator: "is", values: ["overdue"] },
+      ],
+    });
+    const address = page.url();
+    const other = await openAs(browser, ben, address, {
+      viewport,
+      timezoneId: farWest,
+    });
+    await expect(taskLink(other, shown)).toBeVisible();
+    await expect(taskLink(other, adas)).toHaveCount(0);
+
+    await page.goto(`/teams/${key}/views`);
+    await choose(page, "Late", "Rename");
+    const name = page.getByRole("dialog").getByLabel("Name");
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue("Late");
+    await name.fill("Overdue bugs");
+    await page.keyboard.press("Enter");
+    await expect(listed(page, "Shared")).toHaveText(["Overdue bugs"]);
+    await expect(actions(page, "Overdue bugs")).toBeFocused();
+    await choose(page, "Overdue bugs", "Make personal");
+    await expect(listed(page, "Personal")).toHaveText(["Overdue bugs"]);
+    await expect(actions(page, "Overdue bugs")).toBeFocused();
+    await choose(page, "Overdue bugs", "Share with the team");
+    await expect(listed(page, "Shared")).toHaveText(["Overdue bugs"]);
+    await expect(actions(page, "Overdue bugs")).toBeFocused();
+    await choose(page, "Overdue bugs", "Copy link");
+    await expect(page.getByText("Link copied")).toBeVisible();
+    expect(await page.evaluate("navigator.clipboard.readText()")).toBe(address);
+    await page.screenshot({ path: testInfo.outputPath("row.png") });
+    await choose(page, "Overdue bugs", "Delete…");
+    const asks = page.getByRole("dialog", { name: "Delete Overdue bugs?" });
+    await expect(asks).toContainText(
+      "The view goes away for everyone. Its tasks stay.",
+    );
+    await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath("delete.png") });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("No views yet.")).toBeVisible();
+    await expect(heading(page)).toBeFocused();
+    await page.context().close();
+    await other.context().close();
+  });
+
+test("the menu of a view offers what a member, a team admin, its owner and someone who has not joined may do", async ({
+  browser,
+}) => {
+  const { api, key, ada, ben, team, view } = await seed();
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { visibility: "public" },
+  });
+  const cleo = await newReader(api, team, `Cleo ${key}`);
+  await api.request(setProjectMemberRoute, {
+    params: { key, actorId: cleo.user.id },
+    body: { role: "admin" },
+  });
+  const visitor = await newVisitor(api);
+  await view(ada, "Shared by Ada");
+  const everything = ["Rename", "Make personal", "Copy link", "Delete…"];
+  const at = `/teams/${key}/views`;
+  const offered = async (page: Page, name: string) => {
+    await actions(page, name).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem").first()).toBeFocused();
+    const items = await page.getByRole("menuitem").allTextContents();
+    await page.keyboard.press("Escape");
+    await expect(actions(page, name)).toBeFocused();
+    return items;
+  };
+
+  const owner = await openAs(browser, ada, at);
+  expect(await offered(owner, "Shared by Ada")).toEqual(everything);
+  await owner.context().close();
+
+  const member = await openAs(browser, ben, at);
+  expect(await offered(member, "Shared by Ada")).toEqual([
+    "Rename",
+    "Copy link",
+  ]);
+  await choose(member, "Shared by Ada", "Rename");
+  await member.getByRole("dialog").getByLabel("Name").fill("Renamed by Ben");
+  await member.keyboard.press("Enter");
+  await expect(listed(member, "Shared")).toHaveText(["Renamed by Ben"]);
+  await expect(main(member).getByRole("listitem")).toContainText(
+    ben.user.displayName,
+  );
+  await member.context().close();
+
+  const outside = await browser.newContext({ serviceWorkers: "block" });
+  const page = await outside.newPage();
+  await signIn(page, visitor);
+  await page.goto(at);
+  expect(await offered(page, "Renamed by Ben")).toEqual(["Copy link"]);
+  await page.goto(`/teams/${key}?priority=1`);
+  await main(page).getByRole("button", { name: "Save view" }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  await page.keyboard.type("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Urgent");
+  await tab(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(listed(page, "Personal")).toHaveText(["Urgent"]);
+  expect(await offered(page, "Urgent")).toEqual([
+    "Rename",
+    "Copy link",
+    "Delete…",
+  ]);
+  await choose(page, "Urgent", "Delete…");
+  await expect(page.getByRole("dialog")).toContainText("Its tasks stay.");
+  await expect(page.getByRole("dialog")).not.toContainText("everyone");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(listed(page, "Personal")).toHaveCount(0);
+  await expect(listed(page, "Shared")).toHaveText(["Renamed by Ben"]);
+  await outside.close();
+
+  const admin = await openAs(browser, cleo, at);
+  expect(await offered(admin, "Renamed by Ben")).toEqual([
+    "Rename",
+    "Copy link",
+    "Delete…",
+  ]);
+  await choose(admin, "Renamed by Ben", "Delete…");
+  await admin.keyboard.press("Tab");
+  await admin.keyboard.press("Enter");
+  await expect(admin.getByText("No views yet.")).toBeVisible();
+  await admin.context().close();
+});
+
+test("a change of a view that someone else changed or deleted is refused, and the list shows the present view", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "First");
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views`);
+  const rename = (name: string) =>
+    ben.api.request(updateViewRoute, { params: { id }, body: { name } });
+  await choose(page, "First", "Rename");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Mine");
+  await rename("Second");
+  await page.clock.fastForward(30_000);
+  await expect(page.locator("main").getByText("Second")).toBeVisible();
+  await expect(dialog).toHaveAccessibleName("Rename First");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "“First” changed in the meantime, so your change was not saved. The list now shows the view as it is.",
+  );
+  await expect(dialog).toHaveAccessibleName("Rename Second");
+  await expect(dialog.getByLabel("Name")).toHaveValue("Mine");
+  await page.keyboard.press("Enter");
+  await expect(listed(page, "Shared")).toHaveText(["Mine"]);
+
+  await rename("Third");
+  await choose(page, "Mine", "Make personal");
+  await expect(main(page).getByRole("alert")).toContainText(
+    "“Mine” changed in the meantime, so your change was not saved.",
+  );
+  await expect(listed(page, "Shared")).toHaveText(["Third"]);
+  await expect(actions(page, "Third")).toBeFocused();
+
+  await choose(page, "Third", "Rename");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await ada.api.request(deleteViewRoute, { params: { id } });
+  await page.keyboard.press("Enter");
+  await expect(main(page).getByRole("alert")).toHaveText(notFound);
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await expect(heading(page)).toBeFocused();
+});
+
+test("a failed save keeps the name and says why, and sending again makes one view", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  const names = async () => {
+    const { data } = await ada.api.request(listViewsRoute, {
+      query: { team: key },
+    });
+    return data.map(({ name }) => name).toSorted();
+  };
+  const views = /\/api\/v1\/views$/;
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  for (const [name, second] of [
+    ["Kept", "Kept"],
+    ["Lost", "Changed"],
+  ] as const) {
+    await page.goto(`/teams/${key}?priority=1`);
+    await page.route(
+      views,
+      async (route) => {
+        await route.fetch();
+        await route.fulfill({
+          status: 500,
+          contentType: "application/problem+json",
+          json: { type: "about:blank", title: "Try later", status: 500 },
+        });
+      },
+      { times: 1 },
+    );
+    await main(page).getByRole("button", { name: "Save view" }).focus();
+    await page.keyboard.press("Alt+KeyV");
+    await page.keyboard.type(name);
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("alert")).toHaveText("Try later");
+    await expect(dialog.getByLabel("Name")).toHaveValue(name);
+    await expect(dialog.getByLabel("Name")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(
+      main(page).getByRole("button", { name: "Save view" }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(second);
+    await page.keyboard.press("Enter");
+    if (name === second) await expect(heading(page)).toHaveText(name);
+    else
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "This view was saved the first time. You find it under Views.",
+      );
+  }
+  expect(await names()).toEqual(["Kept", "Lost"]);
+  await page.keyboard.press("Escape");
+  await expect(
+    main(page).getByRole("button", { name: "Save view" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Changed");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Changed");
+  expect(await names()).toEqual(["Changed", "Kept", "Lost"]);
+});
+
+const twoFrames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+
+async function holding(page: Page, method: string) {
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(/\/api\/v1\/views(\/[^/?]+)?$/, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    arrived.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  return { arrived: arrived.promise, release: release.resolve };
+}
+
+test("while a view is saved, renamed or deleted, its dialog cannot be changed, sent again or closed", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?priority=1`);
+  const dialog = page.getByRole("dialog");
+  const waits = async (held: Awaited<ReturnType<typeof holding>>) => {
+    await held.arrived;
+    await expect(
+      dialog.getByRole("button", { name: "Saving…" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+  };
+  const saves = await holding(page, "POST");
+  await main(page).getByRole("button", { name: "Save view" }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("First");
+  for (let step = 0; step < 3; step += 1) await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await waits(saves);
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.type("Revised");
+  await expect(dialog.getByLabel("Name")).toHaveValue("First");
+  await expect(dialog.getByRole("combobox")).toBeDisabled();
+  saves.release();
+  await expect(heading(page)).toHaveText("First");
+
+  await page.goto(`/teams/${key}/views`);
+  const renames = await holding(page, "PATCH");
+  await choose(page, "First", "Rename");
+  await dialog.getByLabel("Name").fill("Second");
+  await page.keyboard.press("Enter");
+  await waits(renames);
+  await page.keyboard.type("Revised");
+  await expect(dialog.getByLabel("Name")).toHaveValue("Second");
+  renames.release();
+  await expect(listed(page, "Personal")).toHaveText(["Second"]);
+
+  const deletes = await holding(page, "DELETE");
+  await choose(page, "Second", "Delete…");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await waits(deletes);
+  deletes.release();
+  await expect(page.getByText("No views yet.")).toBeVisible();
+});
+
+test("a view that someone else changed after the question is not deleted, and the question shows the present view", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "First");
+  await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views`);
+  await choose(page, "First", "Delete…");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Delete First?");
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: { name: "Second" },
+  });
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "“First” changed in the meantime, so nothing was deleted. This dialog now shows the view as it is.",
+  );
+  await expect(dialog).toHaveAccessibleName("Delete Second?");
+  await expect(dialog).toBeFocused();
+  await dialog.getByRole("button", { name: "Delete" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No views yet.")).toBeVisible();
+});
+
+test("the answer to a save opens nothing once the person has left the list", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?priority=1`);
+  await main(page)
+    .getByRole("button", { name: "Clear filters" })
+    .first()
+    .click();
+  await expect(page).toHaveURL(`/teams/${key}`);
+  await page.goBack();
+  const saves = await holding(page, "POST");
+  await main(page).getByRole("button", { name: "Save view" }).click();
+  await page.keyboard.type("Late");
+  await page.keyboard.press("Enter");
+  await saves.arrived;
+  await page.goForward();
+  await expect(page).toHaveURL(`/teams/${key}`);
+  const visited: string[] = [];
+  page.on("framenavigated", (frame) => visited.push(frame.url()));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const answer = page.waitForResponse(
+    (response) => response.request().method() === "POST",
+  );
+  saves.release();
+  await (await answer).finished();
+  await tab(page).click();
+  await expect(listed(page, "Personal")).toHaveText(["Late"]);
+  expect(visited.map((url) => new URL(url).pathname)).toEqual([
+    `/teams/${key}/views`,
+  ]);
+});
+
+test("a late refusal of one view leaves the open question about another as it is", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Alpha");
+  await view(ada, "Bravo");
+  await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views`);
+  const shares = await holding(page, "PATCH");
+  await choose(page, "Alpha", "Make personal");
+  await shares.arrived;
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: { name: "Alpha again" },
+  });
+  await choose(page, "Bravo", "Delete…");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Delete Bravo?");
+  shares.release();
+  await expect(page.locator("main").getByText("Alpha again")).toBeVisible();
+  await expect(dialog).toHaveAccessibleName("Delete Bravo?");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
+test("a label that is deleted while the dialog is open is named after the refused save", async ({
+  page,
+}) => {
+  const { api, key, ada, bug } = await seed();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?label=${bug.id}`);
+  await expect(main(page)).toContainText("Bug");
+  await main(page).getByRole("button", { name: "Save view" }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  await page.keyboard.type("Bugs");
+  await api.request(deleteLabelRoute, { params: { id: bug.id } });
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Part of this filter no longer exists. Remove it first: Unknown label.",
+  );
+  await expect(dialog.getByLabel("Name")).toHaveValue("Bugs");
+});
+
+test("the focus goes to the heading when the row of an open menu leaves, and back to the task after a canceled command", async ({
+  page,
+}) => {
+  const { key, ada, ben, task, view } = await seed();
+  const { id } = await view(ben, "Bugs");
+  const urgent = await task("Pump", { priority: 1 });
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views`);
+  await actions(page, "Bugs").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await ben.api.request(updateViewRoute, {
+    params: { id },
+    body: { shared: false },
+  });
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+
+  await page.goto(`/teams/${key}?priority=1`);
+  await taskLink(page, urgent).focus();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Save view");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(taskLink(page, urgent)).toBeFocused();
+});
+
+test("a filter with a deleted label is not saved until the label is out of it, and the dialog names it", async ({
+  page,
+}) => {
+  const { api, key, ada, bug } = await seed();
+  await api.request(deleteLabelRoute, { params: { id: bug.id } });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?priority=1&label=none,${bug.id}`);
+  await expect(main(page)).toContainText("No label, Unknown label");
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  const save = dialog.getByRole("button", { name: "Save view" });
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Part of this filter no longer exists. Remove it first: Unknown label.",
+  );
+  await expect(save).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await main(page)
+    .getByRole("button", { name: "Remove Labels filter" })
+    .focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  await page.keyboard.type("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Urgent");
+});
+
+test("the command menu saves a view and copies the link of an open one, and Alt+V needs a filter and no open field", async ({
+  page,
+}) => {
+  const { key, ada, task } = await seed();
+  const urgent = await task("Pump", { priority: 1 });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}`);
+  await expect(taskLink(page, urgent)).toBeVisible();
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  const command = async (name: string) => {
+    await page.keyboard.press("Control+k");
+    await menu.getByRole("combobox").fill(name);
+  };
+  await page.keyboard.press("Alt+KeyV");
+  await command("Save view");
+  await expect(menu.getByRole("combobox")).toBeFocused();
+  await expect(menu.getByRole("option", { name: "Save view" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await page.goto(`/teams/${key}?priority=1`);
+  await expect(taskLink(page, urgent)).toBeVisible();
+  await command("Save view");
+  await expect(menu.getByRole("option", { name: "Save view" })).toBeVisible();
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.type("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Urgent");
+  await expect(heading(page)).toBeFocused();
+  await command("Copy view link");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Link copied")).toBeVisible();
+  expect(await page.evaluate("navigator.clipboard.readText()")).toBe(
+    page.url(),
+  );
+});
+
+const button = (page: Page, name: string) =>
+  main(page).getByRole("button", { name, exact: true });
+const bar = (page: Page) => main(page).getByText("Changed, not saved");
+const draftOf = (page: Page) =>
+  JSON.parse(new URL(page.url()).searchParams.get("draft") ?? "null");
+const withDraft = (path: string, draft: unknown) =>
+  `${path}?draft=${encodeURIComponent(JSON.stringify(draft))}`;
+
+async function walkTo(
+  page: Page,
+  role: "menuitem" | "menuitemcheckbox",
+  name: string,
+) {
+  const item = page.getByRole(role, { name, exact: true });
+  await expect(item).toBeVisible();
+  for (let step = 0; step < 30; step += 1) {
+    if (await item.evaluate((at) => at === document.activeElement)) return;
+    const from = await page.evaluateHandle(() => document.activeElement);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForFunction((at) => at !== document.activeElement, from);
+  }
+  throw new Error(`No way to ${name}`);
+}
+
+async function filterBy(page: Page, field: string, value: string) {
+  await button(page, "Filter").focus();
+  await page.keyboard.press("Enter");
+  await walkTo(page, "menuitem", field);
+  await page.keyboard.press("ArrowRight");
+  await walkTo(page, "menuitemcheckbox", value);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: value, exact: true }),
+  ).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+async function displayBy(page: Page, group: string, value: string) {
+  await button(page, "Display options").focus();
+  await page.keyboard.press("Enter");
+  const radio = page
+    .getByRole("group", { name: group })
+    .getByRole("menuitemradio", { name: value, exact: true });
+  await radio.focus();
+  await page.keyboard.press("Enter");
+  await expect(radio).toBeChecked();
+  await expect(page.getByText("Set as default")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+const onlyPriority = (reader: Reader, id: SavedView["id"], value: string) =>
+  reader.api.request(updateViewRoute, {
+    params: { id },
+    body: {
+      filter: [{ field: "priority", operator: "is", values: [value] }],
+    } as object,
+  });
+const storedView = (reader: Reader, id: SavedView["id"]) =>
+  reader.api.request(getViewRoute, { params: { id } });
+const question = (page: Page, { user }: Reader) =>
+  page.getByRole("dialog", {
+    name: `${user.displayName} changed this view. Replace it with your version?`,
+  });
+const rereading = async (page: Page) => {
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.clock.install();
+};
+
+for (const width of widths)
+  test(`a changed view stays in the address over a reload, Back and a copied link, and is reset and saved by keyboard at ${width} px`, async ({
+    browser,
+  }, testInfo) => {
+    const { key, ada, ben, bug, task, view } = await seed();
+    const urgent = await task("Pump", { labelIds: [bug.id], priority: 1 });
+    const low = await task("Hose", { labelIds: [bug.id], priority: 4 });
+    const plain = await task("Buoy", { priority: 1 });
+    const made = await view(ada, "Bugs", { filter: bugs(bug.id) });
+    const path = `/teams/${key}/views/${made.id}`;
+    const viewport = { width, height: 800 };
+    const page = await openAs(browser, ben, path, {
+      viewport,
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+    const preferences: string[] = [];
+    page.on("request", (request) => {
+      if (
+        /view-?preferences/i.test(request.url()) &&
+        request.method() !== "GET"
+      )
+        preferences.push(request.url());
+    });
+    const board = page.getByRole("region", { name: "Board", exact: true });
+    await expect(taskLink(page, low)).toBeVisible();
+    await expect(taskLink(page, plain)).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
+
+    await filterBy(page, "Priority", "Urgent");
+    await expect(taskLink(page, low)).toHaveCount(0);
+    await expect(taskLink(page, urgent)).toBeVisible();
+    await expect(bar(page)).toBeVisible();
+    await button(page, "Board").focus();
+    await page.keyboard.press("Enter");
+    await expect(board).toBeVisible();
+    await displayBy(page, "Grouping", "Priority");
+    const draft = draftOf(page);
+    expect(draft).toEqual({
+      version: made.version,
+      filter: [
+        { field: "priority", operator: "is", values: ["1"] },
+        ...bugs(bug.id),
+      ],
+      display: { ...display, layout: "board", taskGrouping: "priority" },
+    });
+    await expectWholeText(page);
+    await page.screenshot({ path: testInfo.outputPath("changed.png") });
+
+    const address = page.url();
+    await page.reload();
+    await expect(board).toBeVisible();
+    await expect(bar(page)).toBeVisible();
+    await expect(taskLink(page, urgent)).toBeVisible();
+    await expect(taskLink(page, low)).toHaveCount(0);
+    const other = await openAs(browser, ada, address, { viewport });
+    await expect(taskLink(other, urgent)).toBeVisible();
+    await expect(taskLink(other, low)).toHaveCount(0);
+    await expect(bar(other)).toBeVisible();
+    await other.goto(path);
+    await expect(taskLink(other, low)).toBeVisible();
+    await expect(bar(other)).toHaveCount(0);
+
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Copy view link");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Link copied")).toBeVisible();
+    expect(await page.evaluate("navigator.clipboard.readText()")).toBe(address);
+
+    await taskLink(page, urgent).focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`/tasks/${urgent.identifier}`);
+    await page.goBack();
+    await expect(page).toHaveURL(address);
+    await expect(bar(page)).toBeVisible();
+    await page.goBack();
+    await expect(board).toBeVisible();
+    expect(draftOf(page).display.taskGrouping).toBe("status");
+
+    await button(page, "Reset").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(path);
+    await expect(board).toHaveCount(0);
+    await expect(taskLink(page, low)).toBeVisible();
+    await expect(bar(page)).toHaveCount(0);
+    await expect(heading(page)).toBeFocused();
+
+    await button(page, "Remove Labels filter").focus();
+    await page.keyboard.press("Enter");
+    await expect(taskLink(page, plain)).toBeVisible();
+    await expect(conditions(page)).toContainText("All");
+    await filterBy(page, "Labels", "Bug");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+
+    await filterBy(page, "Priority", "Urgent");
+    await expect(bar(page)).toBeVisible();
+    await button(page, "Save").focus();
+    await page.keyboard.press("Enter");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+    await expect(heading(page)).toBeFocused();
+    await expect(taskLink(page, low)).toHaveCount(0);
+    await other.reload();
+    await expect(taskLink(other, urgent)).toBeVisible();
+    await expect(taskLink(other, low)).toHaveCount(0);
+
+    await button(page, "Board").focus();
+    await page.keyboard.press("Enter");
+    await expect(board).toBeVisible();
+    await main(page).getByRole("link", { name: "All", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`/teams/${key}`);
+    await expect(taskLink(page, plain)).toBeVisible();
+    await expect(board).toHaveCount(0);
+    expect(preferences).toEqual([]);
+    await page.context().close();
+    await other.context().close();
+  });
+
+test("a changed view is saved as a new one, and the first one stays", async ({
+  page,
+}) => {
+  const { key, ada, bug, status, task, view } = await seed();
+  const todo = await task("Pump", { labelIds: [bug.id], priority: 1 });
+  const done = await task("Hose", {
+    labelIds: [bug.id],
+    priority: 1,
+    statusId: status("Done"),
+  });
+  const made = await view(ada, "Bugs", {
+    viewType: "activeTasks",
+    filter: bugs(bug.id),
+  });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${made.id}`);
+  await expect(taskLink(page, todo)).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Save as new view" });
+  await page.keyboard.press("Alt+KeyV");
+  await displayBy(page, "Ordering", "Newest created");
+  await expect(dialog).toHaveCount(0);
+  await filterBy(page, "Priority", "Urgent");
+  await button(page, "Save as new view").focus();
+  await page.keyboard.press("Alt+KeyV");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Save as new view")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.type("Urgent bugs");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Urgent bugs");
+  await expect(heading(page)).toBeFocused();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(taskLink(page, todo)).toBeVisible();
+  await expect(taskLink(page, done)).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  const { data } = await ada.api.request(listViewsRoute, {
+    query: { team: key },
+  });
+  expect(data.find(({ id }) => id === made.id)).toEqual(made);
+  expect(data.find(({ id }) => id !== made.id)).toMatchObject({
+    name: "Urgent bugs",
+    shared: false,
+    viewType: "activeTasks",
+    filter: [
+      { field: "priority", operator: "is", values: ["1"] },
+      ...bugs(bug.id),
+    ],
+    display: { ...display, viewOrdering: "dateCreated" },
+  });
+});
+
+for (const width of widths)
+  test(`a change from an older version replaces the view of someone else only after a question at ${width} px`, async ({
+    page,
+  }, testInfo) => {
+    const { key, ada, ben, bug, task, view } = await seed();
+    const urgent = await task("Pump", { labelIds: [bug.id], priority: 1 });
+    const low = await task("Hose", { labelIds: [bug.id], priority: 4 });
+    const plain = await task("Buoy", { priority: 1 });
+    const made = await view(ada, "Bugs", { filter: bugs(bug.id) });
+    const { id } = made;
+    const path = `/teams/${key}/views/${id}`;
+    const change = (reader: Reader, value: string) =>
+      onlyPriority(reader, id, value);
+    const stored = () => storedView(ada, id);
+    await page.setViewportSize({ width, height: 800 });
+    await signIn(page, ben.credentials);
+    await page.goto(path);
+    await filterBy(page, "Priority", "Low");
+    await expect(taskLink(page, urgent)).toHaveCount(0);
+    await expect(taskLink(page, low)).toBeVisible();
+    const adas = await change(ada, "1");
+    const asks = question(page, ada);
+    const behind = page.locator("main");
+    await button(page, "Save").focus();
+    await page.keyboard.press("Enter");
+    await expect(asks).toBeVisible();
+    await expect(behind).toContainText("Priority is Urgent×");
+    await expect(behind).toContainText("Buoy");
+    await expect(behind).not.toContainText("Hose");
+    expect(await stored()).toEqual(adas);
+    await expectWholeText(page);
+    await page.screenshot({ path: testInfo.outputPath("question.png") });
+
+    await page.keyboard.press("Escape");
+    await expect(asks).toHaveCount(0);
+    await expect(button(page, "Save")).toBeFocused();
+    await expect(conditions(page)).toContainText("Priority is Low×");
+    await expect(taskLink(page, plain)).toHaveCount(0);
+    await page.reload();
+    await expect(bar(page)).toBeVisible();
+    expect(draftOf(page).version).toBe(made.version);
+
+    await button(page, "Save").focus();
+    await page.keyboard.press("Enter");
+    await expect(asks).toBeVisible();
+    await asks.getByRole("button", { name: "Save as new view" }).focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Save as new view" });
+    await expect(dialog.getByLabel("Name")).toBeFocused();
+    await twoFrames(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      asks.getByRole("button", { name: "Save as new view" }),
+    ).toBeFocused();
+
+    const again = await change(ben, "2");
+    await asks.getByRole("button", { name: "Replace" }).focus();
+    await page.keyboard.press("Enter");
+    const own = question(page, ben);
+    await expect(own).toBeVisible();
+    expect(await stored()).toEqual(again);
+    await own.getByRole("button", { name: "Replace" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(own).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+    await expect(heading(page)).toBeFocused();
+    expect((await stored()).filter).toEqual([
+      { field: "priority", operator: "is", values: ["4"] },
+      ...bugs(bug.id),
+    ]);
+
+    await filterBy(page, "Priority", "High");
+    await change(ada, "0");
+    await button(page, "Save").focus();
+    await page.keyboard.press("Enter");
+    await asks.getByRole("button", { name: "Save as new view" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Mine");
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Mine");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(conditions(page)).toContainText(
+      "Priority is Low, High×Labels is Bug×",
+    );
+    expect((await stored()).filter).toEqual([
+      { field: "priority", operator: "is", values: ["0"] },
+    ]);
+  });
+
+test("a change with a part that the page does not know shows no task and asks for a reload", async ({
+  page,
+}) => {
+  const { key, ada, task, view } = await seed();
+  await task("Lantern", { priority: 1 });
+  const { id, version } = await view(ada, "Everything");
+  const path = `/teams/${key}/views/${id}`;
+  const known = { version, filter: [], display };
+  const urgent = { field: "priority", operator: "is", values: ["1"] };
+  await signIn(page, ada.credentials);
+  for (const draft of [
+    "nothing",
+    { ...known, version: undefined },
+    { ...known, more: true },
+    { ...known, filter: undefined },
+    { ...known, filter: [{ ...urgent, field: "size" }] },
+    { ...known, filter: [{ ...urgent, operator: "above" }] },
+    { ...known, filter: [{ ...urgent, values: ["9"] }] },
+    { ...known, filter: [{ ...urgent, more: true }] },
+    { ...known, display: { ...display, layout: "map" } },
+    { ...known, display: { ...display, more: true } },
+  ]) {
+    await page.goto(withDraft(path, draft));
+    await expect(page.getByText("Reload to use this view.")).toBeVisible();
+    await expect(main(page)).not.toContainText("Lantern");
+    await expect(button(page, "Reload")).toBeVisible();
+  }
+  await page.goto(withDraft(path, { ...known, filter: [urgent] }));
+  await expect(bar(page)).toBeVisible();
+  await expect(main(page)).toContainText("Lantern");
+});
+
+test("a visitor saves a change of their own view, and a shared one only as a new view", async ({
+  page,
+}) => {
+  const { api, team, key, ada, bug, task, view } = await seed();
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { visibility: "public" },
+  });
+  await task("Pier", { labelIds: [bug.id], priority: 1 });
+  const shared = await view(ada, "Bugs", { filter: bugs(bug.id) });
+  const visitor = await newVisitor(api);
+  await signIn(page, visitor);
+  await page.goto(`/teams/${team.key}/views/${shared.id}`);
+  await filterBy(page, "Priority", "Urgent");
+  await expect(bar(page)).toBeVisible();
+  await expect(button(page, "Save")).toHaveCount(0);
+  await expect(button(page, "Reset")).toBeVisible();
+  await button(page, "Save as new view").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Mine");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Mine");
+  await button(page, "Remove Labels filter").focus();
+  await page.keyboard.press("Enter");
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toHaveCount(0);
+  await page.reload();
+  await expect(conditions(page)).toContainText("Priority is Urgent×");
+  await expect(conditions(page)).not.toContainText("Labels");
+});
+
+test("a changed filter with a deleted label is not saved until the label is out of it, and a changed display is", async ({
+  page,
+}) => {
+  const { api, team, key, ada, bug, view } = await seed();
+  const docs = await api.request(createLabelRoute, {
+    body: { name: "Docs", color: "#2266cc", projectId: team.id },
+  });
+  const { id } = await view(ada, "Bugs", { filter: bugs(bug.id) });
+  const path = `/teams/${key}/views/${id}`;
+  const words =
+    "Part of this filter no longer exists. Remove it first: Unknown label.";
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await signIn(page, ada.credentials);
+  await page.goto(path);
+  await filterBy(page, "Labels", "Docs");
+  await expect(bar(page)).toBeVisible();
+  await api.request(deleteLabelRoute, { params: { id: docs.id } });
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(main(page).getByRole("alert")).toHaveText(words);
+  await expect(button(page, "Save")).toBeFocused();
+  await expect(button(page, "Save")).toBeDisabled();
+  await button(page, "Remove Labels filter").focus();
+  await page.keyboard.press("Enter");
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
+  await expect(button(page, "Save")).toBeEnabled();
+  await button(page, "Reset").focus();
+  await page.keyboard.press("Enter");
+
+  await api.request(deleteLabelRoute, { params: { id: bug.id } });
+  await page.reload();
+  await expect(conditions(page)).toContainText(goneNote);
+  await button(page, "Board").focus();
+  await page.keyboard.press("Enter");
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toHaveCount(0);
+  const kept = await ada.api.request(getViewRoute, { params: { id } });
+  expect(kept.display.layout).toBe("board");
+  expect(kept.filter).toEqual(bugs(bug.id));
+});
+
+test("the saved result stays, marked as updating, until the whole list for a changed filter is there", async ({
+  page,
+}) => {
+  const { key, ada, bug, task, view } = await seed();
+  const shown = await task("Pump", { labelIds: [bug.id] });
+  const plain = await task("Buoy");
+  const { id } = await view(ada, "Bugs", { filter: bugs(bug.id) });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, shown)).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  const asked: URL[] = [];
+  await page.route(/\/api\/v1\/tasks\?/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("changesOnly")) return route.fallback();
+    asked.push(url);
+    if (!url.searchParams.has("view")) await release.promise;
+    await route.continue();
+  });
+  await displayBy(page, "Ordering", "Newest created");
+  await expect(taskLink(page, shown)).toBeVisible();
+  expect(asked.map((url) => url.searchParams.get("view"))).toEqual([id]);
+  await button(page, "Labels is, switch to is not").focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toContainText("Updating");
+  await expect(taskLink(page, plain)).toHaveCount(0);
+  release.resolve();
+  await expect(taskLink(page, plain)).toBeVisible();
+  await expect(taskLink(page, shown)).toHaveCount(0);
+  await expect(main(page)).not.toContainText("Updating");
+});
+
+test("a failed save keeps the change and says why, and a change made during a save stays", async ({
+  page,
+}) => {
+  const { key, ada, view } = await seed();
+  const { id } = await view(ada, "Everything");
+  const path = `/teams/${key}/views/${id}`;
+  await signIn(page, ada.credentials);
+  await page.goto(path);
+  await filterBy(page, "Priority", "Urgent");
+  const lost = async (route: Route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await route.fulfill({
+      status: 500,
+      contentType: "application/problem+json",
+      json: { type: "about:blank", title: "Try later", status: 500 },
+    });
+  };
+  await page.route(oneView, lost);
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(main(page).getByRole("alert")).toHaveText("Try later");
+  await expect(bar(page)).toBeVisible();
+  await expect(button(page, "Save")).toBeFocused();
+  await page.unroute(oneView, lost);
+
+  const held = await holding(page, "PATCH");
+  await page.keyboard.press("Enter");
+  await held.arrived;
+  await expect(button(page, "Saving…")).toBeFocused();
+  await filterBy(page, "Priority", "High");
+  held.release();
+  await expect(button(page, "Save")).toBeVisible();
+  await expect(conditions(page)).toContainText("Priority is Urgent, High×");
+  expect(draftOf(page).version).toBe(1);
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  const asks = question(page, ada);
+  await expect(asks).toHaveAccessibleDescription(
+    "Present view: Priority is Urgent",
+  );
+  await asks.getByRole("button", { name: "Replace" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toHaveCount(0);
+  await expect(page).toHaveURL(path);
+  const kept = await storedView(ada, id);
+  expect(kept.filter).toEqual([
+    { field: "priority", operator: "is", values: ["1", "2"] },
+  ]);
+});
+
+test("a change back to the state before, made while a save is under way, stays a change", async ({
+  page,
+}) => {
+  const { key, ada, task, view } = await seed();
+  await task("Pump", { priority: 1 });
+  const low = await task("Hose", { priority: 4 });
+  const { id } = await view(ada, "Everything");
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await filterBy(page, "Priority", "Urgent");
+  await expect(taskLink(page, low)).toHaveCount(0);
+  const held = await holding(page, "PATCH");
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await held.arrived;
+  await expect(button(page, "Saving…")).toBeVisible();
+  await button(page, "Remove Priority filter").focus();
+  await page.keyboard.press("Enter");
+  await expect(taskLink(page, low)).toBeVisible();
+  await expect(bar(page)).toBeVisible();
+  held.release();
+  await expect(button(page, "Save")).toBeVisible();
+  await expect(taskLink(page, low)).toBeVisible();
+  expect(draftOf(page)).toMatchObject({ version: 1, filter: [] });
+  expect(await storedView(ada, id)).toMatchObject({
+    version: 2,
+    filter: [{ field: "priority", operator: "is", values: ["1"] }],
+  });
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(question(page, ada)).toBeVisible();
+});
+
+test("a finished save leaves an earlier change that Back opened as it was, and saving that one asks", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Everything");
+  await rereading(page);
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await filterBy(page, "Priority", "Low");
+  await expect(bar(page)).toBeVisible();
+  const first = page.url();
+  await button(page, "Reset").focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toHaveCount(0);
+  await onlyPriority(ada, id, "1");
+  await page.clock.fastForward(30_000);
+  await expect(conditions(page)).toContainText("Priority is Urgent×");
+  await button(page, "Board").focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toBeVisible();
+  const held = await holding(page, "PATCH");
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await held.arrived;
+  await page.goBack();
+  await expect(bar(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(conditions(page)).toContainText("Priority is Low×");
+  held.release();
+  await expect(button(page, "Save")).toBeVisible();
+  await expect(page).toHaveURL(first);
+  const saved = await storedView(ada, id);
+  expect(saved).toMatchObject({ version: 3, display: { layout: "board" } });
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(question(page, ben)).toHaveAccessibleDescription(
+    "Present view: Priority is Urgent",
+  );
+  expect(await storedView(ada, id)).toEqual(saved);
+});
+
+test("a saved change leaves the address when its answer is lost, and when someone else changes the view right after it", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Everything");
+  const path = `/teams/${key}/views/${id}`;
+  await rereading(page);
+  await signIn(page, ben.credentials);
+  await page.goto(path);
+  const saveWith = async (answer: (route: Route) => Promise<void>) => {
+    await page.route(oneView, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      await answer(route);
+    });
+    await button(page, "Save").focus();
+    await page.keyboard.press("Enter");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+    await expect(heading(page)).toBeFocused();
+    await page.unroute(oneView);
+  };
+  await filterBy(page, "Priority", "Low");
+  await filterBy(page, "Priority", "Medium");
+  await expect(conditions(page)).toContainText("Priority is Low, Medium×");
+  await saveWith(async (route) => {
+    await route.fetch();
+    await route.fulfill({
+      status: 500,
+      contentType: "application/problem+json",
+      json: { type: "about:blank", title: "Try later", status: 500 },
+    });
+  });
+  await onlyPriority(ada, id, "1");
+  await page.clock.fastForward(30_000);
+  await expect(conditions(page)).toContainText("Priority is Urgent×");
+  await expect(bar(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(conditions(page)).toContainText("Priority is Low×");
+  await expect(bar(page)).toBeVisible();
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
+  await button(page, "Reset").focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toHaveCount(0);
+
+  await filterBy(page, "Priority", "Low");
+  await expect(conditions(page)).toContainText("Priority is Urgent, Low×");
+  await saveWith(async (route) => {
+    const response = await route.fetch();
+    await onlyPriority(ada, id, "2");
+    await route.fulfill({ response });
+  });
+  await expect(conditions(page)).toContainText("Priority is High×");
+});
+
+test("the question names the conditions it would replace, and is asked anew when the view changes under it", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Everything", { viewType: "activeTasks" });
+  await rereading(page);
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await filterBy(page, "Priority", "Low");
+  await onlyPriority(ada, id, "1");
+  const versions: (string | undefined)[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH")
+      versions.push(request.headers()["if-match"]);
+  });
+  const asks = question(page, ada);
+  const replace = asks.getByRole("button", { name: "Replace" });
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(asks).toHaveAccessibleDescription(
+    "Present view: Active, Priority is Urgent",
+  );
+  await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await replace.focus();
+  const adas = await onlyPriority(ada, id, "2");
+  await page.clock.fastForward(30_000);
+  await expect(asks).toHaveAccessibleDescription(
+    "Present view: Active, Priority is High",
+  );
+  await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(asks).toHaveCount(0);
+  await expect(button(page, "Save")).toBeFocused();
+  expect(await storedView(ada, id)).toEqual(adas);
+  await page.keyboard.press("Enter");
+  await replace.focus();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toHaveCount(0);
+  expect(versions).toEqual(['"1"', '"1"', '"3"']);
+  await expect.poll(async () => (await storedView(ada, id)).version).toBe(4);
+});
+
+test("Save goes away for someone who has left the team, and a link that cannot be copied wraps at 390 px", async ({
+  page,
+}) => {
+  const { api, key, ada, ben, view } = await seed();
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { visibility: "public" },
+  });
+  const { id } = await view(ada, "Everything");
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+  });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await filterBy(page, "Priority", "Low");
+  await api.request(removeProjectMemberRoute, {
+    params: { key, actorId: ben.user.id },
+  });
+  await button(page, "Save").focus();
+  await page.keyboard.press("Enter");
+  await expect(main(page).getByRole("alert")).toBeVisible();
+  await expect(button(page, "Save")).toHaveCount(0);
+  await expect(button(page, "Save as new view")).toBeVisible();
+  await expect(bar(page)).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Copy view link");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("The link could not be copied")).toBeVisible();
+  await expectWholeText(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+});
+
+test("a view that moves to the other section before the next frame keeps the focus on its button", async ({
+  page,
+}) => {
+  const { key, ada, view } = await seed();
+  await view(ada, "Bugs", { shared: false });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views`);
+  await expect(listed(page, "Personal")).toHaveText(["Bugs"]);
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    const held: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (callback) => held.push(callback);
+    window.addEventListener("late-frame", () => {
+      window.requestAnimationFrame = frame;
+      for (const callback of held) frame(callback);
+    });
+  });
+  await choose(page, "Bugs", "Share with the team");
+  await expect(listed(page, "Shared")).toHaveText(["Bugs"]);
+  await page.evaluate(() => window.dispatchEvent(new Event("late-frame")));
+  await expect(actions(page, "Bugs")).toBeFocused();
+});

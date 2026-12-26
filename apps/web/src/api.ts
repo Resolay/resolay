@@ -16,9 +16,11 @@ import {
   getTaskRoute,
   getTaskTimelineRoute,
   getTotpRoute,
+  getViewRoute,
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
+  type ListedTask,
   listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
@@ -51,6 +53,7 @@ import {
   listTokensRoute,
   listUsersRoute,
   listViewPreferencesRoute,
+  listViewsRoute,
   listWebhooksRoute,
   logoutRoute,
   meRoute,
@@ -62,6 +65,7 @@ import {
   previewInviteRoute,
   previewSignInLinkRoute,
   problemType,
+  type SavedView,
   type Task,
   type TaskDetail,
   TaskField,
@@ -75,6 +79,7 @@ import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import {
   infiniteQueryOptions,
   type QueryClient,
+  type QueryFunctionContext,
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
@@ -95,6 +100,7 @@ import {
   readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
+import { displayOf, isKnownList, isKnownView } from "./saved-view.ts";
 import {
   confirmedPerson,
   confirmThePerson,
@@ -323,6 +329,8 @@ export function statusesQuery(key: ProjectKey) {
 }
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
+const withoutArchived = (rows: ListedTask[]) =>
+  rows.filter((task) => task.archivedAt === null);
 
 export function myTasksQuery(view: MyTasksView, display: Display) {
   const requests = myTasksRequests(view, display);
@@ -343,6 +351,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
         ? uniqueById(only)
         : mergeInSortOrder(lists, sort);
     }),
+    select: withoutArchived,
   });
 }
 
@@ -357,6 +366,88 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
         }),
       ),
     ),
+    select: withoutArchived,
+  });
+}
+
+export class ReloadNeeded extends Error {
+  override message = "Reload to use this view.";
+}
+
+const clientFor = (understands: (answer: unknown) => boolean) =>
+  createClient({
+    fetch: async (input, init) => {
+      const response = await apiFetch(input, init);
+      if (!response.ok) return response;
+      const answer = await response
+        .clone()
+        .json()
+        .catch(() => null);
+      if (savedAnswerReasonOf(response) !== null || !understands(answer))
+        throw new ReloadNeeded();
+      return response;
+    },
+  });
+
+const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
+  queryFn: async (context: QueryFunctionContext) => {
+    if (!navigator.onLine) throw new TypeError("Failed to fetch");
+    return read(context);
+  },
+  refetchInterval: () => (navigator.onLine ? 30_000 : false),
+  refetchOnReconnect: "always" as const,
+});
+
+export function viewsQuery(team?: ProjectKey) {
+  return queryOptions({
+    queryKey: ["views", "of", team ?? null],
+    ...readAgain(({ signal }) =>
+      clientFor(isKnownList).requestAll(listViewsRoute, {
+        query: { team, limit: 200 },
+        signal,
+      }),
+    ),
+  });
+}
+
+export function viewQuery(id: string) {
+  return queryOptions({
+    queryKey: ["views", id],
+    ...readAgain(async ({ signal }) => {
+      try {
+        const client = clientFor(isKnownView);
+        return await client.request(getViewRoute, { params: { id }, signal });
+      } catch (error) {
+        if (isProblem(error, "not-found") || isProblem(error, "validation"))
+          return null;
+        throw error;
+      }
+    }),
+  });
+}
+
+export function viewTasksQuery(view: SavedView) {
+  const { id, version } = view;
+  const sort = sortOf[displayOf(view).viewOrdering];
+  return queryOptions({
+    queryKey: ["tasks", "view", id, version, sort],
+    queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
+      const tasks = clientFor((answer) => {
+        const named = (answer as { view?: Partial<SavedView> } | null)?.view;
+        if (named?.id !== id) return false;
+        if (named.version !== version)
+          void client.invalidateQueries(viewQuery(id));
+        return true;
+      });
+      const query = { view: id, sort, limit: 200 };
+      return uniqueById(
+        await tasks.requestAll(listTasksRoute, { query, signal }),
+      );
+    }),
+    select: withoutArchived,
+    retry: (failures, error) =>
+      (failures === 0 && isProblem(error, "validation")) ||
+      shouldRetry(failures, error),
   });
 }
 
@@ -470,7 +561,7 @@ export async function saveChange(
     return api.request(updateTaskRoute, { params, headers, body });
   };
   try {
-    return { ...(await send(seen, change)), repeated: false };
+    return { ...(await send(seen, change)), before: seen, repeated: false };
   } catch (refused) {
     const before = valuesBehind(change, seen);
     if (!isProblem(refused, "precondition-failed") || !before) throw refused;
@@ -479,7 +570,7 @@ export async function saveChange(
     const latest = await read.catch(() => null);
     const again = latest && changeOf(latest);
     if (!again || valuesBehind(again, latest) !== before) throw refused;
-    return { ...(await send(latest, again)), repeated: true };
+    return { ...(await send(latest, again)), before: latest, repeated: true };
   }
 }
 
@@ -676,10 +767,18 @@ export function taskSubscribersQuery(identifier: string) {
   });
 }
 
-export const actorsQuery = queryOptions({
+export const everyActorQuery = queryOptions({
   queryKey: ["actors"],
   queryFn: ({ signal }) =>
-    api.requestAll(listActorsRoute, { query: { limit: 200 }, signal }),
+    api.requestAll(listActorsRoute, {
+      query: { limit: 200, includeDeactivated: "true" },
+      signal,
+    }),
+});
+
+export const actorsQuery = queryOptions({
+  ...everyActorQuery,
+  select: (everyone) => everyone.filter((actor) => !actor.deactivatedAt),
 });
 
 export const agentsQuery = queryOptions({
@@ -1000,7 +1099,9 @@ export async function signedInUser(
 }
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {
-  const clientError = error instanceof ProblemError && error.status < 500;
+  const clientError =
+    error instanceof ReloadNeeded ||
+    (error instanceof ProblemError && error.status < 500);
   const offline = connectivity.current() === "offline";
   return !clientError && !offline && failureCount < 2;
 }

@@ -1719,6 +1719,7 @@ function requestFixtures(
     },
     updateComment: {
       params: { id: r.comment.id },
+      headers: {},
       body: { body: "Revised comment" },
     },
     deleteComment: { params: { id: r.commentToDelete.id } },
@@ -1756,7 +1757,7 @@ function requestFixtures(
       headers: {},
       body: { name: "Updated" },
     },
-    deleteView: { params: { id: r.savedViewToDelete.id } },
+    deleteView: { params: { id: r.savedViewToDelete.id }, headers: {} },
     listViewPreferences: { query: { viewType: "myTasks" } },
     createViewPreferences: {
       body: {
