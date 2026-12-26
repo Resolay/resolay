@@ -242,7 +242,13 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     const refused = notChanged(tasks, changed, reasons);
     if (refused) setProblem(refused);
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    if (order && session.isCurrent()) restoreFocus(order, heading);
+    if (!order || !session.isCurrent()) return changed;
+    restoreFocus(order, heading);
+    const rows = taskLinks(region.current);
+    const next = rows.find((row) => row === document.activeElement);
+    const near = next && order.includes(next.pathname);
+    const gone = !rows.some((row) => row.pathname === order[0]);
+    if (near && gone && byKey === keyed.current && done.length) showRow(next);
     return changed;
   };
   return { available, change, problem, followFocus, movedByKey };

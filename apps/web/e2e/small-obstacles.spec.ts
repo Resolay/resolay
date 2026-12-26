@@ -203,6 +203,44 @@ test("when the last task leaves Active, focus goes to the Active tab", async ({
   ).toBeFocused();
 });
 
+test("completing a card by key reveals the next column on a narrow board", async ({
+  page,
+}) => {
+  const { project, me, status, newTask } = await team();
+  const first = await newTask("Check the press", {
+    statusId: status("Todo").id,
+  });
+  const second = await newTask("Oil the hinge", {
+    statusId: status("In Progress").id,
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}/active?view=board`);
+  const firstLink = linkOf(page, first);
+  const nextLink = linkOf(page, second);
+  await expect(firstLink).toBeInViewport();
+  await expect(nextLink).not.toBeInViewport();
+
+  const release = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${first.identifier}`, async (route) => {
+    if (route.request().method() === "PATCH") await release.promise;
+    await route.continue();
+  });
+  try {
+    await firstLink.focus();
+    await page.keyboard.press("s");
+    const done = page.getByRole("menuitem", { name: "Done", exact: true });
+    await done.press("Enter");
+    await expect(done).toHaveCount(0);
+    await expect(firstLink).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+  await expect(firstLink).toHaveCount(0);
+  await expect(nextLink).toBeFocused();
+  await expect(nextLink).toBeInViewport({ ratio: 1 });
+});
+
 test("a card removed by someone else gives focus to its previous neighbour in the same column", async ({
   page,
 }) => {
