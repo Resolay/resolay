@@ -1,9 +1,14 @@
-import type { ActorId, ListedTask } from "@resolay/schema";
-import { useQueries, useSuspenseQuery } from "@tanstack/react-query";
+import type { ActorId, ActorSummary, ListedTask } from "@resolay/schema";
+import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { actorsQuery, labelsQuery, projectsQuery } from "./api.ts";
+import { everyActorQuery, labelsQuery, projectsQuery } from "./api.ts";
 import type { TaskGroup, TaskRowData } from "./task-list.ts";
 import { useActorLookup } from "./ui/actor-name.tsx";
+
+export const shownName = (
+  actor: Pick<ActorSummary, "displayName" | "deactivatedAt">,
+) =>
+  actor.deactivatedAt ? `${actor.displayName} (suspended)` : actor.displayName;
 
 export function useTaskLabels(groups: TaskGroup<TaskRowData>[], show: boolean) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -18,17 +23,25 @@ export function useTaskLabels(groups: TaskGroup<TaskRowData>[], show: boolean) {
   };
 }
 
+function namesOf(actors: readonly ActorSummary[]) {
+  const names = new Map(actors.map((actor) => [actor.id, shownName(actor)]));
+  return (id: ActorId, missing = "A former member") => names.get(id) ?? missing;
+}
+
 export function useActorNames(): (id: ActorId, missing?: string) => string {
   const lookup = useActorLookup();
   return (id, missing) => lookup(id, missing).name;
 }
 
+export const useLoadedActorNames = () =>
+  namesOf(useQuery(everyActorQuery).data ?? []);
+
 export function usePersonNames(): (handle: string) => string | undefined {
-  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: actors } = useSuspenseQuery(everyActorQuery);
   const names = useMemo(
     () =>
       new Map<string, string>(
-        actors.map((actor) => [actor.handle, actor.displayName]),
+        actors.map((actor) => [actor.handle, shownName(actor)]),
       ),
     [actors],
   );

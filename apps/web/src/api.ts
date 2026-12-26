@@ -79,6 +79,7 @@ import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import {
   infiniteQueryOptions,
   type QueryClient,
+  type QueryFunctionContext,
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
@@ -388,27 +389,31 @@ const clientFor = (understands: (answer: unknown) => boolean) =>
     },
   });
 
-const readAgain = {
+const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
+  queryFn: async (context: QueryFunctionContext) => {
+    if (!navigator.onLine) throw new TypeError("Failed to fetch");
+    return read(context);
+  },
   refetchInterval: () => (navigator.onLine ? 30_000 : false),
-  refetchOnReconnect: "always",
-} as const;
+  refetchOnReconnect: "always" as const,
+});
 
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({
     queryKey: ["views", "of", team ?? null],
-    queryFn: ({ signal }) =>
+    ...readAgain(({ signal }) =>
       clientFor(isKnownList).requestAll(listViewsRoute, {
         query: { team, limit: 200 },
         signal,
       }),
-    ...readAgain,
+    ),
   });
 }
 
 export function viewQuery(id: string) {
   return queryOptions({
     queryKey: ["views", id],
-    queryFn: async ({ signal }) => {
+    ...readAgain(async ({ signal }) => {
       try {
         const client = clientFor(isKnownView);
         return await client.request(getViewRoute, { params: { id }, signal });
@@ -417,8 +422,7 @@ export function viewQuery(id: string) {
           return null;
         throw error;
       }
-    },
-    ...readAgain,
+    }),
   });
 }
 
@@ -557,7 +561,7 @@ export async function saveChange(
     return api.request(updateTaskRoute, { params, headers, body });
   };
   try {
-    return { ...(await send(seen, change)), repeated: false };
+    return { ...(await send(seen, change)), before: seen, repeated: false };
   } catch (refused) {
     const before = valuesBehind(change, seen);
     if (!isProblem(refused, "precondition-failed") || !before) throw refused;
@@ -566,7 +570,7 @@ export async function saveChange(
     const latest = await read.catch(() => null);
     const again = latest && changeOf(latest);
     if (!again || valuesBehind(again, latest) !== before) throw refused;
-    return { ...(await send(latest, again)), repeated: true };
+    return { ...(await send(latest, again)), before: latest, repeated: true };
   }
 }
 
@@ -763,10 +767,18 @@ export function taskSubscribersQuery(identifier: string) {
   });
 }
 
-export const actorsQuery = queryOptions({
+export const everyActorQuery = queryOptions({
   queryKey: ["actors"],
   queryFn: ({ signal }) =>
-    api.requestAll(listActorsRoute, { query: { limit: 200 }, signal }),
+    api.requestAll(listActorsRoute, {
+      query: { limit: 200, includeDeactivated: "true" },
+      signal,
+    }),
+});
+
+export const actorsQuery = queryOptions({
+  ...everyActorQuery,
+  select: (everyone) => everyone.filter((actor) => !actor.deactivatedAt),
 });
 
 export const agentsQuery = queryOptions({

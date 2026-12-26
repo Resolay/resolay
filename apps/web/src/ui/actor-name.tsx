@@ -1,12 +1,17 @@
 import type { ActorId } from "@resolay/schema";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { actorsQuery } from "../api.ts";
+import { Fragment, useEffect } from "react";
+import { everyActorQuery } from "../api.ts";
+import { shownName } from "../names.ts";
 
 const checked = new WeakMap<object, Map<ActorId, Promise<unknown> | null>>();
 export function useActorLookup() {
-  const { data: actors, isFetching, refetch } = useSuspenseQuery(actorsQuery);
-  const query = useQueryClient().getQueryCache().find(actorsQuery);
+  const {
+    data: actors,
+    isFetching,
+    refetch,
+  } = useSuspenseQuery(everyActorQuery);
+  const query = useQueryClient().getQueryCache().find(everyActorQuery);
   const missing = new Set<ActorId>();
   useEffect(() => {
     if (!query || !missing.size) return;
@@ -19,7 +24,7 @@ export function useActorLookup() {
   });
   return (id: ActorId | null, fallback = "A former member") => {
     const actor = actors.find((each) => each.id === id);
-    if (actor) return { actor, name: actor.displayName };
+    if (actor) return { actor, name: shownName(actor) };
     const read = id && query ? checked.get(query)?.get(id) : undefined;
     const pending = isFetching && query?.promise;
     if (id && read === undefined) missing.add(id);
@@ -54,5 +59,22 @@ export function ActorName({ id }: { id: ActorId }) {
         <span className="text-ink-muted"> · agent of {agentOf}</span>
       )}
     </>
+  );
+}
+
+export function ClippedName({ label }: { label: string }) {
+  const parts = label.matchAll(/(.+?)( \(suspended\)|$)/g);
+  return (
+    <span
+      className="inline-flex min-w-0 max-w-full whitespace-pre align-bottom"
+      title={label}
+    >
+      {[...parts].map(({ index, 1: name, 2: word }) => (
+        <Fragment key={index}>
+          <span className="overflow-hidden text-ellipsis">{name}</span>
+          <span className="shrink-0">{word}</span>
+        </Fragment>
+      ))}
+    </span>
   );
 }
