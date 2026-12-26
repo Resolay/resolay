@@ -564,7 +564,7 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-[calc(100%-2rem)] min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -576,7 +576,7 @@ function TaskRow(item: ItemProps) {
       <PeekButton
         task={task}
         peek={item.peek}
-        className="absolute top-6.5 right-2 md:top-2 md:max-xl:bg-surface"
+        className="absolute top-2 right-2 max-xl:bg-surface"
       />
       <div className="flex w-full min-w-0 items-center gap-2 md:contents">
         <Holder id={ids.holder} row={row} presentation={presentation} inRow />

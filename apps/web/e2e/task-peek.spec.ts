@@ -272,8 +272,29 @@ test("offline the dialog says that it shows a saved copy", async ({
   await expect(peekAt(page, task)).toHaveAccessibleDescription("Saved copy");
 });
 
-test.describe("at 390 pixels by touch", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+test("at 390 pixels there is no button, and Space opens a dialog that fits", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  const task = await newTask("W".repeat(120));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, me.credentials);
+  for (const layout of ["list", "board"]) {
+    await page.goto(`/teams/${project.key}?view=${layout}`);
+    await linkOf(page, task).focus();
+    await expect(page.getByTitle("Peek", { exact: true })).toBeHidden();
+    await page.keyboard.press("Space");
+    await expect(headingOf(page, task)).toBeFocused();
+    const peek = peekAt(page, task);
+    await expect(peek).toBeInViewport({ ratio: 1 });
+    expect(
+      await peek.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBe(0);
+  }
+});
+
+test.describe("at 768 pixels by touch", () => {
+  test.use({ viewport: { width: 768, height: 600 }, hasTouch: true });
 
   for (const layout of ["list", "board"] as const)
     test(`the button of a ${layout} opens the dialog, Open task opens the task, and Back returns to its row`, async ({
