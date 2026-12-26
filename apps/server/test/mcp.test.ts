@@ -1190,9 +1190,9 @@ describe("the notification tools", () => {
       ifMatch: 1,
     });
     expect(rejected.isError).toBe(true);
-    expect(rejected.content[0]).toMatchObject({
+    expect(rejected.content[0]).toEqual({
       type: "text",
-      text: expect.stringContaining("id"),
+      text: "ifMatch is only valid when updating a task with id.",
     });
 
     const created = TaskWriteResult.parse(
@@ -1227,7 +1227,7 @@ describe("the notification tools", () => {
     });
   });
 
-  test("save_task and save_comment replay identical idempotencyKey calls and refuse a different body", async () => {
+  test("save_task and save_comment replay identical idempotencyKey calls, refuse a different body or ifMatch, and reject key on comment edit", async () => {
     const { mcp, project } = await team();
     const taskKey = `task-${randomUUID()}`;
     const first = TaskWriteResult.parse(
@@ -1265,6 +1265,40 @@ describe("the notification tools", () => {
       type: problemType("idempotency-key-reused"),
     });
 
+    const editKey = `edit-${randomUUID()}`;
+    const edited = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: first.task.identifier,
+          title: "Edited once",
+          ifMatch: first.task.version,
+          idempotencyKey: editKey,
+        }),
+      ),
+    );
+    const replayedEdit = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: first.task.identifier,
+          title: "Edited once",
+          ifMatch: first.task.version,
+          idempotencyKey: editKey,
+        }),
+      ),
+    );
+    expect(replayedEdit.task.version).toBe(edited.task.version);
+    const changedIfMatch = await call(mcp, "save_task", {
+      id: first.task.identifier,
+      title: "Edited once",
+      ifMatch: edited.task.version,
+      idempotencyKey: editKey,
+    });
+    expect(changedIfMatch.isError).toBe(true);
+    expect(jsonOf(changedIfMatch)).toMatchObject({
+      status: 422,
+      type: problemType("idempotency-key-reused"),
+    });
+
     const commentKey = `comment-${randomUUID()}`;
     const firstComment = Comment.parse(
       answered(
@@ -1296,36 +1330,65 @@ describe("the notification tools", () => {
       status: 422,
       type: problemType("idempotency-key-reused"),
     });
+
+    const keyedEdit = await call(mcp, "save_comment", {
+      id: firstComment.id,
+      body: "Edited note",
+      idempotencyKey: "edit-comment-key",
+    });
+    expect(keyedEdit.isError).toBe(true);
+    expect(keyedEdit.content[0]).toEqual({
+      type: "text",
+      text: "idempotencyKey can only be used when creating a comment without id.",
+    });
   });
 
-  test("read tools warn on ignored unknown arguments and omit warning when all arguments are known", async () => {
+  test("read tools warn on ignored unknown arguments in a separate content block, cap names, and omit warning when all arguments are known", async () => {
     const { mcp } = await team();
-    const clean = answered(
-      await call(mcp, "list_tasks", { limit: 3 }),
-    ) as Record<string, unknown>;
-    expect(clean.warning).toBeUndefined();
+    const clean = await call(mcp, "list_tasks", { limit: 3 });
+    expect(clean.content).toHaveLength(1);
+    expect(
+      (clean.structuredContent as Record<string, unknown>).warning,
+    ).toBeUndefined();
 
-    const warned = answered(
-      await call(mcp, "list_tasks", { assignedTo: "me", limit: 3 }),
-    ) as Record<string, unknown>;
-    expect(warned.warning).toEqual(expect.stringContaining("assignedTo"));
-    expect(warned.warning).toEqual(expect.stringContaining("holder"));
+    const warned = await call(mcp, "list_tasks", {
+      assignedTo: "me",
+      limit: 3,
+    });
+    expect(warned.isError).toBeFalsy();
+    expect(
+      (warned.structuredContent as Record<string, unknown>).warning,
+    ).toBeUndefined();
+    expect(warned.content[1]).toEqual({
+      type: "text",
+      text: expect.stringContaining("assignedTo"),
+    });
+    expect(warned.content[1]).toEqual({
+      type: "text",
+      text: expect.stringContaining("holder"),
+    });
 
-    const warnedNoArgs = answered(
-      await call(mcp, "whoami", { extra: true }),
-    ) as Record<string, unknown>;
-    expect(warnedNoArgs.warning).toEqual(expect.stringContaining("extra"));
-    expect(warnedNoArgs.warning).toEqual(
-      expect.stringContaining("takes no arguments"),
-    );
-    const cleanWhoami = answered(await call(mcp, "whoami", {})) as Record<
-      string,
-      unknown
-    >;
-    expect(cleanWhoami.warning).toBeUndefined();
+    const longName = "a".repeat(80);
+    const many = await call(mcp, "whoami", {
+      [longName]: 1,
+      b: 2,
+      c: 3,
+      d: 4,
+      e: 5,
+      f: 6,
+      g: 7,
+    });
+    expect(many.isError).toBeFalsy();
+    const warningText = (many.content[1] as { type: "text"; text: string })
+      .text;
+    expect(warningText).toContain(`${"a".repeat(50)}…`);
+    expect(warningText).not.toContain("a".repeat(51));
+    expect(warningText).toContain("(+2 more)");
+    expect(warningText).toContain("Takes no arguments.");
+    expect((await call(mcp, "whoami", {})).content).toHaveLength(1);
   });
 
-  test("validation errors name the lookup tool, required team fields, and task ID format while keeping 404 identical", async () => {
+  test("validation errors keep SDK wording, add accurate field hints, and keep 404 identical", async () => {
     const { mcp, workspace, project } = await team();
     const task = await newTask(workspace, workspace.admin, {
       projectId: project.id,
@@ -1352,6 +1415,12 @@ describe("the notification tools", () => {
       ["save_task", { title: "Bad team", teamId: "ENG" }, "list_teams"],
       ["save_task", { title: "Missing team" }, "teamId or projectId"],
       ["get_task", { id: "ENG_1" }, "ENG-42"],
+      [
+        "save_comment",
+        { taskId: task.identifier, body: "Reply", parentId: "ENG-7" },
+        "list_comments",
+      ],
+      ["get_task_status", { team: "ENG", id: "In Progress" }, "name"],
     ];
     for (const [toolName, args, expectedHint] of cases) {
       const res = await call(mcp, toolName, args);
@@ -1361,6 +1430,23 @@ describe("the notification tools", () => {
         text: expect.stringContaining(expectedHint),
       });
     }
+
+    const bothAliases = await call(mcp, "save_task", {
+      title: "Dup team",
+      teamId: project.id,
+      projectId: project.id,
+    });
+    expect(bothAliases.isError).toBe(true);
+    expect((bothAliases.content[0] as { text: string }).text).not.toContain(
+      "list_teams",
+    );
+
+    const sdkError = await call(mcp, "list_tasks", { limit: 0 });
+    expect(sdkError.isError).toBe(true);
+    expect(sdkError.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("MCP error -32602: Input validation error"),
+    });
 
     const missing = await call(mcp, "get_task", { id: "ENG-99999" });
     const hidden = await call(mcp, "get_task", { id: hiddenTask.id });

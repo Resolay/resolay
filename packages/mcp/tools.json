@@ -37,7 +37,8 @@
             "type": "boolean"
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -71,7 +72,8 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -99,7 +101,8 @@
         "required": [
           "id"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -124,7 +127,8 @@
             "type": "string"
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -140,7 +144,8 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -157,14 +162,17 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
       "name": "get_workspace",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -207,7 +215,8 @@
         "required": [
           "taskId"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -283,7 +292,8 @@
             "minLength": 1
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -310,7 +320,8 @@
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -327,7 +338,8 @@
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -592,7 +604,8 @@
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -611,7 +624,8 @@
             "minLength": 1
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -630,7 +644,8 @@
             "minLength": 1
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     },
     {
@@ -1133,7 +1148,9 @@
       "name": "whoami",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
       }
     }
   ]

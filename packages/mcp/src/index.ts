@@ -3,10 +3,7 @@ import {
   McpServer,
   type ToolCallback,
 } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  CallToolRequestSchema,
-  type CallToolResult,
-} from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   BooleanQuery,
   CreateComment,
@@ -89,73 +86,72 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   }
 }
 
-const textError = (text: string): CallToolResult => ({
-  content: [{ type: "text", text }],
-  isError: true,
-});
-const noMatchingStatus = textError("No status of the project matches.");
+const hints: [RegExp, string][] = [
+  [/^save_comment:parentId$/, "Use list_comments."],
+  [/^get_task_status:id$/, "Pass name or use list_task_statuses."],
+  [/:status(Id)?$/, "Use list_task_statuses or get_task_status."],
+  [
+    /:((assignee|delegate)(Id)?|holder|subscriber|creator)$|^get_user:query$/,
+    "Use list_users.",
+  ],
+  [/:label(Ids)?$/, "Use list_task_labels."],
+  [/:((project|team|leadTeam)Id|teamIds)$/, "Use list_teams."],
+  [
+    /:(taskId|parent(Id)?|ancestor|(remove)?(Blocks|BlockedBy)|blocks|blockedBy)$|^(get|save)_task:id$/,
+    "Use a task UUID or ENG-42.",
+  ],
+];
 
-function hintFor(issue: z.core.$ZodIssue, tool?: string): string | undefined {
-  const f = typeof issue.path[0] === "string" ? issue.path[0] : "";
-  if (
-    f === "projectId" &&
-    issue.code === "invalid_type" &&
-    issue.message.includes("undefined")
-  )
-    return "To create a task, supply teamId or projectId (use list_teams to find a team ID).";
-  if (
-    /^(taskId|parent(Id)?|ancestor|(remove)?(Blocks|BlockedBy)|blocks|blockedBy)$/.test(
-      f,
-    ) ||
-    (f === "id" && (tool === "get_task" || tool === "save_task"))
-  )
-    return "A task ID is a UUID or an identifier such as ENG-42.";
-  if (/^status(Id)?$/.test(f))
-    return "Use list_task_statuses or get_task_status to find a status ID.";
-  if (
-    /^((assignee|delegate)(Id)?|holder|subscriber|creator)$/.test(f) ||
-    (f === "query" && tool === "get_user")
-  )
-    return "Use list_users to find a person or agent ID.";
-  if (/^label(Ids)?$/.test(f))
-    return "Use list_task_labels to find a label ID.";
-  if (/^((project|team|leadTeam)Id|teamIds)$/.test(f))
-    return "Use list_teams to find a team ID.";
-  return undefined;
+function withHint(s: z.ZodType, k: string): z.ZodType {
+  const h = hints.find(([re]) => re.test(k))?.[1];
+  if (!h) return s;
+  const d = s.def as { innerType?: z.ZodType; element?: z.ZodType };
+  const err = (i: { input?: unknown }) =>
+    typeof i.input === "string" ? h : undefined;
+  const next = d.innerType
+    ? { ...s.def, innerType: withHint(d.innerType, k) }
+    : d.element
+      ? { ...s.def, element: withHint(d.element, k) }
+      : { ...s.def, error: err };
+  const out = s.clone(next as z.core.$ZodTypeDef);
+  return s.description ? out.describe(s.description) : out;
 }
 
-function invalid(error: z.ZodError, tool?: string): CallToolResult {
-  const hints = [
-    ...new Set(error.issues.map((i) => hintFor(i, tool)).filter(Boolean)),
-  ];
-  return textError([z.prettifyError(error), ...hints].join("\n"));
+const cut = (k: string) => (k.length > 50 ? `${k.slice(0, 50)}…` : k);
+type AnyCb = (...a: unknown[]) => CallToolResult | Promise<CallToolResult>;
+
+function withReadWarning(
+  hinted: z.ZodObject | undefined,
+  fn: AnyCb,
+): ToolCallback<z.ZodObject | undefined> {
+  const known = hinted ? Object.keys(hinted.shape) : [];
+  return async (args, extra) => {
+    const raw = args as Record<string, unknown>;
+    const ignored = Object.keys(raw).filter((k) => !known.includes(k));
+    const clean = Object.fromEntries(
+      known.filter((k) => k in raw).map((k) => [k, raw[k]]),
+    );
+    const res = await (hinted ? fn(clean, extra) : fn(extra));
+    if (!ignored.length || res.structuredContent?.status === 404) return res;
+    const more = ignored.length > 5 ? ` (+${ignored.length - 5} more)` : "";
+    const ok = known.length
+      ? `Accepted: ${known.join(", ")}.`
+      : "Takes no arguments.";
+    const text = `Ignored unknown ${ignored.length === 1 ? "argument" : "arguments"}: ${ignored.slice(0, 5).map(cut).join(", ")}${more}. ${ok}`;
+    return { ...res, content: [...res.content, { type: "text", text }] };
+  };
 }
 
 const McpBoolean = z.union([z.boolean(), BooleanQuery]);
 
-function writeHeaders(idempotencyKey?: string, ifMatch?: number) {
-  const headers = {
-    ...(idempotencyKey !== undefined && { "idempotency-key": idempotencyKey }),
-    ...(ifMatch !== undefined && { "if-match": `"${ifMatch}"` }),
-  };
-  return Object.keys(headers).length ? { headers } : {};
-}
+const noMatchingStatus: CallToolResult = {
+  content: [{ type: "text", text: "No status of the project matches." }],
+  isError: true,
+};
 
-function withIgnoredWarning(
-  result: CallToolResult,
-  raw: Record<string, unknown>,
-  schema?: z.ZodObject,
-): CallToolResult {
-  const known = schema ? Object.keys(schema.shape) : [];
-  const ignored = Object.keys(raw).filter((k) => !known.includes(k));
-  if (!ignored.length || !result.structuredContent) return result;
-  const accepted = known.length
-    ? `Accepted arguments: ${known.join(", ")}.`
-    : "This tool takes no arguments.";
-  return resultOf({
-    warning: `Ignored unknown ${ignored.length === 1 ? "argument" : "arguments"}: ${ignored.join(", ")}. ${accepted}`,
-    ...result.structuredContent,
-  });
+function invalid(error: z.ZodError | string): CallToolResult {
+  const text = typeof error === "string" ? error : z.prettifyError(error);
+  return { content: [{ type: "text", text }], isError: true };
 }
 
 function flag(value: boolean | undefined): "true" | "false" | undefined {
@@ -212,10 +208,6 @@ export function createMcpServer(
   { readOnly = false }: { readOnly?: boolean } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
-  const registered = new Map<
-    string,
-    { schema: z.ZodObject | undefined; callback: (...a: unknown[]) => unknown }
-  >();
 
   function register<Input extends z.ZodObject | undefined = undefined>(
     name: ToolName,
@@ -223,11 +215,26 @@ export function createMcpServer(
     callback: ToolCallback<Input>,
   ): void {
     if (readOnly && writeToolScopes.has(name)) return;
-    registered.set(name, {
-      schema: definition.inputSchema,
-      callback: callback as (...a: unknown[]) => unknown,
+    const base = definition.inputSchema;
+    const hinted = base?.clone({
+      ...base.def,
+      shape: Object.fromEntries(
+        Object.entries(base.shape).map(([f, s]) => [
+          f,
+          withHint(s as z.ZodType, `${name}:${f}`),
+        ]),
+      ),
     });
-    server.registerTool(name, definition, callback);
+    const loose = !writeToolScopes.has(name) && !hinted?.def.catchall;
+    const inputSchema = loose ? (hinted?.loose() ?? z.looseObject({})) : hinted;
+    const cb = loose
+      ? withReadWarning(hinted, callback as AnyCb)
+      : (callback as ToolCallback<z.ZodObject>);
+    server.registerTool(
+      name,
+      { ...definition, ...(inputSchema && { inputSchema }) },
+      cb as ToolCallback<z.ZodObject>,
+    );
   }
 
   register(
@@ -296,14 +303,16 @@ export function createMcpServer(
     ({ id, ifMatch, idempotencyKey, ...fields }) => {
       if (id === undefined) {
         if (ifMatch !== undefined)
-          return textError(
-            "ifMatch is only valid when updating a task with id.",
+          return invalid("ifMatch is only valid when updating a task with id.");
+        if (fields.projectId === undefined && fields.teamId === undefined)
+          return invalid(
+            "To create a task, supply teamId or projectId (use list_teams to find a team ID).",
           );
         const body = CreateTaskRequest.safeParse(fields);
         if (!body.success) return invalid(body.error);
         return answer(async () => {
           const result = await client.request(createTaskRoute, {
-            ...writeHeaders(idempotencyKey),
+            headers: { "idempotency-key": idempotencyKey },
             body: body.data,
           });
           return { ...result, task: withTeamId(result.task) };
@@ -314,7 +323,10 @@ export function createMcpServer(
       return answer(async () => {
         const result = await client.request(updateTaskRoute, {
           params: { ref: id },
-          ...writeHeaders(idempotencyKey, ifMatch),
+          headers: {
+            "idempotency-key": idempotencyKey,
+            "if-match": ifMatch ? `"${ifMatch}"` : undefined,
+          },
           body: body.data,
         });
         return { ...result, task: withTeamId(result.task) };
@@ -361,11 +373,15 @@ export function createMcpServer(
         return answer(() =>
           client.request(createCommentRoute, {
             params: { ref: taskId },
-            ...writeHeaders(idempotencyKey),
+            headers: { "idempotency-key": idempotencyKey },
             body,
           }),
         );
       }
+      if (idempotencyKey !== undefined)
+        return invalid(
+          "idempotencyKey can only be used when creating a comment without id.",
+        );
       const body = UpdateComment.safeParse(fields);
       if (!body.success) return invalid(body.error);
       return answer(() =>
@@ -684,30 +700,6 @@ export function createMcpServer(
         });
         return { ...notice, task: withTeamId(notice.task) };
       }),
-  );
-
-  server.server.setRequestHandler(
-    CallToolRequestSchema,
-    async ({ params: { name, arguments: raw = {} } }, extra) => {
-      const tool = registered.get(name);
-      if (!tool) return textError(`Tool ${name} not found`);
-      const checked = tool.schema
-        ? await tool.schema.safeParseAsync(raw)
-        : undefined;
-      if (checked && !checked.success) return invalid(checked.error, name);
-      try {
-        const result = (await (checked
-          ? tool.callback(checked.data, extra)
-          : tool.callback(extra))) as CallToolResult;
-        return !writeToolScopes.has(name) && !result.isError
-          ? withIgnoredWarning(result, raw, tool.schema)
-          : result;
-      } catch (error) {
-        return textError(
-          error instanceof Error ? error.message : String(error),
-        );
-      }
-    },
   );
 
   return server;

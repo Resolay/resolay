@@ -1795,9 +1795,13 @@ test("HTTP /mcp and CLI stdio enforce ifMatch contention, idempotencyKey replay,
       assignedTo: "me",
     });
     expect(listed.isError).toBeFalsy();
-    expect((listed.structuredContent as { warning?: string }).warning).toEqual(
-      expect.stringContaining("assignedTo"),
-    );
+    expect(
+      (listed.structuredContent as Record<string, unknown>).warning,
+    ).toBeUndefined();
+    expect(listed.content[1]).toEqual({
+      type: "text",
+      text: expect.stringContaining("assignedTo"),
+    });
 
     const fetched = await call(client, "get_task", {
       id: firstTask.identifier,

@@ -38,9 +38,9 @@ In `save_task`, `pullRequests` adds pull request links and `removePullRequests` 
 
 ### Safe task updates and retries
 
-To update a task without overwriting a concurrent change, read the task's `version` with `get_task` and pass it as `ifMatch` to `save_task` along with `id`. If another write changed the task first, `save_task` returns a `412` tool error carrying the current `version`; read the task again before retrying with the new `version`.
+To update a task without overwriting a concurrent change, read its `version` with `get_task` and pass it as `ifMatch` to `save_task` along with `id`. If the task stays visible and another write changed it before the version check, `save_task` returns a `412` tool error carrying the current `version`; read the task again before retrying with the new `version`.
 
-To repeat a write after a lost answer without creating a duplicate, pass the same `idempotencyKey` on retries of `save_task` or a new `save_comment`. The server replays the first result for an identical retry within 24 hours and refuses the same key with a different request.
+To repeat a write after a lost answer without creating a duplicate, pass the same `idempotencyKey` on retries of `save_task` or a new `save_comment`. For an identical retry (same tool, target, body, and `ifMatch`) within 24 hours, the server replays the stored result; a different request with the same key is refused with `422`. A repeat while the first call is still running gets `409` and can be sent again a little later. A repeat after losing access to the task or Team gets the same `404` as any other call. A refused write is not stored.
 
 Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 
@@ -260,7 +260,7 @@ No answer carries a CORS header, so a web page on another site cannot call `/mcp
 
 ### Sessions and protocol
 
-There are no sessions. The server never assigns an `Mcp-Session-Id`. Each request stands alone. The server checks its token, answers it, and keeps nothing for the next one. Answers are JSON, never an event stream. A client sends `Content-Type: application/json` and `Accept: application/json, text/event-stream`, as the transport requires. Without them the answer is `406` or `415`.
+There are no sessions. The server never assigns an `Mcp-Session-Id`. Each request stands alone. The server checks its token, answers it, and keeps no MCP session state for the next one. Answers are JSON, never an event stream. A client sends `Content-Type: application/json` and `Accept: application/json, text/event-stream`, as the transport requires. Without them the answer is `406` or `415`.
 
 The server supports the MCP protocol revisions 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, and 2024-10-07.
 
