@@ -11,7 +11,9 @@ import {
   deleteViewRoute,
   type Label,
   listStatusesRoute,
+  problemType,
   type SavedView,
+  setProjectMemberRoute,
   type Task,
   updateProjectRoute,
   updateTaskRoute,
@@ -311,7 +313,7 @@ for (const [look, viewport] of [
     const { api, team, key, ada, statuses, view } = await seed();
     const long = await api.request(createLabelRoute, {
       body: {
-        name: "Waterproofing".repeat(3),
+        name: "W".repeat(50),
         color: "#226644",
         projectId: team.id,
       },
@@ -342,15 +344,21 @@ for (const [look, viewport] of [
 test("an open view follows changes of other people, and says so when it is deleted", async ({
   page,
 }) => {
-  const { api, key, ada, ben, bug, task, view } = await seed();
+  const { api, team, key, ada, ben, bug, task, view } = await seed();
   const shown = await task("Anchor", { labelIds: [bug.id] });
   const plain = await task("Buoy");
+  const docs = await api.request(createLabelRoute, {
+    body: { name: "Docs", color: "#2266cc", projectId: team.id },
+  });
   const { id } = await view(ben, "Bugs", { filter: bugs(bug.id) });
   await page.clock.install();
   await signIn(page, ada.credentials);
   await page.goto(`/teams/${key}/views/${id}`);
   await expect(taskLink(page, shown)).toBeVisible();
   await expect(taskLink(page, plain)).toHaveCount(0);
+  const other = await view(ben, "Not docs", {
+    filter: [{ field: "label", operator: "isNot", values: [docs.id] }],
+  });
   const change = (ref: string, labelIds: (typeof bug.id)[]) =>
     api.request(updateTaskRoute, { params: { ref }, body: { labelIds } });
   await change(plain.identifier, [bug.id]);
@@ -373,6 +381,15 @@ test("an open view follows changes of other people, and says so when it is delet
   await expect(taskLink(page, shown)).toBeVisible();
   await expect(taskLink(page, plain)).toHaveCount(0);
 
+  await page.goto(`/teams/${key}/views/${other.id}`);
+  await expect(conditions(page)).toHaveText("Labels is not Docs");
+  await api.request(deleteLabelRoute, { params: { id: docs.id } });
+  await page.clock.fastForward(5_000);
+  await expect(conditions(page)).toHaveText(
+    "Labels is not Unknown labelPart of this filter no longer exists.",
+  );
+
+  await page.goto(`/teams/${key}/views/${id}`);
   await taskLink(page, shown).focus();
   await ben.api.request(deleteViewRoute, { params: { id } });
   await task("Dinghy");
@@ -391,6 +408,10 @@ test("an absent view, a personal view of someone else, a view of another team an
   const elsewhere = await seed();
   const hidden = await view(ben, "Ben alone", { shared: false });
   const otherTeam = await elsewhere.view(elsewhere.ada, "Elsewhere");
+  await elsewhere.api.request(setProjectMemberRoute, {
+    params: { key: elsewhere.key, actorId: ada.user.id },
+    body: { role: "member" },
+  });
   await signIn(page, ada.credentials);
   for (const id of [randomUUID(), hidden.id, otherTeam.id, "nothing"]) {
     await page.goto(`/teams/${key}/views/${id}`);
@@ -543,6 +564,27 @@ for (const [what, path, change, headers] of [
     ).toBeVisible();
   });
 
+test("a view with a filter that the server does not know asks for a reload", async ({
+  page,
+}) => {
+  const { key, ada, view } = await seed();
+  const { id } = await view(ada, "Everything");
+  await signIn(page, ada.credentials);
+  await page.route(viewTasks, (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      json: {
+        type: problemType("view-filter-unsupported"),
+        title: "Unsupported filter",
+        status: 422,
+      },
+    }),
+  );
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(page.getByText("Reload to use this view.")).toBeVisible();
+});
+
 test("a list with a display that the page does not know asks for a reload, and one with another field names the view", async ({
   page,
 }) => {
@@ -607,6 +649,7 @@ test("more than one page of views and of tasks loads whole, also when the view c
     tasks.push(await task(`Bolt ${name}`, { labelIds: [bug.id] }));
   const id = views[0]?.id ?? "";
   await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
   let pages = 0;
   await page.route(/limit=200/, async (route) => {
     const url = route.request().url();
