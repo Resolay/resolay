@@ -126,7 +126,7 @@ export function activitySentence(entry: ActivityEntry): SentencePart[] {
 }
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const relativeTime = new Intl.RelativeTimeFormat(undefined, {
+const relativeTime = new Intl.RelativeTimeFormat("en", {
   numeric: "auto",
 });
 
@@ -171,8 +171,10 @@ export function shortTime(at: string, now: Date) {
   const age = Math.max(now.getTime() - Date.parse(at), 0);
   const minutes = Math.trunc(age / 60_000);
   const hours = Math.trunc(minutes / 60);
-  const day = shortDay(calendarDay(new Date(at)), calendarDay(now));
-  if (hours >= 24) return { shown: day, spoken: day };
+  if (hours >= 24) {
+    const day = shortDay(calendarDay(new Date(at)), calendarDay(now));
+    return { shown: day, spoken: day };
+  }
   const spoken = hours
     ? relativeTime.format(-hours, "hour")
     : relativeTime.format(-minutes, "minute");

@@ -61,9 +61,11 @@ type Undo = {
   sent?: boolean;
 };
 
+type Opened = { id: NotificationId; tab: InboxTab };
+
 declare module "@tanstack/react-router" {
   interface HistoryState {
-    inboxTab?: InboxTab;
+    opened?: Opened;
   }
 }
 
@@ -278,8 +280,9 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
 
   useKeyDown((event) => {
     const undoKey =
-      event.key === "z" &&
+      event.key.toLowerCase() === "z" &&
       event.metaKey !== event.ctrlKey &&
+      !event.shiftKey &&
       !(event.altKey || event.repeat || insideKeyOwner(event.target));
     const step = undoKey && undoable.findLast(({ sent }) => !sent);
     const command = inboxCommandOf(event);
@@ -449,7 +452,7 @@ function InboxRow({
         ref={link}
         to="/tasks/$identifier"
         params={{ identifier: item.task.identifier }}
-        state={{ inboxTab: item.inboxTab ?? "priority" }}
+        state={{ opened: { id: item.id, tab: item.inboxTab ?? "priority" } }}
         data-row
         onClick={onOpen}
         className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
@@ -580,14 +583,18 @@ function SnoozeForm({
 }
 
 export function OpenedNotification({ taskId }: { taskId: TaskId }) {
-  const tab = useLocation({ select: ({ state }) => state.inboxTab });
-  const { data = [] } = useQuery({ ...inboxQuery, enabled: !!tab });
-  const at = tab ? data.findIndex(({ task }) => task.id === taskId) : -1;
-  const item = data[at];
+  const opened = useLocation({ select: ({ state }) => state.opened });
+  return opened && <NotificationKeys {...opened} taskId={taskId} />;
+}
+
+function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
+  const { data = [] } = useQuery(inboxQuery);
+  const item = data.find(({ task }) => task.id === taskId);
   const next = data.find(
-    ({ inboxTab = tab, snoozedUntilAt }, index) =>
-      index > at && inboxTab === tab && snoozedUntilAt === null,
+    ({ id: other, inboxTab = tab, snoozedUntilAt }) =>
+      other < id && inboxTab === tab && snoozedUntilAt === null,
   );
+  const from = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
   const [snoozing, setSnoozing] = useState(false);
   const here = () => location.pathname === `/tasks/${item?.task.identifier}`;
@@ -597,7 +604,7 @@ export function OpenedNotification({ taskId }: { taskId: TaskId }) {
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     await navigate({
       href: next ? `/tasks/${next.task.identifier}` : inboxHref,
-      state: tab ? { inboxTab: tab } : {},
+      state: next ? { opened: { id: next.id, tab } } : {},
       replace: true,
     });
     focusPageHeading();
@@ -605,9 +612,11 @@ export function OpenedNotification({ taskId }: { taskId: TaskId }) {
   useKeyDown((event) => {
     const command = here() && singleKeyShortcutsOn() && inboxCommandOf(event);
     if (!item || (command !== "archive" && command !== "snooze")) return;
+    if (getSelection()?.isCollapsed === false) return;
     event.preventDefault();
+    from.current = document.activeElement as HTMLElement;
     if (command === "snooze") setSnoozing(true);
-    else if (!inbox.pending) inbox.archive(item);
+    else if (!inbox.pending) inbox.archive({ ...item, id });
   });
   if (!item) return null;
   return (
@@ -624,9 +633,9 @@ export function OpenedNotification({ taskId }: { taskId: TaskId }) {
           item={item}
           onChoose={(until) => {
             setSnoozing(false);
-            inbox.snooze(item, until);
+            inbox.snooze({ ...item, id }, until);
           }}
-          onCloseAutoFocus={focusPageHeading}
+          onCloseAutoFocus={() => from.current?.focus({ preventScroll: true })}
         />
       </Dialog>
     </>

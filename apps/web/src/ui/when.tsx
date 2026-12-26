@@ -24,9 +24,12 @@ export function When({
   );
 }
 
+const renewals = new Set<() => void>();
+setInterval(() => renewals.forEach((renew) => void renew()), 10_000);
+
 function everyTenSeconds(renew: () => void) {
-  const timer = setInterval(renew, 10_000);
-  return () => clearInterval(timer);
+  renewals.add(renew);
+  return () => void renewals.delete(renew);
 }
 
 export function ShortWhen({ at }: { at: string }) {
