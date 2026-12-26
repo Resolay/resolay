@@ -7,6 +7,7 @@ import {
   isServerError,
   type OfflineRule,
   offlineRuleFor,
+  offlineTeamListLimit,
   openTask,
   savedAnswerInTheSameSession,
   withoutPullRequestDetails,
@@ -263,6 +264,7 @@ async function save(
       );
     }
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
+    if (rule.kind === "teamList") await makeRoomForTeamList(cache, request);
     await cache.put(request, await withoutPullRequestDetails(response));
   });
 }
@@ -358,6 +360,18 @@ async function forgetWhere(
       .filter((key) => forgets(offlineRuleFor(key)))
       .map((key) => cache.delete(key)),
   );
+}
+
+async function makeRoomForTeamList(
+  cache: Cache,
+  request: Request,
+): Promise<void> {
+  await cache.delete(request);
+  const oldestFirst = (await cache.keys()).filter(
+    (key) => offlineRuleFor(key)?.kind === "teamList",
+  );
+  const evicted = oldestFirst.slice(0, 1 - offlineTeamListLimit);
+  await Promise.all(evicted.map((key) => cache.delete(key)));
 }
 
 async function recordOpenedTask(cache: Cache, ref: string): Promise<void> {

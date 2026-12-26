@@ -25,6 +25,7 @@ import {
   projectsQuery,
   projectTasksQuery,
   ReloadNeeded,
+  shortenedListQuery,
   statusesQuery,
   viewQuery,
   viewsQuery,
@@ -381,8 +382,10 @@ function ViewTasks({ project, view, draft }: At) {
   const refiltered = !sameFilter(view, shown);
   const viewTasks = viewTasksQuery(refiltered ? view : shown);
   const ofView = useQuery({ ...viewTasks, enabled: !refiltered });
-  const list = projectTasksQuery(project.key, sortOf[display.viewOrdering]);
+  const sort = sortOf[display.viewOrdering];
+  const list = projectTasksQuery(project.key, sort);
   const ofTeam = useQuery({ ...list, enabled: refiltered });
+  const { data: shortened } = useQuery(shortenedListQuery(project.key, sort));
   const [wanted, other] = refiltered ? [ofTeam, ofView] : [ofView, ofTeam];
   const updating = wanted.isPending && other.data !== undefined;
   const tasks = updating ? other : wanted;
@@ -469,6 +472,7 @@ function ViewTasks({ project, view, draft }: At) {
       viewType={view.viewType}
       title={view.name}
       tasks={tasks}
+      shortened={tasks === ofTeam && shortened}
       filters={(updating && filtersOfView(view.filter)) || filters}
       display={display}
       timeZone={view.timeZone}

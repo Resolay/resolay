@@ -52,6 +52,14 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 - `C`, `?`, `F`, `J`, `K`, `S`, `P`, `A`, `L`, `I`, `X`, and `Space` on a task are single-key shortcuts. Press `?`, or choose **Keyboard shortcuts** from the workspace menu or command menu, to search all shortcuts and see where each works. **Turn off single-key shortcuts** in the command menu turns them off in this browser. Shortcuts never fire while you type in a field or the editor. On a team page, `F` opens **Filter**, also from far down the page, and `Esc` goes back to where you were when no filter changed. On a list, `J`, `K`, `↑`, and `↓` move between rows. On the board, they move within the column of the focused card. `←` and `→` move to the nearest card of the next column that has cards, and stop at the first and last one. `Enter` opens the focused task.
 - `Tab` also stops at code and tables that scroll sideways, in comments and other shown text but not in the description's editor. `←` and `→` scroll them.
 
+## Without a connection
+
+My tasks, the Inbox, the last 50 tasks you opened and the last 10 team lists you saw also open without a connection, as they were when this browser last loaded them. A line at the top says that you are offline.
+
+- A team list opens as a list or a board, with any filter. Each order of a team counts as one list, and so does a list that a task page loads for its suggestions. The list seen longest ago goes first.
+- Only the first 200 tasks of a team list are kept. When the list has more, the page says so and shows no total.
+- Signing out, or signing in as another person, removes what was kept. So does a team that you can no longer see, once the browser has loaded your teams again.
+
 ## Changes by other people
 
 A visible page shows what other people and agents change within 10 seconds, without a reload. This covers task pages, team lists and boards, My tasks, the list of teams, the Inbox and its unread count. A change of a saved view itself shows within about 30 seconds.

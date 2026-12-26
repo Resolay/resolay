@@ -45,8 +45,15 @@ describe("offlineRuleFor", () => {
     "/api/v1/projects/ENG/statuses",
     "/api/v1/labels?project=ENG&limit=200",
     "/api/v1/view-preferences?viewType=myTasks",
+    "/api/v1/view-preferences?viewType=allTasks&project=ENG",
   ])("GET %s is saved as the signed-in person's data", (path) => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
+  });
+
+  test("the first page of a team list is saved as a team list", () => {
+    expect(
+      offlineRuleFor(get("/api/v1/tasks?project=ENG&sort=priority&limit=200")),
+    ).toEqual({ kind: "teamList" });
   });
 
   test.each([
@@ -122,7 +129,10 @@ describe("offlineRuleFor", () => {
   );
 
   test.each([
-    "/api/v1/tasks?project=ENG&sort=priority&limit=200",
+    "/api/v1/tasks?project=ENG&sort=priority&limit=200&cursor=abc",
+    "/api/v1/tasks?project=ENG&open=true&limit=200",
+    "/api/v1/tasks?project=ENG&q=hull&sort=priority&limit=200",
+    "/api/v1/tasks?sort=priority&limit=200",
     "/api/v1/tasks?subscriber=me",
     "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
@@ -132,21 +142,19 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?view=0190f6a0-0000-7000-8000-00000000000b&assignee=me",
     "/api/v1/tasks?delegate=me&view=0190f6a0-0000-7000-8000-00000000000b",
   ])(
-    "the task list %s is not saved, because only the Assigned list of My tasks is offline",
+    "the task list %s is not saved, because only the Assigned list of My tasks and the first page of a team list are offline",
     (path) => {
       expect(offlineRuleFor(get(path))).toBeNull();
     },
   );
 
-  test.each([
-    "/api/v1/view-preferences?viewType=allTasks&project=ENG",
-    "/api/v1/view-preferences?viewType=myTasksCreatedByMe",
-  ])(
-    "the display options %s are not saved, because only the Assigned list of My tasks is offline",
-    (path) => {
-      expect(offlineRuleFor(get(path))).toBeNull();
-    },
-  );
+  test("the display options of another list of My tasks are not saved", () => {
+    expect(
+      offlineRuleFor(
+        get("/api/v1/view-preferences?viewType=myTasksCreatedByMe"),
+      ),
+    ).toBeNull();
+  });
 
   test.each([
     "/api/v1/agents?limit=200",

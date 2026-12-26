@@ -2,12 +2,15 @@ export const apiCacheName = "resolay-api-2";
 
 export const offlineTaskLimit = 50;
 
+export const offlineTeamListLimit = 10;
+
 export const liveOnlyHeader = "resolay-live-only";
 
 export type OfflineRule =
   | { kind: "owner" }
   | { kind: "public" }
   | { kind: "personal" }
+  | { kind: "teamList" }
   | { kind: "task"; ref: string };
 
 export type OfflineRequest = { method: string; url: string; headers: Headers };
@@ -21,6 +24,10 @@ type SavedRoute = {
 };
 
 const personal: OfflineRule = { kind: "personal" };
+const teamList: OfflineRule = { kind: "teamList" };
+
+const isFirstTeamPage = (query: URLSearchParams) =>
+  [...query.keys()].sort().join() === "limit,project,sort";
 
 const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
@@ -39,12 +46,16 @@ const savedRoutes: readonly SavedRoute[] = [
       !query.has("view") &&
       [query.get("assignee"), query.get("delegate")].includes("me")
         ? personal
-        : null,
+        : isFirstTeamPage(query)
+          ? teamList
+          : null,
   },
   {
     path: /^\/api\/v1\/view-preferences$/,
     ruleOf: (_, query) =>
-      query.get("viewType") === "myTasks" ? personal : null,
+      query.get("viewType") === "myTasks" || query.has("project")
+        ? personal
+        : null,
   },
   {
     path: /^\/api\/v1\/tasks\/([^/]+)(?:\/timeline|\/subscribers)?$/,

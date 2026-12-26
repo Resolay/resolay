@@ -10,9 +10,11 @@ import {
   listTasksRoute,
   listViewPreferencesRoute,
   loginRoute,
+  type Project,
+  removeProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { offlineRuleFor } from "../src/offline.ts";
+import { offlineRuleFor, offlineTeamListLimit } from "../src/offline.ts";
 import { signedInApi } from "./api.ts";
 import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { admin, serverUrl } from "./instance.ts";
@@ -734,6 +736,273 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
       ].sort(),
     );
 });
+
+async function newTeam(titles: string[]) {
+  const { api } = await workspace();
+  const project = await api.request(createProjectRoute, {
+    body: {
+      key: `KEEP${randomBytes(3).toString("hex").toUpperCase()}`,
+      name: "Boat house",
+      visibility: "private",
+    },
+  });
+  const left = [...titles];
+  const createTheNext = async () => {
+    for (let title = left.shift(); title; title = left.shift()) {
+      await api.request(createTaskRoute, {
+        body: { projectId: project.id, title },
+      });
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, createTheNext));
+  return { api, project, reader: await newReader(api, project) };
+}
+
+const teamListOf = ({ key }: Project) =>
+  `/api/v1/tasks?project=${key}&sort=priority&limit=200`;
+
+const taskLink = (page: Page, title: string) =>
+  page.getByRole("main").getByRole("link", { name: title });
+
+async function visitTheTeam(
+  page: Page,
+  { project, reader }: Awaited<ReturnType<typeof newTeam>>,
+  title: string,
+) {
+  const unsaved = savingOf(page);
+  await signInWithTheWorker(page, reader.credentials);
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await page.goto(`/teams/${project.key}`);
+  await expect(taskLink(page, title)).toBeVisible();
+  await untilTheWorkerHasSaved(page, unsaved, [
+    teamListOf(project),
+    "/api/v1/view-preferences",
+  ]);
+}
+
+async function newTabOffline(page: Page, path: string) {
+  const context = page.context();
+  await page.close();
+  await context.setOffline(true);
+  const tab = await context.newPage();
+  await tab.goto(path);
+  await expect(offlineBanner(tab)).toBeVisible();
+  return tab;
+}
+
+const moreTasksExist = (page: Page) => page.getByText("More tasks exist.");
+
+test("a team's list, its board and a filtered list open offline in a new tab, and the current list shows back online", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const team = await newTeam(["Paint the hull", "Dry the sails"]);
+  const { api, project } = team;
+  const { data } = await api.request(listTasksRoute, {
+    query: { project: project.key },
+  });
+  const hull = data.find(({ title }) => title === "Paint the hull");
+  await api.request(updateTaskRoute, {
+    params: { ref: hull?.identifier ?? "" },
+    body: { priority: 1 },
+  });
+  await visitTheTeam(page, team, "Paint the hull");
+
+  const tab = await newTabOffline(page, `/teams/${project.key}`);
+  await expect(taskLink(tab, "Paint the hull")).toBeVisible();
+  await expect(taskLink(tab, "Dry the sails")).toBeVisible();
+  await expect(moreTasksExist(tab)).toHaveCount(0);
+
+  await tab.goto(`/teams/${project.key}?view=board`);
+  const board = tab.getByRole("region", { name: "Board" });
+  await expect(
+    board.getByRole("link", { name: "Dry the sails" }),
+  ).toBeVisible();
+
+  await tab.goto(`/teams/${project.key}?priority=1`);
+  await expect(taskLink(tab, "Paint the hull")).toBeVisible();
+  await expect(taskLink(tab, "Dry the sails")).toHaveCount(0);
+
+  await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Oil the winch", priority: 1 },
+  });
+  await context.setOffline(false);
+  await expect(taskLink(tab, "Oil the winch")).toBeVisible({ timeout: 20_000 });
+  await expect(offlineBanner(tab)).toBeHidden();
+});
+
+test("a team list of more than one page opens offline with its first page, says that more tasks exist and shows no total, until it is complete again", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  test.slow();
+  const team = await newTeam(
+    Array.from({ length: 201 }, (_, index) => `Plank ${index + 1}.`),
+  );
+  await visitTheTeam(page, team, "Plank 1.");
+  const rows = (tab: Page) => tab.getByRole("main").locator("a[data-row]");
+  const total = (tab: Page) =>
+    tab.getByRole("main").getByText("201", { exact: true });
+  await expect(rows(page)).toHaveCount(201);
+  await expect(total(page).first()).toBeVisible();
+  await expect(moreTasksExist(page)).toHaveCount(0);
+
+  await context.setOffline(true);
+  const navigation = page.getByRole("navigation", { name: "Main" });
+  await navigation.getByRole("link", { name: "My tasks" }).click();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await page.clock.setFixedTime(Date.now() + 60_000);
+  const readAgain = page.waitForResponse(
+    (response) => pathAndQuery(response.url()) === teamListOf(team.project),
+  );
+  await navigation.getByRole("link", { name: team.project.name }).click();
+  await (await readAgain).finished();
+  await expect(rows(page)).toHaveCount(201);
+  await expect(moreTasksExist(page)).toHaveCount(0);
+
+  const tab = await newTabOffline(page, `/teams/${team.project.key}`);
+  await expect(rows(tab)).toHaveCount(200);
+  await expect(moreTasksExist(tab)).toHaveText(
+    "Only the first 200 tasks of this list are saved. More tasks exist.",
+  );
+  await expect(
+    tab.getByRole("main").getByText("200", { exact: true }),
+  ).toHaveCount(1);
+
+  await context.setOffline(false);
+  await expect(rows(tab)).toHaveCount(201, { timeout: 20_000 });
+  await expect(moreTasksExist(tab)).toHaveCount(0);
+});
+
+test("the worker keeps the last team lists up to its limit, so one more drops the list seen longest ago", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const lists: string[] = [];
+  for (let each = 0; each <= offlineTeamListLimit; each++) {
+    const project = await api.request(createProjectRoute, {
+      body: {
+        key: `ROW${randomBytes(3).toString("hex").toUpperCase()}`,
+        name: `Rowing ${each}`,
+      },
+    });
+    lists.push(teamListOf(project));
+  }
+  const [first = "", second = "", ...rest] = lists;
+  const last = rest.at(-1) ?? "";
+  await signInWithTheWorker(page, admin);
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  const see = (paths: string[]) =>
+    page.evaluate(`(async () => {
+      for (const path of ${JSON.stringify(paths)}) await (await fetch(path)).text();
+    })()`);
+  const savedLists = async () =>
+    (await savedApiAnswers(page)).filter((key) => lists.includes(key));
+  await see([first, second, ...rest.slice(0, -1)]);
+  await see([second]);
+  const lastInTheWriteQueue = "/api/v1/projects?limit=1";
+  await see([lastInTheWriteQueue]);
+  await expect.poll(() => savedApiAnswers(page)).toContain(lastInTheWriteQueue);
+  expect(await savedLists()).toHaveLength(offlineTeamListLimit);
+
+  await see([first, last]);
+  await expect
+    .poll(savedLists)
+    .toEqual(lists.filter((list) => list !== rest[0]).sort());
+});
+
+test("signing out removes the kept team list", async ({
+  page,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const team = await newTeam(["Coil the ropes"]);
+  await visitTheTeam(page, team, "Coil the ropes");
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(["/api/v1/instance"]);
+
+  const tab = await newTabOffline(page, `/teams/${team.project.key}`);
+  await expect(
+    tab.getByRole("heading", { name: "Something went wrong" }),
+  ).toBeVisible();
+  await expect(tab.getByText("Coil the ropes")).toHaveCount(0);
+});
+
+test("a second account in the same browser does not open the team list that the first one saw", async ({
+  page,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const team = await newTeam(["Scrub the deck"]);
+  const second = await newReader(team.api, team.project);
+  await visitTheTeam(page, team, "Scrub the deck");
+  await page.goto("/favicon.svg");
+  await page.evaluate(
+    `fetch(${JSON.stringify(loginRoute.path)}, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: ${JSON.stringify(JSON.stringify(second.credentials))},
+    })`,
+  );
+  await expect
+    .poll(() => savedApiAnswers(page))
+    .not.toContain(teamListOf(team.project));
+  await page.goto("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await expect
+    .poll(() => savedApiAnswers(page))
+    .toEqual(
+      expect.arrayContaining(["/api/v1/me", "/api/v1/projects?limit=200"]),
+    );
+
+  const tab = await newTabOffline(page, `/teams/${team.project.key}`);
+  await expect(tab.getByText("Scrub the deck")).toHaveCount(0);
+  expect(await savedApiAnswers(tab)).not.toContain(teamListOf(team.project));
+});
+
+for (const { when, tabStaysOpen } of [
+  { when: "while its page is open", tabStaysOpen: true },
+  { when: "while no tab is open", tabStaysOpen: false },
+]) {
+  test(`a team that the person can no longer see ${when} does not open offline once the browser has read the teams again`, async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    skipWhereTheWorkerCannotGoOffline(browserName);
+    const team = await newTeam(["Patch the dinghy"]);
+    const { api, project, reader } = team;
+    await visitTheTeam(page, team, "Patch the dinghy");
+    if (!tabStaysOpen) await page.close();
+    await api.request(removeProjectMemberRoute, {
+      params: { key: project.key, actorId: reader.user.id },
+    });
+    const open = tabStaysOpen ? page : await context.newPage();
+    if (!tabStaysOpen) await open.goto("/my-tasks/assigned");
+    await expect(
+      open.getByRole("heading", {
+        name: tabStaysOpen ? "Not found" : "My tasks",
+      }),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect
+      .poll(() => savedApiAnswers(open))
+      .not.toContain(teamListOf(project));
+
+    const tab = await newTabOffline(open, `/teams/${project.key}`);
+    await expect(
+      tab.getByRole("heading", { name: "Something went wrong" }),
+    ).toBeVisible();
+    await expect(tab.getByText("Patch the dinghy")).toHaveCount(0);
+  });
+}
 
 test("the worker removes the saved answer header from a precached answer", async ({
   page,

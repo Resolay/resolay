@@ -18,6 +18,7 @@ import {
   projectById,
   projectsQuery,
   projectTasksQuery,
+  shortenedListQuery,
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
@@ -153,13 +154,14 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       saved.change(key, value);
     },
   };
-  const tasks = useQuery(
-    projectTasksQuery(project.key, sortOf[options.display.viewOrdering]),
-  );
+  const sort = sortOf[options.display.viewOrdering];
+  const tasks = useQuery(projectTasksQuery(project.key, sort));
+  const { data: shortened } = useQuery(shortenedListQuery(project.key, sort));
   return (
     <TeamTasks
       {...view}
       tasks={tasks}
+      shortened={shortened}
       filters={filters}
       start={startOf(forReader(filters, me.id))}
       display={options.display}
@@ -202,6 +204,7 @@ type Results = {
 export function TeamTasks({
   title,
   tasks,
+  shortened = false,
   filters,
   start = {},
   controls,
@@ -211,6 +214,7 @@ export function TeamTasks({
   Results & {
     title?: string;
     tasks: UseQueryResult<ListedTask[]>;
+    shortened?: boolean | undefined;
     filters: TaskFilters;
     start?: ComposeStart;
     controls?: (statuses: readonly Status[]) => ReactNode;
@@ -236,7 +240,7 @@ export function TeamTasks({
     statuses,
     calendarDay(new Date(), timeZone),
   );
-  const count = tasks.data && filtered.length;
+  const count = shortened ? undefined : tasks.data && filtered.length;
   return (
     <div className="px-4 py-6">
       <ProjectTaskHeader
@@ -247,6 +251,12 @@ export function TeamTasks({
         newTask={newTask}
       />
       {conditions(statuses, count)}
+      {shortened && tasks.data ? (
+        <p className="mx-auto mt-4 max-w-248 text-[13px] text-ink-muted">
+          Only the first {tasks.data.length} tasks of this list are saved. More
+          tasks exist.
+        </p>
+      ) : null}
       {tasks.data !== undefined ? (
         <ProjectTaskResults
           {...results}

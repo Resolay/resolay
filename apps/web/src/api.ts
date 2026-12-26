@@ -361,17 +361,38 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   });
 }
 
+export function shortenedListQuery(key: ProjectKey, sort: TaskSort) {
+  return queryOptions({
+    queryKey: ["shortened-list", key, sort],
+    queryFn: () => false,
+    enabled: false,
+    gcTime: Number.POSITIVE_INFINITY,
+  });
+}
+
 export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   return queryOptions({
     queryKey: ["tasks", "project", key, sort],
-    queryFn: keepingNewerShownTasks(async ({ signal }) =>
-      uniqueById(
-        await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200 },
-          signal,
-        }),
-      ),
-    ),
+    queryFn: keepingNewerShownTasks(async ({ signal, client, queryKey }) => {
+      let shortened = false;
+      const lists = clientNotingSavedAnswers(async (saved) => {
+        const page: { nextCursor: string | null } = await saved.json();
+        shortened = page.nextCursor !== null;
+        if (shortened && client.getQueryData(queryKey))
+          throw new TypeError("Failed to fetch");
+        return Response.json({ ...page, nextCursor: null });
+      });
+      const query = { project: key, sort, limit: 200 };
+      const tasks = uniqueById(
+        await lists.client.requestAll(listTasksRoute, { query, signal }),
+      );
+      await client.fetchQuery({
+        ...shortenedListQuery(key, sort),
+        queryFn: () => shortened,
+        staleTime: 0,
+      });
+      return tasks;
+    }),
     select: withoutArchived,
   });
 }
