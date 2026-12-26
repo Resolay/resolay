@@ -561,7 +561,7 @@ export async function saveChange(
     return api.request(updateTaskRoute, { params, headers, body });
   };
   try {
-    return { ...(await send(seen, change)), repeated: false };
+    return { ...(await send(seen, change)), before: seen, repeated: false };
   } catch (refused) {
     const before = valuesBehind(change, seen);
     if (!isProblem(refused, "precondition-failed") || !before) throw refused;
@@ -570,7 +570,7 @@ export async function saveChange(
     const latest = await read.catch(() => null);
     const again = latest && changeOf(latest);
     if (!again || valuesBehind(again, latest) !== before) throw refused;
-    return { ...(await send(latest, again)), repeated: true };
+    return { ...(await send(latest, again)), before: latest, repeated: true };
   }
 }
 
