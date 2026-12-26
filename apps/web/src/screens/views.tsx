@@ -16,7 +16,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import {
   api,
   managesProject,
@@ -177,7 +177,10 @@ function focusView(id: ViewId) {
   else whenNothingHasFocus();
 }
 
-function useViewChange({ key }: Project) {
+const focusSave = () =>
+  document.querySelector<HTMLElement>("[data-save]")?.focus();
+
+function useViewChange() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ view, body }: { view: SavedView; body?: UpdateView }) => {
@@ -189,8 +192,7 @@ function useViewChange({ key }: Project) {
     },
     onSuccess: (view) =>
       view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
-    onError: () =>
-      queryClient.invalidateQueries({ queryKey: ["projects", key] }),
+    onError: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["views"] }),
   });
 }
@@ -200,7 +202,7 @@ function ViewList({ project }: { project: Project }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { copyLink, said } = useLinkCopy(project);
   const [asked, setAsked] = useState<{ view: SavedView; renames: boolean }>();
-  const change = useViewChange(project);
+  const change = useViewChange();
   const { error, isPending, variables } = change;
   const changed = change.isSuccess && variables?.view.id;
   useEffect(() => {
@@ -359,13 +361,17 @@ function ViewTasks({ project, view, draft }: At) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { goneIn } = useFilterWords(project.key, statuses);
+  const wordsOf = useViewWords(project);
   const { copyLink, said } = useLinkCopy(project);
-  const save = useViewChange(project);
-  const saveButton = useRef<HTMLButtonElement>(null);
-  const change = draft && isChanged(view, draft) ? draft : undefined;
-  const isStale = isProblem(save.error, "precondition-failed");
-  const sent = save.variables?.view.version;
-  const asks = !!change && isStale && sent !== view.version;
+  const save = useViewChange();
+  const isSaved = (at: unknown) =>
+    !save.isPending &&
+    isKnownDraft(at) &&
+    [view, save.data ?? view].some((now) => at && !isChanged(now, at));
+  const isLeft = isSaved(draft);
+  const change = isLeft ? undefined : draft;
+  const sent = isProblem(save.error, "precondition-failed") && save.variables;
+  const asks = !!change && !!sent && sent.view.version !== view.version;
   const own = change ? { ...view, ...change, version: view.version } : view;
   const shown = asks ? view : own;
   const display = displayOf(shown);
@@ -380,6 +386,13 @@ function ViewTasks({ project, view, draft }: At) {
   const copy = { id: "copy-view-link", label: "Copy view link" };
   const link = () => copyLink(view.id, change && location.search);
   usePageCommands("View", () => [{ ...copy, run: link }]);
+  const settle = useEffectEvent((isLeft: boolean) => {
+    if (!isLeft) return;
+    const search = (at: { draft?: unknown }) => (isSaved(at.draft) ? {} : at);
+    void navigate({ to: ".", search, replace: true, resetScroll: false });
+    save.reset();
+  });
+  useEffect(() => settle(isLeft), [isLeft]);
   const hasChange = !!change;
   useEffect(() => (hasChange ? whenNothingHasFocus : undefined), [hasChange]);
   const filters = filtersOfView(shown.filter);
@@ -396,7 +409,7 @@ function ViewTasks({ project, view, draft }: At) {
       display: savable(view.viewType, display) as ViewDraft["display"],
     };
     if (!save.isPending) save.reset();
-    show(isChanged(view, next) ? { draft: next } : {});
+    show(save.isPending || isChanged(view, next) ? { draft: next } : {});
   };
   const onChange = (next: TaskFilters) => edit(next, display);
   const options: DisplayOptions = {
@@ -405,16 +418,8 @@ function ViewTasks({ project, view, draft }: At) {
     saved: true,
     change: (key, value) => edit(filters, { ...display, [key]: value }),
   };
-  const send = ({ version, ...body }: ViewDraft) => {
-    const onSuccess = (saved?: SavedView) => {
-      const search = ({ draft }: { draft?: unknown }) =>
-        saved && draft && isKnownDraft(draft) && isChanged(saved, draft)
-          ? { draft: { ...draft, version: saved.version } }
-          : {};
-      void navigate({ to: ".", search, replace: true, resetScroll: false });
-    };
-    save.mutate({ view: { ...view, version }, body }, { onSuccess });
-  };
+  const send = ({ version, ...body }: ViewDraft) =>
+    save.mutate({ view: { ...view, version }, body });
   const gone = change && !sameFilter(view, change) ? goneIn(ownFilters) : [];
   const isGone = gone.length > 0;
   const stopped = isGone || save.isPending;
@@ -436,7 +441,7 @@ function ViewTasks({ project, view, draft }: At) {
       Changed, not saved
       {(joined || !view.shared) && (
         <Button
-          ref={saveButton}
+          data-save
           className={small}
           aria-disabled={stopped}
           onClick={() => stopped || send(change)}
@@ -453,6 +458,7 @@ function ViewTasks({ project, view, draft }: At) {
   const isAll = view.viewType === "allTasks" && hasFilters(filters);
   const start = isAll ? "" : teamViews[view.viewType].label;
   const props = { projectKey: project.key, filters, statuses, onChange };
+  const found = tasks.data ?? [];
   const replace = () => change && send({ ...change, version: view.version });
   return (
     <TeamTasks
@@ -467,11 +473,7 @@ function ViewTasks({ project, view, draft }: At) {
       controls={(shown) => (
         <>
           <LayoutSwitch options={options} />
-          <TaskFilterMenu
-            {...props}
-            statuses={shown}
-            tasks={tasks.data ?? []}
-          />
+          <TaskFilterMenu {...props} statuses={shown} tasks={found} />
           <DisplayMenu options={options} />
         </>
       )}
@@ -480,7 +482,7 @@ function ViewTasks({ project, view, draft }: At) {
           {!refiltered && view.missing.length > 0 && (
             <span>Part of this filter no longer exists.</span>
           )}
-          <output className="empty:absolute">{said}</output>
+          <output className="wrap-anywhere empty:absolute">{said}</output>
           <div className="grid basis-full gap-2">
             <div role="status" className="flex flex-wrap items-center gap-1.5">
               {bar}
@@ -490,12 +492,14 @@ function ViewTasks({ project, view, draft }: At) {
           </div>
           <Dialog open={asks} onOpenChange={() => save.reset()}>
             <ViewForm
+              key={view.version}
+              description={`Present view: ${wordsOf(view).join(", ")}`}
               title={`${actorName(view.updatedById)} changed this view. Replace it with your version?`}
               action="Replace"
               alert={null}
               saving={false}
               onSubmit={replace}
-              onCloseAutoFocus={() => saveButton.current?.focus()}
+              onCloseAutoFocus={focusSave}
             >
               {saveAsNew}
             </ViewForm>
