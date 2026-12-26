@@ -271,6 +271,7 @@ export function TaskComposeDialog({
 
   const edit: Edit = (patch) => {
     if (create.isPending) return;
+    setQueued(false);
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
     setDraft((current) => ({ ...current, ...patch }));
@@ -279,6 +280,7 @@ export function TaskComposeDialog({
 
   function chooseProject(projectId: ProjectId | null) {
     if (create.isPending) return;
+    setQueued(false);
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
@@ -286,7 +288,7 @@ export function TaskComposeDialog({
     clearProblems(["labelIds"]);
   }
 
-  const write = useMutation({
+  const create = useMutation({
     mutationFn: (body: CreateTask) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
@@ -323,13 +325,12 @@ export function TaskComposeDialog({
       showProblems(refusedFields(error));
     },
   });
-  const create = { ...write, isPending: write.isPending || queued };
   const unplacedError =
     create.error !== null && firstProblem(refusedFields(create.error)) === null
       ? create.error
       : null;
   const submissionPending =
-    write.isPending ||
+    create.isPending ||
     checkingOutcomes ||
     checkingAssignee ||
     actorsFailed ||
@@ -337,7 +338,7 @@ export function TaskComposeDialog({
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
-    !write.isPending &&
+    !create.isPending &&
     (checkingOutcomes ||
       checkingActors ||
       teamLabels?.isPending ||
@@ -345,15 +346,17 @@ export function TaskComposeDialog({
       statuses?.isPending ||
       statuses?.isFetching);
 
+  const lookupFailed =
+    actorsFailed ||
+    [members, statuses, outcomes, teamLabels].some((query) => query?.isError);
   useLayoutEffect(() => {
-    if (!queued || loadingTeamOptions) return;
+    if (!queued || (loadingTeamOptions && !lookupFailed)) return;
     setQueued(false);
-    if (!teamLabels?.isError && !outcomes.isError)
-      formRef.current?.requestSubmit();
-  }, [queued, loadingTeamOptions, teamLabels?.isError, outcomes.isError]);
+    if (!lookupFailed) formRef.current?.requestSubmit();
+  }, [queued, loadingTeamOptions, lookupFailed]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (write.isPending || !session?.isCurrent()) return;
+    if (create.isPending || !session?.isCurrent()) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -363,7 +366,8 @@ export function TaskComposeDialog({
       formRef.current?.querySelector<HTMLInputElement>("[type=date]");
     setPartDate(date?.validity.badInput === true);
     if (date?.validity.badInput) return date.focus();
-    if (submissionPending) return setQueued(Boolean(loadingTeamOptions));
+    if (submissionPending)
+      return setQueued(Boolean(loadingTeamOptions && !lookupFailed));
     setProblems({});
     create.mutate(
       createBody(
@@ -383,6 +387,7 @@ export function TaskComposeDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
+        if (event.key === "Escape") setQueued(false);
         const ownKeys = '[data-link-popover], [role="menu"]';
         if (event.key !== "Enter" || composing(event.nativeEvent)) return;
         if (!event.ctrlKey && !event.metaKey) return;
@@ -591,7 +596,9 @@ export function TaskComposeDialog({
         </div>
         {loadingTeamOptions ? (
           <p id={loadingMessageId} role="status" className="px-4 text-xs">
-            Loading team options. Create is available when they finish.
+            {queued
+              ? "Loading team options. Your task will be created when they finish."
+              : "Loading team options. Create is available when they finish."}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">

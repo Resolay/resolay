@@ -1,6 +1,6 @@
 import type { Status, StatusId, StatusType } from "@resolay/schema";
 import { type ReactNode, useId } from "react";
-import { MenuItem } from "./menu.tsx";
+import { MenuItem, useMenuStart } from "./menu.tsx";
 
 const disc = <circle cx="7" cy="7" r="7" fill="currentColor" />;
 
@@ -87,12 +87,14 @@ export function StatusChoices({
   current: StatusId | null;
   onChoose: (id: StatusId) => void;
 }) {
+  const start = useMenuStart();
   return [...statuses]
     .sort((a, b) => a.position - b.position)
     .map((status) => (
       <MenuItem
         key={status.id}
         current={status.id === current}
+        ref={status.id === current ? start : undefined}
         onSelect={() => onChoose(status.id)}
       >
         <StatusDot status={status} />

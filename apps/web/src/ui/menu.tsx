@@ -1,8 +1,26 @@
 import { DropdownMenu } from "radix-ui";
-import type { ComponentProps } from "react";
+import { type ComponentProps, useEffect, useRef } from "react";
 
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
+
+export function useMenuStart() {
+  const start = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const item = start.current;
+    const menu = item?.closest<HTMLElement>('[role="menu"]');
+    if (!item || !menu) return;
+    requestAnimationFrame(() => item.focus({ preventScroll: true }));
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === item)
+        menu.scrollTop =
+          item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
+    });
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, []);
+  return start;
+}
 
 export const menuSurface =
   "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
@@ -16,12 +34,6 @@ export function MenuContent({
       <DropdownMenu.Content
         sideOffset={4}
         className={`${menuSurface} ${className}`}
-        onFocus={(event) => {
-          const menu = event.currentTarget;
-          if (event.target !== menu) return;
-          menu.querySelector<HTMLElement>("[aria-current]")?.focus();
-          if (document.activeElement !== menu) event.preventDefault();
-        }}
         {...props}
       />
     </DropdownMenu.Portal>

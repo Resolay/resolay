@@ -167,15 +167,12 @@ test("a title typed just before Back is saved", async ({ page }) => {
 
 const notSaved = "Not saved yet. It is saved when you are back online.";
 
-test("a title stays editable during a save and sends the rest when it finishes", async ({
+test("typing during two title saves waits for each new Enter", async ({
   page,
 }) => {
   const { reader, task } = await openedTask(page, "Check the order");
-  const first = await holdFirst(
-    page,
-    "PATCH",
-    `**/api/v1/tasks/${task.identifier}`,
-  );
+  const path = `**/api/v1/tasks/${task.identifier}`;
+  const first = await holdFirst(page, "PATCH", path);
   const sent: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "PATCH") sent.push(request.postDataJSON().title);
@@ -184,19 +181,143 @@ test("a title stays editable during a save and sends the rest when it finishes",
   await title.fill("Check delivery");
   await title.press("Enter");
   await first.arrived;
+  await title.press("End");
+  await page.keyboard.type(" be");
+  const second = await holdFirst(page, "PATCH", path);
   try {
-    await title.press("Escape");
-    await expect(title).toHaveValue("Check delivery");
-    await title.press("End");
-    await page.keyboard.type(" before Friday");
-    await expect(title).toHaveValue("Check delivery before Friday");
-  } finally {
     first.release();
+    await expect(
+      page.getByText(/renamed the task to “Check delivery”/),
+    ).toHaveCount(1);
+    await page.keyboard.type("fore");
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Check delivery before");
+    expect(sent).toEqual(["Check delivery"]);
+    await title.press("Enter");
+    await second.arrived;
+    await title.press("End");
+    await page.keyboard.type(" Friday");
+  } finally {
+    second.release();
   }
+  await expect(
+    page.getByText(/renamed the task to “Check delivery before”/),
+  ).toHaveCount(1);
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("Check delivery before Friday");
+  expect((await storedTask(reader, task)).title).toBe("Check delivery before");
+  await title.press("Enter");
   await expect
     .poll(async () => (await storedTask(reader, task)).title)
     .toBe("Check delivery before Friday");
-  expect(sent).toEqual(["Check delivery", "Check delivery before Friday"]);
+  await expect(title).toHaveValue("Check delivery before Friday");
+  expect(sent).toEqual([
+    "Check delivery",
+    "Check delivery before",
+    "Check delivery before Friday",
+  ]);
+});
+
+test("Enter during a title save queues that text and leaves later typing in the field", async ({
+  page,
+}) => {
+  const { reader, task } = await openedTask(page, "Check the order");
+  const first = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  const title = titleField(page);
+  await title.fill("Check delivery");
+  await title.press("Enter");
+  await first.arrived;
+  try {
+    await title.fill("Check delivery before");
+    await title.press("Enter");
+    await title.fill("Check delivery before Friday");
+  } finally {
+    first.release();
+  }
+  await expect(
+    page.getByText(/renamed the task to “Check delivery before”/),
+  ).toBeVisible();
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("Check delivery before Friday");
+  expect((await storedTask(reader, task)).title).toBe("Check delivery before");
+  await title.press("Enter");
+  await expect(
+    page.getByText(/renamed the task to “Check delivery before Friday”/),
+  ).toBeVisible();
+});
+
+test("three spaces submitted during a title save restore the saved title", async ({
+  page,
+}) => {
+  const { reader, task } = await openedTask(page, "Check the order");
+  const first = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  const title = titleField(page);
+  await title.fill("Check delivery");
+  await title.press("Enter");
+  await first.arrived;
+  try {
+    await title.fill("   ");
+    await title.press("Enter");
+  } finally {
+    first.release();
+  }
+  await expect(title).toHaveValue("Check delivery");
+  expect((await storedTask(reader, task)).title).toBe("Check delivery");
+});
+
+test("Escape discards typing during a title save", async ({ page }) => {
+  const { reader, task } = await openedTask(page, "Check the order");
+  const save = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  const title = titleField(page);
+  await title.fill("Check delivery");
+  await title.press("Enter");
+  await save.arrived;
+  try {
+    await title.press("End");
+    await page.keyboard.type(" next week");
+    await title.press("Escape");
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Check delivery");
+  } finally {
+    save.release();
+  }
+  await expect(
+    page.getByText(/renamed the task to “Check delivery”/),
+  ).toHaveCount(1);
+  expect((await storedTask(reader, task)).title).toBe("Check delivery");
+  await expect(title).toHaveValue("Check delivery");
+});
+
+test("typing a title back to its saved value leaves no reload warning", async ({
+  page,
+}) => {
+  await openedTask(page, "Check delivery");
+  const title = titleField(page);
+  await title.click();
+  await title.press("End");
+  await page.keyboard.type("x");
+  await title.press("Backspace");
+  const leaving = Promise.race([
+    page.waitForEvent("dialog"),
+    page.waitForEvent("framenavigated").then(() => null),
+  ]);
+  void page.evaluate(() => location.reload()).catch(() => {});
+  const warning = await leaving;
+  await warning?.dismiss();
+  expect(warning).toBeNull();
+  await expect(title).toHaveValue("Check delivery");
 });
 
 test("reloading with only an offline title warns before leaving", async ({

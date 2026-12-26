@@ -10,12 +10,14 @@ import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { resendWhenConnected } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
 
-type Draft = { text: string; base: string; saving?: true; error?: Error };
+type Save = { saving?: string; queued?: string };
+type Draft = { text: string; base: string; error?: Error } & Save;
 
 const drafts = new Map<TaskId, Draft>();
-window.addEventListener("beforeunload", (event) => {
-  if (drafts.size) event.preventDefault();
-});
+function warnAboutTitles(event: BeforeUnloadEvent) {
+  for (const { text, base, saving, error } of drafts.values())
+    if (saving || error || text.trim() !== base) return event.preventDefault();
+}
 const watchers = new Set<() => void>();
 const watch = (changed: () => void) => {
   watchers.add(changed);
@@ -39,11 +41,14 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   usePageCommands(task.identifier, () => [
     { id: "rename", label: "Rename task", run: () => field.current?.focus() },
   ]);
-  const save = async (base: string) => {
-    if (drafts.get(id)?.saving) return;
-    const text = (drafts.get(id)?.text ?? "").trim();
-    if (text === "" || text === base) return keep(id, null);
-    keep(id, { text: drafts.get(id)?.text ?? text, base, saving: true });
+  const save = async (base: string, value = drafts.get(id)?.text ?? "") => {
+    const current = drafts.get(id);
+    if (current?.saving) return keep(id, { ...current, queued: value });
+    const text = value.trim();
+    if (!text || text === base)
+      return current?.text === value ? keep(id, null) : undefined;
+    const shown = current?.text === value ? text : (current?.text ?? text);
+    keep(id, { text: shown, base, saving: text });
     const send = () =>
       mutateAsync((seen) => {
         if (![base, text].includes(seen.title))
@@ -57,13 +62,14 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         await send();
       });
       notifyManager.schedule(() => {
-        const latest = drafts.get(id)?.text ?? text;
-        keep(id, latest === text ? null : { text: latest, base: text });
-        if (latest.trim() && latest.trim() !== text) void save(text);
+        const { text: latest = text, queued } = drafts.get(id) ?? {};
+        if (queued === undefined && latest === text) return keep(id, null);
+        keep(id, { text: latest, base: text });
+        if (queued !== undefined) void save(text, queued);
       });
     } catch (caught) {
       const error = resendWhenConnected(caught as Error, () => {
-        if (drafts.get(id)?.error === error) void save(base);
+        if (drafts.get(id)?.error === error) void save(base, text);
       });
       keep(id, { text: drafts.get(id)?.text ?? text, base, error });
     }
@@ -72,7 +78,10 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
     if (draft && !draft.error && !conflict) void save(draft.base);
   };
   const leaveThePage = useEffectEvent(leave);
-  useEffect(() => () => leaveThePage(), []);
+  useEffect(() => {
+    window.addEventListener("beforeunload", warnAboutTitles);
+    return () => leaveThePage();
+  }, []);
   return (
     <>
       <h1
@@ -89,12 +98,16 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           onChange={({ target }) => {
             const text = target.value.replace(/\s*\n\s*/g, " ");
             const { error: _error, ...current } = drafts.get(id) ?? {};
-            keep(id, { base: title, ...current, text });
+            const changed = text !== title || "saving" in current;
+            keep(id, changed ? { base: title, ...current, text } : null);
           }}
           onBlur={leave}
           onKeyDown={(event) => {
             if (composing(event.nativeEvent)) return;
-            if (event.key === "Escape" && !draft?.saving) keep(id, null);
+            if (event.key === "Escape") {
+              const { base = title, saving } = draft ?? {};
+              return keep(id, saving ? { base, text: saving, saving } : null);
+            }
             if (event.key !== "Enter") return;
             event.preventDefault();
             if (draft?.error && !conflict) void save(draft.base);

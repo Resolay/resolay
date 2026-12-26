@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   createOutcomeRoute,
   createProjectRoute,
+  createStatusRoute,
   createTaskRoute,
   createWebhookRoute,
   getOutcomeRoute,
@@ -101,6 +102,93 @@ test("status and priority menus keep the current value on a second Enter", async
     await page.keyboard.press("Enter");
     await expect(chip).toBeVisible();
   }
+});
+
+test("the current status is visible in a menu with 24 statuses", async ({
+  page,
+}) => {
+  const { api, project } = await newTeam();
+  const { data } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  let current = data.at(-1);
+  for (let count = data.length + 1; count <= 24; count++) {
+    current = await api.request(createStatusRoute, {
+      params: { key: project.key },
+      body: { name: `Round ${count}`, type: "unstarted", color: "#82868e" },
+    });
+  }
+  if (!current) throw new Error("The team needs a status");
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      statusId: current.id,
+      title: "Review the order",
+    },
+  });
+  await page.setViewportSize({ width: 1280, height: 610 });
+  await signIn(page, admin);
+  const name = current.name;
+  const item = page.getByRole("menuitem", { name, exact: true });
+  const check = async (surface: string) => {
+    let geometry: unknown;
+    await expect
+      .poll(
+        async () => {
+          geometry = await item.evaluate((entry) => {
+            const menu = entry.closest('[role="menu"]');
+            if (!(entry instanceof HTMLElement) || !menu)
+              throw new Error("The status entry has no HTML menu");
+            const box = entry.getBoundingClientRect();
+            const container = menu.getBoundingClientRect();
+            return {
+              focused: document.activeElement === entry,
+              inside:
+                box.top >= container.top &&
+                box.bottom <= container.bottom &&
+                box.left >= container.left &&
+                box.right <= container.right,
+              scrollTop: menu.scrollTop,
+              clientHeight: menu.clientHeight,
+              offsetTop: entry.offsetTop,
+            };
+          });
+          return geometry;
+        },
+        {
+          message: `The current status is focused and inside the menu on ${surface}`,
+        },
+      )
+      .toMatchObject({ focused: true, inside: true })
+      .catch((error: unknown) => {
+        throw new Error(`${surface}: ${JSON.stringify(geometry)}`, {
+          cause: error,
+        });
+      });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toBeHidden();
+  };
+
+  for (const surface of ["list", "board", "task page"] as const) {
+    const path =
+      surface === "task page"
+        ? `/tasks/${task.identifier}`
+        : `/teams/${project.key}?view=${surface}`;
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    if (surface !== "task page") {
+      await page.getByRole("link", { name: task.identifier }).focus();
+    }
+    await page.keyboard.press("s");
+    await check(surface);
+  }
+
+  await page.goto(`/teams/${project.key}`);
+  const dialog = await openComposer(page);
+  await dialog.getByRole("button", { name: /^Status:/ }).press("Enter");
+  await item.press("Enter");
+  await dialog.getByRole("button", { name: `Status: ${name}` }).press("Enter");
+  await check("New task");
 });
 
 test("an unsent hand-off keeps its recipient and note together", async ({

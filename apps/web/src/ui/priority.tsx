@@ -1,5 +1,5 @@
 import type { Priority } from "@resolay/schema";
-import { MenuItem } from "./menu.tsx";
+import { MenuItem, useMenuStart } from "./menu.tsx";
 
 export const priorities = [
   { value: 1, label: "Urgent", bars: 3 },
@@ -79,10 +79,12 @@ export function PriorityChoices({
   current: Priority;
   onChoose: (priority: Priority) => void;
 }) {
+  const start = useMenuStart();
   return priorities.map(({ value, label }) => (
     <MenuItem
       key={value}
       current={value === current}
+      ref={value === current ? start : undefined}
       onSelect={() => onChoose(value)}
     >
       <PriorityIcon priority={value} decorative />
