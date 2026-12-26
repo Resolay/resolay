@@ -1,6 +1,7 @@
 import {
   ActorId,
   ActorSummary,
+  Handle,
   ListedTask,
   type Priority,
   ProjectId,
@@ -12,7 +13,6 @@ import { expect, test } from "vitest";
 import {
   cardDropWrite,
   groupRows,
-  holdingRole,
   identifierWidth,
   inTeamView,
   mergeInSortOrder,
@@ -128,19 +128,14 @@ test("identifier width uses the longest rendered identifier across groups, or ze
 });
 
 test.each([
-  ["assignee", "the viewer is the assignee", mine],
-  ["delegate", "the viewer is the delegate", handedToMe],
-  [
-    "assignee",
-    "the viewer is the assignee and someone else the delegate",
-    handedOn,
-  ],
-] as const)("the viewer is shown as the %s when %s", (role, _, holding) => {
-  expect(holdingRole(task(1, todo, holding), me)).toBe(role);
-});
-
-test("a viewer who is neither the assignee nor the delegate of a task, such as its creator, is shown with no role", () => {
-  expect(holdingRole(task(1, todo, theirs), me)).toBeNull();
+  [true, handedToMe],
+  [false, handedOn],
+  [false, mine],
+  [false, theirs],
+])("a row says %s to being delegated to the viewer for %j", (toMe, holding) => {
+  expect(rowsOf([task(1, todo, holding)])).toMatchObject([
+    { delegatedToMe: toMe },
+  ]);
 });
 
 test("each row offers the statuses of its own project in position order, for its status picker", () => {
@@ -238,7 +233,7 @@ test("a task whose status is not loaded still shows, in its own group", () => {
   expect(groups).toMatchObject([
     {
       heading: { label: "Other" },
-      rows: [{ status: null, role: "assignee" }],
+      rows: [{ status: null }],
     },
   ]);
 });
@@ -477,6 +472,32 @@ test("assignee groups put the viewer first, others by name, and No assignee last
     { heading: "Bruno", rows: ["ENG-3"] },
     { heading: "Coder", rows: ["ENG-2"] },
     { heading: "No assignee", rows: ["ENG-4"] },
+  ]);
+});
+
+test("assignee groups carry the handle only for people who share a display name", () => {
+  const twinId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000c");
+  const ada = actor(teammate, "Ada");
+  const twin = actor(twinId, "Ada", { handle: Handle.parse("ada2") });
+  const actors = [actor(me, "Zara"), ada, twin];
+  const groups = groupRows(rowsOf([]), "assignee", {
+    ...context,
+    assignee: {
+      me,
+      actors,
+      members: actors.map(member),
+      visibility: "private",
+    },
+  });
+  expect(
+    groups.map(({ heading }) =>
+      heading?.kind === "assignee" ? [heading.label, heading.handle] : null,
+    ),
+  ).toEqual([
+    ["Zara", undefined],
+    ["Ada", "ada"],
+    ["Ada", "ada2"],
+    ["No assignee", undefined],
   ]);
 });
 

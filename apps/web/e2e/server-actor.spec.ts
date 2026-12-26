@@ -84,6 +84,8 @@ for (const viewport of [
     await patch<Notification>(/^\/api\/v1\/notifications$/, (item) => ({
       ...item,
       actor: null,
+      status: done,
+      pullRequest: { url, repository: "acme/web", number: 128 },
     }));
     await patch<Task>(/^\/api\/v1\/tasks$/, (each) => ({
       ...each,
@@ -113,7 +115,9 @@ for (const viewport of [
     ).toContainText("Resolay changed status");
 
     await page.goto("/inbox");
-    await expect(page.getByText("Resolay changed the status")).toBeVisible();
+    await expect(
+      page.getByText(`Resolay moved it to ${done?.name} · acme/web#128`),
+    ).toBeVisible();
     await expectNoHorizontalScroll(page);
 
     for (const view of ["list", "board"]) {

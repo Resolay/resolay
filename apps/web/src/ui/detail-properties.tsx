@@ -52,7 +52,10 @@ export function Property({
   children: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2">
+    <div
+      data-property={label}
+      className="scroll-my-16 grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2"
+    >
       <span className="text-[13px] text-ink-muted">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
