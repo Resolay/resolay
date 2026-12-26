@@ -112,9 +112,8 @@ function openingDraft(
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
-  const filter = context?.start;
-  const start = { ...filter, ...context?.column };
-  return isKept ? draft : { ...draft, start, filter };
+  const start = { ...context?.start, ...context?.column };
+  return isKept ? draft : { ...draft, start };
 }
 
 const unavailableAssignee = "Choose another assignee or No assignee.";
@@ -353,11 +352,9 @@ export function TaskComposeDialog({
       if (!more) return onCreated(task.identifier);
       setEdited(false);
       setColumn(undefined);
-      setDraft(({ filter }) => {
-        const { assigneeId: _, ...start } = filter ?? {};
-        const { projectId, assigneeId } = task;
-        return { ...emptyDraft, projectId, assigneeId, start, filter };
-      });
+      const { assigneeId: _, ...start } = context?.start ?? {};
+      const { projectId, assigneeId } = task;
+      setDraft({ ...emptyDraft, projectId, assigneeId, start });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
       focusField("title");

@@ -451,6 +451,41 @@ for (const [viewType, tab, statusName, shownStatus] of [
     }
   });
 
+test("Create more starts the next task with the values of the page that shows, not of the one where the draft began", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const chosen = propertyChip(dialog, "Status");
+  await page.goto(`/teams/${key}/active`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await expect(chosen).toHaveAccessibleName("Status: Todo");
+  await dialog.getByLabel("Title").fill("Coil the rope");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await main(page).getByRole("link", { name: "Backlog", exact: true }).click();
+  await expect(page).toHaveURL(`/teams/${key}/backlog`);
+  await main(page).getByRole("button", { name: "Board", exact: true }).click();
+  await page.getByRole("button", { name: "New task in Backlog" }).click();
+  await expect(dialog.getByLabel("Title")).toHaveValue("Coil the rope");
+  await expect(chosen).toHaveAccessibleName("Status: Backlog");
+  await dialog.getByRole("button", { name: "Create more" }).click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Created " }),
+  ).toBeVisible();
+  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
+  await dialog.getByLabel("Title").fill("Sort the hooks");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toHaveCount(0);
+  const backlog = page.getByRole("region", { name: "Backlog" });
+  for (const title of ["Coil the rope", "Sort the hooks"])
+    await expect(
+      backlog.getByRole("link", { name: new RegExp(title) }),
+    ).toBeVisible();
+});
+
 const beforeMidnight = () =>
   new Date(Date.parse(`${dayIn(farEast)}T00:00:00+14:00`) - 30_000);
 

@@ -25,7 +25,6 @@ export type ComposeDraft = {
   labelIds: LabelId[];
   dueOn: string | null;
   start?: ComposeStart | undefined;
-  filter?: ComposeStart | undefined;
   chosen?: readonly string[] | undefined;
 };
 
@@ -72,7 +71,6 @@ export function inProject(
   return {
     ...draft,
     start: undefined,
-    filter: undefined,
     chosen: draft.chosen?.filter((field) => field === "assigneeId"),
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,
