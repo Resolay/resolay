@@ -123,6 +123,22 @@ test("a choice with the mouse in a row shows no message, and Ctrl+Z takes back t
   expect((await stored(task)).priority).toBe(3);
 });
 
+test("a row that left a filtered list comes back with the focus", async ({
+  page,
+}) => {
+  const { project, me, newTask, statusId } = await team();
+  const task = await newTask("Coil the rope");
+  const other = await newTask("Dry the sails");
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?status=${statusId("Todo")}`);
+  await linkOf(page, task).focus();
+  await choose(page, "s", "Done");
+  await expect(linkOf(page, task)).toHaveCount(0);
+  await expect(linkOf(page, other)).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(linkOf(page, task)).toBeFocused();
+});
+
 test("on a board a drop shows a message, and a click on Undo returns the card and focuses it", async ({
   page,
 }) => {
@@ -159,6 +175,7 @@ test("on a task page keys, the command menu and Undo work, the text of a field k
   await comment.press("x");
   await comment.press("Control+z");
   await expect(comment).toHaveText("");
+  await comment.press("Control+z");
   expect((await stored(task)).assigneeId).toBe(me.user.id);
 
   await undoButton(page).press("Enter");
