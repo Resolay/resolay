@@ -108,6 +108,7 @@ import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
+import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
 
 const TaskDescription = lazy(async () => ({
@@ -298,6 +299,7 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
+        <TaskRelations task={task} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties task={task} project={project} mentions={mentions} />
@@ -362,6 +364,7 @@ function TaskHeader({
           archive={archive}
         />
       </div>
+      <ParentLink task={task} />
       <TaskTitle task={task} />
       {task.archivedAt === null ? null : (
         <div className="flex items-center gap-3 rounded-md border border-line bg-hover px-3 py-1.5">
@@ -793,6 +796,8 @@ function TaskActions({
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   const { copied, copies } = branchCopy;
+  const relations = useRelations(task, () => trigger.current?.focus());
+  const items = [...relations.commands, ...copies, archive];
   return (
     <>
       <span role="status" className="text-xs text-ink-muted">
@@ -824,7 +829,7 @@ function TaskActions({
               Move to team…
             </MenuItem>
           )}
-          {[...copies, archive].map(({ id, label, run }) => (
+          {items.map(({ id, label, run }) => (
             <MenuItem key={id} onSelect={run}>
               {label}
             </MenuItem>
@@ -845,6 +850,7 @@ function TaskActions({
           />
         ) : null}
       </Dialog>
+      {relations.dialog}
     </>
   );
 }
