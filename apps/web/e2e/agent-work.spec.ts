@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
+  createCommentRoute,
   createProjectRoute,
   createTaskRoute,
   setProjectMemberRoute,
   updateAgentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -233,5 +234,46 @@ test("expanded agent work stays expanded after leaving and returning", async ({
   ).toBeVisible();
   await expect(group.getByRole("heading")).toHaveAccessibleName(
     `${agent.displayName}, 51 visible open tasks`,
+  );
+});
+
+test("a row says when the agent last wrote on the task", async ({ page }) => {
+  const { api, project } = await workspace();
+  const tag = randomBytes(3).toString("hex");
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: `Rowan ${tag}`, handle: `rowan-${tag}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: `Fold leaflets ${tag}`,
+      assigneeId: agent.id,
+    },
+  });
+  await page.clock.install();
+  await signIn(page, (await newReader(api, project)).credentials);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Agents" })
+    .click();
+  const row = page.getByRole("link", {
+    name: new RegExp(`Fold leaflets ${tag}`),
+  });
+  await expect(row).toHaveAccessibleDescription(
+    new RegExp(`no update yet, under 1 min with ${agent.displayName}`),
+  );
+  await (await agentApi(agent)).request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { type: "agent_progress", body: "Half of them are folded." },
+  });
+  await page.clock.fastForward(5_000);
+  await expect(row).toHaveAccessibleDescription(/last update just now/);
+  await page.clock.fastForward("24:01:00");
+  await expect(row).toHaveAccessibleDescription(
+    /no update in 24 h, last 1 day ago/,
   );
 });

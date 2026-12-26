@@ -31,12 +31,19 @@ async function heldTasks(
 ) {
   const tasks = new Map<ListedTask["id"], ListedTask>();
   const sort = "holderSince";
-  const query = { holder, open: "true", sort, limit: 50 } as const;
+  const query = {
+    holder,
+    open: "true",
+    sort,
+    limit: 50,
+    rowContext: "true",
+    holderActivity: "true",
+  } as const;
   let nextCursor: string | null = null;
   for (let page = 0; page < pages; page++) {
     const cursor: string | undefined = nextCursor ?? undefined;
     const answer: TaskListPage = await queries.api.request(listTasksRoute, {
-      query: { ...query, cursor, rowContext: "true" as const },
+      query: { ...query, cursor },
       signal,
     });
     for (const task of answer.data) tasks.set(task.id, task);

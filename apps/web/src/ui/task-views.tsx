@@ -52,6 +52,7 @@ import {
   HolderTime,
   heldSince,
   isClosed,
+  LastUpdate,
   StatusTime,
   Total,
 } from "./elapsed.tsx";
@@ -580,6 +581,8 @@ function HeldTime({
     return (
       <span className="max-md:hidden md:order-1 md:@max-[44rem]/rows:hidden md:w-18" />
     );
+  if (holder === "group" && row.task.holderActedAt !== undefined)
+    return <LastUpdate id={id} row={row} className="md:order-1" />;
   return (
     <HolderTime
       id={id}

@@ -4,6 +4,7 @@ import type { Names } from "../changes.ts";
 import {
   duration,
   elapsed,
+  lastUpdate,
   millisecondsSince,
   type StatusTotal,
   statusTotals,
@@ -86,6 +87,24 @@ export function HolderTime({
   if (at === null || (onlyWaiting && !waits)) return null;
   const spoken = onlyWaiting ? who : "Held";
   return <Since {...place} {...{ at, who, spoken, waits }} />;
+}
+
+export function LastUpdate({ row, id, className = "" }: Place & { row: Row }) {
+  const { holderId, holderActedAt } = row.task;
+  const { name } = useActorLookup()(holderId, "a former member");
+  const at = holderActedAt ?? heldSince(row);
+  const words = useSyncExternalStore(everyTenSeconds, () =>
+    at ? lastUpdate(at, holderActedAt ? null : name) : "",
+  );
+  return (
+    <span
+      id={id}
+      title={at ? startFormat.format(new Date(at)) : undefined}
+      className={`relative z-10 min-w-0 pointer-coarse:pointer-events-none truncate text-xs text-ink-muted ${className}`}
+    >
+      {words}
+    </span>
+  );
 }
 
 export function StatusTime({ row, ...place }: Place & { row: Row }) {
