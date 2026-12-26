@@ -397,6 +397,40 @@ test("from 768 px on, the columns at the right are at least as wide as in the li
   }
 });
 
+test("from 768 px on, the rows and the days of the timeline end inside the list", async ({
+  page,
+}) => {
+  const { key, mira, agent, task } = await seed();
+  const title = "Repair the long ladder behind the old cider press";
+  const row = await task(title, {
+    assigneeId: mira.user.id,
+    delegateId: agent.id,
+    dueOn: "2020-12-31",
+  });
+  await signIn(page, mira.credentials);
+  await page.setViewportSize({ width: 768, height: 800 });
+  await showTimeline(page, key);
+  await expect(bars(page, row)).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  const list = item(page, row).locator("..");
+  const widths = Array.from({ length: 30 }, (_, step) => 790 + step * 20);
+  for (const width of [768, 785, ...widths]) {
+    await page.setViewportSize({ width, height: 800 });
+    const beyond = await list.evaluate((ul) => {
+      const edge = ul.getBoundingClientRect().left + ul.clientLeft;
+      const parts = ul.querySelectorAll(
+        "li, li[aria-hidden] span, [id$=holder], [id$=held], time, [data-span]",
+      );
+      return [...parts]
+        .map((part) => part.getBoundingClientRect())
+        .filter((box) => box.width > 1)
+        .map(({ right }) => right - edge - ul.clientWidth)
+        .filter((over) => over > 0.5);
+    });
+    expect(beyond, `${width} px`).toEqual([]);
+  }
+});
+
 test("the bars and the days of all groups stand below each other at 1280 px, also beside full and empty columns, and names shorten before the axis", async ({
   page,
 }) => {
