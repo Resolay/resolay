@@ -251,7 +251,7 @@ async function deleteLabels(
 ): Promise<NewEvent[]> {
   const ids = doomed.map(({ id }) => id);
   const relabeled = await replaceLabelOnTasks(tx, actor, ids, replacement);
-  if (replacement) await replaceLabelInViews(tx, doomed, replacement);
+  if (replacement) await replaceLabelInViews(tx, ids, replacement);
   await tx.delete(label).where(inArray(label.id, ids));
   return [
     ...relabeled,

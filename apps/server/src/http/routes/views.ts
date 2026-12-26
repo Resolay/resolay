@@ -20,10 +20,12 @@ import {
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
 import {
+  expectedVersion,
   idempotencyRequest,
   replayHeaders,
   transactIdempotently,
   transactRefusable,
+  unanswered,
 } from "../idempotency.ts";
 import { problem } from "../problem.ts";
 
@@ -58,12 +60,7 @@ export function registerViewRoutes(
       (tx) => createView(tx, caller, request),
       (body) => ({ status: 201, body }),
     );
-    if (run.outcome === "refused")
-      return run.refusal.problem === "validation"
-        ? problem(c, run.refusal.problem, { errors: run.refusal.errors })
-        : problem(c, run.refusal.problem);
-    if (run.outcome === "running") return problem(c, "idempotency-key-in-use");
-    if (run.outcome === "reused") return problem(c, "idempotency-key-reused");
+    if (run.outcome !== "answered") return unanswered(c, run);
     const body = SavedView.parse(run.response.body);
     if (run.replayed && !(await findView(db, caller, body.id)))
       return problem(c, "not-found");
@@ -83,11 +80,9 @@ export function registerViewRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const patch = c.req.valid("json");
-    const match = c.req.valid("header")["if-match"];
-    const expectedVersion =
-      !match || match === "*" ? null : Number(match.slice(1, -1));
+    const version = expectedVersion(c.req.valid("header")["if-match"]);
     const run = await transactRefusable(db, (tx) =>
-      updateView(tx, auth.caller, id, patch, expectedVersion, now()),
+      updateView(tx, auth.caller, id, patch, version, now()),
     );
     if ("result" in run) return c.json(run.result, 200, etag(run.result));
     const { refusal } = run;

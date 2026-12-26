@@ -29,9 +29,9 @@ const display = {
   showEmptyGroupsBoard: options.showEmptyGroupsBoard.unwrap().default(true),
 };
 
-export const ViewDisplay = z.object(display).openapi("ViewDisplay", {
-  description: "How the view shows its tasks, with every option.",
-  required: Object.keys(display),
+export const ViewDisplay = z.object(display).partial().openapi("ViewDisplay", {
+  description:
+    "How the view shows its tasks. A later version can leave out an option.",
 });
 export type ViewDisplay = z.infer<typeof ViewDisplay>;
 
@@ -74,7 +74,7 @@ export const ViewCondition = z
   })
   .openapi("ViewCondition", {
     description:
-      "One condition of a view's filter. A later version can add fields and operators, so show no tasks when you do not know one.",
+      "One condition of a view's filter. A later version can add fields and operators, so show no tasks when you do not know the whole condition, also its values and any other key.",
   });
 export type ViewCondition = z.infer<typeof ViewCondition>;
 
@@ -133,8 +133,8 @@ export const CreateView = writable
     teamId: ProjectId,
     shared: writable.shape.shared.default(false),
     viewType: TeamViewType.default("allTasks"),
-    filter: ViewFilter.default([]),
-    display: writable.shape.display.default(ViewDisplay.parse({})),
+    filter: ViewFilter.default([]).openapi({ default: [] }),
+    display: writable.shape.display.default(writable.shape.display.parse({})),
     timeZone: z
       .string()
       .refine(namesTimeZone, "Unknown time zone.")

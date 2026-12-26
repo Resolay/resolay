@@ -456,6 +456,9 @@ test("a new view starts personal, with every display option and no condition, an
   const board = { layout: "board", fieldLabels: false };
   const changed = result(await mia.edit(made.id, { display: board }));
   expect(changed.display).toEqual({ ...made.display, ...board });
+  const less = { fieldLabels: false };
+  const replaced = result(await mia.edit(made.id, { display: less }));
+  expect(replaced.display).toEqual({ ...made.display, ...less });
 
   const inEng = result(await lead.create({ teamId: eng.id }), 201).id;
   const inOps = result(await lead.create({ teamId: ops.id }), 201).id;
@@ -645,6 +648,27 @@ test("views follow the visibility of their team and the membership of their owne
   await open("private");
   expect(await seen()).toEqual({ vera: [], mia: [], lead: [shared] });
   expect(result(await lead.get(shared)).ownerId).toBe(mia.id);
+}, 30_000);
+
+test("a save waits for a label before it holds a status", async () => {
+  const { workspace, mia, eng, label } = await world();
+  const bug = await label("bug", eng.id);
+  const todo = await statusIdOf(workspace, "ENG", "unstarted");
+  const filter = [
+    { field: "status", operator: "is", values: [todo] },
+    { field: "label", operator: "is", values: [bug] },
+  ];
+  const saved = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(sql`SELECT FROM label WHERE id = ${bug} FOR UPDATE`),
+    request: () => mia.create({ teamId: eng.id, filter }),
+    beforeCommit: () =>
+      workspace.pool.query(
+        "SELECT FROM status WHERE id = $1 FOR UPDATE NOWAIT",
+        [todo],
+      ),
+  });
+  expect(result(saved, 201).filter).toEqual(filter);
 }, 30_000);
 
 const merges = ["creating", "renaming"] as const;

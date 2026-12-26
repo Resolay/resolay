@@ -2,7 +2,6 @@ import { isDeepStrictEqual } from "node:util";
 import {
   ActorId,
   type CreateView,
-  type Label,
   type LabelId,
   type ProjectId,
   SavedView,
@@ -71,61 +70,56 @@ function readableView(db: Queryable, reader: Reader, id: ViewId) {
 
 const isId = (value: string) => ActorId.safeParse(value).success;
 
-async function goneValues(
+async function loadReferences(
   db: Queryable,
   views: readonly Filtered[],
   hold = false,
 ) {
-  const named = (field: string) =>
-    views
-      .flatMap(({ filter }) => filter)
-      .filter((condition) => condition.field === field)
-      .flatMap(({ values }) => values.filter(isId));
-  const ofTeams = async (
-    field: string,
-    table: typeof status | typeof label,
-  ) => {
-    const rows = db
-      .select({ id: table.id, teamId: table.projectId })
+  const conditions = views.flatMap(({ filter }) => filter);
+  const teams = new Map<string, Map<string, ProjectId | null>>();
+  const tables = { label, status, assignee: actor };
+  for (const [field, table] of Object.entries(tables)) {
+    const named = conditions.filter((condition) => condition.field === field);
+    const values = new Set(named.flatMap((condition) => condition.values));
+    const ids = [...values].filter(isId);
+    const ofTeam = "projectId" in table;
+    const query = db
+      .select({
+        id: table.id,
+        teamId: ofTeam ? table.projectId : sql<null>`null`,
+      })
       .from(table)
-      .where(inArray(table.id, named(field)))
+      .where(
+        and(
+          inArray(table.id, ids),
+          ofTeam ? undefined : ne(table.kind, "system"),
+        ),
+      )
       .orderBy(asc(table.id));
-    return new Map(
-      (await (hold ? rows.for("key share") : rows)).map((row) => [
-        row.id,
-        row.teamId,
-      ]),
-    );
-  };
-  const actors = await db
-    .select({ id: actor.id })
-    .from(actor)
-    .where(and(inArray(actor.id, named("assignee")), ne(actor.kind, "system")));
-  const known = new Map([
-    ["status", await ofTeams("status", status)],
-    ["label", await ofTeams("label", label)],
-    ["assignee", new Map(actors.map(({ id }) => [id, null]))],
-  ]);
+    const held = hold && ofTeam ? query.for("key share") : query;
+    const rows = ids.length ? await held : [];
+    teams.set(field, new Map(rows.map(({ id, teamId }) => [id, teamId])));
+  }
   return ({ projectId, filter }: Filtered) =>
     filter.flatMap(({ field, values }, at) => {
-      const teams = known.get(field);
+      const known = teams.get(field);
       return values.flatMap((value, index) => {
-        const team = teams?.get(value);
-        if (!teams || !isId(value) || team === null || team === projectId)
+        const team = known?.get(value);
+        if (!known || team === null || team === projectId || !isId(value))
           return [];
         return [{ field, value, pointer: `/filter/${at}/values/${index}` }];
       });
     });
 }
 
-async function holdValues(
+async function holdReferences(
   tx: Transaction,
   projectId: ProjectId,
   filter: ViewCondition[],
 ) {
-  const goneFrom = await goneValues(tx, [{ projectId, filter }], true);
+  const goneIn = await loadReferences(tx, [{ projectId, filter }], true);
   return (stored: ViewCondition[]): ValidationIssue[] =>
-    goneFrom({ projectId, filter })
+    goneIn({ projectId, filter })
       .filter(
         ({ field, value }) =>
           !stored.some((at) => at.field === field && at.values.includes(value)),
@@ -138,14 +132,14 @@ async function holdValues(
 }
 
 async function shown(db: Queryable, rows: Row[]): Promise<SavedView[]> {
-  const goneFrom = await goneValues(db, rows);
+  const goneIn = await loadReferences(db, rows);
   return rows.map((row) =>
     SavedView.parse({
       ...row,
       teamId: row.projectId,
       updatedById: row.updatedBy,
       display: acceptedPreferences(row.viewType, row.display),
-      missing: [...new Set(goneFrom(row).map(({ field }) => field))],
+      missing: [...new Set(goneIn(row).map(({ field }) => field))],
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     }),
@@ -209,7 +203,7 @@ async function holdView(
   const [seen] = await readableView(tx, caller, id);
   const team = seen && (await holdTeam(tx, caller, seen.projectId));
   if (!team) return null;
-  const unknownBeside = await holdValues(tx, seen.projectId, filter);
+  const unknownBeside = await holdReferences(tx, seen.projectId, filter);
   const [row] = await readableView(tx, caller, id).for("update");
   if (!row) return null;
   return {
@@ -230,7 +224,7 @@ export async function createView(
   const team = await holdTeam(tx, caller, projectId);
   if (!team) return notFound;
   if (request.shared && !team.isMember) return forbidden;
-  const errors = (await holdValues(tx, projectId, request.filter))([]);
+  const errors = (await holdReferences(tx, projectId, request.filter))([]);
   if (errors.length) return { refusal: { problem: "validation", errors } };
   const { id } = caller.actor;
   const created = await tx
@@ -296,32 +290,37 @@ export async function deleteView(
 
 export async function replaceLabelInViews(
   tx: Transaction,
-  merged: readonly Label[],
+  merged: string[],
   to: LabelId,
 ): Promise<void> {
-  for (const { id, projectId } of merged) {
-    const naming = JSON.stringify([{ field: "label", values: [id] }]);
-    const views = await tx
-      .select({ id: savedView.id, filter: savedView.filter })
-      .from(savedView)
-      .where(
-        and(
-          sql`${savedView.projectId} = ${projectId}`,
-          sql`${savedView.filter} @> ${naming}::jsonb`,
-        ),
-      )
-      .orderBy(asc(savedView.id))
-      .for("update");
-    for (const view of views) {
-      const filter = view.filter.map((condition) => {
-        if (condition.field !== "label") return condition;
-        const values = condition.values.map((at) => (at === id ? to : at));
-        return { ...condition, values: [...new Set(values)] };
-      });
-      await tx
-        .update(savedView)
-        .set({ filter, version: sql`${savedView.version} + 1` })
-        .where(eq(savedView.id, view.id));
-    }
-  }
+  const naming = sql`jsonb_build_object('field', 'label', 'values', jsonb_build_array(${label.id}))`;
+  const views = await tx
+    .select({ id: savedView.id, filter: savedView.filter })
+    .from(savedView)
+    .innerJoin(label, sql`${label.projectId} = ${savedView.projectId}`)
+    .where(
+      and(
+        inArray(label.id, merged),
+        sql`${savedView.filter} @> jsonb_build_array(${naming})`,
+      ),
+    )
+    .orderBy(asc(savedView.id))
+    .for("update", { of: savedView });
+  const replace = (condition: ViewCondition) => {
+    if (condition.field !== "label") return condition;
+    const values = condition.values.map((at) =>
+      merged.includes(at) ? to : at,
+    );
+    return { ...condition, values: [...new Set(values)] };
+  };
+  const next = JSON.stringify(
+    views.map(({ id, filter }) => ({ id, filter: filter.map(replace) })),
+  );
+  await tx
+    .update(savedView)
+    .set({ filter: sql`next.filter`, version: sql`${savedView.version} + 1` })
+    .from(
+      sql`jsonb_to_recordset(${next}::jsonb) AS next(id uuid, filter jsonb)`,
+    )
+    .where(eq(savedView.id, sql`next.id`));
 }

@@ -259,6 +259,215 @@
         "type": "string",
         "format": "uuid"
       },
+      "ViewFilter": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "status"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "assignee"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "me",
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "priority"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "0",
+                      "1",
+                      "2",
+                      "3",
+                      "4"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "label"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/LabelId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "due"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "overdue",
+                      "soon",
+                      "none"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out."
+      },
+      "StatusId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "LabelId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "Liveness": {
         "type": "object",
         "properties": {
@@ -2998,10 +3207,6 @@
         ],
         "description": "The status that a task gets when its linked pull requests reach each stage. Null changes nothing after a merge, and uses the stage before it otherwise."
       },
-      "StatusId": {
-        "type": "string",
-        "format": "uuid"
-      },
       "CreateProject": {
         "type": "object",
         "properties": {
@@ -3431,10 +3636,6 @@
           "name",
           "color"
         ]
-      },
-      "LabelId": {
-        "type": "string",
-        "format": "uuid"
       },
       "CreateLabel": {
         "type": "object",
@@ -7241,7 +7442,7 @@
           "values"
         ],
         "additionalProperties": {},
-        "description": "One condition of a view's filter. A later version can add fields and operators, so show no tasks when you do not know one."
+        "description": "One condition of a view's filter. A later version can add fields and operators, so show no tasks when you do not know the whole condition, also its values and any other key."
       },
       "ViewDisplay": {
         "type": "object",
@@ -7294,17 +7495,7 @@
             "default": true
           }
         },
-        "description": "How the view shows its tasks, with every option.",
-        "required": [
-          "layout",
-          "taskGrouping",
-          "viewOrdering",
-          "fieldPriority",
-          "fieldAssignee",
-          "fieldLabels",
-          "showEmptyGroupsList",
-          "showEmptyGroupsBoard"
-        ]
+        "description": "How the view shows its tasks. A later version can leave out an option."
       },
       "CreateView": {
         "type": "object",
@@ -7319,7 +7510,14 @@
             "default": false
           },
           "filter": {
-            "$ref": "#/components/schemas/ViewFilter"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ViewFilter"
+              },
+              {
+                "default": []
+              }
+            ]
           },
           "display": {
             "type": "object",
@@ -7408,208 +7606,6 @@
           "teamId"
         ],
         "additionalProperties": false
-      },
-      "ViewFilter": {
-        "type": "array",
-        "items": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "field": {
-                  "type": "string",
-                  "enum": [
-                    "status"
-                  ]
-                },
-                "operator": {
-                  "type": "string",
-                  "enum": [
-                    "is",
-                    "isNot"
-                  ]
-                },
-                "values": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusId"
-                  },
-                  "minItems": 1,
-                  "maxItems": 100
-                }
-              },
-              "required": [
-                "field",
-                "operator",
-                "values"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "field": {
-                  "type": "string",
-                  "enum": [
-                    "assignee"
-                  ]
-                },
-                "operator": {
-                  "type": "string",
-                  "enum": [
-                    "is",
-                    "isNot"
-                  ]
-                },
-                "values": {
-                  "type": "array",
-                  "items": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "me",
-                          "none"
-                        ]
-                      },
-                      {
-                        "$ref": "#/components/schemas/ActorId"
-                      }
-                    ]
-                  },
-                  "minItems": 1,
-                  "maxItems": 100
-                }
-              },
-              "required": [
-                "field",
-                "operator",
-                "values"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "field": {
-                  "type": "string",
-                  "enum": [
-                    "priority"
-                  ]
-                },
-                "operator": {
-                  "type": "string",
-                  "enum": [
-                    "is",
-                    "isNot"
-                  ]
-                },
-                "values": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "0",
-                      "1",
-                      "2",
-                      "3",
-                      "4"
-                    ]
-                  },
-                  "minItems": 1,
-                  "maxItems": 100
-                }
-              },
-              "required": [
-                "field",
-                "operator",
-                "values"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "field": {
-                  "type": "string",
-                  "enum": [
-                    "label"
-                  ]
-                },
-                "operator": {
-                  "type": "string",
-                  "enum": [
-                    "is",
-                    "isNot"
-                  ]
-                },
-                "values": {
-                  "type": "array",
-                  "items": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "none"
-                        ]
-                      },
-                      {
-                        "$ref": "#/components/schemas/LabelId"
-                      }
-                    ]
-                  },
-                  "minItems": 1,
-                  "maxItems": 100
-                }
-              },
-              "required": [
-                "field",
-                "operator",
-                "values"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "field": {
-                  "type": "string",
-                  "enum": [
-                    "due"
-                  ]
-                },
-                "operator": {
-                  "type": "string",
-                  "enum": [
-                    "is",
-                    "isNot"
-                  ]
-                },
-                "values": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "overdue",
-                      "soon",
-                      "none"
-                    ]
-                  },
-                  "minItems": 1,
-                  "maxItems": 100
-                }
-              },
-              "required": [
-                "field",
-                "operator",
-                "values"
-              ],
-              "additionalProperties": false
-            }
-          ]
-        },
-        "default": [],
-        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out."
       },
       "UpdateView": {
         "type": "object",

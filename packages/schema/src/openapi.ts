@@ -212,6 +212,7 @@ import {
   getViewRoute,
   listViewsRoute,
   updateViewRoute,
+  ViewFilter,
 } from "./views.ts";
 import {
   createWebhookRoute,
@@ -574,6 +575,7 @@ export function openApiDocument(): ReturnType<
   registry.register("OidcScopesInput", OidcScopesInput);
   registry.register("JitProvisioningInput", JitProvisioningInput);
   registry.register("WebhookFilterInput", WebhookFilterInput);
+  registry.register("ViewFilter", ViewFilter);
   for (const route of [
     ...contractRoutes,
     oauthTokenRoute,
