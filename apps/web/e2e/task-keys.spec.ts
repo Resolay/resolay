@@ -100,7 +100,7 @@ async function commandsOf(page: Page, group: string) {
   return names;
 }
 
-test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on the first person", async ({
+test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on No assignee", async ({
   page,
 }) => {
   const { me, other, newTask, stored, assign } = await team();
@@ -121,9 +121,13 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   await open(page, `/tasks/${free.identifier}`);
   await property(page, "Assignee").focus();
   await page.keyboard.press("Enter");
-  await expect(focusedItem(page)).toHaveText(me.user.displayName);
+  await expect(focusedItem(page)).toHaveText("No assignee");
   await page.keyboard.press("Enter");
-  await expect(property(page, "Assignee")).toHaveText(me.user.displayName);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(await stored(free)).toMatchObject({
+    assigneeId: null,
+    version: free.version,
+  });
 });
 
 test("at 200% zoom the assignee menu shows a present assignee from far down the list, also when the key opens it from the top of a long page", async ({

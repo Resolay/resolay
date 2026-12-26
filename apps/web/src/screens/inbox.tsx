@@ -9,6 +9,7 @@ import {
   restoreNotificationRoute,
   type TaskId,
   type UpdateNotification,
+  type UpdateTask,
   updateNotificationRoute,
 } from "@resolay/schema";
 import {
@@ -22,6 +23,7 @@ import {
   createContext,
   type Dispatch,
   type MouseEvent,
+  type RefObject,
   type SetStateAction,
   useContext,
   useEffect,
@@ -46,6 +48,7 @@ import { currentSession, onSessionChange } from "../session-tabs.ts";
 import { focusPageHeading } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
+import { undoOf, type Written } from "../task-undo.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
@@ -60,11 +63,13 @@ import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
 
-type Undo = {
+export type Undo = {
   done: string;
-  task: Notification["task"];
+  task: { identifier: string };
+  path: string;
   request: () => Promise<unknown>;
   sent?: boolean;
+  problem?: string | null;
   waiting?: "pending" | "refused" | undefined;
 };
 
@@ -77,11 +82,7 @@ declare module "@tanstack/react-router" {
 }
 
 type Restore = { identifier: string; ready: () => boolean; clear: () => void };
-type Notice = {
-  steps: Undo[];
-  show: (undo: Undo) => void;
-  restored: Restore | null;
-};
+type Notice = ReturnType<typeof useInboxUndo>["context"];
 export const UndoNotice = createContext<Notice | null>(null);
 type Change = { send: () => Promise<unknown>; undo?: Undo };
 
@@ -130,12 +131,14 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
       send(() => update(id, { snoozedUntilAt: until }), {
         done: `${until === null ? "Unsnoozed" : "Snoozed"} ${task.identifier}`,
         task,
+        path: "/inbox",
         request: () => update(id, { snoozedUntilAt }),
       }),
     archive: ({ id, task }: Notification) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `Archived ${task.identifier}`,
         task,
+        path: "/inbox",
         request: () =>
           api.request(restoreNotificationRoute, { params: { id } }),
       }),
@@ -204,6 +207,21 @@ const wholeInbox = {
   lists: "Activity on tasks you're subscribed to shows up here.",
 };
 
+export function useRestoredRow(listRef: RefObject<HTMLElement | null>) {
+  const restored = useContext(UndoNotice)?.restored;
+  useEffect(() => {
+    if (!restored) return;
+    const target =
+      restored.ready() &&
+      listRef.current?.querySelector<HTMLElement>(
+        `a[data-row][href="/tasks/${restored.identifier}"]`,
+      );
+    if (target == null) return;
+    restored.clear();
+    if (target) target.focus();
+  });
+}
+
 export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
@@ -218,18 +236,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
   const rememberOpened = useReturnFocus(listRef);
-  const restored = useContext(UndoNotice)?.restored;
-  useEffect(() => {
-    if (!restored) return;
-    const target =
-      restored.ready() &&
-      listRef.current?.querySelector<HTMLElement>(
-        `a[data-row][href="/tasks/${restored.identifier}"]`,
-      );
-    if (target == null) return;
-    restored.clear();
-    if (target) target.focus();
-  });
+  useRestoredRow(listRef);
   const inbox = useInboxChanges();
   useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
   const [snoozing, setSnoozing] = useState<Focused | null>(null);
@@ -551,6 +558,14 @@ function SnoozeForm({
 }
 
 export type CommandNotice = string | { step: Undo; error?: string };
+
+let told = false;
+const noteInput = ({ type }: Event) => {
+  told = type !== "pointerdown";
+};
+for (const type of ["keydown", "drop", "pointerdown"])
+  addEventListener(type, noteInput, true);
+
 export function useInboxUndo(
   message: CommandNotice | null,
   setMessage: Dispatch<SetStateAction<CommandNotice | null>>,
@@ -576,21 +591,31 @@ export function useInboxUndo(
       if (error) step.sent = false;
       if (start?.session !== currentSession()) return;
       if (error) return setMessage({ step, error: problemMessage(error) });
+      const next = step.problem ? { step, error: step.problem } : null;
       setMessage((value) =>
-        typeof value === "object" && value?.step === step ? null : value,
+        next || (typeof value === "object" && value?.step === step)
+          ? next
+          : value,
       );
-      if (location.pathname === "/inbox")
-        setRestored({
-          identifier: step.task.identifier,
-          ready: () =>
-            start.session === currentSession() &&
-            start.entry === history.state?.__TSR_key &&
-            [
-              start.active,
-              start.active?.isConnected ? null : document.body,
-            ].includes(document.activeElement),
-          clear: () => setRestored(null),
-        });
+      const active = document.activeElement ?? document.body;
+      if (
+        location.pathname !== "/inbox" &&
+        active.matches("body, [role=status] *")
+      ) {
+        focusPageHeading();
+        start.active = document.activeElement;
+      }
+      setRestored({
+        identifier: step.task.identifier,
+        ready: () =>
+          start.session === currentSession() &&
+          start.entry === history.state?.__TSR_key &&
+          [
+            start.active,
+            start.active?.isConnected ? null : document.body,
+          ].includes(document.activeElement),
+        clear: () => setRestored(null),
+      });
     },
   });
   useEffect(() => onSessionChange(() => setMessage(null)), [setMessage]);
@@ -622,7 +647,7 @@ export function useInboxUndo(
             (step) =>
               !step.sent &&
               step.waiting !== "refused" &&
-              (location.pathname === "/inbox" ||
+              (step.path === location.pathname ||
                 step === shown?.step ||
                 step.waiting === "pending"),
           );
@@ -632,7 +657,23 @@ export function useInboxUndo(
   });
   return {
     takeBack,
-    context: { steps, restored, show: (step: Undo) => setMessage({ step }) },
+    context: {
+      steps,
+      restored,
+      show: (step: Undo) => setMessage({ step }),
+      record: async (
+        change: UpdateTask,
+        sent: Promise<Written[]>,
+        many = false,
+      ) => {
+        const step = undoOf(queryClient, change, sent);
+        const show = many || told;
+        if (!step) return;
+        steps.push(step);
+        await step.settled;
+        if (show && !step.waiting && !step.sent) setMessage({ step });
+      },
+    },
   };
 }
 

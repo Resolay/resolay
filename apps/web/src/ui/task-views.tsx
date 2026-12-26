@@ -18,6 +18,7 @@ import {
   type MouseEvent,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -29,6 +30,7 @@ import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
+import { UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
 import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
 import type {
@@ -38,7 +40,8 @@ import type {
   TaskRowData,
 } from "../task-list.ts";
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
-import { inTurn, withASlot } from "../task-writes.ts";
+import type { Written } from "../task-undo.ts";
+import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
@@ -109,6 +112,7 @@ function focusAfterTheListMoves(
 }
 
 function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
+  useRestoredRow(region);
   useLayoutEffect(() => {
     const container = region.current;
     return () => {
@@ -143,6 +147,7 @@ async function send(
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const available = useOnline();
+  const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
   const written = useRef(
@@ -159,6 +164,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     const heading = pageHeading();
     const changed = new Set<string>();
     const reasons = new Set<string>();
+    const done: Written[] = [];
     setProblem(null);
     const sendOne = async (task: ListedTask) => {
       if (signedIn.ended || !session?.isCurrent())
@@ -175,6 +181,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
       written.current.set(task.id, { ...kept, version: saved.version });
       changed.add(task.id);
+      done.push({ before: seen, saved });
       showSavedTask(queryClient, saved, session, task);
     };
     const changeOne = (task: ListedTask) =>
@@ -186,13 +193,12 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
               : problemMessage(error),
           ),
       );
-    await Promise.all(tasks.map(changeOne));
+    const writing = Promise.all(tasks.map(changeOne)).then(() => done);
+    if (typeof body === "object")
+      notice?.record(body, writing, tasks.length > 1);
+    await writing;
     if (!session?.isCurrent()) return changed;
-    const failed = tasks.filter(({ id }) => !changed.has(id));
-    const names = failed.map(({ identifier }) => identifier).join(", ");
-    const summary = `${failed.length} of ${tasks.length} tasks not changed${failed.length > 3 ? "" : ` (${names})`}. `;
-    if (failed.length > 0)
-      setProblem((tasks.length > 1 ? summary : "") + [...reasons].join(" "));
+    setProblem(notChanged(tasks, changed, reasons));
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     if (tasks[0] && session.isCurrent()) followFocus(tasks[0], heading);
     return changed;
