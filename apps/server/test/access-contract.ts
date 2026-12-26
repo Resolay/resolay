@@ -1731,7 +1731,7 @@ function requestFixtures(
     listNotifications: { query: {} },
     updateNotification: { params: { id: r.inbox.id }, body: { read: true } },
     archiveNotification: { params: { id: r.archive.id } },
-    restoreNotification: { params: { id: r.archive.id }, body: {} },
+    restoreNotification: { params: { id: r.archive.id }, query: {} },
     readAllNotifications: {
       body: { upToId: r.readAllNotification.notification.id },
     },

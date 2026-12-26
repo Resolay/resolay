@@ -67,6 +67,7 @@ import { ShortWhen, When } from "../ui/when.tsx";
 export type Undo = {
   done: string;
   task: { identifier: string };
+  archiveId?: NotificationId;
   restoreFocus?: false;
   paths: string[];
   request: () => Promise<unknown>;
@@ -145,24 +146,37 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `Archived ${task.identifier}`,
         task,
+        archiveId: id,
         paths: ["/inbox"],
         request: () =>
           api.request(restoreNotificationRoute, { params: { id } }),
       }),
     readAll: (body: NotificationsUpTo) =>
       send(() => api.request(readAllNotificationsRoute, { body })),
-    archiveRead: (body: NotificationsUpTo, { id, task }: Notification) =>
-      send(() => api.request(archiveReadNotificationsRoute, { body }), {
-        done: "Archived read notifications",
-        task,
-        restoreFocus: false,
-        paths: ["/inbox"],
-        request: () =>
-          api.request(restoreNotificationRoute, {
-            params: { id },
-            body: { archivedTogether: true },
-          }),
-      }),
+    archiveRead: (body: NotificationsUpTo, read: Notification[]) => {
+      const current = queryClient.getQueryData(inboxQuery.queryKey);
+      const target = read.find(
+        ({ id }) =>
+          current?.some((item) => item.id === id) &&
+          !notice?.steps.some(
+            (step) => step.archiveId === id && step.waiting === "pending",
+          ),
+      );
+      send(
+        () => api.request(archiveReadNotificationsRoute, { body }),
+        target && {
+          done: "Archived read notifications",
+          task: target.task,
+          restoreFocus: false,
+          paths: ["/inbox"],
+          request: () =>
+            api.request(restoreNotificationRoute, {
+              params: { id: target.id },
+              query: { archivedTogether: "true" },
+            }),
+        },
+      );
+    },
   };
 }
 
@@ -286,7 +300,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const upToId = newestShownId(items);
   const awake = items.filter(({ snoozedUntilAt }) => snoozedUntilAt === null);
   const canRead = awake.some(({ readAt }) => readAt === null);
-  const firstRead = awake.find(({ readAt }) => readAt !== null);
+  const read = awake.filter(({ readAt }) => readAt !== null);
 
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
     toggleRead: (focused) => {
@@ -294,7 +308,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       inbox.markRead(focused.item.id, focused.item.readAt === null);
     },
     readAll: () => {
-      if (canRead && upToId !== null) inbox.readAll({ upToId, inboxTab });
+      if (upToId !== null) inbox.readAll({ upToId, inboxTab });
     },
     snooze: (focused) => {
       if (focused === null) return;
@@ -307,8 +321,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       inbox.archive(focused.item);
     },
     archiveRead: () => {
-      if (firstRead && upToId !== null)
-        inbox.archiveRead({ upToId, inboxTab }, firstRead);
+      if (upToId !== null) inbox.archiveRead({ upToId, inboxTab }, read);
     },
   };
 
@@ -319,7 +332,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       "Archive read",
       "Shift+Backspace",
       "Shift+Backspace Shift+Delete",
-      firstRead !== undefined,
+      read.length > 0,
     ],
   ] as const;
 
@@ -808,8 +821,10 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
         disabled={inbox.pending}
       >
         <Button
-          title={shortcuts ? "Archive notification (Backspace)" : undefined}
-          aria-keyshortcuts={shortcuts ? "Backspace" : undefined}
+          title={
+            shortcuts ? "Archive notification (Backspace or Delete)" : undefined
+          }
+          aria-keyshortcuts={shortcuts ? "Backspace Delete" : undefined}
           onClick={() => inbox.archive({ ...item, id })}
         >
           Archive notification

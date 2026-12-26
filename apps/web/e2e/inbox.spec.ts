@@ -307,11 +307,11 @@ test.describe("on a touch screen", () => {
       const row = await openInbox(page, reader);
       await row("Order the desks").tap();
       const trigger = page.getByRole("button", { name: action, exact: true });
-      const key = action === "Snooze…" ? "H" : "Backspace";
+      const key = action === "Snooze…" ? "H" : "Backspace Delete";
       await expect(trigger).toHaveAttribute("aria-keyshortcuts", key);
       await expect(trigger).toHaveAttribute(
         "title",
-        new RegExp(`\\(${key}\\)$`),
+        new RegExp(`\\(${key.replace(" ", " or ")}\\)$`),
       );
       await trigger.tap();
       const { oneHour, undo } = rowActions(page);
@@ -1143,29 +1143,33 @@ for (const width of [1280, 390]) {
 test.describe("while the test can hold the archive request", () => {
   test.use({ serviceWorkers: "block" });
 
-  test("Shift+Delete archives read rows and Ctrl+Z restores the batch around a new arrival", async ({
+  test("Shift+Delete queues behind Delete and each Ctrl+Z restores its own archive", async ({
     page,
   }) => {
     const { api, reader, assign } = await setUp();
-    await assign("File the expense report");
     await assign("Confirm the renewal");
     const task = await assign("Sign the contract");
+    await assign("File the expense report");
     await untilInbox(reader, [
+      { title: "File the expense report", type: "taskAssignedToYou" },
       { title: "Sign the contract", type: "taskAssignedToYou" },
       { title: "Confirm the renewal", type: "taskAssignedToYou" },
-      { title: "File the expense report", type: "taskAssignedToYou" },
     ]);
-    const batch = (await inboxOf(reader)).slice(0, 2);
-    for (const { id } of batch) {
+    for (const { id } of await inboxOf(reader)) {
       await reader.api.request(updateNotificationRoute, {
         params: { id },
         body: { read: true },
       });
     }
     const row = await openInbox(page, reader);
-    await row("File the expense report").focus();
-    await page.keyboard.press("Delete");
-    await expect(row("File the expense report")).toHaveCount(0);
+    const firstArchived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/notifications/*/archive", async (route) => {
+      const archived = await route.fetch();
+      firstArchived.resolve();
+      await release.promise;
+      await route.fulfill({ response: archived });
+    });
     await page.route("**/api/v1/notifications/archive-read", async (route) => {
       const archived = await route.fetch();
       await api.request(createCommentRoute, {
@@ -1177,7 +1181,15 @@ test.describe("while the test can hold the archive request", () => {
       ]);
       await route.fulfill({ response: archived });
     });
-    await page.keyboard.press("Shift+Delete");
+    try {
+      await row("File the expense report").focus();
+      await page.keyboard.press("Delete");
+      await firstArchived.promise;
+      await expect(row("File the expense report")).toBeVisible();
+      await page.keyboard.press("Shift+Delete");
+    } finally {
+      release.resolve();
+    }
     await expect(
       page.getByRole("status").filter({
         has: page.getByRole("button", { name: "Undo", exact: true }),
@@ -1190,6 +1202,8 @@ test.describe("while the test can hold the archive request", () => {
     await expect(row("Confirm the renewal")).toBeVisible();
     await expect(row("Confirm the renewal")).not.toContainText("Unread");
     await expect(row("File the expense report")).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(row("File the expense report")).toBeVisible();
   });
 
   test("a refused bulk archive leaves the read row and offers no Undo", async ({
@@ -1219,6 +1233,44 @@ test.describe("while the test can hold the archive request", () => {
       page.getByRole("button", { name: "Undo", exact: true }),
     ).toHaveCount(0);
   });
+});
+
+test("bulk Inbox shortcuts send with rows shown even when their menu entries are disabled", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Review the quote");
+  await untilInbox(reader, [
+    { title: "Review the quote", type: "taskAssignedToYou" },
+  ]);
+  const row = await openInbox(page, reader);
+  const item = row("Review the quote");
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const archive = answered(
+    page,
+    "POST",
+    /^\/api\/v1\/notifications\/archive-read$/,
+  );
+  await page.keyboard.press("Shift+Backspace");
+  expect((await archive).status()).toBe(204);
+  await expect(item).toContainText("Unread");
+  await expect(undo).toHaveCount(0);
+
+  const mark = answered(page, "POST", /^\/api\/v1\/notifications\/read-all$/);
+  await page.keyboard.press("Alt+KeyU");
+  expect((await mark).status()).toBe(204);
+  await expect(item).not.toContainText("Unread");
+  await page.keyboard.press("Shift+Backspace");
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await expect(item).toBeVisible();
+  const markAgain = answered(
+    page,
+    "POST",
+    /^\/api\/v1\/notifications\/read-all$/,
+  );
+  await page.keyboard.press("Alt+KeyU");
+  expect((await markAgain).status()).toBe(204);
 });
 
 for (const width of [1280, 390]) {

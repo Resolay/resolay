@@ -32,9 +32,7 @@ type PartOption<R, Key extends "params" | "query" | "headers"> =
 
 type BodyOption<R> =
   RouteRequest<R> extends { body: JsonContent<infer Schema> }
-    ? RouteRequest<R> extends { body: { required: false } }
-      ? { body?: z.input<Schema> }
-      : { body: z.input<Schema> }
+    ? { body: z.input<Schema> }
     : unknown;
 
 export type RequestOptions<R extends ContractRoute> = PartOption<R, "params"> &

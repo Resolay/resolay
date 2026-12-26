@@ -26100,26 +26100,23 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "archivedTogether",
+            "in": "query"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "archivedTogether": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
         "responses": {
           "204": {
-            "description": "The notifications of this task that were archived together with this one are back in the inbox. With archivedTogether: true, restores the same archive across all of the caller's tasks. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
+            "description": "The notifications of this task that were archived together with this one are back in the inbox. With archivedTogether=true, restores the same archive across all of the caller's tasks. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
           },
           "400": {
             "description": "The request failed validation.",
@@ -26157,16 +26154,6 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is larger than the server reads.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }

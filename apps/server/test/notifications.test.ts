@@ -1893,17 +1893,27 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
   test.each([
     {
       name: "without a body or content type",
-      body: undefined,
       restored: [false, false, true],
     },
     {
-      name: "with archivedTogether",
-      body: { archivedTogether: true },
+      name: "without a body and with a JSON content type",
+      headers: { "content-type": "application/json" },
+      restored: [false, false, true],
+    },
+    {
+      name: "with an empty JSON body",
+      headers: { "content-type": "application/json" },
+      rawBody: "",
+      restored: [false, false, true],
+    },
+    {
+      name: "with archivedTogether in the query",
+      query: "?archivedTogether=true",
       restored: [true, true, true],
     },
   ])(
     "restoring $name keeps each notification's read and snooze state",
-    async ({ body, restored }) => {
+    async ({ query = "", headers, rawBody, restored }) => {
       const { workspace, ada, bob } = await team();
       const create = (title: string) =>
         newTask(workspace, ada.credentials, {
@@ -1941,10 +1951,11 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
         await inbox(workspace, ada.credentials, "includeSnoozed=true"),
       ).toEqual([]);
 
-      const path = `/api/v1/notifications/${newest?.id}/restore`;
+      const path = `/api/v1/notifications/${newest?.id}/restore${query}`;
       const sent = await send(workspace.app, "POST", path, {
         as: ada.credentials,
-        body,
+        ...(headers && { headers }),
+        rawBody,
       });
       expect(sent.status, sent.text).toBe(204);
       const after = await rowsOf(workspace, ada.id);

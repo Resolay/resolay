@@ -346,16 +346,13 @@ export const restoreNotificationRoute = createRoute({
   security: authenticated,
   request: {
     params: notificationParams,
-    body: {
-      required: false,
-      ...json(z.object({ archivedTogether: z.boolean().optional() })),
-    },
+    query: z.object({ archivedTogether: z.enum(["true", "false"]).optional() }),
   },
   responses: {
     ...archiveNotificationRoute.responses,
     204: {
       description:
-        "The notifications of this task that were archived together with this one are back in the inbox. With archivedTogether: true, restores the same archive across all of the caller's tasks. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived.",
+        "The notifications of this task that were archived together with this one are back in the inbox. With archivedTogether=true, restores the same archive across all of the caller's tasks. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived.",
     },
   },
 });
