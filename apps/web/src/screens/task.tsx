@@ -1,6 +1,5 @@
 import {
   type ActorId,
-  archiveTaskRoute,
   type ChangeTimelineItem,
   type CommentId,
   createCommentRoute,
@@ -60,6 +59,7 @@ import {
   outcomesQuery,
   projectById,
   projectsQuery,
+  saveArchived,
   saveChange,
   showSavedTask,
   statusesQuery,
@@ -117,6 +117,7 @@ import {
   AfterMarkdown,
   Markdown,
   type MarkdownEditorHandle,
+  MarkdownExcerpt,
   type MentionSource,
   useMentionSource,
 } from "../ui/markdown.tsx";
@@ -125,7 +126,7 @@ import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
-import { DueDate, Holder } from "../ui/task-views.tsx";
+import { DueDate } from "../ui/task-views.tsx";
 import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
@@ -135,6 +136,7 @@ import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import {
   BlockerOpener,
+  DelegatedTo,
   ParentLink,
   TaskRelations,
   useRelations,
@@ -227,9 +229,9 @@ function useNames(task: TaskDetail): StatusNames {
   const labels = useSuspenseQueries({
     queries: homes.map(({ key }) => labelsQuery(key)),
   });
-  const statusById = new Map(
+  const statusNames = new Map(
     statuses.flatMap(({ data }) =>
-      data.map((each) => [each.id, each] as const),
+      data.map((each) => [each.id, each.name] as const),
     ),
   );
   const labelNames = new Map(
@@ -244,13 +246,18 @@ function useNames(task: TaskDetail): StatusNames {
   );
   return {
     actor,
-    status: (id) => statusById.get(id)?.name ?? "a deleted status",
-    statusType: (id) => statusById.get(id)?.type,
+    status: (id) => statusNames.get(id) ?? "a deleted status",
+    knownStatus: (id) => statusNames.get(id),
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
     outcome: (id) => outcomeNames.get(id),
   };
 }
+
+const changedSince = ({ identifier }: TaskDetail) =>
+  new Error(
+    `${identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
+  );
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
@@ -305,11 +312,7 @@ export function useTaskWrite(
         setError(caught);
         return;
       }
-      setError(
-        new Error(
-          `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
-        ),
-      );
+      setError(changedSince(task));
       return queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
@@ -705,9 +708,7 @@ function Properties({
           <>
             {task.delegateId !== null && (
               <span className="flex min-h-8 min-w-0 items-center px-2">
-                <Holder
-                  row={{ task, delegatedToMe: task.delegateId === me.id }}
-                />
+                <DelegatedTo id={task.delegateId} />
               </span>
             )}
             <ErrorAlert error={above.error} />
@@ -980,28 +981,37 @@ function useArchive(task: TaskDetail) {
   const { mutateAsync, error } = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: () =>
-      inTurn(id, () =>
-        api.request(archivedAt ? restoreTaskRoute : archiveTaskRoute, {
-          params: { ref: identifier },
-        }),
-      ),
-    onSuccess: async (saved, _, session) => {
+      inTurn(id, async () => {
+        const params = { ref: identifier };
+        const key = taskQuery(identifier).queryKey;
+        const before = queryClient.getQueryData(key) ?? task;
+        if (!archivedAt)
+          return { before, ...(await saveArchived(before, true)) };
+        const restored = await api.request(restoreTaskRoute, { params });
+        return { before, task: restored, changed: true };
+      }),
+    onSuccess: ({ task: saved }, _, session) => {
       showSavedTask(queryClient, saved, session);
+      if (archivedAt) notice?.forgetArchive(id);
+    },
+    onSettled: (_saved, _error, _, session) => {
       if (session?.isCurrent())
-        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
   const label = archivedAt ? "Restore task" : "Archive task";
   const run = () => {
     const sent = mutateAsync().then(
-      (saved) => [{ before: task, saved }],
+      ({ before, task: saved, changed }) =>
+        changed ? [{ before, saved }] : [],
       () => [],
     );
     if (!archivedAt) void notice?.record("archivedAt", sent);
   };
   const command = { id: "archive", label, run };
   usePageCommands(identifier, () => [command]);
-  return { ...command, error };
+  const stale = isProblem(error, "precondition-failed");
+  return { ...command, error: stale ? changedSince(task) : error };
 }
 
 function TaskActions({
@@ -1939,31 +1949,36 @@ function ProgressRun({
     ...new Set(comments.map((comment) => names.actor(comment.authorId))),
   ];
   const latest = comments[comments.length - 1] ?? comments[0];
+  const newest = comments.findLast(({ body }) => body.trim() !== "");
   return (
-    <details className="group rounded-lg border border-line border-dashed px-3 py-2">
-      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 text-ink-muted">
-        <span>
-          <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
-          posted{" "}
-          {comments.length === 1
-            ? "a progress update"
-            : `${comments.length} progress updates`}
-        </span>
-        <ShortWhen at={latest.createdAt} />
-        {latest.deletedAt === null && (
-          <span className="w-0 min-w-full truncate group-open:hidden">
-            {latest.body}
+    <div className="rounded-lg border border-line border-dashed px-3 py-2">
+      <details className="peer">
+        <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 text-ink-muted">
+          <span>
+            <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
+            posted{" "}
+            {comments.length === 1
+              ? "a progress update"
+              : `${comments.length} progress updates`}
           </span>
-        )}
-      </summary>
-      <ol className="mt-2 grid gap-2">
-        {comments.map((comment) => (
-          <li key={comment.id}>
-            <CommentCard comment={comment} names={names} />
-          </li>
-        ))}
-      </ol>
-    </details>
+          <ShortWhen at={latest.createdAt} />
+        </summary>
+        <ol className="mt-2 grid gap-2">
+          {comments.map((comment) => (
+            <li key={comment.id}>
+              <CommentCard comment={comment} names={names} />
+            </li>
+          ))}
+        </ol>
+      </details>
+      {newest && (
+        <p className="w-0 min-w-full truncate text-ink-muted peer-open:hidden">
+          <Suspense fallback={null}>
+            <MarkdownExcerpt source={newest.body} />
+          </Suspense>
+        </p>
+      )}
+    </div>
   );
 }
 

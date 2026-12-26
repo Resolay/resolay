@@ -109,7 +109,7 @@ export function Total({ past, since }: Omit<StatusTotal, "statusId">) {
 }
 
 export type StatusNames = Names & {
-  statusType: (id: StatusId) => StatusType | undefined;
+  knownStatus: (id: StatusId) => string | undefined;
 };
 
 export function TimeInStatus(props: {
@@ -117,10 +117,8 @@ export function TimeInStatus(props: {
   names: StatusNames;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { status, statusType } = props.names;
-  const totals = statusTotals(props.timeline, (id) =>
-    JSON.stringify([status(id), statusType(id)]),
-  );
+  const { status, knownStatus } = props.names;
+  const totals = statusTotals(props.timeline, (id) => knownStatus(id) ?? id);
   return (
     <DetailDisclosure
       label="Time in status"

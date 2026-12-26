@@ -95,6 +95,10 @@ export const LoadedView = lazy(async () => ({
   default: (await import("./markdown-view.tsx")).MarkdownView,
 }));
 
+export const MarkdownExcerpt = lazy(async () => ({
+  default: (await import("./markdown-view.tsx")).MarkdownExcerpt,
+}));
+
 export function MarkdownEditor(props: MarkdownEditorProps) {
   return (
     <Suspense

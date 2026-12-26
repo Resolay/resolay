@@ -484,22 +484,15 @@ export function TaskPropertySummary({
   );
 }
 
-export function Holder({
+function Holder({
   id,
   row: { task, delegatedToMe },
-  presentation: { fields, holder } = {
-    fields: { fieldAssignee: true },
-    holder: "name",
-  },
+  presentation: { fields, holder },
   inRow = false,
 }: {
-  id?: string;
-  row: Pick<TaskRowData, "delegatedToMe"> & {
-    task: Pick<Task, "holderId" | "delegateId">;
-  };
-  presentation?: Pick<TaskPresentation, "holder"> & {
-    fields: Pick<Display, "fieldAssignee">;
-  };
+  id: string;
+  row: TaskRowData;
+  presentation: TaskPresentation;
   inRow?: boolean;
 }) {
   const actorName = useActorNames();
@@ -508,7 +501,7 @@ export function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "max-w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-32"}`}
       >
         <ClippedName
           label={
@@ -585,7 +578,7 @@ function HeldTime({
   row,
   presentation: { fields, holder },
   inRow = false,
-}: Pick<ItemProps, "row" | "presentation"> & { id: string; inRow?: boolean }) {
+}: Parameters<typeof Holder>[0]) {
   if (!fields.fieldAssignee || !fields.fieldTimeWithHolder) return null;
   if (inRow && holder === "name" && heldSince(row) === null)
     return (

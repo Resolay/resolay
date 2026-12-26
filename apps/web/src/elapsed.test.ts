@@ -56,13 +56,17 @@ test("the total of a status adds up every stay, also of a reopened task and of a
   expect(statusTotals([], (id) => id)).toEqual([]);
 });
 
-test("stays in statuses of the same kind add up in one total, also when the task is there now", () => {
+test("stays in statuses of the same kind add up in one total, also when the task is there now, and unknown ones stay apart", () => {
   const timeline = [
     change("2026-12-01T00:00:00.000Z", "backlog-of-one-team"),
     change("2026-12-07T00:00:00.000Z", "todo"),
     change("2026-12-08T00:00:00.000Z", "backlog-of-another-team"),
   ];
-  const totals = statusTotals(timeline, (id) => id.split("-")[0] ?? id);
+  const known = new Map([
+    ["backlog-of-one-team", "Backlog"],
+    ["backlog-of-another-team", "Backlog"],
+  ]);
+  const totals = statusTotals(timeline, (id) => known.get(id) ?? id);
   expect(totals.map(({ past, since }) => ({ past, since }))).toEqual([
     { past: 6 * day, since: "2026-12-08T00:00:00.000Z" },
     { past: day, since: null },

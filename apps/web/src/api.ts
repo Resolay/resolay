@@ -384,9 +384,15 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
 export function subTasksQuery(parent: TaskDetail["identifier"]) {
   return queryOptions({
     queryKey: ["tasks", parent, "sub-tasks"],
-    queryFn: keepingNewerShownTasks(({ signal }) =>
-      api.requestAll(listTasksRoute, { query: { parent, limit: 200 }, signal }),
-    ),
+    queryFn: keepingNewerShownTasks(async ({ signal }) => {
+      const lists = (["false", "true"] as const).map((archived) =>
+        api.requestAll(listTasksRoute, {
+          query: { parent, archived, limit: 200 },
+          signal,
+        }),
+      );
+      return uniqueById((await Promise.all(lists)).flat());
+    }),
   });
 }
 
