@@ -79,6 +79,11 @@ export function DueIcon({ due }: { due: Due }) {
   return <LineIcon className="size-3.5" d={dueShapes[due]} />;
 }
 
+export function BlockedIcon() {
+  const d = "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5zM5.5 8h5";
+  return <LineIcon className="size-3.5" d={d} />;
+}
+
 const verdictShapes = {
   good: "M3.5 8.5l3 3 6-6.5",
   bad: "M4.5 4.5l7 7m0-7l-7 7",
