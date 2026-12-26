@@ -241,7 +241,9 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
   await page.reload();
   await expect(property(page, "Labels")).toBeVisible();
   await runCommand(page, "Change labels…");
-  await expect(focusedItem(page)).toHaveText("Rust");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Rust" }),
+  ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(property(page, "Labels")).toBeFocused();
 

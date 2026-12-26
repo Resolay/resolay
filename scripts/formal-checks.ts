@@ -207,6 +207,10 @@ export const inventory = {
       "titlesAreSavedInTheOrderTyped",
     ],
   },
+  "label-writes": {
+    actions: ["chooseLabel", "saveLabel"],
+    invariants: ["savedLabelsFollowChoices"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -649,6 +653,10 @@ export const checks = {
     inventory: inventory["sub-task-queue"],
     minimumStates: 400,
     singleWorker: true,
+  },
+  "formal/label-writes.tla.ts": {
+    inventory: inventory["label-writes"],
+    minimumStates: 10,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1286,6 +1294,12 @@ export const checks = {
     "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
     valueIs("made", 1, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
+    "label-writes",
+    "savedLabelsFollowChoices",
+    "chooseLabel(*) chooseLabel(*) saveLabel saveLabel",
+    valueIs("version", 1),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
