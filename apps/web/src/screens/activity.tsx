@@ -19,7 +19,6 @@ import {
   groupByDay,
   kindLabels,
   kindsOf,
-  relativeActivityTime,
 } from "../activity.ts";
 import { activityQuery, actorsQuery, meQuery } from "../api.ts";
 import { serverName } from "../inbox.ts";
@@ -36,7 +35,7 @@ import {
   menuItem,
 } from "../ui/menu.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
-import { shownTime } from "../ui/when.tsx";
+import { ShortWhen } from "../ui/when.tsx";
 
 const taskLinkId = (entryId: string) => `activity-task-${entryId}`;
 
@@ -166,7 +165,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
                 className="divide-y divide-line rounded-lg border border-line bg-surface"
               >
                 {entries.map((entry) => (
-                  <ActivityRow key={entry.id} entry={entry} now={now} />
+                  <ActivityRow key={entry.id} entry={entry} />
                 ))}
               </ul>
             </section>
@@ -337,7 +336,7 @@ function TeamFilter({
   );
 }
 
-function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
+function ActivityRow({ entry }: { entry: ActivityEntry }) {
   const { actor, task } = entry;
   const actorName = actor.kind === "system" ? serverName : actor.name;
   const note = entry.kind === "comment" ? undefined : entry.handoff?.excerpt;
@@ -375,13 +374,7 @@ function ActivityRow({ entry, now }: { entry: ActivityEntry; now: Date }) {
               );
             })}
           </p>
-          <time
-            dateTime={entry.at}
-            title={shownTime(entry.at)}
-            className="shrink-0 text-ink-muted text-xs"
-          >
-            {relativeActivityTime(entry.at, now)}
-          </time>
+          <ShortWhen at={entry.at} />
         </div>
         <Link
           id={taskLinkId(entry.id)}

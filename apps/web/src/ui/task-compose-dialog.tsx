@@ -268,6 +268,7 @@ export function TaskComposeDialog({
   }
 
   const edit: Edit = (patch) => {
+    if (create.isPending) return;
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
     setDraft((current) => ({ ...current, ...patch }));
@@ -275,6 +276,7 @@ export function TaskComposeDialog({
   };
 
   function chooseProject(projectId: ProjectId | null) {
+    if (create.isPending) return;
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
@@ -438,6 +440,7 @@ export function TaskComposeDialog({
             <TextField
               label="Title"
               value={draft.title}
+              readOnly={create.isPending}
               onChange={(event) => edit({ title: event.target.value })}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !composing(event.nativeEvent)) {
@@ -456,6 +459,7 @@ export function TaskComposeDialog({
                 <DescriptionEditor
                   mentions={noMentions}
                   draft={draft}
+                  readOnly={create.isPending}
                   error={problems.description}
                   edit={edit}
                 />
@@ -464,6 +468,7 @@ export function TaskComposeDialog({
                   key={project.id}
                   project={project}
                   draft={draft}
+                  readOnly={create.isPending}
                   error={problems.description}
                   edit={edit}
                 />
@@ -517,6 +522,7 @@ export function TaskComposeDialog({
               Due date
               <input
                 type="date"
+                readOnly={create.isPending}
                 value={draft.dueOn ?? ""}
                 onChange={(event) =>
                   edit({ dueOn: event.target.value || null })
@@ -623,6 +629,7 @@ function ProjectDescription({
 }: {
   project: Project;
   draft: ComposeDraft;
+  readOnly: boolean;
   error: string | undefined;
   edit: Edit;
 }) {
@@ -632,11 +639,13 @@ function ProjectDescription({
 function DescriptionEditor({
   mentions,
   draft,
+  readOnly,
   error,
   edit,
 }: {
   mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
   draft: ComposeDraft;
+  readOnly: boolean;
   error: string | undefined;
   edit: Edit;
 }) {
@@ -645,6 +654,7 @@ function DescriptionEditor({
       label="Description"
       placeholder="Add description…"
       defaultValue={draft.description}
+      readOnly={readOnly}
       mentions={mentions}
       error={error}
       onChange={(description) => edit({ description })}

@@ -1482,6 +1482,14 @@ function sortKeyOf(
         keyOf: (row) => (row.priority === 0 ? 5 : row.priority),
         param: (key) => sql`${key}::integer`,
       };
+    case "priorityDueOn":
+      return {
+        expression: sql`((CASE WHEN ${task.priority} = 0 THEN '5' ELSE ${task.priority}::text END) || CASE WHEN ${task.dueOn} IS NULL THEN '1' ELSE '0' || to_char(${task.dueOn}::timestamp, 'YYYY-MM-DD') END) COLLATE "C"`,
+        cursorKey: z.string().regex(/^[1-5](?:1|0\d{4}-\d{2}-\d{2})$/),
+        keyOf: (row) =>
+          `${row.priority === 0 ? 5 : row.priority}${row.dueOn === null ? "1" : `0${row.dueOn}`}`,
+        param: (key) => sql`${key}::text COLLATE "C"`,
+      };
     case "myActivityAt":
       return (
         activity && instantKey(sql`${activity.at}`, (row) => row.myActivityAt)

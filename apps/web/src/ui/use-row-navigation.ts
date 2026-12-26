@@ -26,13 +26,29 @@ function rowsAround(
   return Array.from(region?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
 }
 
+function cardBeside(from: HTMLElement, key: string): HTMLElement {
+  const column = from.closest("[data-row-column]");
+  const columns = Array.from(column?.parentElement?.children ?? []);
+  if (key === "ArrowLeft") columns.reverse();
+  const cards = columns
+    .slice(columns.indexOf(column as Element) + 1)
+    .map((each) => [...each.querySelectorAll<HTMLElement>("[data-row]")])
+    .find((each) => each.length > 0) ?? [from];
+  const { top } = from.getBoundingClientRect();
+  const away = (card: Element) =>
+    Math.abs(card.getBoundingClientRect().top - top);
+  return cards.reduce((near, card) => (away(card) < away(near) ? card : near));
+}
+
 export function useRowNavigation<List extends HTMLElement>(
   scope: RowScope = "list",
 ) {
   const listRef = useRef<List>(null);
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      const step = steps[event.key];
+      const sideways =
+        scope === "column" && /^Arrow(Left|Right)$/.test(event.key);
+      const step = sideways ? 1 : steps[event.key];
       const arrow = event.key.startsWith("Arrow");
       if (
         step === undefined ||
@@ -42,6 +58,7 @@ export function useRowNavigation<List extends HTMLElement>(
         event.ctrlKey ||
         event.altKey ||
         insideKeyOwner(event.target) ||
+        listRef.current?.querySelector("[data-dragging]") ||
         (!arrow && !singleKeyShortcutsOn())
       ) {
         return;
@@ -58,10 +75,15 @@ export function useRowNavigation<List extends HTMLElement>(
         current === -1
           ? 0
           : Math.min(Math.max(current + step, 0), rows.length - 1);
-      const row = rows[next];
+      const row =
+        sideways && focused ? cardBeside(focused, event.key) : rows[next];
       if (!row) return;
       event.preventDefault();
       row.focus();
+      if (sideways)
+        row
+          .closest("li")
+          ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

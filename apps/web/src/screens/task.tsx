@@ -42,7 +42,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   actorsQuery,
   agentsQuery,
@@ -111,10 +111,12 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
+import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
-import { When } from "../ui/when.tsx";
+import { ShortWhen } from "../ui/when.tsx";
 import { CommentThread } from "./comment-thread.tsx";
+import { OpenedNotification } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
@@ -298,9 +300,14 @@ function TaskDetailView({
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
   useComposeProject(project.id);
+  const narrow = useNarrow();
+  const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-10">
       <TaskHeader task={task} project={project} branchCopy={branchCopy} />
+      {narrow && (
+        <div ref={setUnderTitle} className="-mx-2 -my-4 flex flex-wrap" />
+      )}
       <div className="min-w-0 lg:col-start-1 lg:row-start-2">
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
@@ -308,7 +315,12 @@ function TaskDetailView({
         <TaskRelations task={task} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
-        <Properties task={task} project={project} mentions={mentions} />
+        <Properties
+          task={task}
+          project={project}
+          mentions={mentions}
+          underTitle={underTitle}
+        />
         <PullRequests task={task} />
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
@@ -386,6 +398,7 @@ function TaskHeader({
         </div>
       )}
       <ErrorAlert error={archive.error} />
+      <OpenedNotification taskId={task.id} />
     </header>
   );
 }
@@ -396,14 +409,19 @@ function Properties({
   task,
   project,
   mentions,
+  underTitle,
 }: {
   task: TaskDetail;
   project: Project;
   mentions: MentionSource;
+  underTitle: HTMLElement | null;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project);
+  const above = useTaskWrite(task, project);
+  const titled = underTitle ? above : write;
   const pickerState = (name: Picker) => ({
     open: picker === name,
     onOpenChange: (open: boolean) => {
@@ -426,9 +444,10 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const take = () => write.mutate(() => ({ assigneeId: me.id }));
+  const take = () => titled.mutate(() => ({ assigneeId: me.id }));
   const openPicker = (name: Picker) => {
-    flushSync(() => setExpanded(true));
+    const moved = ["status", "priority", "assignee"].includes(name);
+    if (!underTitle || !moved) flushSync(() => setExpanded(true));
     document
       .querySelector(`[data-property^="${name}" i]`)
       ?.scrollIntoView({ block: "nearest" });
@@ -469,7 +488,7 @@ function Properties({
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
       error={write.error}
     >
-      <Property label="Status">
+      <Property label="Status" underTitle={underTitle}>
         <Menu {...pickerState("status")}>
           <MenuTrigger
             className={pickerTrigger}
@@ -482,12 +501,12 @@ function Properties({
             <StatusChoices
               statuses={statuses}
               current={task.statusId}
-              onChoose={(statusId) => write.mutate(() => ({ statusId }))}
+              onChoose={(statusId) => titled.mutate(() => ({ statusId }))}
             />
           </MenuContent>
         </Menu>
       </Property>
-      <Property label="Priority">
+      <Property label="Priority" underTitle={underTitle}>
         <Menu {...pickerState("priority")}>
           <MenuTrigger
             className={pickerTrigger}
@@ -499,7 +518,7 @@ function Properties({
           <MenuContent align="start">
             <PriorityChoices
               current={task.priority}
-              onChoose={(priority) => write.mutate(() => ({ priority }))}
+              onChoose={(priority) => titled.mutate(() => ({ priority }))}
             />
           </MenuContent>
         </Menu>
@@ -508,11 +527,18 @@ function Properties({
         <DueDateField
           dueOn={task.dueOn}
           {...pickerState("due")}
-          onChange={(dueOn) => write.mutate(() => ({ dueOn }))}
+          onChange={(dueOn, base) =>
+            write.mutate((seen) => {
+              if (![base, dueOn, lastDueOn.current].includes(seen.dueOn))
+                throw new Error("The due date changed while you were editing.");
+              lastDueOn.current = dueOn;
+              return { dueOn };
+            })
+          }
         />
         {dueProblem && <p className="text-xs text-danger">{dueProblem}</p>}
       </Property>
-      <Property label="Assignee">
+      <Property label="Assignee" underTitle={underTitle}>
         <Menu {...pickerState("assignee")}>
           <MenuTrigger
             className={pickerTrigger}
@@ -536,11 +562,13 @@ function Properties({
               current={task.assigneeId}
               emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
+              onChoose={(assigneeId) => titled.mutate(() => ({ assigneeId }))}
             />
           </MenuContent>
         </Menu>
       </Property>
+      {underTitle &&
+        createPortal(<ErrorAlert error={above.error} />, underTitle)}
       <Property label="Delegate">
         <div className="flex items-center gap-1">
           <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
@@ -598,9 +626,10 @@ function DueDateField({
   dueOn: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChange: (dueOn: string | null) => void;
+  onChange: (dueOn: string | null, base: string | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const [base, setBase] = useState(dueOn);
   const shown =
     dueOn === null ? "No due date" : shortDay(dueOn, calendarDay(new Date()));
   if (open) {
@@ -611,18 +640,19 @@ function DueDateField({
         aria-label="Due date"
         className={pickerTrigger}
         defaultValue={dueOn ?? ""}
+        onFocus={() => setBase(dueOn)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== "Escape") return;
           event.preventDefault();
           const input = event.currentTarget;
-          if (event.key === "Escape") input.value = input.defaultValue;
+          if (event.key === "Escape") input.value = base ?? "";
           flushSync(() => input.blur());
           trigger.current?.focus();
         }}
         onBlur={({ currentTarget: input }) => {
           onOpenChange(false);
-          if (!input.validity.badInput && input.value !== input.defaultValue)
-            onChange(input.value || null);
+          if (!input.validity.badInput && input.value !== (base ?? ""))
+            onChange(input.value || null, base);
         }}
       />
     );
@@ -645,7 +675,7 @@ function DueDateField({
           className="hit-area shrink-0 px-2"
           onClick={() => {
             trigger.current?.focus();
-            onChange(null);
+            onChange(null, dueOn);
           }}
         >
           ×
@@ -1095,6 +1125,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!event.currentTarget.querySelector('[role="textbox"]')) return;
           if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
@@ -1238,7 +1269,7 @@ function ChangeLine({
           </>
         )}
       </span>{" "}
-      <When at={item.change.createdAt} />
+      <ShortWhen at={item.change.createdAt} />
     </p>
   );
 }
@@ -1381,7 +1412,7 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
               <p>
                 <span className="font-medium">{nameOf(actor.id)}</span>{" "}
                 <code className="font-mono text-xs">{type}</code>{" "}
-                <When at={occurredAt} />
+                <ShortWhen at={occurredAt} />
               </p>
               <p>
                 {connection.clientName}
@@ -1486,7 +1517,7 @@ export function CommentCard({
   const head = (
     <p className="flex flex-wrap items-baseline gap-x-2">
       <span className="font-medium">{names.actor(comment.authorId)}</span>
-      <When at={comment.createdAt} />
+      <ShortWhen at={comment.createdAt} />
       {live && comment.editedAt ? (
         <span className="text-xs text-ink-muted">Edited</span>
       ) : null}
@@ -1656,7 +1687,7 @@ function ProgressRun({
             ? "a progress update"
             : `${comments.length} progress updates`}
         </span>
-        <When at={latest.createdAt} />
+        <ShortWhen at={latest.createdAt} />
       </summary>
       <ol className="mt-2 grid gap-2">
         {comments.map((comment) => (
@@ -1783,6 +1814,19 @@ export function CommentForm({
           },
         ],
   );
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    let before = Number.POSITIVE_INFINITY;
+    const page = new ResizeObserver(() => {
+      const offset = (form.current?.getBoundingClientRect().top ?? 0) + scrollY;
+      const typing = form.current?.contains(document.activeElement);
+      if (typing && scrollY === 0 && before < innerHeight)
+        scrollBy(0, offset - before);
+      before = offset;
+    });
+    page.observe(document.body);
+    return () => page.disconnect();
+  }, []);
   const online = useOnline();
   const forgetOfflineFailure = useEffectEvent(() => {
     if (comment.error?.message === offlineMessage) comment.reset();
@@ -1796,6 +1840,7 @@ export function CommentForm({
   };
   return (
     <form
+      ref={form}
       className={reply ? "grid gap-2" : "mt-6 grid gap-2"}
       onSubmit={(event) => {
         event.preventDefault();
