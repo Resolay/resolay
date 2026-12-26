@@ -7,12 +7,18 @@ import {
   fanOut,
   maxAttempts,
   sendDue,
+  startDue,
 } from "../src/events/dispatcher.ts";
 import { seal } from "../src/secret-box.ts";
 import { dispatcherFor, secretKey, send } from "./client.ts";
 import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
-import { settledBeforeTeardown } from "./held-locks.ts";
+import {
+  heldTransaction,
+  raceOfThisTest,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { type Receiver, type Reply, startReceiver } from "./receiver.ts";
 import { newTask, person, projectWithStatuses } from "./task-fixtures.ts";
 
@@ -230,6 +236,66 @@ describe("a chat channel gets its messages in order", () => {
         "connected",
         "Task 2",
       ]);
+    },
+  );
+
+  test.each([
+    { first: "a notification", table: "chat_delivery", sent: "Task 1" },
+    { first: "a test message", table: "chat_ping", sent: "connected" },
+  ])(
+    "while one worker is claiming $first, another worker claims nothing for that channel",
+    async ({ table, sent }) => {
+      const { workspace, channel, create, ping } = await team();
+      const receiver = await startReceiver();
+      const id = await channel(receiver.url);
+      await create("Task 1");
+      await create("Task 2");
+      await fanOut(dispatcherFor(workspace).db);
+      if (table === "chat_ping") await ping(id);
+      await workspace.pool.query(`
+        CREATE TABLE claim_gate ();
+        CREATE FUNCTION wait_at_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          LOCK TABLE claim_gate IN SHARE MODE;
+          RETURN NULL;
+        END $$;
+        CREATE TRIGGER wait_at_gate BEFORE UPDATE ON ${table}
+          FOR EACH STATEMENT EXECUTE FUNCTION wait_at_gate()`);
+      const gate = await heldTransaction(workspace);
+      await gate.query("LOCK TABLE claim_gate");
+      const answer = Promise.withResolvers<void>();
+      raceOfThisTest().barriers.push(answer.resolve);
+      receiver.respondWith([
+        { status: 204, beforeReplying: () => answer.promise },
+      ]);
+      const claim = () => {
+        const claimed = startDue(
+          dispatcherFor(workspace),
+          new Map(),
+          settledBeforeTeardown,
+        );
+        settledBeforeTeardown(claimed);
+        return claimed;
+      };
+      const earlier = claim();
+      await untilWaitingOnALock(workspace, {
+        waiters: [earlier],
+        blockedBy: gate.pid,
+      });
+      if (table === "chat_delivery") await ping(id);
+      const later = claim();
+      await Promise.race([
+        receiver.waitFor(1),
+        untilWaitingOnALock(workspace, {
+          waiters: [earlier, later],
+          atLeast: 3,
+        }),
+      ]);
+      await gate.end("COMMIT");
+      const claimed = await Promise.all([earlier, later]);
+      expect(claimed.toSorted()).toEqual([0, 1]);
+      await receiver.waitFor(1);
+      expect(lines(receiver)).toEqual([sent]);
     },
   );
 
