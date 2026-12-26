@@ -50,7 +50,6 @@ import {
   emptyDraft,
   firstProblem,
   forgetComposeDraft,
-  hasContent,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -96,12 +95,12 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const typed = hasContent(kept);
-  const last = typed ? kept.projectId : lastTeam(userId);
+  const isKept = kept !== emptyDraft;
+  const last = isKept ? kept.projectId : lastTeam(userId);
   const wanted = context?.projectId ?? last;
   const project =
     projects.find(({ id }) => id === wanted) ??
-    projects.find((a) => !typed && a.myRole && a.visibility === "public");
+    projects.find((a) => !isKept && a.myRole && a.visibility === "public");
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
@@ -110,7 +109,7 @@ function openingDraft(
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
-  return kept === emptyDraft ? { ...draft, start: context?.start } : draft;
+  return isKept ? draft : { ...draft, start: context?.start };
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -138,7 +137,7 @@ export function TaskComposeDialog({
   const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
-  const [edited, setEdited] = useState(keptComposeDraft(me.id) !== emptyDraft);
+  const [edited, setEdited] = useState(false);
   const [partDate, setPartDate] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
@@ -593,7 +592,7 @@ export function TaskComposeDialog({
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">
-          {edited ? (
+          {edited || keptComposeDraft(me.id) !== emptyDraft ? (
             <Button
               variant="ghost"
               disabled={create.isPending}

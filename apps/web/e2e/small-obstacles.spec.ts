@@ -519,3 +519,90 @@ test("Esc after F returns to the Filter button when the row is gone", async ({
     page.getByRole("button", { name: "Filter", exact: true }),
   ).toBeFocused();
 });
+
+async function twoTeams() {
+  const first = await team();
+  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const second = await first.api.request(createProjectRoute, {
+    body: { key: `T${tag}`, name: `Press ${tag}` },
+  });
+  await first.api.request(setProjectMemberRoute, {
+    params: { key: second.key, actorId: first.me.user.id },
+    body: { role: "member" },
+  });
+  return { ...first, second };
+}
+
+async function visit(page: Page, name: string) {
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name })
+    .click();
+  await expect(
+    page.getByRole("heading", { level: 1, name, exact: true }),
+  ).toBeVisible();
+}
+
+test("a draft with only an assignee keeps its team and assignee when New task opens elsewhere and closes without an edit", async ({
+  page,
+}) => {
+  const { project, second, me, other } = await twoTeams();
+  await signIn(page, me.credentials);
+  const dialog = composer(page);
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  };
+  await visit(page, second.name);
+  await page.keyboard.press("c");
+  await dialog.getByLabel("Title").fill("Oil the press");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+
+  await visit(page, project.name);
+  await page.keyboard.press("c");
+  const assignee = propertyChip(dialog, "Assignee");
+  await chooseFromChip(assignee, other.user.displayName);
+  await close();
+  for (const place of ["Inbox", project.name]) {
+    await visit(page, place);
+    await page.keyboard.press("c");
+    await expect(dialog.getByLabel("Team")).toHaveValue(project.id);
+    await expect(assignee).toHaveAccessibleName(
+      `Assignee: ${other.user.displayName}`,
+    );
+    await expect(dialog.getByRole("button", { name: "Discard" })).toBeVisible();
+    await close();
+  }
+});
+
+test("a draft with only a label keeps it when New task opens in another team and closes without an edit", async ({
+  page,
+}) => {
+  const { api, project, second, me } = await twoTeams();
+  await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Bug", color: "#cc2222" },
+  });
+  await signIn(page, me.credentials);
+  const dialog = composer(page);
+  const labels = dialog.getByRole("button", { name: /^Labels/ });
+  await visit(page, project.name);
+  await page.keyboard.press("c");
+  await labels.click();
+  await page.getByRole("menuitemcheckbox", { name: "Bug" }).click();
+  await page.keyboard.press("Escape");
+  await expect(labels).toHaveAccessibleName("Labels: Bug");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await visit(page, second.name);
+  await page.keyboard.press("c");
+  await expect(dialog.getByLabel("Team")).toHaveValue(second.id);
+  await expect(labels).toHaveAccessibleName("Labels");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await visit(page, project.name);
+  await page.keyboard.press("c");
+  await expect(labels).toHaveAccessibleName("Labels: Bug");
+});

@@ -62,13 +62,6 @@ export function forgetComposeDraft(): void {
   keptDraft = undefined;
 }
 
-export function hasContent(draft: ComposeDraft): boolean {
-  return (
-    draft.labelIds.length > 0 ||
-    `${draft.title}${draft.description}${draft.dueOn ?? ""}`.trim() !== ""
-  );
-}
-
 export function inProject(
   draft: ComposeDraft,
   projectId: ProjectId | null,
