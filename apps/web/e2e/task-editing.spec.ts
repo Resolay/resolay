@@ -167,6 +167,64 @@ test("a title typed just before Back is saved", async ({ page }) => {
 
 const notSaved = "Not saved yet. It is saved when you are back online.";
 
+test("a title stays editable during a save and sends the rest when it finishes", async ({
+  page,
+}) => {
+  const { reader, task } = await openedTask(page, "Check the order");
+  const first = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") sent.push(request.postDataJSON().title);
+  });
+  const title = titleField(page);
+  await title.fill("Check delivery");
+  await title.press("Enter");
+  await first.arrived;
+  try {
+    await title.press("Escape");
+    await expect(title).toHaveValue("Check delivery");
+    await title.press("End");
+    await page.keyboard.type(" before Friday");
+    await expect(title).toHaveValue("Check delivery before Friday");
+  } finally {
+    first.release();
+  }
+  await expect
+    .poll(async () => (await storedTask(reader, task)).title)
+    .toBe("Check delivery before Friday");
+  expect(sent).toEqual(["Check delivery", "Check delivery before Friday"]);
+});
+
+test("reloading with only an offline title warns before leaving", async ({
+  page,
+  context,
+}) => {
+  const { reader, task } = await openedTask(page, "Sort the labels");
+  await titleField(page).click();
+  await context.setOffline(true);
+  await titleField(page).fill("Sort the return labels");
+  await titleField(page).press("Enter");
+  await expect(page.getByRole("alert")).toHaveText(notSaved);
+  const leaving = Promise.race([
+    page.waitForEvent("dialog"),
+    page.waitForEvent("framenavigated").then(() => null),
+  ]);
+  void page.evaluate(() => location.reload()).catch(() => {});
+  const warning = await leaving;
+  expect(warning?.type()).toBe("beforeunload");
+  await warning?.dismiss();
+  await expect(titleField(page)).toHaveValue("Sort the return labels");
+  await context.setOffline(false);
+  await expect
+    .poll(async () => (await storedTask(reader, task)).title)
+    .toBe("Sort the return labels");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 const descriptionField = (page: Page) =>
   page.getByRole("textbox", { name: "Description" });
 
@@ -489,29 +547,6 @@ test("Archive task takes the task out of lists, its page still opens and says th
   await expect(notice).toBeVisible();
   await chooseFrom(page, "Task actions", "Restore task");
   await expect(notice).toHaveCount(0);
-});
-
-test("while a title is being saved the field takes no other text and Escape does not take the title back", async ({
-  page,
-}) => {
-  const { reader, task } = await openedTask(page, "Sow peas");
-  const title = titleField(page);
-  const save = await holdFirst(
-    page,
-    "PATCH",
-    `**/api/v1/tasks/${task.identifier}`,
-  );
-  await title.fill("Sow early peas");
-  await title.press("Enter");
-  await save.arrived;
-  await title.focus();
-  await expect(title).not.toBeEditable();
-  await title.press("Escape");
-  await expect(title).toHaveValue("Sow early peas");
-  save.release();
-  await expect(title).toBeEditable();
-  await expect(title).toHaveValue("Sow early peas");
-  expect((await storedTask(reader, task)).title).toBe("Sow early peas");
 });
 
 test("a saved title can be edited again while the lists are still being read", async ({

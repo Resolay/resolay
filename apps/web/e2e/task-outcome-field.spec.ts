@@ -367,17 +367,13 @@ test("compose waits to create during a team switch and omits the incompatible pr
     await expect(teamSelect).toHaveValue(other.id);
     await expect(project).toHaveValue("");
     await expect(create).toBeDisabled();
-    await dialog
-      .locator("form")
-      .evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await title.press("Control+Enter");
+    expect(writes).toHaveLength(0);
   } finally {
     lookup.release();
   }
   expect((await settled).status()).toBe(200);
-  await expect(create).toBeEnabled();
-  const created = answered(page, "POST", /\/api\/v1\/tasks$/);
-  await create.click();
-  expect((await created).status()).toBe(201);
+  await expect(dialog).toBeHidden();
   await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Task for the destination team" }),
@@ -572,84 +568,80 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
 test.describe("Compose lookup failures", () => {
   test.use({ serviceWorkers: "block" });
 
-  for (const lookupName of ["projects", "statuses", "members"] as const) {
-    test(`Enter waits for an explicit create after the ${lookupName} lookup settles`, async ({
-      page,
-    }) => {
-      const { team } = await setup();
-      await signIn(page, admin);
+  test("a keyboard submission waits for team options, creates once, and keeps a draft when loading fails", async ({
+    page,
+  }) => {
+    const { team } = await setup();
+    await signIn(page, admin);
+    const posts: unknown[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/api/v1/tasks"
+      )
+        posts.push(request.postDataJSON());
+    });
+    for (const [lookupName, key, fails] of [
+      ["projects", "Enter", false],
+      ["statuses", "Control+Enter", false],
+      ["members", "Enter", false],
+      ["projects", "Control+Enter", true],
+    ] as const) {
       await page.goto("/my-tasks/assigned");
       const matches =
         lookupName === "projects"
           ? projectsFor(team.key)
           : (url: URL) =>
               url.pathname === `/api/v1/projects/${team.key}/${lookupName}`;
-      const lookup = await holdRequest(page, matches);
-      const settled = page.waitForResponse(
-        (response) =>
-          response.request().method() === "GET" &&
-          matches(new URL(response.url())),
-      );
-      const posts: unknown[] = [];
-      page.on("request", (request) => {
-        if (
-          request.method() === "POST" &&
-          new URL(request.url()).pathname === "/api/v1/tasks"
-        )
-          posts.push(request.postDataJSON());
+      const requested = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route(matches, async (route) => {
+        requested.resolve();
+        await release.promise;
+        if (fails) await route.fulfill({ status: 503, body: "Unavailable" });
+        else await route.fallback();
       });
+      const previous = posts.length;
+      const titleText = `Create after ${lookupName}`;
       await page.getByRole("button", { name: "Create new task" }).click();
       const dialog = page.getByRole("dialog", { name: "New task" });
-      const create = dialog.getByRole("button", { name: "Create task" });
-      const message = dialog.getByRole("status").filter({
-        hasText: "Loading team options. Create is available when they finish.",
-      });
+      const title = dialog.getByRole("textbox", { name: "Title" });
       try {
         await dialog
           .getByRole("combobox", { name: "Team" })
           .selectOption(team.id);
-        await lookup.requested;
-        await dialog
-          .getByRole("textbox", { name: "Title" })
-          .fill("Create after lookup");
-        await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
-        await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
-        expect(posts).toHaveLength(0);
-        await expect(create).toBeDisabled();
-        await expect(message).toBeVisible();
-        await expect(create).toHaveAccessibleDescription(
-          "Loading team options. Create is available when they finish.",
-        );
+        await requested.promise;
+        await title.fill(titleText);
+        await title.press(key);
+        await title.press(key);
+        await page.keyboard.type(" next");
+        await expect.soft(title).toHaveValue(titleText);
+        expect(posts).toHaveLength(previous);
       } finally {
-        lookup.release();
+        release.resolve();
       }
-      expect((await settled).status()).toBe(200);
-      await expect(create).toBeEnabled();
-      await expect(message).toHaveCount(0);
-      expect(posts).toHaveLength(0);
-      await dialog
-        .getByRole("textbox", { name: "Title" })
-        .fill("Create after lookup, again");
-      const created = answered(page, "POST", /\/api\/v1\/tasks$/);
-      await dialog.getByRole("textbox", { name: "Title" }).press("Enter");
-      const response = await created;
-      expect(response.status()).toBe(201);
-      expect(posts).toEqual([
-        {
-          projectId: team.id,
-          title: "Create after lookup, again",
-          description: "",
-          priority: 0,
-        },
-      ]);
-      const { task } = await response.json();
-      await page.getByRole("link", { name: "Open", exact: true }).click();
-      await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
-      await expect(
-        page.getByRole("heading", { name: "Create after lookup, again" }),
-      ).toBeVisible();
-    });
-  }
+      if (fails) {
+        await expect(dialog.getByText("Couldn't load options.")).toBeVisible();
+        await expect(title).toBeEditable();
+        await expect(title).toHaveValue(titleText);
+        expect(posts).toHaveLength(previous);
+      } else {
+        await expect(dialog).toBeHidden();
+        await expect(
+          page.getByRole("link", { name: "Open", exact: true }),
+        ).toBeVisible();
+        expect(posts.slice(previous)).toEqual([
+          {
+            projectId: team.id,
+            title: titleText,
+            description: "",
+            priority: 0,
+          },
+        ]);
+      }
+      await page.unroute(matches);
+    }
+  });
 
   test("compose retains an assignee when the members refresh fails", async ({
     page,
@@ -1154,9 +1146,6 @@ test.describe("Requests held during task edits", () => {
       ).toBeEnabled();
       await expect(teamSelect).toHaveValue(other.id);
       await expect(create).toBeDisabled();
-      await dialog
-        .locator("form")
-        .evaluate((form: HTMLFormElement) => form.requestSubmit());
     } finally {
       lookup.release();
     }

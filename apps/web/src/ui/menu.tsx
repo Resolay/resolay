@@ -16,6 +16,12 @@ export function MenuContent({
       <DropdownMenu.Content
         sideOffset={4}
         className={`${menuSurface} ${className}`}
+        onFocus={(event) => {
+          const menu = event.currentTarget;
+          if (event.target !== menu) return;
+          menu.querySelector<HTMLElement>("[aria-current]")?.focus();
+          if (document.activeElement !== menu) event.preventDefault();
+        }}
         {...props}
       />
     </DropdownMenu.Portal>

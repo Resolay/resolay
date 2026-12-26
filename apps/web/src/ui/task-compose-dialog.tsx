@@ -22,6 +22,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -136,6 +137,7 @@ export function TaskComposeDialog({
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const [partDate, setPartDate] = useState(false);
+  const [queued, setQueued] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -284,7 +286,7 @@ export function TaskComposeDialog({
     clearProblems(["labelIds"]);
   }
 
-  const create = useMutation({
+  const write = useMutation({
     mutationFn: (body: CreateTask) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
@@ -321,28 +323,37 @@ export function TaskComposeDialog({
       showProblems(refusedFields(error));
     },
   });
+  const create = { ...write, isPending: write.isPending || queued };
   const unplacedError =
     create.error !== null && firstProblem(refusedFields(create.error)) === null
       ? create.error
       : null;
   const submissionPending =
-    create.isPending ||
+    write.isPending ||
     checkingOutcomes ||
     checkingAssignee ||
     actorsFailed ||
+    teamLabels?.isPending ||
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
-    !create.isPending &&
+    !write.isPending &&
     (checkingOutcomes ||
       checkingActors ||
+      teamLabels?.isPending ||
       members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
 
+  useLayoutEffect(() => {
+    if (!queued || loadingTeamOptions) return;
+    setQueued(false);
+    if (!teamLabels?.isError && !outcomes.isError)
+      formRef.current?.requestSubmit();
+  }, [queued, loadingTeamOptions, teamLabels?.isError, outcomes.isError]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending || !session?.isCurrent() || submissionPending) return;
+    if (write.isPending || !session?.isCurrent()) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -352,6 +363,7 @@ export function TaskComposeDialog({
       formRef.current?.querySelector<HTMLInputElement>("[type=date]");
     setPartDate(date?.validity.badInput === true);
     if (date?.validity.badInput) return date.focus();
+    if (submissionPending) return setQueued(Boolean(loadingTeamOptions));
     setProblems({});
     create.mutate(
       createBody(

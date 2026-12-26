@@ -13,6 +13,9 @@ import { useTaskWrite } from "./task.tsx";
 type Draft = { text: string; base: string; saving?: true; error?: Error };
 
 const drafts = new Map<TaskId, Draft>();
+window.addEventListener("beforeunload", (event) => {
+  if (drafts.size) event.preventDefault();
+});
 const watchers = new Set<() => void>();
 const watch = (changed: () => void) => {
   watchers.add(changed);
@@ -38,9 +41,9 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   ]);
   const save = async (base: string) => {
     if (drafts.get(id)?.saving) return;
-    const text = shown.trim();
-    if (text === "" || text === title) return keep(id, null);
-    keep(id, { text, base, saving: true });
+    const text = (drafts.get(id)?.text ?? "").trim();
+    if (text === "" || text === base) return keep(id, null);
+    keep(id, { text: drafts.get(id)?.text ?? text, base, saving: true });
     const send = () =>
       mutateAsync((seen) => {
         if (![base, text].includes(seen.title))
@@ -53,12 +56,16 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         await queryClient.fetchQuery(taskQuery(task.identifier));
         await send();
       });
-      notifyManager.schedule(() => keep(id, null));
+      notifyManager.schedule(() => {
+        const latest = drafts.get(id)?.text ?? text;
+        keep(id, latest === text ? null : { text: latest, base: text });
+        if (latest.trim() && latest.trim() !== text) void save(text);
+      });
     } catch (caught) {
       const error = resendWhenConnected(caught as Error, () => {
         if (drafts.get(id)?.error === error) void save(base);
       });
-      keep(id, { text, base, error });
+      keep(id, { text: drafts.get(id)?.text ?? text, base, error });
     }
   };
   const leave = () => {
@@ -79,10 +86,10 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           aria-label="Task title"
           className="resize-none overflow-hidden rounded-md outline-offset-2 hover:bg-hover focus:bg-hover"
           value={shown}
-          readOnly={draft?.saving}
           onChange={({ target }) => {
             const text = target.value.replace(/\s*\n\s*/g, " ");
-            keep(id, { base: draft?.base ?? title, text });
+            const { error: _error, ...current } = drafts.get(id) ?? {};
+            keep(id, { base: title, ...current, text });
           }}
           onBlur={leave}
           onKeyDown={(event) => {

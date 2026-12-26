@@ -35,6 +35,138 @@ async function openComposer(page: Page) {
   return dialog;
 }
 
+test("status and priority menus keep the current value on a second Enter", async ({
+  page,
+}) => {
+  const { api, project } = await newTeam();
+  const reader = await newReader(api, project);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const done = statuses.find(({ name }) => name === "Done");
+  if (!done) throw new Error("The team needs a Done status");
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Water the beds",
+      statusId: done.id,
+      priority: 4,
+    },
+  });
+  await signIn(page, reader.credentials);
+  const menu = page.getByRole("menu");
+  for (const path of [
+    `/tasks/${task.identifier}`,
+    `/teams/${project.key}?view=list`,
+    `/teams/${project.key}?view=board`,
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const link = page.getByRole("link", { name: task.identifier });
+    for (const [key, label] of [
+      ["s", "Done"],
+      ["p", "Low"],
+    ] as const) {
+      if (path.startsWith("/teams/")) await link.focus();
+      await page.keyboard.press(key);
+      await expect(
+        menu.getByRole("menuitem", { name: label, exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(menu).toBeHidden();
+    }
+    const stored = await api.request(getTaskRoute, {
+      params: { ref: task.id },
+      query: {},
+    });
+    expect(stored).toMatchObject({ statusId: done.id, priority: 4 });
+  }
+
+  const dialog = await openComposer(page);
+  for (const [field, label] of [
+    ["Status", "Done"],
+    ["Priority", "Low"],
+  ] as const) {
+    await dialog
+      .getByRole("button", { name: new RegExp(`^${field}:`) })
+      .press("Enter");
+    await menu
+      .getByRole("menuitem", { name: label, exact: true })
+      .press("Enter");
+    const chip = dialog.getByRole("button", { name: `${field}: ${label}` });
+    await chip.press("Enter");
+    await expect(
+      menu.getByRole("menuitem", { name: label, exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(chip).toBeVisible();
+  }
+});
+
+test("an unsent hand-off keeps its recipient and note together", async ({
+  page,
+}) => {
+  const { api, project } = await newTeam();
+  const reader = await newReader(api, project);
+  const first = await newReader(api, project);
+  const second = await newReader(api, project);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Move the planters",
+      assigneeId: reader.user.id,
+    },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const trigger = page.getByRole("button", { name: "Delegate to…" });
+  const dialog = page.getByRole("dialog", { name: "Delegate to…" });
+  const recipient = dialog.getByRole("combobox", { name: "Delegate" });
+  const note = dialog.getByRole("textbox", { name: "Hand-off note" });
+  await trigger.press("Enter");
+  await recipient.selectOption(first.user.id);
+  await note.fill("Check the roots");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await trigger.press("Enter");
+  await expect(note).toHaveText("Check the roots");
+  await expect(recipient).toHaveValue(first.user.id);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { delegateId: first.user.id },
+  });
+  await page.reload();
+  await trigger.press("Enter");
+  await expect(recipient).toHaveValue("");
+  await expect(
+    recipient.getByRole("option", { name: first.user.displayName }),
+  ).toHaveCount(0);
+  await expect(note).toHaveText("Check the roots");
+  await recipient.selectOption(second.user.id);
+  await dialog
+    .getByRole("button", { name: "Delegate", exact: true })
+    .press("Enter");
+  await expect(dialog).toBeHidden();
+  expect(
+    (await api.request(getTaskRoute, { params: { ref: task.id }, query: {} }))
+      .delegateId,
+  ).toBe(second.user.id);
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { delegateId: null },
+  });
+  await page.reload();
+  await trigger.press("Enter");
+  await expect(
+    recipient.getByRole("option", { name: second.user.displayName }),
+  ).toHaveCount(1);
+  await expect(recipient).toHaveValue("");
+  await expect(note).toBeEmpty();
+});
+
 test("enter on the project lead keeps the current lead, even when they are absent from the menu", async ({
   page,
 }) => {

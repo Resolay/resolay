@@ -192,6 +192,10 @@ export const inventory = {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
   },
+  "title-draft": {
+    actions: ["editTitle", "sendTitle", "receiveTitle"],
+    invariants: ["latestTitleIsKept"],
+  },
   "sub-task-queue": {
     actions: [
       "enterTitle",
@@ -647,6 +651,11 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
+    singleWorker: true,
+  },
+  "formal/title-draft.tla.ts": {
+    inventory: inventory["title-draft"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/sub-task-queue.tla.ts": {
@@ -1274,6 +1283,14 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/title-draft-forget-newer.tla.ts": mutant(
+    "title-draft",
+    "latestTitleIsKept",
+    "editTitle sendTitle editTitle receiveTitle(true)",
+    valueIs("typed", 2),
+    valueIs("saved", 1),
+    valueIs("draft", 0),
   ),
   "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
     "sub-task-queue",
