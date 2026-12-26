@@ -90,6 +90,9 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
     "CREATE TABLE team_pull_request_status (project_id uuid, stage text, status_id uuid)",
   );
   await previous.pool.query(
+    "CREATE TABLE outcome_team (outcome_id uuid, team_id uuid)",
+  );
+  await previous.pool.query(
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean NOT NULL DEFAULT false",
   );
   await previous.pool.query(
@@ -118,7 +121,7 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query(
     "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage, DROP COLUMN status_since, DROP COLUMN holder_since, DROP COLUMN awaits_holder",
   );
-  await pool.query("DROP TABLE team_pull_request_status");
+  await pool.query("DROP TABLE team_pull_request_status, outcome_team");
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
