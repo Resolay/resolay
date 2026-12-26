@@ -690,7 +690,7 @@ export const TaskListQuery = PageQuery.extend({
     type: "string",
     enum: ["true", "false"],
     description:
-      "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters. Without true, childCounts counts all direct children as usual.",
+      "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
   }),
   sort: TaskSort.default("-updatedAt"),
 });

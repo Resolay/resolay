@@ -37,7 +37,7 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 
 To work through a saved view, find its ID with `list_views` and pass it to `list_tasks` as `view`. `me` in the view's filter is the caller. Check that `view` in the answer names the view you asked for. An older MCP server drops `view` with a warning in a text block and returns an ordinary page of tasks, so update the MCP server first and look for `view` in the input of `list_tasks`. See [Tasks of a view](api.md#tasks-of-a-view).
 
-Pass `"rowContext": true` in `list_tasks` to add `parentIdentifier` to full and compact rows. In full rows, `childCounts` then counts only readable direct children by status type, including archived children. Without the flag, full rows count all direct children as usual.
+Pass `"rowContext": true` in `list_tasks` to add `parentIdentifier` to full and compact rows. In full rows, `childCounts` then counts only readable direct children by status type, including archived children.
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
