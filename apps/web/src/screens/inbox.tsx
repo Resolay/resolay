@@ -49,7 +49,7 @@ import { focusPageHeading } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
 import { type UndoChange, undoOf, type Written } from "../task-undo.ts";
-import { Button } from "../ui/button.tsx";
+import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -66,6 +66,8 @@ import { ShortWhen, When } from "../ui/when.tsx";
 export type Undo = {
   done: string;
   task: { identifier: string };
+  archiveId?: NotificationId;
+  restoreFocus?: false;
   paths: string[];
   request: () => Promise<unknown>;
   sent?: boolean;
@@ -143,14 +145,37 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `Archived ${task.identifier}`,
         task,
+        archiveId: id,
         paths: ["/inbox"],
         request: () =>
           api.request(restoreNotificationRoute, { params: { id } }),
       }),
     readAll: (body: NotificationsUpTo) =>
       send(() => api.request(readAllNotificationsRoute, { body })),
-    archiveRead: (body: NotificationsUpTo) =>
-      send(() => api.request(archiveReadNotificationsRoute, { body })),
+    archiveRead: (body: NotificationsUpTo, read: Notification[]) => {
+      const current = queryClient.getQueryData(inboxQuery.queryKey);
+      const target = read.find(
+        ({ id }) =>
+          current?.some((item) => item.id === id) &&
+          !notice?.steps.some(
+            (step) => step.archiveId === id && step.waiting === "pending",
+          ),
+      );
+      send(
+        () => api.request(archiveReadNotificationsRoute, { body }),
+        target && {
+          done: "Archived read notifications",
+          task: target.task,
+          restoreFocus: false,
+          paths: ["/inbox"],
+          request: () =>
+            api.request(restoreNotificationRoute, {
+              params: { id: target.id },
+              query: { archivedTogether: "true" },
+            }),
+        },
+      );
+    },
   };
 }
 
@@ -271,17 +296,19 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
     };
   }
 
-  function upToNewestShown(act: (body: NotificationsUpTo) => void) {
-    const upToId = newestShownId(items);
-    if (upToId !== null) act({ upToId, inboxTab });
-  }
+  const upToId = newestShownId(items);
+  const awake = items.filter(({ snoozedUntilAt }) => snoozedUntilAt === null);
+  const canRead = awake.some(({ readAt }) => readAt === null);
+  const read = awake.filter(({ readAt }) => readAt !== null);
 
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
     toggleRead: (focused) => {
       if (focused === null) return;
       inbox.markRead(focused.item.id, focused.item.readAt === null);
     },
-    readAll: () => upToNewestShown(inbox.readAll),
+    readAll: () => {
+      if (upToId !== null) inbox.readAll({ upToId, inboxTab });
+    },
     snooze: (focused) => {
       if (focused === null) return;
       focusAfterSnooze.current = focused.row;
@@ -292,8 +319,21 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       focusAfterLeaving(focused.neighbor);
       inbox.archive(focused.item);
     },
-    archiveRead: () => upToNewestShown(inbox.archiveRead),
+    archiveRead: () => {
+      if (upToId !== null) inbox.archiveRead({ upToId, inboxTab }, read);
+    },
   };
+
+  const actions = [
+    ["readAll", "Mark all as read", "Alt+U", "Alt+U", canRead],
+    [
+      "archiveRead",
+      "Archive read",
+      "Shift+Backspace",
+      "Shift+Backspace Shift+Delete",
+      read.length > 0,
+    ],
+  ] as const;
 
   useKeyDown((event) => {
     const command = inboxCommandOf(event);
@@ -314,16 +354,43 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
         title="Inbox"
         note={null}
         controls={
-          <Menu modal={false}>
-            <DisplayTrigger />
-            <MenuContent align="end">
-              <CheckChoice
-                label="Show snoozed"
-                checked={showSnoozed}
-                onChange={setShowSnoozed}
-              />
-            </MenuContent>
-          </Menu>
+          <>
+            <Menu modal={false}>
+              <DisplayTrigger />
+              <MenuContent align="end">
+                <CheckChoice
+                  label="Show snoozed"
+                  checked={showSnoozed}
+                  onChange={setShowSnoozed}
+                />
+              </MenuContent>
+            </Menu>
+            <Menu modal={false}>
+              <MenuTrigger
+                aria-label="Inbox actions"
+                title="Inbox actions"
+                className={`${buttonStyles("secondary")} w-8 px-0 text-base any-pointer-coarse:size-11`}
+              >
+                <span aria-hidden>⋯</span>
+              </MenuTrigger>
+              <MenuContent align="end">
+                {actions.map(([command, label, key, shortcuts, enabled]) => (
+                  <MenuItem
+                    key={command}
+                    aria-keyshortcuts={shortcuts}
+                    disabled={!enabled}
+                    className="data-disabled:text-ink-faint any-pointer-coarse:h-11"
+                    onSelect={() => commands[command](null)}
+                  >
+                    {label}
+                    <kbd aria-hidden className="ml-auto text-xs text-ink-muted">
+                      {key}
+                    </kbd>
+                  </MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
+          </>
         }
         links={
           inboxTab &&
@@ -360,14 +427,16 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
           title={view.empty}
           action={
             inboxTab === "priority" && unreadInOther !== null ? (
-              <Link
-                to="/inbox"
-                search={{ tab: "other" }}
-                onClick={() => otherTab.current?.focus()}
-                className="font-medium underline"
-              >
-                {unreadInOther} unread in Other
-              </Link>
+              <div className="basis-full">
+                <Link
+                  to="/inbox"
+                  search={{ tab: "other" }}
+                  onClick={() => otherTab.current?.focus()}
+                  className="font-medium underline"
+                >
+                  {unreadInOther} unread in Other
+                </Link>
+              </div>
             ) : null
           }
         >
@@ -615,6 +684,7 @@ export function useInboxUndo(
           ? next
           : value,
       );
+      if (step.restoreFocus === false) return;
       const active = document.activeElement ?? document.body;
       if (
         location.pathname !== "/inbox" &&
@@ -751,8 +821,10 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
         disabled={inbox.pending}
       >
         <Button
-          title={shortcuts ? "Archive notification (Backspace)" : undefined}
-          aria-keyshortcuts={shortcuts ? "Backspace" : undefined}
+          title={
+            shortcuts ? "Archive notification (Backspace or Delete)" : undefined
+          }
+          aria-keyshortcuts={shortcuts ? "Backspace Delete" : undefined}
           onClick={() => inbox.archive({ ...item, id })}
         >
           Archive notification
