@@ -3,10 +3,10 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { actorsQuery } from "./api.ts";
 
-export function useActorNames(): (id: ActorId) => string {
+export function useActorNames(): (id: ActorId, missing?: string) => string {
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const names = new Map(actors.map((actor) => [actor.id, actor.displayName]));
-  return (id) => names.get(id) ?? "A former member";
+  return (id, missing = "A former member") => names.get(id) ?? missing;
 }
 
 export function usePersonNames(): (handle: string) => string | undefined {
