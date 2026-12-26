@@ -72,7 +72,7 @@ import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 export type TaskPresentation = {
   fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
   statusInHeading: boolean;
-  holder: "name" | "role";
+  holder: "name" | "role" | "group";
   timeZone?: string | undefined;
   axis?: Axis;
 };
@@ -292,7 +292,7 @@ function StatusPicker({
     <span id={id} className="contents">
       <Menu>
         <MenuTrigger
-          disabled={!write.available}
+          disabled={!write.available || !statusChoices.length}
           aria-label={`Status: ${status?.name ?? "Unknown"}`}
           className={pickerTrigger}
         >
@@ -386,7 +386,7 @@ function describedBy(
 ): string {
   const holderShown =
     fields.fieldAssignee &&
-    (holder === "name" || task.delegateId !== null) &&
+    (holder === "name" || (holder === "role" && task.delegateId !== null)) &&
     !holderInSpans(task, axis);
   return [
     ids.selected,
@@ -496,7 +496,7 @@ function Holder({
   inRow?: boolean;
 }) {
   const actorName = useActorNames();
-  if (!fields.fieldAssignee) return null;
+  if (!fields.fieldAssignee || holder === "group") return null;
   if (holder === "name" && task.delegateId === null) {
     return (
       <span
@@ -589,7 +589,8 @@ function HeldTime({
       id={id}
       row={row}
       onlyWaiting={holder === "role" && row.task.delegateId === null}
-      className={inRow ? heldInRow : ""}
+      inWords={holder === "group"}
+      className={inRow ? (holder === "group" ? "md:order-1" : heldInRow) : ""}
     />
   );
 }
@@ -717,7 +718,7 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -861,12 +862,20 @@ function useHeadingLabel(): (heading: GroupHeading) => string {
 function GroupTitle({
   heading,
   count,
+  accessibleName,
+  handle,
 }: {
   heading: GroupHeading;
   count: number | string;
+  accessibleName?: string | undefined;
+  handle?: string | undefined;
 }) {
+  const shownHandle = "actorId" in heading ? heading.handle : handle;
   return (
-    <h2 className="flex min-w-0 items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
+    <h2
+      aria-label={accessibleName}
+      className="flex min-w-0 items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted"
+    >
       {heading.kind === "status" ? <StatusDot status={heading.status} /> : null}
       {heading.kind === "priority" ? (
         <PriorityIcon priority={heading.priority} decorative />
@@ -880,12 +889,12 @@ function GroupTitle({
           heading.label
         )}
       </span>
-      {"actorId" in heading && heading.handle ? (
+      {shownHandle ? (
         <span
-          className="max-w-1/2 shrink-0 truncate"
-          title={`@${heading.handle}`}
+          className={`max-w-1/2 shrink-0 ${handle ? "wrap-anywhere" : "truncate"}`}
+          title={`@${shownHandle}`}
         >
-          @{heading.handle}
+          @{shownHandle}
         </span>
       ) : null}
       <span className="shrink-0 text-ink-muted">
@@ -941,13 +950,21 @@ type ViewProps = {
   presentation: TaskPresentation;
   empty?: ReactNode;
 };
+type GroupDetails = {
+  accessibleName?: string;
+  footer?: ReactNode;
+  handle?: string | undefined;
+};
 
 export function TaskList({
   groups,
   presentation,
   empty,
   selected,
-}: ViewProps & { selected?: Parameters<typeof useTaskSelection>[2] }) {
+}: Omit<ViewProps, "groups"> & {
+  groups: (TaskGroup<TaskRowData> & GroupDetails)[];
+  selected?: Parameters<typeof useTaskSelection>[2];
+}) {
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(
     groups,
@@ -981,6 +998,12 @@ export function TaskList({
       ))}
     </ul>
   );
+  const groupContents = (group: (typeof groups)[number]) => (
+    <>
+      {(group.heading === null || group.rows.length > 0) && rowsOf(group)}
+      {group.footer}
+    </>
+  );
   return (
     <div
       ref={listRef}
@@ -997,14 +1020,20 @@ export function TaskList({
       {groups.length === 0 ? empty : null}
       {groups.map((group) =>
         group.heading === null ? (
-          <div key={group.key}>{rowsOf(group)}</div>
+          <div key={group.key}>{groupContents(group)}</div>
         ) : (
-          <section key={group.key} aria-label={headingLabel(group.heading)}>
+          <section
+            key={group.key}
+            aria-label={headingLabel(group.heading)}
+            id={group.key === "waiting" ? "waiting" : undefined}
+          >
             <GroupTitle
               heading={group.heading}
               count={group.count ?? group.rows.length}
+              accessibleName={group.accessibleName}
+              handle={group.handle}
             />
-            {group.rows.length === 0 ? null : rowsOf(group)}
+            {groupContents(group)}
           </section>
         ),
       )}
