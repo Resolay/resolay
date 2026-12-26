@@ -38,6 +38,7 @@ import {
 import {
   holdEmailConfiguration,
   holdEmailStartup,
+  lockChatClaims,
   lockEmailOfPerson,
 } from "../db/locks.ts";
 import {
@@ -1085,13 +1086,18 @@ async function claimDue(
       ${person} AS person,
       ${queue.prevSeqColumn} AS prev_seq, attempt, last_status,
       next_attempt_at::text AS claimed_until`;
-  const result =
+  const lock =
     queue === emailQueue
-      ? await db.transaction(async (tx) => {
-          await holdEmailStartup(tx);
-          return tx.execute<ClaimedDelivery>(claim);
-        })
-      : await db.execute<ClaimedDelivery>(claim);
+      ? holdEmailStartup
+      : queue.inTurn
+        ? lockChatClaims
+        : null;
+  const result = lock
+    ? await db.transaction(async (tx) => {
+        await lock(tx);
+        return tx.execute<ClaimedDelivery>(claim);
+      })
+    : await db.execute<ClaimedDelivery>(claim);
   return result.rows;
 }
 
@@ -1114,10 +1120,16 @@ export async function startDue(
     queues.map(async (queue) => ({ queue, pass: await queue.prepare(deps) })),
   );
   if (!mayClaim()) return 0;
+  let inTurn: Promise<unknown> = Promise.resolve();
   const claims = await Promise.allSettled(
-    prepared.map(({ queue, pass }) =>
-      pass === null ? 0 : startDueOf(pass, queue, inFlight, started),
-    ),
+    prepared.map(({ queue, pass }) => {
+      if (pass === null) return 0;
+      const run = () => startDueOf(pass, queue, inFlight, started);
+      if (!queue.inTurn) return run();
+      const claimed = inTurn.then(run, run);
+      inTurn = claimed;
+      return claimed;
+    }),
   );
   let total = 0;
   for (const claim of claims) {
