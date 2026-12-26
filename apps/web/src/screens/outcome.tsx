@@ -20,7 +20,6 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
-  actorsQuery,
   api,
   captureSession,
   membersQuery,
@@ -38,6 +37,7 @@ import {
   storedDisplay,
   untouched,
 } from "../display-options.ts";
+import { useActorNames } from "../names.ts";
 import {
   outcomeNotFound,
   refreshOutcomeAfterWrite,
@@ -159,7 +159,7 @@ function useOutcomeText(
 function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const teams = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: allActors } = useSuspenseQuery(actorsQuery);
+  const actorName = useActorNames();
   const mentions = useWorkspaceMentionSource();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -196,6 +196,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     ...new Map(
       members
         .flatMap((result) => result.data ?? [])
+        .filter(({ actor }) => !actor.deactivatedAt)
         .map(({ actor }) => [actor.id, actor]),
     ).values(),
   ];
@@ -512,13 +513,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               <MenuTrigger
                 className={pickerTrigger}
                 disabled={disabled}
-                aria-label={`Lead: ${outcome.leadId ? (allActors.find((actor) => actor.id === outcome.leadId)?.displayName ?? "A former member") : "No lead"}`}
+                aria-label={`Lead: ${outcome.leadId ? actorName(outcome.leadId) : "No lead"}`}
               >
                 <span className="truncate">
-                  {outcome.leadId
-                    ? (allActors.find((actor) => actor.id === outcome.leadId)
-                        ?.displayName ?? "A former member")
-                    : "No lead"}
+                  {outcome.leadId ? actorName(outcome.leadId) : "No lead"}
                 </span>
               </MenuTrigger>
               <MenuContent

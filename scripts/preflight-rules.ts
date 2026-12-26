@@ -48,6 +48,7 @@ const browserRun = [
   "scripts/e2e.sh",
   "docker/e2e.*",
   "scripts/clean-run.ts",
+  "scripts/clean-run-direct.ts",
   ".dockerignore",
   "apps/web/scripts/failure-artifacts.ts",
 ];
@@ -135,9 +136,7 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: [
-      'exec scripts/e2e.sh --project="first run" --project=workspace --project=acceptance',
-    ],
+    ciCommands: [`exec scripts/e2e.sh \${{ matrix.projects }}`],
     local: [
       [
         "scripts/e2e.sh",
@@ -275,6 +274,8 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   'rm -r -- "$RESULTS"',
   "rmdir test-results 2>/dev/null || true",
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 5"`,
+  `echo "\${{ matrix.tests }}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,

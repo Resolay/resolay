@@ -299,6 +299,7 @@ test("a file that a check runs or reads selects that check", () => {
     "docker/e2e.Dockerfile",
     "docker/e2e.Dockerfile.dockerignore",
     "scripts/clean-run.ts",
+    "scripts/clean-run-direct.ts",
     ".dockerignore",
     "apps/web/scripts/failure-artifacts.ts",
   ]) {
@@ -306,6 +307,7 @@ test("a file that a check runs or reads selects that check", () => {
       expect.arrayContaining(["e2e", "e2e-browsers", "authentik-checklist"]),
     );
   }
+  expect(selectedBy("scripts/clean-run.test.ts")).not.toContain("e2e");
   expect(selectedBy("scripts/formal-checks.ts")).toContain("formal");
   expect(selectedBy("scripts/compose-smoke.sh")).toContain("compose-smoke");
   expect(selectedBy("scripts/upgrade-seed.ts")).toContain("image");
@@ -541,16 +543,23 @@ test("local and CI browser commands select the intended projects and CI shards",
     ["scripts/e2e.sh", "--project=authentik checklist"],
   ]);
   const jobs = Object.assign({}, ...workflows.map((workflow) => workflow.jobs));
-  expect(jobs.e2e.steps).toContainEqual(
-    expect.objectContaining({ id: "e2e", env: { E2E_SHARDS: "2" } }),
+  expect(jobs["e2e-chromium"].steps).toContainEqual(
+    expect.objectContaining({
+      id: "e2e",
+      env: {
+        E2E_SHARDS: "2",
+        E2E_PART: `\${{ matrix.part }}/\${{ matrix.parts }}`,
+      },
+    }),
   );
+  expect(jobs.e2e).toMatchObject({ if: "always()", needs: "e2e-chromium" });
   expect(jobs["authentik-checklist"].steps).toContainEqual(
     expect.objectContaining({
       id: "e2e",
       run: 'exec scripts/e2e.sh --project="authentik checklist"',
     }),
   );
-  for (const id of ["e2e", "e2e-browsers", "authentik-checklist"]) {
+  for (const id of ["e2e-chromium", "e2e-browsers", "authentik-checklist"]) {
     expect(jobs[id].steps).toContainEqual(
       expect.objectContaining({
         uses: "actions/upload-artifact@v7",
@@ -561,6 +570,32 @@ test("local and CI browser commands select the intended projects and CI shards",
       }),
     );
   }
+});
+
+test("the e2e check needs an output of every Chromium part, set after its tests passed", () => {
+  const jobs = Object.assign({}, ...workflows.map(({ jobs }) => jobs));
+  const { strategy, outputs, steps } = jobs["e2e-chromium"];
+  const { tests, part, include } = strategy.matrix;
+  const names = [
+    ...tests.flatMap((t: string) => part.map((p: number) => `${t}-${p}`)),
+    ...include.map((i: Record<string, unknown>) => `${i.tests}-${i.part}`),
+  ];
+  expect(outputs).toEqual(
+    Object.fromEntries(
+      names.map((name) => [name, `\${{ steps.passed.outputs.${name} }}`]),
+    ),
+  );
+  expect(steps.at(-1)).toEqual({
+    id: "passed",
+    run: `echo "\${{ matrix.tests }}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
+  });
+  expect(jobs.e2e.steps[0]).toEqual({
+    env: {
+      RESULT: `\${{ needs.e2e-chromium.result }}`,
+      PASSED: `\${{ toJSON(needs.e2e-chromium.outputs) }}`,
+    },
+    run: `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success ${names.length}"`,
+  });
 });
 
 test.for(["missing", "offline", "ready"])(

@@ -1,6 +1,11 @@
 import type { ProjectId } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -131,6 +136,7 @@ export function whenNothingHasFocus(focus = focusPageHeading) {
 
 export function CommandHost({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const routeKey = useParams({ strict: false, select: (params) => params.key });
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
   const isAdmin = me.role === "admin";
@@ -139,6 +145,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: !isAdmin,
   });
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
+  const href = useLocation({ select: (location) => location.href });
+  const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
@@ -157,7 +165,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
-  const closing = useRef<Closing>(dismissed);
+  const closing = useRef<Closing | null>(null);
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
@@ -166,10 +174,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
   function show(next: Overlay) {
     if (current.current.kind === "closed") {
       const focused = document.activeElement;
-      invoker.current =
-        focused instanceof HTMLElement && focused !== document.body
-          ? focused
-          : null;
+      if (focused instanceof HTMLElement && focused !== document.body)
+        invoker.current = focused;
+      else if (closing.current === null) invoker.current = null;
+      closing.current = null;
     }
     current.current = next;
     setOverlay(next);
@@ -181,11 +189,20 @@ export function CommandHost({ children }: { children: ReactNode }) {
     setOverlay(current.current);
   }
 
+  useEffect(() => {
+    if (lastHref.current === href) return;
+    lastHref.current = href;
+    if (current.current.kind !== "commandMenu") return;
+    closing.current = dismissed;
+    current.current = { kind: "closed" };
+    setOverlay(current.current);
+  }, [href]);
+
   async function settleFocus(event: Event) {
     event.preventDefault();
-    if (current.current.kind !== "closed") return;
     const how = closing.current;
-    closing.current = dismissed;
+    if (current.current.kind !== "closed" || how === null) return;
+    closing.current = null;
     const opener = invoker.current;
     switch (how.kind) {
       case "dismissed":
@@ -204,6 +221,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   function pageContext(): ComposeContext | null {
     return [...composeProjects.current].at(-1)?.() ?? null;
+  }
+
+  function searchTeam() {
+    const projectId = pageContext()?.projectId;
+    const pageTeam = projects.find(
+      ({ id, key }) => key === routeKey || id === projectId,
+    );
+    const joined = projects.filter(({ myRole }) => myRole !== null);
+    return pageTeam?.key ?? (joined.length === 1 ? joined[0]?.key : undefined);
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -397,7 +423,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             >
               Open
             </Link>
-          ) : message ? (
+          ) : message && !message.step.problem ? (
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
@@ -419,6 +445,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <CommandPalette
             groups={commandGroups}
             views={viewCommands}
+            teamKey={searchTeam()}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),

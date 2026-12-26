@@ -49,6 +49,7 @@ A word also counts for a list, as in `Fixes ENG-42, ENG-43 and ENG-44`. If a pul
 
 - An earlier identifier of a task counts, from before it moved to another Team or before its Team got a new key.
 - A date or a version, such as `web-2024-10-01` or `eng-42.1`, names no task.
+- Only the first 16,384 characters of a description are read. A longer one is read up to the last blank line before that, and not at all if there is none. The definition of a reference link after that point does not count.
 - A pull request from a fork links nothing. A pull request gets at most 10 automatic links, for the first tasks that it names, and only its first 100 names are looked up. An archived task and a task with 20 links get no link.
 - A later change of the text adds links and removes none, except that `skip` or `ignore` before an identifier removes the automatic link. That link comes back when the word is gone.
 - A link that a person or an agent removed does not come back by itself, also after the repository was renamed. There is one exception: the link was removed while the repository was missing from the list, and the repository came back under a new name while another repository had its old one.

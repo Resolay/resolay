@@ -12,7 +12,7 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 | `list_tasks`         | `GET /api/v1/tasks`, with the same filters. Use `team` or `project` for a Team key.                                                                                              |
 | `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`. Use `teamId` or `projectId` to set the Team.                                                           |
 | `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                                   |
-| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`.                             |
+| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id`, `body`, and an optional `ifMatch`.     |
 | `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                                  |
 | `list_teams`         | `GET /api/v1/teams`.                                                                                                                                                             |
 | `get_team`           | `GET /api/v1/teams/{key}`, with the Team key in `query`.                                                                                                                         |
@@ -42,6 +42,8 @@ In `save_task`, `pullRequests` adds pull request links and `removePullRequests` 
 ### Safe task updates and retries
 
 To update a task without overwriting a concurrent change, read its `version` with `get_task` and pass it as `ifMatch` to `save_task` along with `id`. If the task stays visible and another write changed it before the version check, `save_task` returns a `412` tool error carrying the current `version`; read the task again before retrying with the new `version`.
+
+To edit a comment without overwriting a newer text, pass its `editedAt` as `ifMatch` to `save_comment` along with `id`, or its `createdAt` when `editedAt` is `null`. If the comment was edited since, `save_comment` returns a `412` tool error carrying the current `comment`.
 
 To repeat a write after a lost answer without creating a duplicate, pass the same `idempotencyKey` on retries of `save_task` or a new `save_comment`. For an identical retry (same tool, target, body, and `ifMatch`) within 24 hours, the server replays the stored result; a different request with the same key is refused with `422`. A repeat while the first call is still running gets `409` and can be sent again a little later. A repeat after losing access to the task or Team gets the same `404` as any other call. A refused write is not stored.
 

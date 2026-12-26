@@ -362,7 +362,8 @@ test("the first 100 names of a pull request are looked up, and a description of 
   );
   names.splice(99, 0, near.identifier, far.identifier);
   push({ number: 8, title: later.identifier });
-  await opened({ body: `Fixes ${names.join(",")}` });
+  const [first, others] = [names.slice(0, 120), names.slice(120)];
+  await opened({ body: `Fixes ${first.join(",")}\n\n${others.join(",")}` });
   expect(await urlsOf(near)).toEqual([address()]);
   expect(await urlsOf(far)).toEqual([]);
   expect(await urlsOf(later)).toEqual([address(8)]);

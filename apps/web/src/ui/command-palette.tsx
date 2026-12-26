@@ -1,7 +1,20 @@
-import { listTasksRoute, type TaskIdentifier } from "@resolay/schema";
+import {
+  getTaskRoute,
+  listTasksRoute,
+  type ProjectKey,
+  type Task,
+  TaskIdentifier,
+} from "@resolay/schema";
+import { createClient, isProblem } from "@resolay/sdk";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
-import { api, meQuery, projectsQuery, statusesQuery } from "../api.ts";
+import {
+  api,
+  apiFetch,
+  meQuery,
+  projectsQuery,
+  statusesQuery,
+} from "../api.ts";
 import {
   type Command,
   type CommandGroup,
@@ -9,12 +22,18 @@ import {
   splitAtMatches,
 } from "../commands.ts";
 import { projectKeysOf } from "../my-tasks.ts";
+import { liveOnlyHeader } from "../offline.ts";
 import { problemMessage } from "../problem-message.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
 import { StatusDot } from "./status-dot.tsx";
 
 export const taskSearchLimit = 10;
+
+const liveTasks = createClient({
+  fetch: apiFetch,
+  headers: { [liveOnlyHeader]: "true" },
+});
 
 type Option = Omit<Command, "id" | "label"> & { key: string; label: ReactNode };
 
@@ -29,9 +48,38 @@ function useSettled(value: string, delay: number): string {
   return settled;
 }
 
-function useTaskSearch(query: string) {
+function useTaskSearch(
+  query: string,
+  onlyTasks: boolean,
+  teamKey?: ProjectKey,
+) {
   const { data: me } = useSuspenseQuery(meQuery);
   const searched = useSettled(query, 200);
+  const number = /^#?([1-9][0-9]{0,8})$/.exec(searched)?.[1];
+  const ref = onlyTasks
+    ? undefined
+    : TaskIdentifier.safeParse(
+        number && teamKey ? `${teamKey}-${number}` : searched.toUpperCase(),
+      ).data;
+  const exact = useQuery({
+    queryKey: ["tasks", "exact", me.id, ref],
+    queryFn: async ({ signal }) => {
+      if (!ref) return null;
+      try {
+        return await liveTasks.request(getTaskRoute, {
+          params: { ref },
+          signal,
+        });
+      } catch (error) {
+        if (!isProblem(error, "not-found")) throw error;
+        return null;
+      }
+    },
+    enabled: ref !== undefined,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
   const search = useQuery({
     queryKey: ["tasks", "search", me.id, searched],
     queryFn: async ({ signal }) =>
@@ -47,10 +95,19 @@ function useTaskSearch(query: string) {
     gcTime: 0,
   });
   const current = query !== "" && searched === query;
+  const waitingForExact = ref !== undefined && exact.isPending;
+  const hit = exact.isError ? null : exact.data;
+  const first =
+    hit && (!number || (hit.identifier === ref && hit.archivedAt === null))
+      ? hit
+      : null;
+  const text = search.data ?? [];
   return {
-    tasks: current ? (search.data ?? []) : [],
-    searching: query !== "" && (!current || search.isPending),
-    error: current ? search.error : null,
+    exact: current ? first : null,
+    tasks: current ? text.filter(({ id }) => id !== first?.id) : [],
+    searching:
+      query !== "" && (!current || search.isPending || waitingForExact),
+    error: current ? (search.error ?? exact.error) : null,
   };
 }
 
@@ -71,24 +128,27 @@ export function CommandPalette({
   title = "Command menu",
   groups,
   views = [],
+  teamKey,
   onOpenTask,
   onCloseAutoFocus,
 }: {
   title?: string;
   groups: () => CommandGroup[];
   views?: Command[];
+  teamKey?: ProjectKey | undefined;
   onOpenTask: (identifier: TaskIdentifier) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const [commands] = useState(groups);
   const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  const [chosen, setChosen] = useState<string | null>(null);
   const listId = useId();
-  const search = useTaskSearch(query.trim());
+  const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const tasks = search.exact ? [search.exact, ...search.tasks] : search.tasks;
   const statuses = useQueries({
-    queries: projectKeysOf(search.tasks, projects).map(statusesQuery),
+    queries: projectKeysOf(tasks, projects).map(statusesQuery),
   }).flatMap(({ data }) => data ?? []);
 
   const listed = [...commands, { label: "Views", commands: views }];
@@ -96,43 +156,46 @@ export function CommandPalette({
     ({ label, commands, afterTasks }) => ({
       label,
       afterTasks,
-      options: commands.map(({ id, label, ...command }) => ({
+      options: commands.map(({ id, label: text, ...command }) => ({
         ...command,
-        key: id,
-        label: <Marked text={label} query={query} />,
+        key: `${label}/${id}`,
+        label: <Marked text={text} query={query} />,
       })),
     }),
   );
+  const taskOption = (task: Task): Option => ({
+    key: `task-${task.id}`,
+    icon: (
+      <StatusDot status={statuses.find(({ id }) => id === task.statusId)} />
+    ),
+    label: (
+      <>
+        <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
+          {task.identifier}
+        </span>
+        <Marked text={task.title} query={query} />
+        {task.archivedAt !== null && (
+          <span className="ml-auto shrink-0 text-xs text-ink-muted">
+            Archived
+          </span>
+        )}
+      </>
+    ),
+    run: () => onOpenTask(task.identifier),
+  });
   const shown: OptionGroup[] = [
+    ...(search.exact
+      ? [{ label: "Exact match", options: [taskOption(search.exact)] }]
+      : []),
     ...matches.filter((group) => !group.afterTasks),
     ...(search.tasks.length === 0
       ? []
-      : [
-          {
-            label: "Tasks",
-            options: search.tasks.map((task) => ({
-              key: task.id,
-              icon: (
-                <StatusDot
-                  status={statuses.find(({ id }) => id === task.statusId)}
-                />
-              ),
-              label: (
-                <>
-                  <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
-                    {task.identifier}
-                  </span>
-                  <Marked text={task.title} query={query} />
-                </>
-              ),
-              run: () => onOpenTask(task.identifier),
-            })),
-          },
-        ]),
+      : [{ label: "Tasks", options: search.tasks.map(taskOption) }]),
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);
-  const activeIndex = Math.min(active, options.length - 1);
+  const active = chosen === null ? options[0]?.key : chosen;
+  const activeIndex = options.findIndex(({ key }) => key === active);
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
 
@@ -144,7 +207,10 @@ export function CommandPalette({
 
   function move(step: 1 | -1) {
     if (options.length === 0) return;
-    setActive((activeIndex + step + options.length) % options.length);
+    const from = activeIndex < 0 && step < 0 ? 0 : activeIndex;
+    setChosen(
+      options[(from + step + options.length) % options.length]?.key ?? null,
+    );
   }
 
   const status = search.searching
@@ -176,7 +242,7 @@ export function CommandPalette({
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
-          setActive(0);
+          setChosen(null);
         }}
         onKeyDown={(event) => {
           if (composing(event.nativeEvent)) return;
@@ -203,20 +269,19 @@ export function CommandPalette({
             </legend>
             {group.options.map((option) => {
               index += 1;
-              const at = index;
               return (
                 <div
                   key={option.key}
-                  id={optionId(at)}
+                  id={optionId(index)}
                   role="option"
                   tabIndex={-1}
-                  aria-selected={at === activeIndex}
+                  aria-selected={option.key === active}
                   aria-description={option.shortcut}
                   onMouseDown={(event) => {
                     event.preventDefault();
                     if (event.button === 0) option.run();
                   }}
-                  onMouseMove={() => setActive(at)}
+                  onMouseMove={() => setChosen(option.key)}
                   className="relative flex h-9 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
                   <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
