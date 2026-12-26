@@ -488,6 +488,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
+            <Link to="/settings/account/preferences" className={sidebarItem}>
+              Preferences
+            </Link>
+          </li>
+          <li>
             <Link to="/settings/account/notifications" className={sidebarItem}>
               Notifications
             </Link>
