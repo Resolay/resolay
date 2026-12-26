@@ -436,6 +436,74 @@ test("a title and a description written offline wait for a choice when someone e
     .toEqual(["Dig a deep ditch", "Along the hedge."]);
 });
 
+for (const laterText of [undefined, "Order seeds today and tomorrow"]) {
+  test(`reconnecting saves the latest confirmed title ${laterText ? "while keeping unconfirmed typing" : "after a failed first request"}`, async ({
+    page,
+    context,
+  }) => {
+    const { reader, task } = await openedTask(page, "Order");
+    const title = titleField(page);
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const sent: string[] = [];
+    await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      sent.push(route.request().postDataJSON().title);
+      if (sent.length !== 1) return route.fallback();
+      arrived.resolve();
+      await release.promise;
+      await route.abort();
+    });
+    await title.fill("Order seeds");
+    await title.press("Enter");
+    await arrived.promise;
+    try {
+      await context.setOffline(true);
+      await title.fill("Order seeds today");
+      await title.press("Enter");
+      if (laterText) await title.fill(laterText);
+    } finally {
+      release.resolve();
+    }
+    await expect(page.getByRole("alert")).toHaveText(notSaved);
+    await context.setOffline(false);
+    await expect.poll(() => sent).toEqual(["Order seeds", "Order seeds today"]);
+    await expect
+      .poll(async () => (await storedTask(reader, task)).title)
+      .toBe("Order seeds today");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(title).toHaveValue(laterText ?? "Order seeds today");
+    if (laterText) {
+      await expect(title).toBeFocused();
+      await title.press("Escape");
+      await expect(title).toHaveValue("Order seeds today");
+    }
+  });
+}
+
+test("typing after an offline confirmation keeps the pending save and the later draft", async ({
+  page,
+  context,
+}) => {
+  const { reader, task } = await openedTask(page, "Order");
+  const title = titleField(page);
+  await context.setOffline(true);
+  await title.fill("Order seeds");
+  await title.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText(notSaved);
+  await title.fill("Order seeds Friday");
+  await expect.soft(page.getByRole("alert")).toHaveText(notSaved);
+  await context.setOffline(false);
+  await expect
+    .poll(async () => (await storedTask(reader, task)).title)
+    .toBe("Order seeds");
+  await expect(title).toHaveValue("Order seeds Friday");
+  await expect(title).toBeFocused();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await title.press("Escape");
+  await expect(title).toHaveValue("Order seeds");
+});
+
 test("a title whose request fails after a later request was answered is sent again", async ({
   page,
 }) => {

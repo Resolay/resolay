@@ -1,25 +1,20 @@
 import { DropdownMenu } from "radix-ui";
-import { type ComponentProps, useEffect, useRef } from "react";
+import type { ComponentProps } from "react";
 
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
-export function useMenuStart() {
-  const start = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const item = start.current;
-    const menu = item?.closest<HTMLElement>('[role="menu"]');
-    if (!item || !menu) return;
-    requestAnimationFrame(() => item.focus({ preventScroll: true }));
-    const observer = new ResizeObserver(() => {
-      if (document.activeElement === item)
-        menu.scrollTop =
-          item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
-    });
-    observer.observe(menu);
-    return () => observer.disconnect();
-  }, []);
-  return start;
+export function focusMenuStart(item: HTMLDivElement | null) {
+  const menu = item?.closest<HTMLElement>('[role="menu"]');
+  if (!item || !menu) return;
+  requestAnimationFrame(() => item.focus({ preventScroll: true }));
+  const observer = new ResizeObserver(() => {
+    if (document.activeElement === item)
+      menu.scrollTop =
+        item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
+  });
+  observer.observe(menu);
+  return () => observer.disconnect();
 }
 
 export const menuSurface =
