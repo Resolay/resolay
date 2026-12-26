@@ -150,6 +150,7 @@ export function TaskComposeDialog({
   const [partDate, setPartDate] = useState(false);
   const [queued, setQueued] = useState<SubmitEvent | null>(null);
   const [created, setCreated] = useState("");
+  const [carriedAssignee, setCarriedAssignee] = useState<ActorId | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const retry = useRef<{ body: string; key: string }>(null);
   const projectFieldId = useId();
@@ -180,6 +181,8 @@ export function TaskComposeDialog({
     )?.id ?? null;
   const chosenAssigneeId =
     columnAssignee === undefined ? draft.assigneeId : columnAssignee;
+  const carriesAssignee =
+    carriedAssignee !== null && carriedAssignee === chosenAssigneeId;
   const actors = useQuery(actorsQuery);
   const assigneeGroups = useTeamActors(project, members?.data ?? []);
   const assigneeOutsideMembers =
@@ -223,7 +226,7 @@ export function TaskComposeDialog({
   }, [edited, ownDraft, session]);
 
   useLayoutEffect(() => {
-    if (created && draft.projectId && !project && sessionIsCurrent) {
+    if (draft.projectId && !project && sessionIsCurrent) {
       setDraft((current) => inProject(current, null));
       setProblems({ projectId: "Choose a team again." });
     }
@@ -235,7 +238,7 @@ export function TaskComposeDialog({
       draft.assigneeId === assigneeId
     )
       return;
-    if (created)
+    if (carriesAssignee)
       setProblems((current) => ({
         ...current,
         assigneeId: unavailableAssignee,
@@ -250,7 +253,7 @@ export function TaskComposeDialog({
     columnAssignee,
     project,
     sessionIsCurrent,
-    created,
+    carriesAssignee,
     members?.isSuccess,
     checkingAssignee,
     actorsFailed,
@@ -318,6 +321,7 @@ export function TaskComposeDialog({
     setEdited(true);
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
+    setCarriedAssignee(null);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
     clearProblems(["labelIds"]);
@@ -362,6 +366,7 @@ export function TaskComposeDialog({
         return { ...emptyDraft, projectId, assigneeId, start, filter };
       });
       setCreated(task.identifier);
+      setCarriedAssignee(task.assigneeId);
       focusField("title");
       setRefreshing(true);
       void refresh.finally(() => setRefreshing(false));
@@ -410,7 +415,8 @@ export function TaskComposeDialog({
 
   const lookupFailed =
     actorsFailed ||
-    (!loadingTeamOptions && (!project || chosenAssigneeId !== assigneeId)) ||
+    (!loadingTeamOptions &&
+      (!project || (carriesAssignee && chosenAssigneeId !== assigneeId))) ||
     [members, statuses, outcomes, teamLabels].some((query) => query?.isError);
   useLayoutEffect(() => {
     if (!queued || (loadingTeamOptions && !lookupFailed)) return;

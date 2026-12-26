@@ -5,7 +5,7 @@ import {
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
-import { api } from "./api.ts";
+import { api, myTasksQueryKey } from "./api.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
 const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: false };
@@ -25,11 +25,23 @@ const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
   /^(tasks|projects|joinable-teams|notifications|views)$/.test(`${subject}`) &&
   part !== "connection-events";
 
+const readAssignedAgain = (client: QueryClient) =>
+  client.refetchQueries(
+    {
+      queryKey: [...myTasksQueryKey, [{ assignee: "me" }]],
+      type: "active",
+      predicate: ({ state: { dataUpdatedAt, errorUpdatedAt } }) =>
+        Date.now() - Math.max(dataUpdatedAt, errorUpdatedAt) > 25_000,
+    },
+    { cancelRefetch: false },
+  );
+
 export const changesQuery = queryOptions({
   queryKey: ["changes"],
   queryFn: async ({ client, queryKey }) => {
     const held = client.getQueryData<typeof unknown>(queryKey) ?? unknown;
     if (isBusy(client)) return held;
+    void readAssignedAgain(client);
     const { lastSeq, changed = false } = await api.request(listEventsRoute, {
       query: { after: held.lastSeq, changesOnly: "true" },
       signal: AbortSignal.timeout(10_000),

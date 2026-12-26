@@ -50,8 +50,13 @@ type Props = {
   children?: ReactNode;
 };
 
-export const focusFilterButton = () =>
-  document.querySelector<HTMLElement>('button[aria-label="Filter"]')?.focus();
+export function focusFilterButton() {
+  const button = document.querySelector<HTMLElement>(
+    'button[aria-label="Filter"]',
+  );
+  button?.focus();
+  button?.scrollIntoView({ block: "nearest" });
+}
 
 const actorLabel = (a: EligibleActor | undefined, dupes: Set<string>) =>
   !a

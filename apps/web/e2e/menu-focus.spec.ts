@@ -119,7 +119,10 @@ for (const [name, reach] of Object.entries(places)) {
       ["a click on a field", () => page.mouse.click(...fieldAt), clicked],
     ] as const) {
       await open();
-      await expect(page.getByRole("menu").first()).toBeVisible();
+      await expect(
+        page.locator('[role^="menuitem"]:focus, [role="menu"]:focus'),
+      ).toHaveCount(1);
+      await page.evaluate(() => new Promise((done) => setTimeout(done)));
       await close();
       await expect(page.getByRole("menu"), way).toHaveCount(0);
       await expect(focused, way).toBeFocused();
