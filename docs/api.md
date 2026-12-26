@@ -258,6 +258,12 @@ When a task moves to another team, it keeps its project only if the destination 
 
 Use `GET /tasks?outcome=<id>` to list the linked tasks you can see, or `GET /tasks?outcome=none` for tasks with no visible project link. Over MCP, a project ID filter lists tasks in participating teams you belong to. A hidden project and an unknown project both return `404 not-found`. The default list and the project totals exclude archived tasks. Use `archived=true` to list archived tasks instead.
 
+## Task templates
+
+For a new task, choose a template from `GET /api/v1/templates?team=ENG`. Copy its `title` and `description`, fill in the title if needed, then [create the task](guide/tasks.md). Later edits to a template leave the task alone.
+
+In team settings, managers can keep up to 50 templates. To add one, send `teamId`, a unique `name` and any default text to `POST /api/v1/templates`. To change or remove one, use `PATCH` or `DELETE` on `/api/v1/templates/{id}`. Send the quoted `version` in `If-Match`. If the server answers `412`, read the list again before retrying.
+
 ## Saved views
 
 A saved view keeps a filter and display options of one team's task list under a name. A view is personal, for its owner only, or shared, for everyone who can read the team. It never gives access to a task. Reads require `read` and writes require `tasks:write`.
