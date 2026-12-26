@@ -375,6 +375,27 @@ test("a new task starts with the conditions of the open view, a column wins, and
   await expect(chip("Assignee")).toHaveAccessibleName(
     `Assignee: ${ada.user.displayName}`,
   );
+  await close();
+
+  const plus = (name: string) =>
+    page.getByRole("button", { name: `New task in ${name}` });
+  const isFor = (name: string) =>
+    expect(chip("Assignee")).toHaveAccessibleName(`Assignee: ${name}`);
+  await plus(ben.user.displayName).click();
+  await isFor(ben.user.displayName);
+  await dialog.getByLabel("Title").fill("Grease the old winch");
+  await close();
+  await page.keyboard.press("c");
+  await expect(dialog.getByLabel("Title")).toHaveValue("Grease the old winch");
+  await isFor(ada.user.displayName);
+  await chooseFromChip(chip("Assignee"), "No assignee");
+  await close();
+  await plus(ada.user.displayName).click();
+  await isFor("No assignee");
+  await dialog.getByLabel("Title").fill("Grease the winch");
+  await close();
+  await page.keyboard.press("c");
+  await isFor("No assignee");
   await chooseFromChip(chip("Priority"), "Urgent");
   await chooseFromChip(chip("Assignee"), ben.user.displayName);
   await dialog.getByRole("button", { name: "Create task" }).click();
@@ -382,6 +403,53 @@ test("a new task starts with the conditions of the open view, a column wins, and
     main(page).getByRole("link", { name: /Grease the winch/ }),
   ).toBeVisible();
 });
+
+for (const [viewType, tab, statusName, shownStatus] of [
+  ["activeTasks", "active", "Todo", "Status: Todo"],
+  ["backlog", "backlog", "Backlog", "Status: Default (Backlog)"],
+] as const)
+  test(`the header, C on a row and the command menu start a task on ${tab} with ${shownStatus}, in a list and in a view`, async ({
+    page,
+  }) => {
+    const { key, ada, status, task, view } = await seed();
+    const row = await task("Coil the rope", {
+      priority: 1,
+      statusId: status(statusName),
+    });
+    const { id } = await view(ada, "Urgent", {
+      viewType,
+      filter: [{ field: "priority", operator: "is", values: ["1"] }],
+    });
+    await signIn(page, ada.credentials);
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const ways = [
+      () => page.getByRole("button", { name: "New task", exact: true }).click(),
+      async () => {
+        await taskLink(page, row).focus();
+        await page.keyboard.press("c");
+      },
+      async () => {
+        await page.keyboard.press("Control+k");
+        await page.getByRole("combobox").fill("Create new task");
+        await page.keyboard.press("Enter");
+      },
+    ];
+    for (const path of [`${tab}?priority=1`, `views/${id}`]) {
+      await page.goto(`/teams/${key}/${path}`);
+      await expect(taskLink(page, row)).toBeVisible();
+      for (const open of ways) {
+        await open();
+        await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+          shownStatus,
+        );
+        await expect(propertyChip(dialog, "Priority")).toHaveAccessibleName(
+          "Priority: Urgent",
+        );
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+    }
+  });
 
 const beforeMidnight = () =>
   new Date(Date.parse(`${dayIn(farEast)}T00:00:00+14:00`) - 30_000);
@@ -422,12 +490,68 @@ test("an open view with a due date reads its tasks again when the day of its tim
   expect(asked).toBe(1);
 
   isNewDay = true;
-  await page.clock.fastForward("08:00:00");
+  await page.clock.fastForward(40_000);
   await expect.poll(() => asked).toBe(2);
   await expect(taskLink(page, old)).toBeVisible();
   newDay.resolve();
   await expect(taskLink(page, turning)).toBeVisible();
   await expect(main(page).getByRole("listitem")).toHaveCount(2);
+  await page.context().close();
+});
+
+test("the tasks of the day before stay, marked as updating, until the new day is read, and a lost connection says so", async ({
+  browser,
+}) => {
+  const { api, key, ada, task, view } = await seed();
+  const leaving = await task("Old rope", { dueOn: dayIn(farEast, 1) });
+  const entering = await task("Rust on the crane", {
+    dueOn: dayIn(farEast, 7),
+  });
+  const { id } = await view(ada, "Next days", {
+    filter: [{ field: "due", operator: "is", values: ["soon"] }],
+    timeZone: farEast,
+  });
+  const page = await openAs(browser, ada, "/inbox", { timezoneId: farWest });
+  await page.clock.install({ time: beforeMidnight() });
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  const viewRead = /\/api\/v1\/tasks\?.*view=/;
+  const dayBefore = async (route: Route) => {
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const body = await response.json();
+    const data = body.data
+      .filter((each: Task) => each.id === leaving.id)
+      .map((each: Task) => ({ ...each, dueOn: dayIn(farEast, -1) }));
+    await route.fulfill({ response, json: { ...body, data } });
+  };
+  await page.route(viewRead, dayBefore);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, leaving)).toBeVisible();
+  await expect(taskLink(page, entering)).toHaveCount(0);
+
+  await api.request(updateTaskRoute, {
+    params: { ref: leaving.identifier },
+    body: { dueOn: dayIn(farEast, -1) },
+  });
+  await page.unroute(viewRead, dayBefore);
+  const lost = Promise.withResolvers<void>();
+  const loseIt = async (route: Route) => {
+    await lost.promise;
+    await route.abort("internetdisconnected");
+  };
+  await page.route(viewRead, loseIt);
+  await page.clock.fastForward(40_000);
+  await expect(main(page)).toContainText("Updating");
+  await expect(taskLink(page, leaving)).toBeVisible();
+  lost.resolve();
+  const alert = main(page).getByRole("alert");
+  await expect(alert).toContainText("The latest tasks could not load.");
+  await expect(main(page)).not.toContainText("Updating");
+  await expect(taskLink(page, leaving)).toBeVisible();
+  await page.unroute(viewRead, loseIt);
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(taskLink(page, entering)).toBeVisible();
+  await expect(taskLink(page, leaving)).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
   await page.context().close();
 });
 

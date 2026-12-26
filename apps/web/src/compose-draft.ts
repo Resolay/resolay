@@ -26,13 +26,13 @@ export type ComposeDraft = {
   dueOn: string | null;
   start?: ComposeStart | undefined;
   filter?: ComposeStart | undefined;
+  chosen?: readonly string[] | undefined;
 };
 
 export type ComposeStart = Partial<ComposeDraft>;
 export type ComposeContext = {
   projectId: ProjectId;
-  statusId?: StatusId;
-  assigneeId?: ActorId | null;
+  column?: ComposeStart;
   start?: ComposeStart | undefined;
 };
 
@@ -73,6 +73,7 @@ export function inProject(
     ...draft,
     start: undefined,
     filter: undefined,
+    chosen: draft.chosen?.filter((field) => field === "assigneeId"),
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,
     statusId: null,

@@ -47,12 +47,7 @@ import {
   usePageCommands,
   whenNothingHasFocus,
 } from "../shell/command-host.tsx";
-import {
-  forReader,
-  hasFilters,
-  startOf,
-  type TaskFilters,
-} from "../task-filters.ts";
+import { hasFilters, type TaskFilters } from "../task-filters.ts";
 import { teamViews } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -385,17 +380,21 @@ function ViewTasks({ project, view, draft }: At) {
   const shown = asks ? view : own;
   const display = displayOf(shown);
   const refiltered = !sameFilter(view, shown);
-  const viewTasks = viewTasksQuery(
-    useQueryClient(),
-    refiltered ? view : shown,
-    useToday(view.timeZone),
-  );
+  const today = useToday(view.timeZone);
+  const [day, setDay] = useState(today);
+  const saved = refiltered ? view : shown;
+  const viewTasks = viewTasksQuery(saved, today);
   const ofView = useQuery({ ...viewTasks, enabled: !refiltered });
+  const ofDay = useQuery({ ...viewTasksQuery(saved, day), enabled: false });
+  if (ofView.data && day !== today) setDay(today);
   const list = projectTasksQuery(project.key, sortOf[display.viewOrdering]);
   const ofTeam = useQuery({ ...list, enabled: refiltered });
-  const [wanted, other] = refiltered ? [ofTeam, ofView] : [ofView, ofTeam];
-  const updating = wanted.isPending && other.data !== undefined;
-  const tasks = updating ? other : wanted;
+  const [wanted, other] = refiltered
+    ? [ofTeam, ofDay]
+    : [ofView, day === today ? ofTeam : ofDay];
+  const mayHold = wanted.isPending || (!refiltered && !wanted.data);
+  const isHeld = mayHold && !!other.data?.length;
+  const tasks = isHeld ? other : wanted;
   const copy = { id: "copy-view-link", label: "Copy view link" };
   const link = () => copyLink(view.id, change && location.search);
   usePageCommands("View", () => [{ ...copy, run: link }]);
@@ -411,8 +410,8 @@ function ViewTasks({ project, view, draft }: At) {
   const filters = filtersOfView(shown.filter);
   const ownFilters = filtersOfView(own.filter);
   if (filters === null || ownFilters === null) throw new ReloadNeeded();
-  if (stops(tasks.error) || isProblem(tasks.error, "not-found"))
-    return <NotShown project={project} query={tasks} />;
+  if (stops(wanted.error) || isProblem(wanted.error, "not-found"))
+    return <NotShown project={project} query={wanted} />;
   const show = (search: { draft?: ViewDraft }) =>
     void navigate({ to: ".", search, resetScroll: false });
   const edit = (filters: TaskFilters, display: Display) => {
@@ -479,8 +478,9 @@ function ViewTasks({ project, view, draft }: At) {
       viewType={view.viewType}
       title={view.name}
       tasks={tasks}
-      filters={(updating && filtersOfView(view.filter)) || filters}
-      start={startOf(forReader(filters, me.id))}
+      filters={filters}
+      shownFilters={(isHeld && filtersOfView(view.filter)) || filters}
+      today={tasks === ofDay ? day : today}
       display={display}
       timeZone={view.timeZone}
       onLayout={options.change}
@@ -501,9 +501,17 @@ function ViewTasks({ project, view, draft }: At) {
           <div className="grid basis-full gap-2">
             <div role="status" className="flex flex-wrap items-center gap-1.5">
               {bar}
-              {updating && "Updating"}
+              {isHeld && wanted.isPending && "Updating"}
             </div>
             {change && alert && <FormAlert>{alert}</FormAlert>}
+            {isHeld && wanted.error && (
+              <FormAlert>
+                {`The latest tasks could not load. ${problemMessage(wanted.error)} `}
+                <Button className={small} onClick={() => void wanted.refetch()}>
+                  Try again
+                </Button>
+              </FormAlert>
+            )}
           </div>
           <Dialog open={asks} onOpenChange={() => save.reset()}>
             <ViewForm

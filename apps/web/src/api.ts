@@ -468,22 +468,12 @@ export function viewQuery(id: string) {
   });
 }
 
-export function viewTasksQuery(
-  queryClient: QueryClient,
-  view: SavedView,
-  today: string,
-) {
+export function viewTasksQuery(view: SavedView, day: string) {
   const { id, version } = view;
   const sort = sortOf[displayOf(view).viewOrdering];
-  const ofView = ["tasks", "view", id, version, sort];
   const byDay = view.filter.some(({ field }) => field === "due");
   return queryOptions({
-    queryKey: byDay ? [...ofView, today] : ofView,
-    initialData: () =>
-      queryClient
-        .getQueriesData<ListedTask[]>({ queryKey: ofView })
-        .at(-1)?.[1],
-    initialDataUpdatedAt: 0,
+    queryKey: ["tasks", "view", id, version, sort, byDay && day],
     queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
       const tasks = clientFor((answer) => {
         const named = (answer as { view?: Partial<SavedView> } | null)?.view;
