@@ -910,6 +910,10 @@ async function seedAccessResources(
     projectId: project.id,
     title: "Task to archive",
   });
+  const untouched = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Untouched task",
+  });
   const taskToUnsubscribe = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Task to unsubscribe",
@@ -1224,6 +1228,7 @@ async function seedAccessResources(
     archivedOutcome,
     task,
     taskToArchive,
+    untouched,
     taskToUnsubscribe,
     archived,
     blocker,
@@ -1705,7 +1710,7 @@ function requestFixtures(
     archiveTask: { params: { ref: r.taskToArchive.id }, headers: {} },
     restoreTask: { params: { ref: r.archived.id }, headers: {} },
     setTaskArchiveState: {
-      params: { ref },
+      params: { ref: r.untouched.id },
       headers: { "idempotency-key": "archive-state", "if-match": '"1"' },
       body: { archived: false },
     },
