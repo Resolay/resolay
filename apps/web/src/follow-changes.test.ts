@@ -6,11 +6,27 @@ import {
   QueryObserver,
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { myTasksQuery } from "./api.ts";
+import { apiFetch, myTasksQuery } from "./api.ts";
 import { displayViews } from "./display-options.ts";
 import { changesQuery } from "./follow-changes.ts";
 import type { MyTasksView } from "./my-tasks.ts";
 import { inTurn } from "./task-writes.ts";
+
+const record = vi.hoisted(() => {
+  const watching: ((finished: { getEntries: () => object[] }) => void)[] = [];
+  vi.stubGlobal(
+    "PerformanceObserver",
+    class {
+      constructor(watch: (typeof watching)[number]) {
+        watching.push(watch);
+      }
+      observe() {}
+    },
+  );
+  return (name: string) => {
+    for (const watch of watching) watch({ getEntries: () => [{ name }] });
+  };
+});
 
 const asInTheApp = {
   defaultOptions: { queries: { staleTime: 30_000, networkMode: "always" } },
@@ -18,7 +34,7 @@ const asInTheApp = {
 const browser = { onLine: true };
 let overlay: string;
 let log: { lastSeq: number };
-let page: { href: string; pathname: string };
+let page: { href: string; origin: string; pathname: string };
 let answer: ((signal: AbortSignal) => Response | Promise<Response>) | null;
 let asked: string[];
 let client: QueryClient;
@@ -32,6 +48,7 @@ beforeEach(() => {
   log = { lastSeq: 7 };
   page = {
     href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
     pathname: "/my-tasks/assigned",
   };
   answer = null;
@@ -46,6 +63,7 @@ beforeEach(() => {
     const after = new URL(url).searchParams.get("after") ?? "";
     asked.push(after);
     if (answer) return answer(signal);
+    record(url);
     return Response.json({ data: [], ...log, changed: +after < log.lastSeq });
   });
   focusManager.setFocused(true);
@@ -111,7 +129,7 @@ test("a page without a position asks from beyond the end, reads its lists once m
   expect(tasks).toHaveBeenCalledTimes(2);
 });
 
-test("a change makes the page read its tasks, teams, teams to join and notifications again, once more at the next question, and nothing else", async () => {
+test("a change makes the page read its tasks, teams, teams to join and notifications again, the notifications once more at the next question, and nothing else", async () => {
   await followAndSettle();
   const reads = [
     shown("tasks"),
@@ -129,9 +147,9 @@ test("a change makes the page read its tasks, teams, teams to join and notificat
   expect(counts()).toEqual([2, 2, 2, 2, 1, 1]);
   expect(client.getQueryState(["tasks", "left"])?.isInvalidated).toBe(true);
   await pass(5);
-  expect(counts()).toEqual([3, 3, 3, 3, 1, 1]);
+  expect(counts()).toEqual([2, 2, 2, 3, 1, 1]);
   await pass(20);
-  expect(counts()).toEqual([3, 3, 3, 3, 1, 1]);
+  expect(counts()).toEqual([2, 2, 2, 3, 1, 1]);
   expect(asked.slice(0, 3)).toEqual(["7", "9", "9"]);
 });
 
@@ -150,6 +168,145 @@ test("the position moves without waiting for a read, and the repetition replaces
   expect(asked).toEqual(["7", "9"]);
   expect(client.getQueryData(["tasks"])).toBe("new");
   expect(client.getQueryData(["projects"])).toBe("new");
+  await pass(20);
+  expect(hanging).toHaveBeenCalledTimes(3);
+  expect(failing).toHaveBeenCalledTimes(3);
+});
+
+const inPages =
+  (pages: number, secondsPerPage: number, value = "new") =>
+  async () => {
+    for (let page = 0; page < pages; page += 1) {
+      await new Promise((done) => setTimeout(done, secondsPerPage * 1000));
+      record("https://resolay.example.test/api/v1/tasks");
+    }
+    return value;
+  };
+
+test("a read that was under way at a change is repeated once", async () => {
+  await followAndSettle();
+  const ending = shown("tasks");
+  const running = shown("projects");
+  await pass(4);
+  ending.mockImplementationOnce(inPages(1, 3, "old"));
+  running.mockImplementationOnce(inPages(10, 2, "old"));
+  for (const subject of ["tasks", "projects"])
+    void client.refetchQueries({ queryKey: [subject] });
+  log.lastSeq = 9;
+  await pass(5);
+  expect(client.getQueryData(["tasks"])).toBe("old");
+  ending.mockResolvedValue("new");
+  running.mockResolvedValue("new");
+  await pass(1);
+  expect(client.getQueryData(["tasks"])).toBe("new");
+  expect(client.getQueryData(["projects"])).toBe("new");
+  await pass(20);
+  expect(ending).toHaveBeenCalledTimes(3);
+  expect(running).toHaveBeenCalledTimes(3);
+});
+
+test("a first read that was under way at a change finishes and is repeated once", async () => {
+  await followAndSettle();
+  const tasks = shown("tasks", vi.fn(inPages(4, 3, "old")));
+  log.lastSeq = 9;
+  await pass(12);
+  expect(client.getQueryData(["tasks"])).toBe("old");
+  tasks.mockResolvedValue("new");
+  await pass(3);
+  expect(client.getQueryData(["tasks"])).toBe("new");
+  await pass(20);
+  expect(tasks).toHaveBeenCalledTimes(2);
+});
+
+test("a long read that began after the change is read to its end, and only once", async () => {
+  await followAndSettle();
+  const tasks = shown("tasks");
+  const inbox = shown("notifications");
+  await pass(0);
+  tasks.mockImplementation(inPages(5, 3));
+  inbox.mockImplementation(inPages(5, 3));
+  log.lastSeq = 9;
+  await pass(20);
+  expect(client.getQueryData(["tasks"])).toBe("new");
+  await pass(40);
+  expect(tasks).toHaveBeenCalledTimes(2);
+  expect(inbox).toHaveBeenCalledTimes(3);
+});
+
+test("a read that began after the one under way at the change had ended is not stopped", async () => {
+  await followAndSettle();
+  const tasks = shown("tasks");
+  await pass(4);
+  tasks.mockImplementationOnce(inPages(1, 2, "old"));
+  void client.refetchQueries({ queryKey: ["tasks"] });
+  log.lastSeq = 9;
+  await pass(4);
+  tasks.mockImplementationOnce(inPages(5, 1));
+  void client.refetchQueries({ queryKey: ["tasks"] });
+  await pass(5);
+  expect(client.getQueryData(["tasks"])).toBe("new");
+  expect(tasks).toHaveBeenCalledTimes(3);
+});
+
+test("a long read that stops making progress is read again", async () => {
+  await followAndSettle();
+  const tasks = shown("tasks");
+  await pass(0);
+  tasks.mockImplementationOnce(async () => {
+    await inPages(2, 3)();
+    return new Promise(() => {});
+  });
+  log.lastSeq = 9;
+  await pass(15);
+  expect(tasks).toHaveBeenCalledTimes(2);
+  tasks.mockResolvedValue("new");
+  await pass(5);
+  expect(client.getQueryData(["tasks"])).toBe("new");
+  await pass(20);
+  expect(tasks).toHaveBeenCalledTimes(3);
+});
+
+test("a read that was canceled after a change is repeated", async () => {
+  await followAndSettle();
+  const tasks = shown("tasks");
+  await pass(0);
+  tasks.mockImplementationOnce(() => new Promise(() => {}));
+  log.lastSeq = 9;
+  await pass(5);
+  await client.cancelQueries({ queryKey: ["tasks"] });
+  tasks.mockResolvedValue("new");
+  await pass(5);
+  expect(client.getQueryData(["tasks"])).toBe("new");
+  await pass(20);
+  expect(tasks).toHaveBeenCalledTimes(3);
+});
+
+test("after an answer from saved data the lists are read again", async () => {
+  await followAndSettle();
+  vi.stubGlobal("navigator", {
+    onLine: true,
+    serviceWorker: { controller: 1 },
+  });
+  const askLog = globalThis.fetch;
+  let saved = true;
+  vi.stubGlobal("fetch", async (request: Request) =>
+    request.url.includes("/events")
+      ? askLog(request)
+      : new Response(saved ? "old" : "new", {
+          headers: saved ? { "resolay-saved-answer": "network" } : {},
+        }),
+  );
+  const read = async () => (await apiFetch("/api/v1/projects")).text();
+  const teams = shown("projects", vi.fn(read));
+  await pass(0);
+  log.lastSeq = 9;
+  await pass(5);
+  expect(client.getQueryData(["projects"])).toBe("old");
+  saved = false;
+  await pass(5);
+  expect(client.getQueryData(["projects"])).toBe("new");
+  await pass(20);
+  expect(teams).toHaveBeenCalledTimes(3);
 });
 
 test("a read that takes longer than the time between two changes still finishes", async () => {

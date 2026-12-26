@@ -6,9 +6,21 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 import { api, myTasksQueryKey } from "./api.ts";
+import { connectivity } from "./connectivity.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
-const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: false };
+let answers = 0;
+new PerformanceObserver((finished) => {
+  for (const { name } of finished.getEntries())
+    if (/\/api\/v1\/(?!events)/.test(name)) answers += 1;
+}).observe({ type: "resource" });
+let connectionChanged = false;
+connectivity.subscribe(() => {
+  connectionChanged = true;
+});
+
+const none = new Map<Query, Promise<unknown> | boolean>();
+const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, answers, pending: none };
 const settingsPage = /^\/(settings|teams\/[^/]+\/settings)(\/|$)/i;
 const openOverlay =
   ':is([role="dialog"], [role="alertdialog"], [role="menu"])[data-state="open"], [data-link-popover]';
@@ -47,10 +59,26 @@ export const changesQuery = queryOptions({
       signal: AbortSignal.timeout(10_000),
     });
     if (isBusy(client)) return held;
-    const filters = { predicate: isFollowed };
-    if (changed || held.readOnceMore)
-      void client.invalidateQueries(filters, { cancelRefetch: !changed });
-    return { lastSeq, readOnceMore: changed || held === unknown };
+    const pending: typeof none = new Map();
+    const isDue = (query: Query) => {
+      const { data, fetchStatus, isInvalidated } = query.state;
+      const before = held.pending.get(query);
+      if (before === undefined) return false;
+      const isOutdated = before !== false || connectionChanged;
+      const isInbox = query.queryKey[0] === "notifications";
+      if (fetchStatus === "idle") return isOutdated || isInvalidated || isInbox;
+      const isStuck = before === query.promise || answers === held.answers;
+      if (!isStuck || data === undefined) pending.set(query, isOutdated);
+      return isStuck;
+    };
+    const followed = client.getQueryCache().findAll({ predicate: isFollowed });
+    if (changed || held === unknown)
+      for (const query of followed)
+        pending.set(query, query.promise ?? held === unknown);
+    const predicate = changed ? isFollowed : isDue;
+    void client.invalidateQueries({ predicate }, { cancelRefetch: !changed });
+    connectionChanged = false;
+    return { lastSeq, answers, pending };
   },
   retry: false,
   refetchInterval: ({ state }) => (state.status === "error" ? 60_000 : 5_000),
