@@ -1,5 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import {
   type ActorId,
   Instance,
@@ -1167,7 +1170,7 @@ describe("notifications from before email was turned on are never emailed", () =
     ]);
   });
 
-  test("turning the Email switch off and on while a digest is being sent waits for the send, so its notification is sent and not skipped", async () => {
+  test("turning the Email switch on finishes within a second while SMTP holds a digest", async () => {
     const team = await emailTeam();
     const { workspace, bob, receiver, dispatcher } = team;
     const app = appFor(workspace, { emailConfigured: true });
@@ -1182,11 +1185,12 @@ describe("notifications from before email was turned on are never emailed", () =
     await reachedSmtp(held, sending);
     await changeSettings(app, bob.credentials, emailSwitchOff);
     const turningOn = changeSettings(app, bob.credentials, emailSwitchOn);
-    settledBeforeTeardown(turningOn);
-    await untilWaitingOnALock(workspace, { waiters: [turningOn] });
+    expect(await beforeMailReply(turningOn)).toMatchObject({
+      notificationChannelPreferences: { email: true },
+    });
+    expect(receiver.received).toEqual([]);
     held.letThrough();
     await sending;
-    await turningOn;
 
     expect(receiver.received).toHaveLength(1);
     expect(await emailMarksOf(workspace, bob)).toEqual([
@@ -2152,6 +2156,72 @@ describe("a deactivated person", () => {
     });
   }
 
+  test("suspension completes during SMTP and prevents another digest", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    await assignToBob(team, "In flight");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    await assignToBob(team, "Already queued");
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    const held = receiver.holdNext();
+    const sending = sendDue(deps);
+    settledBeforeTeardown(sending);
+    await reachedSmtp(held, sending);
+    await beforeMailReply(deactivate(team, bob));
+    held.letThrough();
+    await sending;
+    expect(notificationLines(onlyMail(receiver))).toEqual([
+      "ada assigned ENG-1 In flight to you",
+    ]);
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "succeeded" },
+      { state: "dead", lastError: "user-deactivated" },
+    ]);
+  });
+
+  test("reactivation during SMTP skips earlier notifications if the send needs a retry", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    await assignToBob(team, "In flight");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    const held = receiver.holdNext();
+    receiver.refuseNext(451, "Try again later");
+    const sending = sendDue(deps);
+    settledBeforeTeardown(sending);
+    await reachedSmtp(held, sending);
+    await beforeMailReply(
+      (async () => {
+        await deactivate(team, bob);
+        await act(
+          workspace,
+          workspace.admin,
+          "PATCH",
+          `/api/v1/users/${bob.id}`,
+          {
+            deactivated: false,
+          },
+        );
+      })(),
+    );
+    held.letThrough();
+    await sending;
+    expect(await emailMarksOf(workspace, bob)).toEqual([
+      { emailed: true, skipped: true },
+    ]);
+    await makeDigestsDue(workspace);
+    await assignToBob(team, "After reactivation");
+    await dispatchOnce(deps);
+    expect(notificationLines(onlyMail(receiver))).toEqual([
+      "ada assigned ENG-2 After reactivation to you",
+    ]);
+    expect(receiver.dataAttempts()).toBe(2);
+  });
+
   test("a digest queued before the person was deactivated sends nothing and ends dead as user-deactivated", async () => {
     const team = await emailTeam();
     const { workspace, bob, receiver, dispatcher } = team;
@@ -2241,6 +2311,28 @@ describe("a deactivated person", () => {
     expect(rows).toEqual([{ emailed_at: null }]);
   });
 });
+
+async function beforeMailReply<T>(operation: Promise<T>): Promise<T> {
+  const started = performance.now();
+  settledBeforeTeardown(operation);
+  const deadline = AbortSignal.timeout(1000);
+  const result = await Promise.race([
+    operation,
+    new Promise<never>((_, reject) => {
+      deadline.addEventListener(
+        "abort",
+        () => {
+          reject(
+            new Error("The request took at least a second with SMTP held"),
+          );
+        },
+        { once: true },
+      );
+    }),
+  ]);
+  expect(performance.now() - started).toBeLessThan(1000);
+  return result;
+}
 
 async function reachedSmtp(
   held: HeldMail,
@@ -2337,6 +2429,34 @@ describe("two dispatchers claiming for the same person at once", () => {
 });
 
 describe("two dispatchers sending the same digest", () => {
+  test("a second dispatcher skips an expired claim while the first awaits SMTP", async () => {
+    const team = await emailTeam();
+    const { workspace, receiver, dispatcher } = team;
+    const other = await dispatcherWithItsOwnReceiver(team);
+    const deps = dispatcher();
+    await assignToBob(team, "Alpha");
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    await workspace.pool.query(`
+      CREATE FUNCTION expire_digest_claim() RETURNS trigger LANGUAGE plpgsql AS $body$
+      BEGIN
+        NEW.next_attempt_at := now() - interval '1 minute';
+        RETURN NEW;
+      END $body$;
+      CREATE TRIGGER expire_digest_claim BEFORE UPDATE ON notification_email
+        FOR EACH ROW WHEN (NEW.state = 'pending' AND NEW.attempt = 0)
+        EXECUTE FUNCTION expire_digest_claim();`);
+    const held = receiver.holdNext();
+    const sending = sendDue(deps);
+    settledBeforeTeardown(sending);
+    await reachedSmtp(held, sending);
+    expect(await beforeMailReply(sendDue(other.deps))).toBe(0);
+    held.letThrough();
+    await sending;
+    expect(receiver.received).toHaveLength(1);
+    expect(other.receiver.dataAttempts()).toBe(0);
+  });
+
   test("a dispatcher that lost its claim on a digest while it waited makes no SMTP attempt, and the new owner sends the digest once", async () => {
     const team = await emailTeam();
     const { workspace, bob, receiver, dispatcher } = team;
@@ -2421,7 +2541,63 @@ describe("two dispatchers sending the same digest", () => {
   });
 });
 
-describe("a send under the person's lock", () => {
+describe("a send under the digest lock", () => {
+  test("after a worker stops during SMTP another dispatcher sends the digest once when the claim expires", async () => {
+    const team = await emailTeam();
+    const { workspace, receiver, dispatcher } = team;
+    await assignToBob(team, "Alpha");
+    const deps = dispatcher();
+    const other = await dispatcherWithItsOwnReceiver(team);
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    const held = receiver.holdNext();
+    receiver.refuseNext(451, "Try again later");
+    const worker = spawn(
+      process.execPath,
+      [
+        "--conditions=@resolay/source",
+        fileURLToPath(new URL("../src/cli/main.ts", import.meta.url)),
+        "serve",
+      ],
+      {
+        stdio: ["ignore", "ignore", "inherit"],
+        env: {
+          DATABASE_URL: workspace.url,
+          RESOLAY_ROLE: "worker",
+          RESOLAY_MIGRATE: "off",
+          RESOLAY_PUBLIC_URL: publicUrl.href,
+          RESOLAY_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),
+          RESOLAY_SMTP_URL: receiver.url.href,
+          RESOLAY_EMAIL_FROM: sender,
+          TMPDIR: process.env.TMPDIR,
+        },
+      },
+    );
+    const exited = once(worker, "exit");
+    raceOfThisTest().barriers.push(async () => {
+      worker.kill("SIGKILL");
+      await exited;
+    });
+    await reachedSmtp(held, exited);
+    worker.kill("SIGKILL");
+    expect(await exited).toEqual([null, "SIGKILL"]);
+    held.letThrough();
+    expect(await sendDue(other.deps)).toBe(0);
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "pending", attempt: 0 },
+    ]);
+    await makeDigestsDue(workspace);
+    expect(await sendDue(other.deps)).toBe(1);
+    expect(await sendDue(deps)).toBe(0);
+    expect(receiver.received).toEqual([]);
+    expect(notificationLines(onlyMail(other.receiver))).toEqual([
+      "ada assigned ENG-1 Alpha to you",
+    ]);
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "succeeded", attempt: 1, lastStatus: 250 },
+    ]);
+  }, 15_000);
+
   test("a send whose database connection is lost while it waits for the SMTP reply ends as a failed attempt, the dispatcher keeps running, and the digest is sent on the retry", async () => {
     const team = await emailTeam();
     const { workspace, receiver, dispatcher } = team;
@@ -2564,7 +2740,7 @@ describe("a send under the person's lock", () => {
     expect(receiver.dataAttempts()).toBe(1);
   });
 
-  test("an accepted digest that no write can record logs the failed query without its values", async () => {
+  test("an accepted digest that cannot be recorded logs the failed commit without the database error values", async () => {
     const team = await emailTeam();
     const { workspace, dispatcher } = team;
     await assignToBob(team, "Alpha");
@@ -2584,8 +2760,8 @@ describe("a send under the person's lock", () => {
 
     expect(await sendDue(deps)).toBe(1);
     const logged = write.mock.calls.map(([chunk]) => String(chunk)).join("");
-    expect(logged).toMatch(
-      /was accepted and not recorded: Failed query: update "notification_email" .*\$1/,
+    expect(logged).toContain(
+      "was accepted and not recorded: Failed query: commit",
     );
     expect(logged).toContain("\ncode: P0001\n");
     expect(logged).toMatch(/\n {4}at .+:\d+:\d+/);

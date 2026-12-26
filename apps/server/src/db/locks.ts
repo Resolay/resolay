@@ -17,6 +17,7 @@ const lockSpace = {
   emailStartup: 5,
   identitySubject: 6,
   chatClaims: 7,
+  notificationSettings: 8,
 } as const;
 
 export async function lockIdentitySubject(
@@ -228,4 +229,13 @@ export async function lockEmailOfPerson(
   userId: string,
 ): Promise<void> {
   await lockActor(tx, userId, "change");
+}
+
+export async function lockNotificationSettings(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(${lockSpace.notificationSettings}::integer, hashtext(lower(${userId})))`,
+  );
 }

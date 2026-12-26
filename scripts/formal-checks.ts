@@ -139,6 +139,24 @@ export const inventory = {
     ],
     invariants: ["oneMessageAtATime"],
   },
+  "email-digest": {
+    actions: [
+      "claim",
+      "expire",
+      "start",
+      "loseConnection",
+      "accept",
+      "suspend",
+      "reactivate",
+      "disableEmail",
+      "enableEmail",
+    ],
+    invariants: [
+      "atMostOneSend",
+      "onlyEligibleAtStart",
+      "acceptedDigestWasNotSkipped",
+    ],
+  },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
@@ -646,6 +664,11 @@ export const checks = {
   "formal/chat-claims.tla.ts": {
     inventory: inventory["chat-claims"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/email-digest.tla.ts": {
+    inventory: inventory["email-digest"],
+    minimumStates: 60,
     singleWorker: true,
   },
   "formal/inbox-restore.tla.ts": {
@@ -1204,6 +1227,25 @@ export const checks = {
     "oneMessageAtATime",
     'fanOutNotice beginClaim(*,"notice") queuePing beginClaim(*,"ping") commitClaim(*) commitClaim(*)',
     valueIs("overlapped", true),
+  ),
+  "formal/mutants/email-digest-reclaim-during-send.tla.ts": mutant(
+    "email-digest",
+    "atMostOneSend",
+    "claim(*) expire claim(*) start(*)",
+    valueIs("overlapped", true),
+  ),
+  "formal/mutants/email-digest-send-without-recheck.tla.ts": mutant(
+    "email-digest",
+    "onlyEligibleAtStart",
+    "claim(*) start(*)",
+    valueIs("startedWhenIneligible", true),
+  ),
+  "formal/mutants/email-digest-skip-accepted.tla.ts": mutant(
+    "email-digest",
+    "acceptedDigestWasNotSkipped",
+    "claim(*) start(*) accept(*)",
+    valueIs("accepted", 1),
+    valueIs("excluded", true),
   ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",

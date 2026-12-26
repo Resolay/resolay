@@ -4,6 +4,7 @@ import type {
   ChatTarget,
   DeliveryState,
   DisabledReason,
+  NotificationId,
   PushSubscriptionId,
 } from "@resolay/schema";
 import {
@@ -40,7 +41,9 @@ import {
   holdEmailStartup,
   lockChatClaims,
   lockEmailOfPerson,
+  lockNotificationSettings,
 } from "../db/locks.ts";
+import { updateInIdOrder } from "../db/notifications.ts";
 import {
   outcomeVisibility,
   outcomeVisibilityOfTeam,
@@ -75,7 +78,7 @@ import {
   digestsOf,
   type EmailDelivery,
   queueEmailDigests,
-  sendDigest,
+  startDigest,
 } from "../email/digest.ts";
 import {
   type NotificationPush,
@@ -573,33 +576,49 @@ async function sendClaimedDigest(
   digest: Digest,
 ): Promise<void> {
   const attempt = delivery.attempt + 1;
-  const send: { accepted?: Accepted } = {};
+  const send: {
+    accepted?: Accepted;
+    unskipped?: NotificationId[];
+  } = {};
   try {
     await transactOnWatchedConnection(pass.db, async (tx, connectionLost) => {
       await holdEmailConfiguration(tx);
-      await lockEmailOfPerson(tx, digest.userId);
-      const [stillClaimedHere] = await tx
-        .select({ id: notificationEmail.id })
-        .from(notificationEmail)
-        .where(stillClaimedBy(emailQueue, delivery))
-        .for("update");
-      if (!stillClaimedHere) return;
+      let started: Awaited<ReturnType<typeof startDigest>> | undefined;
+      try {
+        await pass.db.transaction(async (personTx) => {
+          await lockEmailOfPerson(personTx, digest.userId);
+          const [stillClaimedHere] = await tx
+            .select({ id: notificationEmail.id })
+            .from(notificationEmail)
+            .where(stillClaimedBy(emailQueue, delivery))
+            .for("update");
+          if (!stillClaimedHere) return;
+          await lockNotificationSettings(personTx, digest.userId);
+          started = await startDigest(
+            { ...pass, db: personTx },
+            pass.email,
+            digest,
+            AbortSignal.any([
+              AbortSignal.timeout(deliveryTimeoutMs),
+              connectionLost,
+            ]),
+          );
+        });
+      } catch (error) {
+        if (!started) throw error;
+      }
+      if (!started) return;
       const underLock = { ...pass, db: tx };
-      const outcome = await sendDigest(
-        underLock,
-        pass.email,
-        digest,
-        AbortSignal.any([
-          AbortSignal.timeout(deliveryTimeoutMs),
-          connectionLost,
-        ]),
-      );
+      const outcome = await started.sending;
       if (outcome.kind !== "succeeded") {
         await record(underLock, emailQueue, delivery, attempt, outcome);
         return;
       }
       send.accepted = outcome;
+      send.unskipped = started.unskipped;
+      await lockEmailOfPerson(tx, digest.userId);
       await recordAcceptedUnderTheSendLocks(tx, delivery, attempt, outcome);
+      await restoreSentMarks(tx, digest, started.unskipped);
     });
   } catch (error) {
     if (!send.accepted) throw error;
@@ -608,8 +627,27 @@ async function sendClaimedDigest(
       delivery,
       attempt,
       send.accepted,
+      digest,
+      send.unskipped ?? [],
     );
   }
+}
+
+async function restoreSentMarks(
+  tx: Transaction,
+  digest: Digest,
+  unskipped: readonly NotificationId[],
+): Promise<void> {
+  if (unskipped.length === 0) return;
+  await updateInIdOrder(
+    tx,
+    and(
+      eq(notification.userId, digest.userId),
+      inArray(notification.id, [...unskipped]),
+      not(isNull(notification.emailSkippedAt)),
+    ),
+    { emailSkippedAt: null },
+  );
 }
 
 function writeAccepted(
@@ -661,11 +699,20 @@ async function recordAcceptedAfterTheSendLocks(
   delivery: ClaimedDelivery,
   attempt: number,
   accepted: Accepted,
+  digest: Digest,
+  unskipped: readonly NotificationId[],
 ): Promise<void> {
   let failure: unknown;
   for (let tries = 0; tries < acceptedDigestWriteTries; tries += 1) {
     try {
-      if (!(await writeAccepted(pass.db, delivery, attempt, accepted))) {
+      const recorded = await pass.db.transaction(async (tx) => {
+        await lockEmailOfPerson(tx, digest.userId);
+        if (!(await writeAccepted(tx, delivery, attempt, accepted)))
+          return false;
+        await restoreSentMarks(tx, digest, unskipped);
+        return true;
+      });
+      if (!recorded) {
         process.stderr.write(
           `dispatcher: email digest ${delivery.key} was accepted, and its claim was lost before that was recorded\n`,
         );

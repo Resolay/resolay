@@ -40,7 +40,11 @@ import {
 import { addressOf } from "../domain/pull-requests.ts";
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
-import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
+import {
+  lockEmailOfPerson,
+  lockNotificationFanOut,
+  lockNotificationSettings,
+} from "./locks.ts";
 import {
   comment,
   event,
@@ -554,6 +558,7 @@ export async function mergeSettings(
       await lockNotificationFanOut(tx);
       await lockEmailOfPerson(tx, userId);
     }
+    await lockNotificationSettings(tx, userId);
     await tx
       .insert(notificationSettings)
       .values({

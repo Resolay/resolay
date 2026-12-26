@@ -330,20 +330,39 @@ function smtpFailureOutcome(error: unknown): Outcome {
   return { kind: "failed", status, error: reply, retryAfterSeconds: null };
 }
 
-export async function sendDigest(
+export async function startDigest(
   deps: DigestSend,
   email: EmailDelivery,
   digest: Digest,
   stop: AbortSignal,
-): Promise<Outcome> {
+): Promise<{
+  sending: Promise<Outcome>;
+  unskipped: NotificationId[];
+}> {
   const user = await findUser(deps.db, digest.userId);
   if (!user || user.deactivatedAt !== null) {
-    return { kind: "dropped", error: "user-deactivated" };
+    return {
+      sending: Promise.resolve({ kind: "dropped", error: "user-deactivated" }),
+      unskipped: [],
+    };
   }
   const groups = await unreadGroups(deps, user, digest.notificationIds);
   if (groups.length === 0) {
-    return { kind: "dropped", error: "nothing-to-send" };
+    return {
+      sending: Promise.resolve({ kind: "dropped", error: "nothing-to-send" }),
+      unskipped: [],
+    };
   }
+  const unskipped = await deps.db
+    .select({ id: notification.id })
+    .from(notification)
+    .where(
+      and(
+        eq(notification.userId, user.id),
+        inArray(notification.id, digest.notificationIds),
+        isNull(notification.emailSkippedAt),
+      ),
+    );
   const token = emailUnsubscribeToken(deps.secretKey, digest.userId);
   const unsubscribePage = new URL("/email-unsubscribe", deps.publicUrl);
   const oneClickUnsubscribe = new URL(
@@ -358,15 +377,19 @@ export async function sendDigest(
     unsubscribePage,
     oneClickUnsubscribe,
   });
-  try {
-    const sent = await email.transport.sendMail({
+  const sending = email.transport
+    .sendMail({
       from: email.from,
       to: user.email,
       ...message,
       signal: stop,
-    });
-    return { kind: "succeeded", status: replyCodeOf(sent.response) ?? 250 };
-  } catch (error) {
-    return smtpFailureOutcome(error);
-  }
+    })
+    .then<Outcome, Outcome>(
+      (sent) => ({
+        kind: "succeeded",
+        status: replyCodeOf(sent.response) ?? 250,
+      }),
+      smtpFailureOutcome,
+    );
+  return { sending, unskipped: unskipped.map(({ id }) => id) };
 }
