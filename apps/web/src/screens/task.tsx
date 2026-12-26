@@ -580,8 +580,8 @@ function Properties({
       {underTitle &&
         createPortal(<ErrorAlert error={above.error} />, underTitle)}
       <Property label="Delegate">
-        <div className="flex items-center gap-1">
-          <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="min-w-0 grow px-2 text-[13px] [overflow-wrap:anywhere]">
             {task.delegateId === null ? (
               "None"
             ) : (
@@ -877,6 +877,8 @@ function TaskActions({
   const { copied, copies } = branchCopy;
   const relations = useRelations(task, () => trigger.current?.focus());
   const items = [...relations.commands, ...copies, archive];
+  const move = { id: "move", label: "Move to team…", run: () => setOpen(true) };
+  usePageCommands(task.identifier, () => (targets.length ? [move] : []));
   return (
     <>
       <span role="status" className="text-xs text-ink-muted">
