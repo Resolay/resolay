@@ -1,6 +1,11 @@
 import type { TimelineItem } from "@resolay/schema";
 import { afterEach, expect, test, vi } from "vitest";
-import { elapsed, millisecondsSince, statusTotals } from "./elapsed.ts";
+import {
+  elapsed,
+  lastUpdate,
+  millisecondsSince,
+  statusTotals,
+} from "./elapsed.ts";
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -22,6 +27,23 @@ test.each([
 ])("%i ms are written as %s", (milliseconds, words) => {
   expect(elapsed(milliseconds)).toBe(words);
 });
+
+test.each([
+  [0, null, "last update just now"],
+  [12 * minute, null, "last update 12 min ago"],
+  [day - 1, null, "last update 23 h ago"],
+  [day, null, "no update in 24 h, last 1 day ago"],
+  [0, "Atlas", "no update yet, under 1 min with Atlas"],
+  [5 * hour, "Atlas", "no update yet, 5 h with Atlas"],
+  [2 * day, "Atlas", "no update in 24 h, 2 days with Atlas"],
+])(
+  "%i ms after the last write, or since %s got the task, a row says %s",
+  (age, holder, words) => {
+    vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
+    const at = new Date(Date.now() - age).toISOString();
+    expect(lastUpdate(at, holder)).toBe(words);
+  },
+);
 
 test("a clock that is behind the server shows no negative time", () => {
   vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
