@@ -390,7 +390,9 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
   const size = inRow ? "w-28 min-w-0 shrink-[999] md:w-48 lg:w-64" : "min-w-12";
-  const names = inRow ? "text-[0px] @min-[10rem]:text-xs" : "";
+  const names = inRow
+    ? "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
+    : "";
   return (
     <span id={id} className={`@container h-4 text-xs ${size}`}>
       <span className="sr-only">

@@ -360,6 +360,13 @@ test("labels fit a narrow task row and board card and can be hidden across reloa
       labelIds: labels.map(({ id }) => id).reverse(),
     },
   });
+  const { task: simple } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Inspect the stage steps",
+      labelIds: labels.slice(1, 2).map(({ id }) => id),
+    },
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${project.key}`);
@@ -376,6 +383,9 @@ test("labels fit a narrow task row and board card and can be hidden across reloa
   const title = item.getByText(task.title, { exact: true });
   expect((await title.boundingBox())?.width).toBeGreaterThan(100);
   await expectNoHorizontalScroll(page);
+  await expect(
+    taskItem(page, simple).getByTitle("Label 1", { exact: true }),
+  ).toHaveCSS("font-size", "12px");
   const height = (await item.boundingBox())?.height;
 
   const field = option(await openDisplay(page), "Display properties", "Labels");
