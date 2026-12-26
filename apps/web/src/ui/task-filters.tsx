@@ -170,14 +170,15 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
               <DropdownMenu.SubContent
+                aria-describedby={full(k) ? `limit-${k}` : undefined}
                 sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
                 className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
               >
                 {full(k) && (
-                  <DropdownMenu.Label className="sticky top-0 bg-surface p-2">
+                  <p id={`limit-${k}`} className="sticky top-0 bg-surface p-2">
                     A condition holds at most 100 values.
-                  </DropdownMenu.Label>
+                  </p>
                 )}
                 {choices[k].map(([v, text]) => (
                   <MenuCheckboxItem

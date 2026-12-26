@@ -1387,10 +1387,9 @@ async function filterBy(page: Page, field: string, value: string) {
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
-test("an open view limits each filter condition to 100 values", async ({
-  browser,
-}) => {
-  const { api, team, key, ada, view, bug } = await seed();
+async function seedWithManyLabels() {
+  const seeded = await seed();
+  const { api, team, bug } = seeded;
   const labels = [bug.id];
   for (let number = 2; number <= 100; number += 1) {
     const label = await api.request(createLabelRoute, {
@@ -1398,6 +1397,41 @@ test("an open view limits each filter condition to 100 values", async ({
     });
     labels.push(label.id);
   }
+  return { ...seeded, labels };
+}
+
+test("saving a team list reports a condition over the value limit without sending it", async ({
+  browser,
+}) => {
+  const { key, ada, labels } = await seedWithManyLabels();
+  const page = await openAs(
+    browser,
+    ada,
+    `/teams/${key}?label=${labels.join(",")},none`,
+  );
+  const saves: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/v1/views"))
+      saves.push(request.url());
+  });
+  await button(page, "Save view").click();
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  const name = dialog.getByLabel("Name");
+  await name.fill("Many labels");
+  await name.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "A condition holds at most 100 values.",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Save view" }),
+  ).toBeDisabled();
+  expect(saves).toEqual([]);
+});
+
+test("an open view limits each filter condition to 100 values", async ({
+  browser,
+}) => {
+  const { key, ada, view, labels } = await seedWithManyLabels();
   const saved = await view(ada, "Many labels", {
     filter: [{ field: "label", operator: "is", values: labels }],
   });
@@ -1416,6 +1450,9 @@ test("an open view limits each filter condition to 100 values", async ({
   await expect(
     page.getByText("A condition holds at most 100 values."),
   ).toBeVisible();
+  await expect(
+    page.getByRole("menu", { name: "Labels", exact: true }),
+  ).toHaveAccessibleDescription("A condition holds at most 100 values.");
   await choice("Bug").click();
   await expect(extra).toBeEnabled();
   await extra.click();
