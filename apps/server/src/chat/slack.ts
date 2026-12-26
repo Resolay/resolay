@@ -46,8 +46,13 @@ export function slackLine(line: Segment[]) {
 export function slackMessage(notice: ChatNotice) {
   const { line, excerpt } = chatContent(notice);
   const { text, blocks } = slackLine(line);
+  const note = {
+    type: "plain_text",
+    text: renderWithin(excerpt ?? [], plain, limits.sectionText),
+    emoji: false,
+  };
   return {
     text,
-    blocks: [...blocks, ...(excerpt ? [section(excerpt)] : [])],
+    blocks: [...blocks, ...(excerpt ? [{ type: "section", text: note }] : [])],
   };
 }
