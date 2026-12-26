@@ -2,6 +2,7 @@ export type TaskKey = "status" | "priority" | "assignee" | "labels" | "take";
 export type ShellKey =
   | "commandMenu"
   | "createTask"
+  | "shortcutHelp"
   | "select"
   | "peek"
   | TaskKey;
@@ -69,11 +70,14 @@ export function shellKeyOf(
     event.repeat ||
     composing(event) ||
     event.altKey ||
-    event.shiftKey ||
     insideKeyOwner(event.target)
   ) {
     return null;
   }
+  if (event.key === "?" && !event.metaKey && !event.ctrlKey) {
+    return singleKeys() ? "shortcutHelp" : null;
+  }
+  if (event.shiftKey) return null;
   const key = event.key.toLowerCase();
   if (event.metaKey || event.ctrlKey) {
     return key === "k" && !(event.metaKey && event.ctrlKey)
