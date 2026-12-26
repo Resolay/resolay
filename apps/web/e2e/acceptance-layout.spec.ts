@@ -1234,6 +1234,7 @@ for (const size of sizes.filter(
         }),
       ).toHaveCount(3);
       await check(page, "checklists");
+      await page.evaluate("window.scrollTo(0, 0)");
       await editable.first().click({ position: { x: -4, y: -4 }, force: true });
       await expect(editable.first()).toBeChecked();
 

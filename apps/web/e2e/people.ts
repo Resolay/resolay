@@ -49,6 +49,7 @@ export async function workspace() {
 export async function newReader(
   api: Client,
   project: Project,
+  name?: string,
 ): Promise<Reader> {
   const suffix = randomBytes(4).toString("hex");
   const credentials = {
@@ -61,7 +62,7 @@ export async function newReader(
     {
       ...credentials,
       handle: `reader-${suffix}`,
-      displayName: `Reader ${suffix}`,
+      displayName: name ?? `Reader ${suffix}`,
       role: "member",
     },
     address,
