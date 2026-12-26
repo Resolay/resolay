@@ -587,7 +587,7 @@ test.describe("at 390 px by touch", () => {
   });
 });
 
-test("server and offline refusals show beside the control that was used, send nothing when back online, and still allow opening a resolved thread locally", async ({
+test("server and offline refusals show beside the control that was used, send nothing when back online, still allow opening a resolved thread locally, and go away once the thread has the requested state", async ({
   page,
   context,
   browserName,
@@ -706,10 +706,29 @@ test("server and offline refusals show beside the control that was used, send no
 
   await endResolveButton.click();
   await expect(resolvedLine(openRow)).toBeVisible();
+
+  await context.route(
+    `**/api/v1/comments/${endRefusedRoot.id}/reopen`,
+    (route) => route.abort(),
+  );
+  await resolvedLine(openRow).click();
+  await openRow
+    .getByRole("button", { name: "Reopen thread", exact: true })
+    .click();
+  await expect(endAlert).toHaveText(offlineMessage);
+  await reader.api.request(reopenCommentRoute, {
+    params: { id: endRefusedRoot.id },
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(resolvedLine(openRow)).toHaveCount(0);
+  await expect(endAlert).toHaveCount(0);
 });
 
-test("remote resolution keeps threads open for active editors, saved drafts, focus, and text selection, remote reopen moves focus from a focused summary, folded replies stay searchable in Find-in-page, and drafts are read once per page", async ({
+test("remote resolution keeps threads open for active editors, saved drafts, open menus, focus, and text selection, browser Find opens folded replies, a late toggle leaves a reopened thread open, and remote reopen moves focus from a focused summary", async ({
   page,
+  context,
 }) => {
   const { reader, writer, task, say } = await setUpDiscussion();
   const replyDraftRoot = await say(writer, "Thread with active reply.");
@@ -717,35 +736,20 @@ test("remote resolution keeps threads open for active editors, saved drafts, foc
   const selectionRoot = await say(writer, "Thread with selected text.");
   await say(writer, "Selectable quartz manifold phrase.", selectionRoot.id);
   const focusRoot = await say(writer, "Thread with focused control.");
+  const menuRoot = await say(writer, "Thread with open actions menu.");
   const idleRoot = await say(writer, "Idle thread to fold.");
   await say(writer, "Hidden zebrafinch calibration note.", idleRoot.id);
 
-  await page.addInitScript(() => {
-    let draftReads = 0;
-    const originalGetItem = Storage.prototype.getItem;
-    Storage.prototype.getItem = function (key: string) {
-      if (key === "resolay-comment-drafts") draftReads += 1;
-      return originalGetItem.call(this, key);
-    };
-    Object.defineProperty(window, "__draftReads", {
-      get: () => draftReads,
-    });
-  });
-
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
-  await expect(threadRows(page)).toHaveCount(5);
-  expect(
-    await page.evaluate(
-      () => (window as unknown as { __draftReads: number }).__draftReads,
-    ),
-  ).toBe(1);
+  await expect(threadRows(page)).toHaveCount(6);
 
   const rowReply = threadRows(page).nth(0);
   const rowEdit = threadRows(page).nth(1);
   const rowSelection = threadRows(page).nth(2);
   const rowFocus = threadRows(page).nth(3);
-  const rowIdle = threadRows(page).nth(4);
+  const rowMenu = threadRows(page).nth(4);
+  const rowIdle = threadRows(page).nth(5);
 
   await rowReply.getByRole("button", { name: "Reply to Morgan Hale" }).click();
   await page.keyboard.type("Unsent reply text");
@@ -760,10 +764,54 @@ test("remote resolution keeps threads open for active editors, saved drafts, foc
     rowEdit.getByRole("textbox", { name: "Edit comment" }),
   ).toBeVisible();
 
-  await rowSelection.evaluate((row) => {
-    const target = [...row.querySelectorAll("p")].find((p) =>
-      p.textContent?.includes("Selectable quartz"),
-    )?.firstChild;
+  let releaseTimeline: (() => void) | undefined;
+  let timelineReady: (() => void) | undefined;
+  const timelineHeld = new Promise<void>((arrived) => {
+    timelineReady = arrived;
+  });
+  const timelinePattern = `**/api/v1/tasks/${task.identifier}/timeline*`;
+  const holdTimeline: Parameters<typeof context.route>[1] = async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      data: { kind: string; comment?: { resolvedAt: string | null } }[];
+    };
+    const allResolved =
+      body.data.filter((item) => item.comment?.resolvedAt).length === 6;
+    if (!releaseTimeline && allResolved) {
+      timelineReady?.();
+      await new Promise<void>((release) => {
+        releaseTimeline = release;
+      });
+    }
+    await route.fulfill({ response });
+  };
+  await context.route(timelinePattern, holdTimeline);
+
+  for (const id of [
+    replyDraftRoot.id,
+    editRoot.id,
+    selectionRoot.id,
+    focusRoot.id,
+    menuRoot.id,
+    idleRoot.id,
+  ]) {
+    await writer.api.request(resolveCommentRoute, { params: { id } });
+  }
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await timelineHeld;
+
+  const menuTrigger = rowMenu
+    .getByRole("article")
+    .first()
+    .getByRole("button", { name: "Comment actions" });
+  await menuTrigger.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+
+  const selectable = page.locator("p", { hasText: "Selectable quartz" });
+  await selectable.evaluate((paragraph) => {
+    const target = paragraph.firstChild;
     if (!target) throw new Error("Missing selection target");
     const range = document.createRange();
     range.setStart(target, 11);
@@ -772,26 +820,17 @@ test("remote resolution keeps threads open for active editors, saved drafts, foc
     sel?.removeAllRanges();
     sel?.addRange(range);
   });
-  const focusTarget = rowFocus.getByRole("button", {
-    name: "Reply to Morgan Hale",
-  });
-  await focusTarget.focus();
-  await expect(focusTarget).toBeFocused();
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
     "quartz",
   );
 
-  for (const id of [
-    replyDraftRoot.id,
-    editRoot.id,
-    selectionRoot.id,
-    focusRoot.id,
-    idleRoot.id,
-  ]) {
-    await writer.api.request(resolveCommentRoute, { params: { id } });
-  }
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(resolvedLine(page)).toHaveCount(5);
+  releaseTimeline?.();
+  await expect(resolvedLine(page)).toHaveCount(6);
+  await context.unroute(timelinePattern, holdTimeline);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(menuTrigger).toBeFocused();
+  await expect(threadDetails(rowMenu)).toHaveAttribute("open", "");
 
   await expect(threadDetails(rowReply)).toHaveAttribute("open", "");
   await expect(rowReply.getByRole("textbox")).toContainText(
@@ -805,32 +844,73 @@ test("remote resolution keeps threads open for active editors, saved drafts, foc
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
     "quartz",
   );
+
+  await writer.api.request(reopenCommentRoute, {
+    params: { id: focusRoot.id },
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(resolvedLine(rowFocus)).toHaveCount(0);
+  const focusTarget = rowFocus.getByRole("button", {
+    name: "Reply to Morgan Hale",
+  });
+  await focusTarget.focus();
+  await expect(focusTarget).toBeFocused();
+  await writer.api.request(resolveCommentRoute, {
+    params: { id: focusRoot.id },
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(resolvedLine(rowFocus)).toBeVisible();
   await expect(threadDetails(rowFocus)).toHaveAttribute("open", "");
   await expect(focusTarget).toBeFocused();
 
   await expect(threadDetails(rowIdle)).not.toHaveAttribute("open", "");
   await expect(rowIdle.getByRole("article")).toHaveCount(0);
 
-  const foundWhileFolded = await page.evaluate(() => {
-    window.getSelection()?.removeAllRanges();
-    return (window as unknown as { find: (text: string) => boolean }).find(
-      "zebrafinch",
-    );
-  });
-  expect(foundWhileFolded).toBe(true);
-  await threadDetails(rowIdle).evaluate((details: HTMLDetailsElement) => {
-    details.open = true;
-  });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("FindInPage.findFirst", { query: "zebrafinch" });
+  await expect(threadDetails(rowIdle)).toHaveAttribute("open", "");
   await expect(
     rowIdle.getByRole("article").filter({ hasText: "zebrafinch" }),
   ).toBeVisible();
-  await resolvedLine(rowIdle).click();
-  await expect(threadDetails(rowIdle)).not.toHaveAttribute("open", "");
+  await cdp.send("FindInPage.stop");
 
+  await threadDetails(rowIdle).evaluate((details: HTMLDetailsElement) => {
+    details.addEventListener(
+      "toggle",
+      (event) => event.stopImmediatePropagation(),
+      { capture: true, once: true },
+    );
+    details.open = false;
+  });
+  await writer.api.request(reopenCommentRoute, { params: { id: idleRoot.id } });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(resolvedLine(rowIdle)).toHaveCount(0);
+  await expect(rowIdle.getByRole("article")).toHaveCount(2);
+  await threadDetails(rowIdle).evaluate((details: HTMLDetailsElement) => {
+    details.dispatchEvent(new Event("toggle"));
+  });
+  await expect(threadDetails(rowIdle)).toHaveAttribute("open", "");
+  await expect(rowIdle.getByRole("article")).toHaveCount(2);
+
+  await writer.api.request(resolveCommentRoute, {
+    params: { id: idleRoot.id },
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(resolvedLine(rowIdle)).toBeVisible();
   await resolvedLine(rowIdle).focus();
   await expect(resolvedLine(rowIdle)).toBeFocused();
   await writer.api.request(reopenCommentRoute, { params: { id: idleRoot.id } });
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
   await expect(resolvedLine(rowIdle)).toHaveCount(0);
   await expect(
     rowIdle.getByRole("button", { name: "Resolve thread", exact: true }),

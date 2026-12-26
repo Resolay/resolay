@@ -155,23 +155,4 @@ describe("comment draft store", () => {
     expect(keptCommentDraft(ada, firstTask)).toBe("");
     expect(() => forgetCommentDrafts()).not.toThrow();
   });
-
-  test("reads sessionStorage once across many comment draft lookups on a page", () => {
-    const data = installMemoryStorage();
-    data.set(
-      "resolay-comment-drafts",
-      JSON.stringify({ userId: ada, drafts: { [firstTask]: "Saved" } }),
-    );
-    const spy = vi.spyOn(globalThis.sessionStorage, "getItem");
-    forgetCommentDrafts(ada);
-    for (let index = 0; index < 300; index++) {
-      const id = CommentId.parse(
-        `01938f3e-0000-7000-8000-${String(index).padStart(12, "0")}`,
-      );
-      keptCommentDraft(ada, `${firstTask}/${id}`);
-      keptCommentDraft(ada, `${firstTask}/${id}/edit`);
-    }
-    expect(keptCommentDraft(ada, firstTask)).toBe("Saved");
-    expect(spy).toHaveBeenCalledTimes(1);
-  });
 });

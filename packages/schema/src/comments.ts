@@ -169,7 +169,7 @@ export const deleteCommentRoute = createRoute({
 export const CommentResolution = z
   .object({
     id: CommentId,
-    resolvedById: z.nullable(ActorId),
+    resolvedById: z.union([ActorId, z.null()]),
     resolvedAt: z.iso.datetime().nullable(),
   })
   .openapi("CommentResolution");

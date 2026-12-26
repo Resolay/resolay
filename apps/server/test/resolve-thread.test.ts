@@ -2,6 +2,7 @@ import {
   Comment,
   CommentResolution,
   Event,
+  openApiDocument,
   WebhookPingEvent,
 } from "@resolay/schema";
 import { readWebhook } from "@resolay/sdk";
@@ -197,6 +198,20 @@ describe("resolving comment threads", () => {
       id: root.id,
       resolvedById: null,
       resolvedAt: null,
+    });
+
+    const schemas = openApiDocument().components?.schemas as Record<
+      string,
+      { properties?: Record<string, unknown> }
+    >;
+    expect(schemas.CommentResolution?.properties).toMatchObject({
+      resolvedById: {
+        anyOf: [{ $ref: "#/components/schemas/ActorId" }, { type: "null" }],
+      },
+      resolvedAt: {
+        type: ["string", "null"],
+        format: "date-time",
+      },
     });
 
     const resolutionEvents = await eventsAfter(

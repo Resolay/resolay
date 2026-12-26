@@ -7,59 +7,29 @@ export type DraftSlot =
 type Draft = string | [text: string, detail: string];
 type Stored = { userId: string; drafts: Record<string, string> };
 const key = "resolay-comment-drafts";
-let loaded: {
-  storage: Storage;
-  user: string;
-  drafts: Record<string, string>;
-} | null = null;
 
-function currentStorage(): Storage | null {
+function read(): Stored | null {
   try {
-    return globalThis.sessionStorage ?? null;
+    const raw = globalThis.sessionStorage?.getItem(key);
+    return raw ? (JSON.parse(raw) as Stored) : null;
   } catch {
     return null;
   }
 }
 
-function read(storage: Storage | null): {
-  ok: boolean;
-  stored: Stored | null;
-} {
-  if (!storage) return { ok: false, stored: null };
-  try {
-    const raw = storage.getItem(key);
-    return { ok: true, stored: raw ? (JSON.parse(raw) as Stored) : null };
-  } catch {
-    return { ok: false, stored: null };
-  }
-}
-
-function write(storage: Storage | null, stored: Stored | null): void {
-  loaded = null;
-  if (!storage) return;
+function write(stored: Stored | null): void {
   try {
     if (!stored || Object.keys(stored.drafts).length === 0)
-      storage.removeItem(key);
-    else {
-      storage.setItem(key, JSON.stringify(stored));
-      loaded = { storage, user: stored.userId, drafts: stored.drafts };
-    }
+      globalThis.sessionStorage?.removeItem(key);
+    else globalThis.sessionStorage?.setItem(key, JSON.stringify(stored));
   } catch {}
 }
 
-function draftsOf(user: string): Record<string, string> {
-  const storage = currentStorage();
-  if (storage && loaded?.storage === storage && loaded.user === user)
-    return loaded.drafts;
-  const { ok, stored } = read(storage);
-  if (stored?.userId === user) {
-    if (storage && ok) loaded = { storage, user, drafts: stored.drafts };
-    return stored.drafts;
-  }
-  if (stored) write(storage, null);
-  const drafts = {};
-  if (storage && ok) loaded = { storage, user, drafts };
-  return drafts;
+function draftsOf(user: ActorId): Record<string, string> {
+  const stored = read();
+  if (stored?.userId === user) return stored.drafts;
+  if (stored) write(null);
+  return {};
 }
 
 export function keptCommentDraft(user: ActorId, slot: DraftSlot): string {
@@ -81,7 +51,7 @@ export function keepCommentDraft(user: ActorId, slot: DraftSlot, draft: Draft) {
   else delete drafts[`recipient/${slot}`];
   if (text.trim() === "") delete drafts[slot];
   else drafts[slot] = text;
-  write(currentStorage(), { userId: user, drafts });
+  write({ userId: user, drafts });
 }
 
 export function restoreCommentDraft(
@@ -93,6 +63,5 @@ export function restoreCommentDraft(
 }
 
 export function forgetCommentDrafts(keepForUserId?: string): void {
-  if (keepForUserId) draftsOf(keepForUserId);
-  else write(currentStorage(), null);
+  if (!keepForUserId || read()?.userId !== keepForUserId) write(null);
 }

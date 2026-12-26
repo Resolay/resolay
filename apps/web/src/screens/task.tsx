@@ -1685,10 +1685,7 @@ export function CommentCard({
       ) : (
         <>
           {live && extraActions ? (
-            <div
-              data-open={open}
-              className="-my-1 flex items-center justify-between"
-            >
+            <div className="-my-1 flex items-center justify-between">
               {head}
               <RowActions label="Comment actions" choices={extraActions} />
             </div>

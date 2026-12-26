@@ -28,7 +28,7 @@ function activeIn(el: HTMLElement | null): boolean {
   return Boolean(
     el &&
       ((focus && focus !== document.body && el.contains(focus)) ||
-        el.querySelector("form, [data-open]") ||
+        el.querySelector('form, [data-open], [data-state="open"]') ||
         (sel &&
           !sel.isCollapsed &&
           sel.rangeCount > 0 &&
@@ -63,8 +63,7 @@ export function CommentThread({
   const hasAnchor = Boolean(
     anchor && all.some((c) => !c.deletedAt && anchor === `comment-${c.id}`),
   );
-  const hasDraft = () =>
-    Boolean(keptCommentDraft(me.id, replySlot)) ||
+  const hasEditDraft = () =>
     all.some((c) =>
       Boolean(keptCommentDraft(me.id, `${c.taskId}/${c.id}/edit`)),
     );
@@ -77,7 +76,7 @@ export function CommentThread({
   const sending = useRef(false);
   const [source, setSource] = useState<"menu" | "end">("end");
   const [expanded, setExpanded] = useState(
-    () => hasAnchor || replying !== null || (resolved && hasDraft()),
+    () => hasAnchor || replying !== null || (resolved && hasEditDraft()),
   );
   const [seen, setSeen] = useState({ anchor, resolved });
   if (anchor !== seen.anchor || resolved !== seen.resolved) {
@@ -89,13 +88,17 @@ export function CommentThread({
         hasAnchor ||
         (pending.current?.to !== resolved &&
           resolved &&
-          (replying !== null || hasDraft() || activeIn(wrapper.current)));
+          (replying !== null ||
+            Boolean(keptCommentDraft(me.id, replySlot)) ||
+            hasEditDraft() ||
+            activeIn(wrapper.current)));
       setExpanded(keep);
       if (resolved && !keep && !keptCommentDraft(me.id, replySlot))
         setReplying(null);
     } else if (hasAnchor) setExpanded(true);
   }
   useLayoutEffect(() => {
+    if (!resolved && wrapper.current) wrapper.current.open = true;
     const move = pending.current;
     if (!move || move.to !== resolved) return;
     pending.current = null;
@@ -152,6 +155,7 @@ export function CommentThread({
     if (!elsewhere) opener.current?.focus();
   };
   const open = !resolved || expanded;
+  const toggleError = toggle.variables !== resolved ? toggle.error : null;
   const actions = resolvable ? { [actionLabel]: startToggle } : undefined;
   const canReply = !replying && (!first.deletedAt || replies.length > 0);
   return (
@@ -193,7 +197,7 @@ export function CommentThread({
         {...shared}
       />
       <div className="mt-2 empty:hidden">
-        <ErrorAlert error={source === "menu" ? toggle.error : null} />
+        <ErrorAlert error={source === "menu" ? toggleError : null} />
       </div>
       <div
         ref={thread}
@@ -245,7 +249,7 @@ export function CommentThread({
             )}
           </div>
         )}
-        <ErrorAlert error={source === "end" ? toggle.error : null} />
+        <ErrorAlert error={source === "end" ? toggleError : null} />
       </div>
     </details>
   );

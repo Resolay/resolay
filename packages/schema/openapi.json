@@ -5510,17 +5510,15 @@
                 "type": "null"
               },
               "resolvedById": {
-                "allOf": [
+                "anyOf": [
                   {
                     "$ref": "#/components/schemas/ActorId"
                   },
                   {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": "null"
                   }
-                ]
+                ],
+                "default": null
               },
               "resolvedAt": {
                 "type": [
@@ -6111,17 +6109,15 @@
                 "type": "null"
               },
               "resolvedById": {
-                "allOf": [
+                "anyOf": [
                   {
                     "$ref": "#/components/schemas/ActorId"
                   },
                   {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": "null"
                   }
-                ]
+                ],
+                "default": null
               },
               "resolvedAt": {
                 "type": [
@@ -6287,15 +6283,12 @@
             "$ref": "#/components/schemas/CommentId"
           },
           "resolvedById": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/ActorId"
               },
               {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "null"
               }
             ]
           },
@@ -13212,15 +13205,12 @@
                 "type": "object",
                 "properties": {
                   "resolvedById": {
-                    "allOf": [
+                    "anyOf": [
                       {
                         "$ref": "#/components/schemas/ActorId"
                       },
                       {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                        "type": "null"
                       }
                     ]
                   },

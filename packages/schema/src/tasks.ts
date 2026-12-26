@@ -404,7 +404,7 @@ const PlainComment = z.object({
   ...commentFields,
   type: z.literal("comment"),
   changeId: z.null(),
-  resolvedById: z.nullable(ActorId).default(null),
+  resolvedById: z.union([ActorId, z.null()]).default(null),
   resolvedAt: z.iso.datetime().nullable().default(null),
 });
 
