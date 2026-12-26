@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { LabelId } from "./labels.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -14,7 +15,7 @@ import { StatusId } from "./status-id.ts";
 import { StatusType } from "./statuses.ts";
 import { teamAlias } from "./team-input.ts";
 
-export const TaskId = z.uuid().brand<"TaskId">().openapi("TaskId");
+export const TaskId = brandedId("TaskId");
 export type TaskId = z.infer<typeof TaskId>;
 
 export const taskIdentifierPattern = /^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$/;
@@ -35,19 +36,13 @@ export const TaskRef = z.union([TaskId, TaskIdentifier]).openapi("TaskRef", {
 });
 export type TaskRef = z.infer<typeof TaskRef>;
 
-export const TaskChangeId = z
-  .uuid()
-  .brand<"TaskChangeId">()
-  .openapi("TaskChangeId");
+export const TaskChangeId = brandedId("TaskChangeId");
 export type TaskChangeId = z.infer<typeof TaskChangeId>;
 
-export const CommentId = z.uuid().brand<"CommentId">().openapi("CommentId");
+export const CommentId = brandedId("CommentId");
 export type CommentId = z.infer<typeof CommentId>;
 
-export const DependencyId = z
-  .uuid()
-  .brand<"DependencyId">()
-  .openapi("DependencyId");
+export const DependencyId = brandedId("DependencyId");
 export type DependencyId = z.infer<typeof DependencyId>;
 
 export const Priority = z.int().min(0).max(4).openapi("Priority", {
@@ -206,6 +201,10 @@ export const Task = z
         description:
           "`open` while one of the linked pull requests is open, else `merged` when one is merged, else `closed`. `null` when no link shows `details`. Events leave it out.",
       }),
+    pullRequestDraft: z.boolean().optional().openapi({
+      description:
+        "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out.",
+    }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
     }),
@@ -314,10 +313,17 @@ export const TaskChanges = z
       description:
         "The tasks that wait for this task, before and after a dependency was added or removed.",
     }),
-    pullRequest: fieldChange(z.nullable(z.string())).openapi({
-      description:
-        "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status.",
-    }),
+    pullRequest: z
+      .object({
+        from: z.nullable(z.string()),
+        to: z.nullable(z.string()),
+        stage: z.enum(["draft", "opened", "review", "merged"]).optional(),
+      })
+      .optional()
+      .openapi({
+        description:
+          "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status, and `stage` is where the pull request then stood.",
+      }),
   })
   .openapi("TaskChanges", {
     description:
@@ -332,6 +338,10 @@ export const TaskChange = z
     actorId: ActorId,
     createdAt: z.iso.datetime(),
     changes: TaskChanges,
+    byServer: z.boolean().optional().openapi({
+      description:
+        "True in a task's history when the server made the change itself, and absent otherwise.",
+    }),
     relay: z.boolean().openapi({
       description:
         "True when the write changed `assigneeId` or `delegateId`, which makes it an entry of the relay trail.",

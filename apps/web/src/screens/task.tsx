@@ -66,7 +66,7 @@ import {
   timelineQuery,
   usersQuery,
 } from "../api.ts";
-import { describeChange, type Names } from "../changes.ts";
+import { describeChange, moveReason, type Names } from "../changes.ts";
 import {
   type DraftSlot,
   keepCommentDraft,
@@ -76,6 +76,7 @@ import {
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { textOf } from "../forms.ts";
+import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import {
   focusPageHeading,
@@ -83,6 +84,7 @@ import {
   usePageCommands,
 } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
+import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
@@ -110,6 +112,7 @@ import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
 import { CommentThread } from "./comment-thread.tsx";
 import { NotFound } from "./not-found.tsx";
+import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
 
 const TaskDescription = lazy(async () => ({
@@ -300,6 +303,7 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
+        <TaskRelations task={task} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties task={task} project={project} mentions={mentions} />
@@ -364,6 +368,7 @@ function TaskHeader({
           archive={archive}
         />
       </div>
+      <ParentLink task={task} />
       <TaskTitle task={task} />
       {task.archivedAt === null ? null : (
         <div className="flex items-center gap-3 rounded-md border border-line bg-hover px-3 py-1.5">
@@ -426,9 +431,9 @@ function Properties({
   const status = statuses.find((each) => each.id === task.statusId);
   const statusName = status?.name ?? "Unknown";
   const priorityLabel = priorityOf(task.priority).label;
-  const activeMembers = members.filter(
-    ({ actor }) => actor.deactivatedAt === null,
-  );
+  const assigneeGroups = useTeamActors(project, members);
+  const canDelegate = (actor: { id: ActorId }) =>
+    actor.id !== task.assigneeId && actor.id !== task.delegateId;
   const actorText = useActorText();
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
@@ -493,10 +498,15 @@ function Properties({
               )}
             </span>
           </MenuTrigger>
-          <MenuContent align="start">
+          <MenuContent
+            align="start"
+            className="max-w-[min(22rem,calc(100vw-2rem))]"
+          >
             <ActorChoices
-              actors={activeMembers.map(({ actor }) => actor)}
+              actors={assigneeGroups.members}
+              others={assigneeGroups.others}
               emptyLabel="No assignee"
+              emptyMessage="No active people can be assigned here."
               onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
             />
           </MenuContent>
@@ -533,12 +543,11 @@ function Properties({
           task={task}
           mentions={mentions}
           title="Delegate to…"
-          candidates={activeMembers
-            .map(({ actor }) => actor)
-            .filter(
-              (actor) =>
-                actor.id !== task.assigneeId && actor.id !== task.delegateId,
-            )}
+          candidates={{
+            members: assigneeGroups.members.filter(canDelegate),
+            others: assigneeGroups.others.filter(canDelegate),
+          }}
+          isPublic={project.visibility === "public"}
         />
       </div>
     </DetailDisclosure>
@@ -791,6 +800,8 @@ function TaskActions({
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   const { copied, copies } = branchCopy;
+  const relations = useRelations(task, () => trigger.current?.focus());
+  const items = [...relations.commands, ...copies, archive];
   return (
     <>
       <span role="status" className="text-xs text-ink-muted">
@@ -822,7 +833,7 @@ function TaskActions({
               Move to team…
             </MenuItem>
           )}
-          {[...copies, archive].map(({ id, label, run }) => (
+          {items.map(({ id, label, run }) => (
             <MenuItem key={id} onSelect={run}>
               {label}
             </MenuItem>
@@ -843,6 +854,7 @@ function TaskActions({
           />
         ) : null}
       </Dialog>
+      {relations.dialog}
     </>
   );
 }
@@ -1009,7 +1021,8 @@ type HandoffProps = {
       description: string;
     }
   | {
-      candidates: { id: ActorId; displayName: string }[];
+      candidates: ReturnType<typeof useTeamActors>;
+      isPublic: boolean;
     }
 );
 
@@ -1030,6 +1043,21 @@ function Handoff(props: HandoffProps) {
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const write = useTaskWrite(props.task);
   const candidates = "candidates" in props ? props.candidates : null;
+  const isPublic = "candidates" in props && props.isPublic;
+  const all = candidates ? [...candidates.members, ...candidates.others] : [];
+  const empty = candidates !== null && all.length === 0;
+  const duplicates = duplicateNames(all);
+  const [selectedId, setSelectedId] = useState("");
+  const chosenId = all.some((actor) => actor.id === selectedId)
+    ? selectedId
+    : "";
+  useEffect(() => {
+    if (selectedId !== "" && chosenId === "") setSelectedId("");
+  }, [selectedId, chosenId]);
+  const optionLabel = (actor: { displayName: string; handle: string }) =>
+    duplicates.has(actor.displayName)
+      ? `${actor.displayName} (@${actor.handle})`
+      : actor.displayName;
   const formRef = useRef<HTMLFormElement>(null);
   return (
     <DialogContent
@@ -1041,13 +1069,10 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
-          const delegateId =
-            candidates === null
-              ? null
-              : (candidates.find((actor) => actor.id === textOf(form, "to"))
-                  ?.id ?? null);
+          const delegateId = candidates === null ? null : (chosenId as ActorId);
           write.mutate(
             () => ({
               delegateId,
@@ -1057,21 +1082,42 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           );
         }}
       >
-        {candidates === null ? null : (
-          <SelectField label="Delegate" name="to" required defaultValue="">
+        {candidates === null ? null : empty ? (
+          <p className="text-[13px] text-ink-muted">
+            {isPublic
+              ? "No other active people can take this task."
+              : "No other active members of this private team can take this task."}
+          </p>
+        ) : (
+          <SelectField
+            label="Delegate"
+            name="to"
+            required
+            value={chosenId}
+            onChange={(event) => setSelectedId(event.target.value)}
+          >
             <option value="" disabled>
-              Choose a member
+              {isPublic ? "Choose a person" : "Choose a member"}
             </option>
-            {candidates.map((actor) => (
+            {candidates.members.map((actor) => (
               <option key={actor.id} value={actor.id}>
-                {actor.displayName}
+                {optionLabel(actor)}
               </option>
             ))}
+            {candidates.others.length > 0 && (
+              <optgroup label="Not in this team">
+                {candidates.others.map((actor) => (
+                  <option key={actor.id} value={actor.id}>
+                    {optionLabel(actor)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </SelectField>
         )}
         <MarkdownField
           onSubmit={() => {
-            if (!write.isPending) formRef.current?.requestSubmit();
+            if (!write.isPending && !empty) formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
           name="note"
@@ -1079,7 +1125,11 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           mentions={props.mentions}
         />
         <ErrorAlert error={write.error} />
-        <Button type="submit" variant="primary" disabled={write.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={write.isPending || empty}
+        >
           {candidates === null ? "Hand back" : "Delegate"}
         </Button>
       </form>
@@ -1135,11 +1185,29 @@ function ChangeLine({
   item: ChangeTimelineItem;
   names: Names;
 }) {
+  const { byServer, actorId, changes } = item.change;
+  const reason = moveReason(changes);
   return (
     <p>
-      <span className="font-medium">{names.actor(item.change.actorId)}</span>{" "}
+      <span className="font-medium">
+        {byServer ? serverName : names.actor(actorId)}
+      </span>{" "}
       <span className="text-ink-muted">
-        {describeChange(item.change.changes, names).join(", ")}
+        {describeChange(changes, names).join(", ")}
+        {reason && (
+          <>
+            {` ${reason.lead} `}
+            <a
+              href={reason.url}
+              target="_blank"
+              rel="noreferrer"
+              className="underline hover:text-ink"
+            >
+              {reason.name}
+            </a>{" "}
+            {reason.words}
+          </>
+        )}
       </span>{" "}
       <When at={item.change.createdAt} />
     </p>
@@ -1248,11 +1316,13 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
     ...connectionEventsQuery(task),
     enabled: open,
   });
-  const { data: users = [] } = useQuery({ ...usersQuery, enabled: open });
-  const { data: agents = [] } = useQuery({ ...agentsQuery, enabled: open });
+  const users = useQuery({ ...usersQuery, enabled: open });
+  const agents = useQuery({ ...agentsQuery, enabled: open });
+  const bothRead = users.data !== undefined && agents.data !== undefined;
   const nameOf = (id: ActorId) =>
-    [...users, ...agents].find((actor) => actor.id === id)?.displayName ??
-    names.actor(id);
+    [...(users.data ?? []), ...(agents.data ?? [])].find(
+      (actor) => actor.id === id,
+    )?.displayName ?? names.actor(id, bothRead ? undefined : id);
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);
@@ -1264,7 +1334,7 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
       <summary className="cursor-pointer text-ink-muted">
         App connections
       </summary>
-      <ErrorAlert error={list.error} />
+      <ErrorAlert error={list.error ?? users.error ?? agents.error} />
       {list.isLoading && (
         <p role="status" className="mt-2 text-ink-muted">
           Loading…

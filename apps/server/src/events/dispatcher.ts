@@ -150,6 +150,7 @@ export type DispatcherDependencies = {
   publicUrl: URL;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
+  pushEgressAllow: EgressAllowList;
   email: EmailDelivery | null;
   random: () => number;
   monotonicNow?: () => number;

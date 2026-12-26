@@ -681,9 +681,18 @@ test("approving ends grants outside the list and retains loopback grants on a di
   doc.serve([loopback, cb2]);
   const kept = await connect(app, admin, doc.clientId);
   const dropped = await connect(app, admin, doc.clientId, cb2);
+  await connect(app, admin, doc.clientId);
+  await workspace.pool.query(
+    "UPDATE oauth_grant SET scopes = '{read}' WHERE id = (SELECT id FROM oauth_grant ORDER BY id DESC LIMIT 1)",
+  );
   doc.serve([loopback]);
   const first = await fetched(workspace, doc.clientId);
   expect(first.grantsEnding).toEqual({ grants: 1, people: 1 });
+  expect(first.connections).toEqual({
+    grants: 2,
+    people: 1,
+    writable: { grants: 1, people: 1 },
+  });
   expect((await confirm(workspace, first.preview)).status).toBe(201);
   expect((await use(app, kept.access)).status).toBe(200);
   expect((await use(app, dropped.access)).status).toBe(401);
@@ -1288,6 +1297,30 @@ test.each(["while disabled", "on re-approval"])(
       maximumAccess: "read",
       connections: { grants: 1, people: 1, writable: { grants: 0, people: 0 } },
     });
+    const audits = await pool.query(
+      "SELECT action, detail FROM auth_audit WHERE action IN ('oauthClientAccessChange', 'oauthClientDocumentApprove') ORDER BY id DESC LIMIT 2",
+    );
+    expect(audits.rows).toMatchObject(
+      when === "while disabled"
+        ? [
+            {
+              action: "oauthClientDocumentApprove",
+              detail: {
+                wasDisabled: true,
+                grantsNarrowed: 1,
+                peopleNarrowed: 1,
+              },
+            },
+            { action: "oauthClientAccessChange" },
+          ]
+        : [
+            {
+              action: "oauthClientAccessChange",
+              detail: { grantsNarrowed: 1 },
+            },
+            { action: "oauthClientDocumentApprove" },
+          ],
+    );
     expect((await use(app, pair.access_token)).status).toBe(401);
     expect(
       issued(await refresh(app, doc.clientId, pair.refresh_token)).scope,
@@ -1370,11 +1403,15 @@ test("lowering an approval narrows its writable grants, including connections ma
   const audits = await workspace.pool.query(
     "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange' ORDER BY id",
   );
-  expect(audits.rows.at(-1)?.detail).toMatchObject({
+  expect(audits.rows).toHaveLength(1);
+  const approved = await workspace.pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientDocumentApprove' ORDER BY id DESC LIMIT 1",
+  );
+  expect(approved.rows[0]?.detail).toMatchObject({
     approvalId: id,
-    maximumAccess: { from: "full", to: "read" },
+    wasDisabled: true,
     grantsNarrowed: 1,
-    people: 1,
+    peopleNarrowed: 1,
   });
   doc.serve([cb1]);
   await approve(workspace, doc.clientId, 200);

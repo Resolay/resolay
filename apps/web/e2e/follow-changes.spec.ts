@@ -1,0 +1,256 @@
+import { randomBytes } from "node:crypto";
+import {
+  archiveTaskRoute,
+  createCommentRoute,
+  createProjectRoute,
+  createTaskRoute,
+  listStatusesRoute,
+  setProjectMemberRoute,
+  type UpdateTask,
+  updateProjectRoute,
+  updateTaskRoute,
+} from "@resolay/schema";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+
+const nextQuestion = (page: Page) => page.clock.fastForward(5_000);
+
+function questionsOf(page: Page) {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("changesOnly=true")) asked.push(request.url());
+  });
+  return asked;
+}
+
+async function setUp(page: Page) {
+  const { api } = await workspace();
+  const key = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Follow ${key}` },
+  });
+  const reader = await newReader(api, project);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key },
+  });
+  const status = (name: string) => {
+    const found = statuses.find((each) => each.name === name);
+    if (!found) throw new Error(`No status ${name}`);
+    return found.id;
+  };
+  const create = async (title: string, body: object = {}) =>
+    (
+      await api.request(createTaskRoute, {
+        body: { projectId: project.id, title, ...body } as never,
+      })
+    ).task;
+  const change = (ref: string, body: UpdateTask) =>
+    api.request(updateTaskRoute, { params: { ref }, body });
+  await page.clock.install();
+  await signIn(page, reader.credentials);
+  return { api, key, reader, status, create, change };
+}
+
+test("a task page shows another person's changes and keeps the comment being typed, its focus and its place", async ({
+  page,
+}) => {
+  const { api, reader, status, create, change } = await setUp(page);
+  const task = await create("Paint the fence", {
+    description: Array.from({ length: 60 }, (_, line) => `Step ${line}`).join(
+      "\n\n",
+    ),
+  });
+  await page.goto(`/tasks/${task.identifier}`);
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  await comment.click();
+  await page.keyboard.type("Half a thou");
+  const place = async () => (await comment.boundingBox())?.y ?? Number.NaN;
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled).toBeGreaterThan(0);
+  const before = await place();
+
+  await change(task.identifier, {
+    title: "Paint the gate",
+    statusId: status("In Progress"),
+    assigneeId: reader.user.id,
+  });
+  await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "The green paint is here." },
+  });
+  await nextQuestion(page);
+
+  await expect(
+    page.getByRole("heading", { name: "Paint the gate", level: 1 }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Status: In Progress" }),
+  ).toBeVisible();
+  await expect(page.getByText("The green paint is here.")).toHaveCount(1);
+  await expect(comment).toBeFocused();
+  expect(Math.abs((await place()) - before)).toBeLessThan(3);
+  await page.keyboard.type("ght");
+  await expect(comment).toHaveText("Half a thought");
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Inbox 1 unread" }),
+  ).toBeVisible();
+});
+
+for (const layout of ["list", "board"]) {
+  test(`a team ${layout} shows new, changed and archived tasks, and the focus follows a task that moves`, async ({
+    page,
+  }) => {
+    const { api, key, status, create, change } = await setUp(page);
+    const first = await create("Mow the lawn", { statusId: status("Todo") });
+    const second = await create("Rake the leaves", {
+      statusId: status("Todo"),
+    });
+    await create("Water the roses", { statusId: status("In Progress") });
+    await page.goto(`/teams/${key}?view=${layout}`);
+    const link = (name: string) => page.getByRole("link", { name });
+    await link("Mow the lawn").focus();
+    await change(first.identifier, { statusId: status("In Progress") });
+    await api.request(archiveTaskRoute, {
+      params: { ref: second.identifier },
+    });
+    await create("Trim the hedge", { statusId: status("Todo") });
+    await nextQuestion(page);
+    await expect(link("Trim the hedge")).toBeVisible();
+    await expect(link("Rake the leaves")).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("region", { name: "In Progress" })
+        .getByRole("link", { name: "Mow the lawn" }),
+    ).toBeFocused();
+  });
+}
+
+test("a team list that opens leaves out the focus on a notification about one of its tasks", async ({
+  page,
+}) => {
+  const { key, reader, create } = await setUp(page);
+  await create("Prune the hedge", { assigneeId: reader.user.id });
+  await page.goto(`/teams/${key}?view=list`);
+  const link = page
+    .getByRole("main")
+    .getByRole("link", { name: "Prune the hedge" });
+  await expect(link).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: /^Inbox/ })
+    .click();
+  const rows = page.getByRole("list", { name: "Notifications" });
+  const notification = rows.getByRole("link", { name: "Prune the hedge" });
+  await notification.focus();
+  await expect(notification).toBeFocused();
+  await page.goBack();
+  await expect(rows).toHaveCount(0);
+  await expect(link).toBeVisible();
+  await expect(link).not.toBeFocused();
+});
+
+test("My tasks and the Inbox show an assignment by another person", async ({
+  page,
+}) => {
+  const { reader, create, change } = await setUp(page);
+  const mine = await create("Order the bricks");
+  await page.goto("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await change(mine.identifier, { assigneeId: reader.user.id });
+  await nextQuestion(page);
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "Order the bricks" }),
+  ).toBeVisible();
+
+  await page.goto("/inbox");
+  const rows = page.getByRole("list", { name: "Notifications" });
+  await expect(
+    rows.getByRole("link", { name: "Order the bricks" }),
+  ).toBeVisible();
+  const next = await create("Order the sand");
+  await change(next.identifier, { assigneeId: reader.user.id });
+  await nextQuestion(page);
+  await expect(
+    rows.getByRole("link", { name: "Order the sand" }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Inbox 2 unread" }),
+  ).toBeVisible();
+});
+
+test("an open menu stays open while its task moves, and the list shows the move after it closes", async ({
+  page,
+}) => {
+  const { key, status, create, change } = await setUp(page);
+  const task = await create("Sweep the yard", { statusId: status("Todo") });
+  await page.goto(`/teams/${key}?view=list`);
+  await page.getByRole("button", { name: "Priority: No priority" }).click();
+  const menu = page.getByRole("menu", { name: "Priority" });
+  await expect(menu).toBeVisible();
+  await change(task.identifier, { statusId: status("In Progress") });
+  const asked = questionsOf(page);
+  await nextQuestion(page);
+  await nextQuestion(page);
+  await expect(menu).toBeVisible();
+  expect(asked).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await nextQuestion(page);
+  await expect(
+    page
+      .getByRole("region", { name: "In Progress" })
+      .getByRole("link", { name: "Sweep the yard" }),
+  ).toBeVisible();
+});
+
+test("the link field of the editor keeps its address while another person changes the description", async ({
+  page,
+}) => {
+  const { create, change } = await setUp(page);
+  const task = await create("Order the tiles", { description: "See the shop" });
+  await page.goto(`/tasks/${task.identifier}`);
+  const description = page.getByRole("textbox", { name: "Description" });
+  await description.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+k");
+  const address = page.getByLabel("Link", { exact: true });
+  await address.fill("https://example.com/ti");
+  await change(task.identifier, { description: "See the new shop" });
+  const asked = questionsOf(page);
+  await nextQuestion(page);
+  await nextQuestion(page);
+  await expect(address).toBeFocused();
+  await expect(address).toHaveValue("https://example.com/ti");
+  expect(asked).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(address).toHaveCount(0);
+  await nextQuestion(page);
+  await expect(description).toHaveText("See the new shop");
+});
+
+test("the team settings keep a name being typed while another person changes the team's key", async ({
+  page,
+}) => {
+  const { api, key, reader } = await setUp(page);
+  await api.request(setProjectMemberRoute, {
+    params: { key, actorId: reader.user.id },
+    body: { role: "admin" },
+  });
+  await page.goto(`/teams/${key}/settings`);
+  const name = page.getByLabel("Name", { exact: true }).first();
+  await name.fill("Half a name");
+  const asked = questionsOf(page);
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { key: `${key}X` },
+  });
+  await nextQuestion(page);
+  await nextQuestion(page);
+  await expect(name).toHaveValue("Half a name");
+  expect(asked).toEqual([]);
+});

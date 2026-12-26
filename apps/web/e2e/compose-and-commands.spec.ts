@@ -559,6 +559,9 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(assignee).toHaveAttribute("aria-invalid", "true");
   await expect(assignee).toBeFocused();
+  await expect(assignee).toHaveAccessibleDescription(
+    "An assignee, delegate, or subscriber must be an active member of the team",
+  );
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Fix the gate",
   );
@@ -587,7 +590,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
     const write = (async () => {
       writeArrived();
       await writeGate;
-      await route.fallback();
+      await route.fulfill({ response: await route.fetch() });
     })();
     writes.push(write);
     return write;
