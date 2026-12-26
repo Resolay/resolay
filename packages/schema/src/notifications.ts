@@ -8,6 +8,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
+import { Instant } from "./dates.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
   bodyTooLargeResponse,
@@ -186,14 +187,10 @@ export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
 export const UpdateNotification = z
   .object({
     read: z.boolean().optional(),
-    snoozedUntilAt: z.iso
-      .datetime({ offset: true })
-      .nullable()
-      .optional()
-      .openapi({
-        description:
-          "Snoozes the group until this time, given with `Z` or a UTC offset such as `+09:00`. `null` unsnoozes it.",
-      }),
+    snoozedUntilAt: Instant.nullable().optional().openapi({
+      description:
+        "Snoozes the group until this time, given with `Z` or a UTC offset such as `+09:00`. `null` unsnoozes it.",
+    }),
   })
   .openapi("UpdateNotification");
 export type UpdateNotification = z.infer<typeof UpdateNotification>;

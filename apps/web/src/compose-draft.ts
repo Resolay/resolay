@@ -104,6 +104,7 @@ export const fieldOrder = [
   "priority",
   "assigneeId",
   "labelIds",
+  "dueOn",
 ] as const;
 
 export type ComposeField = (typeof fieldOrder)[number];
