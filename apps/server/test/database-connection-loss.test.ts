@@ -12,7 +12,17 @@ import { dispatcherFor, publicUrl, send, type TestApp } from "./client.ts";
 import { createDatabase, createTestPool } from "./database.ts";
 import { setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { heldTransaction } from "./held-locks.ts";
+import {
+  deviceOf,
+  instanceKey,
+  pushPerson,
+  pushWorkspace,
+  register,
+  registration,
+  rowCount,
+} from "./push-fixtures.ts";
 import { startReceiver } from "./receiver.ts";
+import { refused } from "./task-fixtures.ts";
 
 const serverName = "server-under-test";
 
@@ -129,6 +139,21 @@ describe("a running server", { timeout: 40_000 }, () => {
       .poll(() => backends(workspace, isListening), { timeout: 15_000 })
       .toHaveLength(1);
     expect(server.exitCode()).toBeNull();
+  });
+
+  test("refuses a push endpoint on an address that its RESOLAY_EGRESS_ALLOW lists", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const server = await startServer(workspace);
+    const laptop = deviceOf(workspace.pushService, "laptop");
+    const endpoint = laptop.endpoint.replace("http:", "https:");
+    const sent = await register(
+      { ...workspace, app: server.app },
+      ada.credentials,
+      registration({ ...laptop, endpoint }, await instanceKey(workspace)),
+    );
+    refused(sent, "egress-blocked");
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
   });
 
   test("fails only the request whose transaction loses its connection", async () => {

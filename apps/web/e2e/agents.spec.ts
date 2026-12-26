@@ -670,6 +670,8 @@ test("an agent's page lists the app connections that act as the agent with their
   await expect(
     applications.filter({ hasText: "Own client" }),
   ).not.toContainText("Acts as");
+  const agentList = /\/oauth-grants\?/;
+  await page.route(agentList, (route) => route.fulfill({ status: 500 }));
   await applications
     .getByRole("button", {
       name: `Revoke access for Release helper on /mcp as @${agent.handle}, authorized`,
@@ -682,6 +684,12 @@ test("an agent's page lists the app connections that act as the agent with their
   await expect(applications).toHaveCount(2);
   expect((await call("Release helper")).status).toBe(401);
   expect((await call("Report writer")).status).toBe(200);
+  await page.goBack();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Report writer");
+  await page.unroute(agentList);
+  await page.goForward();
+  await expect(applications).toHaveCount(2);
   await withDatabase((database) =>
     database.query(
       "UPDATE oauth_client SET registration = 'admin', created_by = $1, disabled_at = now() WHERE id = (SELECT client_id FROM oauth_grant JOIN oauth_client ON oauth_client.id = client_id WHERE user_id = $1 AND name = 'Report writer')",
@@ -709,6 +717,8 @@ test("an agent's page lists the app connections that act as the agent with their
   ).toContainText(
     `Report writer can no longer act as ${agent.displayName} on /mcp`,
   );
+  const ownList = `**${listOAuthGrantsRoute.path}`;
+  await page.route(ownList, (route) => route.fulfill({ status: 500 }));
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(connections.getByText("No app connections.")).toBeVisible();
@@ -719,6 +729,7 @@ test("an agent's page lists the app connections that act as the agent with their
   await page.goForward();
   await expect(applications).toHaveCount(1);
   await expect(applications).toContainText("Own client");
+  await page.unroute(ownList);
 
   await api.request(updateAgentRoute, {
     params: { id: agent.id },
@@ -728,6 +739,15 @@ test("an agent's page lists the app connections that act as the agent with their
   const changes = page
     .getByRole("group")
     .filter({ hasText: "App connections" });
+  const agentsList = /\/api\/v1\/agents\?/;
+  await page.route(agentsList, (route) => route.fulfill({ status: 500 }));
+  await changes.getByText("App connections").click();
+  await expect(changes.getByRole("listitem")).toContainText(
+    `Release helper as ${agent.id}, approved by ${approver} (ended)`,
+  );
+  await expect(changes.getByRole("alert")).toBeVisible();
+  await page.unroute(agentsList);
+  await page.reload();
   await changes.getByText("App connections").click();
   await expect(changes.getByRole("listitem")).toContainText(
     `Release helper as ${agent.displayName}, approved by ${approver} (ended)`,

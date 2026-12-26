@@ -1087,11 +1087,13 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
     ...connectionEventsQuery(task),
     enabled: open,
   });
-  const { data: users = [] } = useQuery({ ...usersQuery, enabled: open });
-  const { data: agents = [] } = useQuery({ ...agentsQuery, enabled: open });
+  const users = useQuery({ ...usersQuery, enabled: open });
+  const agents = useQuery({ ...agentsQuery, enabled: open });
+  const bothRead = users.data !== undefined && agents.data !== undefined;
   const nameOf = (id: ActorId) =>
-    [...users, ...agents].find((actor) => actor.id === id)?.displayName ??
-    names.actor(id);
+    [...(users.data ?? []), ...(agents.data ?? [])].find(
+      (actor) => actor.id === id,
+    )?.displayName ?? names.actor(id, bothRead ? undefined : id);
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);
@@ -1103,7 +1105,7 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
       <summary className="cursor-pointer text-ink-muted">
         App connections
       </summary>
-      <ErrorAlert error={list.error} />
+      <ErrorAlert error={list.error ?? users.error ?? agents.error} />
       {list.isLoading && (
         <p role="status" className="mt-2 text-ink-muted">
           Loading…

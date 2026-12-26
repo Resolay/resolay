@@ -516,4 +516,19 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   await expect(list.getByRole("alert")).toBeVisible();
   await expect(list.getByRole("list")).toHaveCount(0);
   await expect(loadMore).toHaveCount(0);
+
+  await asAdmin.unroute(path);
+  const usersList = /\/api\/v1\/users\?/;
+  const held = Promise.withResolvers<void>();
+  await asAdmin.route(usersList, async (route) => {
+    await held.promise;
+    await route.fulfill({ status: 500 });
+  });
+  await openTask(asAdmin);
+  await list.getByText("App connections").click();
+  const unresolved = `Test client, approved by ${reader.user.id} (ended)`;
+  await expect(entry.filter({ hasText: unresolved })).toHaveCount(1);
+  held.resolve();
+  await expect(list.getByRole("alert")).toBeVisible();
+  await expect(entry.filter({ hasText: unresolved })).toHaveCount(1);
 });
