@@ -6,8 +6,11 @@ const savedAnswerOptions = {
   checkSessionAtWrite: true,
   checkLatestAtWrite: true,
   checkRequestOrder: true,
-  rememberCleanup: true,
+  requireCompleteBody: true,
   endOnUnauthorized: true,
+  checkProblemAndCredentials: true,
+  removeTaskAnswers: true,
+  matchTask: true,
   ...mutation,
 };
 
@@ -18,71 +21,64 @@ const queue: Step[] = [];
 let saved: number | null = null;
 let deletedBefore = 0;
 
-let listInFlight = false;
-let lateList: number | null = null;
-let unauthorized = false;
-let cleanupFailed = false;
-let blocked = false;
-let shown = false;
+let interrupted = false;
+let obsoleteWrite = false;
+let refusal: "expired" | "other" | null = null;
+let denied = false;
+let task = { detail: true, timeline: true, subscribers: true };
+let otherTask = true;
 
-export const requestList = () => {
-  if (answers.length === 0 && session === 0) listInFlight = true;
-};
-
-function receiveAnswer() {
-  if (answers.length === 3) return;
-  latest = answers.length;
+export const startRequest = () => {
+  if (answers.length === 3 || refusal || denied || interrupted) return;
   answers.push({ session, read: false, written: false });
-}
-
-export const answerArrives = () => {
-  if (!cleanupFailed && !unauthorized && lateList === null) receiveAnswer();
-};
-
-export const earlierListArrives = () => {
-  if (!listInFlight || saved !== 0 || answers.length !== 1 || session !== 0)
-    return;
-  listInFlight = false;
-  lateList = answers.length;
-  const newerList = latest;
-  receiveAnswer();
-  if (savedAnswerOptions.checkRequestOrder) latest = newerList;
 };
 
 export const readBody = (answer: 0 | 1 | 2) => {
   const arrived = answers[answer];
-  if (!arrived || arrived.read) return;
+  if (!arrived || arrived.read || (interrupted && answer === 1)) return;
+  if (
+    !savedAnswerOptions.checkRequestOrder ||
+    latest === null ||
+    answer > latest
+  )
+    latest = answer;
   arrived.read = true;
   queue.push({ answer, session: arrived.session });
 };
 
+export const interruptBody = () => {
+  if (session || answers.length !== 2 || answers[1]?.read) return;
+  interrupted = true;
+  if (!savedAnswerOptions.requireCompleteBody) latest = 1;
+};
+
 export const endSession = () => {
-  if (session === 2 || cleanupFailed || unauthorized) return;
+  if (session === 2 || refusal || denied) return;
   session += 1;
   queue.push({ answer: null, session });
 };
 
-export const receive401 = () => {
-  if (session !== 0 || saved === null || unauthorized) return;
-  if (savedAnswerOptions.endOnUnauthorized) endSession();
-  unauthorized = true;
+export const receive401 = (
+  reason: "unauthenticated" | "credentials" | "no-cookie" | "authorization",
+) => {
+  if (session || refusal || denied || saved !== 0 || answers.length !== 1)
+    return;
+  const expired = reason === "unauthenticated";
+  if (
+    savedAnswerOptions.endOnUnauthorized &&
+    (expired || !savedAnswerOptions.checkProblemAndCredentials)
+  )
+    endSession();
+  refusal = expired ? "expired" : "other";
 };
 
-export const failCleanup = () => {
-  if (queue[0]?.answer !== null || saved === null || unauthorized) return;
-  queue.shift();
-  cleanupFailed = true;
-  blocked = true;
-};
-
-export const restart = () => {
-  if (cleanupFailed) blocked = savedAnswerOptions.rememberCleanup;
-};
-
-export const losePersonRequest = () => {
-  if (queue.length || (!unauthorized && !cleanupFailed)) return;
-  if (blocked) saved = null;
-  shown = saved !== null;
+export const denyTask = (status: 403 | 404) => {
+  if (session || refusal || denied || answers.length !== 1 || saved !== 0)
+    return;
+  denied = status === 403 || status === 404;
+  if (savedAnswerOptions.removeTaskAnswers)
+    task = { detail: false, timeline: false, subscribers: false };
+  if (!savedAnswerOptions.matchTask) otherTask = false;
 };
 
 export const runNextWrite = () => {
@@ -100,7 +96,7 @@ export const runNextWrite = () => {
   }
   const isLatest = latest === step.answer;
   if (savedAnswerOptions.checkLatestAtWrite && !isLatest) return;
-  if (isLatest) latest = null;
+  obsoleteWrite = !isLatest;
   arrived.written = true;
   saved = step.answer;
 };
@@ -117,14 +113,30 @@ export const laterAnswerIsNotReplaced = () => {
     kept === null ||
     answer === undefined ||
     answers.every(
-      (other, arrival) =>
-        !other.written || arrival <= kept || other.session !== answer.session,
+      (other, order) =>
+        !other.written || order <= kept || other.session !== answer.session,
     )
   );
 };
 
-export const olderListStaysOut = () => lateList === null || saved !== lateList;
+export const queuedWritesCheckOrder = () => !obsoleteWrite;
 
-export const cleanupPrecedesUse = () => !cleanupFailed || !shown;
+export const completeAnswerSurvives = () =>
+  !interrupted ||
+  session !== 0 ||
+  !answers[0]?.read ||
+  queue.length !== 0 ||
+  saved === 0;
 
-export const lostPersonRequestShowsNothing = () => !unauthorized || !shown;
+export const lostPersonRequestShowsNothing = () =>
+  refusal !== "expired" || queue.length !== 0 || saved === null;
+
+export const refusalKeepsSession = () => refusal !== "other" || session === 0;
+
+export const onlyDeniedTaskIsRemoved = () =>
+  !denied ||
+  (!task.detail &&
+    !task.timeline &&
+    !task.subscribers &&
+    otherTask &&
+    saved === 0);
