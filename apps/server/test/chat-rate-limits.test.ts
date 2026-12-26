@@ -1,4 +1,5 @@
 import { ChatIntegration } from "@resolay/schema";
+import type pg from "pg";
 import { describe, expect, test } from "vitest";
 import {
   chatMaxAttempts,
@@ -7,12 +8,21 @@ import {
   fanOut,
   maxAttempts,
   sendDue,
+  startDispatcher,
+  startDue,
 } from "../src/events/dispatcher.ts";
 import { seal } from "../src/secret-box.ts";
-import { dispatcherFor, secretKey, send } from "./client.ts";
+import { appFor, dispatcherFor, secretKey, send } from "./client.ts";
+import { createTestPool } from "./database.ts";
 import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
-import { settledBeforeTeardown } from "./held-locks.ts";
+import {
+  heldTransaction,
+  holdQuery,
+  raceOfThisTest,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { type Receiver, type Reply, startReceiver } from "./receiver.ts";
 import { newTask, person, projectWithStatuses } from "./task-fixtures.ts";
 
@@ -232,6 +242,273 @@ describe("a chat channel gets its messages in order", () => {
       ]);
     },
   );
+
+  test.each([
+    { first: "a notification", table: "chat_delivery", sent: "Task 1" },
+    { first: "a test message", table: "chat_ping", sent: "connected" },
+  ])(
+    "while one worker is claiming $first, another worker claims nothing for that channel",
+    async ({ table, sent }) => {
+      const { workspace, channel, create, ping } = await team();
+      const receiver = await startReceiver();
+      const id = await channel(receiver.url);
+      await create("Task 1");
+      await create("Task 2");
+      await fanOut(dispatcherFor(workspace).db);
+      if (table === "chat_ping") await ping(id);
+      await workspace.pool.query(`
+        CREATE TABLE claim_gate ();
+        CREATE TABLE claim_once AS SELECT 1;
+        CREATE FUNCTION wait_at_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          PERFORM FROM claim_once FOR UPDATE SKIP LOCKED;
+          IF FOUND THEN
+            LOCK TABLE claim_gate IN SHARE MODE;
+          END IF;
+          RETURN NULL;
+        END $$;
+        CREATE TRIGGER wait_at_gate BEFORE UPDATE ON ${table}
+          FOR EACH STATEMENT EXECUTE FUNCTION wait_at_gate()`);
+      const gate = await heldTransaction(workspace);
+      await gate.query("LOCK TABLE claim_gate");
+      const answer = Promise.withResolvers<void>();
+      raceOfThisTest().barriers.push(answer.resolve);
+      receiver.respondWith([
+        { status: 204, beforeReplying: () => answer.promise },
+      ]);
+      const claim = () => {
+        const claimed = startDue(
+          dispatcherFor(workspace),
+          new Map(),
+          settledBeforeTeardown,
+        );
+        settledBeforeTeardown(claimed);
+        return claimed;
+      };
+      const earlier = claim();
+      await untilWaitingOnALock(workspace, {
+        waiters: [earlier],
+        blockedBy: gate.pid,
+      });
+      if (table === "chat_delivery") await ping(id);
+      const later = claim();
+      await Promise.race([
+        receiver.waitFor(1),
+        untilWaitingOnALock(workspace, {
+          waiters: [earlier, later],
+          atLeast: 2,
+        }),
+      ]);
+      expect(receiver.requestsStarted).toBe(0);
+      await gate.end("COMMIT");
+      const claimed = await Promise.all([earlier, later]);
+      expect(claimed.toSorted()).toEqual([0, 1]);
+      await receiver.waitFor(1);
+      expect(lines(receiver)).toEqual([sent]);
+    },
+  );
+
+  test("a holder that stops inside its chat claim is ended so another dispatcher sends and the next pass recovers", async () => {
+    const { workspace, channel, create } = await team();
+    const receiver = await startReceiver();
+    await channel(receiver.url);
+    await create("Task 1");
+
+    const frozenPool = createTestPool(workspace.url, { max: 1 });
+    frozenPool.on("error", () => {});
+    let firstClient: pg.PoolClient | undefined;
+    const pids: number[] = [];
+    const removed = Promise.withResolvers<pg.Client>();
+    frozenPool.on("remove", (client) => removed.resolve(client));
+    frozenPool.on("connect", (client) => {
+      client.on("error", () => {});
+      firstClient ??= client;
+      pids.push((client as unknown as { processID: number }).processID);
+    });
+
+    const frozen = dispatcherFor({ pool: frozenPool });
+    await fanOut(frozen.db);
+    if (!firstClient) throw new Error("Expected connected client");
+    const held = holdQuery(
+      workspace,
+      (sql) => sql.includes('UPDATE "chat_delivery"'),
+      firstClient,
+    );
+    const frozenPass = sendDue(frozen);
+    settledBeforeTeardown(frozenPass);
+    await held.queried;
+
+    const otherPool = createTestPool(workspace.url, { max: 4 });
+    const stopOther = await startDispatcher(
+      otherPool,
+      dispatcherFor({ pool: otherPool }),
+    );
+    try {
+      await untilWaitingOnALock(workspace, {
+        waiters: [frozenPass],
+        blockedBy: pids[0] ?? null,
+      });
+      await receiver.waitFor(1, 10_000);
+      expect(lines(receiver)).toEqual(["Task 1"]);
+    } finally {
+      held.resume();
+      await stopOther();
+    }
+
+    await expect(frozenPass).rejects.toThrow();
+    expect(await removed.promise).toBe(firstClient);
+
+    await create("Task 2");
+    await dispatchOnce(frozen);
+    expect(lines(receiver)).toEqual(["Task 1", "Task 2"]);
+    expect(pids).toHaveLength(2);
+    expect(pids[1]).not.toBe(pids[0]);
+  }, 20_000);
+
+  test("two running dispatchers under load deliver every message to each channel once and in order", async () => {
+    const workspace = await setUpWorkspace();
+    let clock = Date.now();
+    const app = appFor(workspace, {
+      now: () => {
+        clock += 20_000;
+        return new Date(clock);
+      },
+    });
+    const { credentials: as } = await person(workspace, "ada");
+    const eng = await projectWithStatuses(workspace, as, "ENG");
+    const ops = await projectWithStatuses(workspace, as, "OPS");
+    const taskCount = 12;
+    const pingEvery = 3;
+    const pingCount = taskCount / pingEvery;
+    const expectedTotal = taskCount + pingCount;
+
+    const watch = async (key: string) => {
+      let active = 0;
+      let maxActive = 0;
+      const done = Promise.withResolvers<void>();
+      const receiver: Receiver = await startReceiver(undefined, () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        return {
+          status: 200,
+          body: "ok",
+          beforeReplying: async () => {
+            await workspace.pool.query("SELECT 1");
+            active -= 1;
+            if (receiver.received.length >= expectedTotal && active === 0) {
+              done.resolve();
+            }
+          },
+        };
+      });
+      const created = await send(
+        app,
+        "POST",
+        `/api/v1/projects/${key}/chat-integrations`,
+        {
+          as,
+          body: {
+            target: "slack",
+            url: receiver.url,
+            types: ["task.created"],
+          },
+        },
+      );
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const { id } = ChatIntegration.parse(created.body);
+      return {
+        id,
+        receiver,
+        done: done.promise,
+        get maxActive() {
+          return maxActive;
+        },
+      };
+    };
+
+    const engFirst = await watch("ENG");
+    const engSecond = await watch("ENG");
+    const opsOnly = await watch("OPS");
+    const channels = [engFirst, engSecond, opsOnly];
+
+    const stops = await Promise.all(
+      [0, 1].map(async () => {
+        const pool = createTestPool(workspace.url, { max: 6 });
+        return startDispatcher(pool, dispatcherFor({ pool }));
+      }),
+    );
+
+    const ping = async (id: string) => {
+      const res = await send(
+        app,
+        "POST",
+        `/api/v1/chat-integrations/${id}/ping`,
+        { as },
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(202);
+    };
+
+    try {
+      for (let step = 1; step <= taskCount; step += 1) {
+        await Promise.all([
+          newTask(workspace, as, {
+            projectId: eng.id,
+            title: `ENG Task ${step}`,
+          }),
+          newTask(workspace, as, {
+            projectId: ops.id,
+            title: `OPS Task ${step}`,
+          }),
+          ...(step % pingEvery === 0
+            ? channels.map((entry) => ping(entry.id))
+            : []),
+        ]);
+      }
+      await Promise.all(channels.map((entry) => entry.done));
+    } finally {
+      await Promise.all(stops.map((stop) => stop()));
+    }
+
+    for (const [entry, prefix] of [
+      [engFirst, "ENG"],
+      [engSecond, "ENG"],
+      [opsOnly, "OPS"],
+    ] as const) {
+      expect(entry.maxActive).toBe(1);
+      const texts = entry.receiver.received.map(
+        ({ body }) =>
+          /(?:(?:ENG|OPS) Task \d+|connected)/.exec(
+            JSON.parse(body).text,
+          )?.[0] ?? body,
+      );
+      expect(texts).toHaveLength(expectedTotal);
+      expect(texts.filter((text) => text === "connected")).toHaveLength(
+        pingCount,
+      );
+      expect(texts.filter((text) => text !== "connected")).toEqual(
+        Array.from(
+          { length: taskCount },
+          (_, index) => `${prefix} Task ${index + 1}`,
+        ),
+      );
+    }
+    expect(await messagesIn(workspace, "chat_delivery")).toEqual(
+      Array.from({ length: 3 * taskCount }, () => ({
+        state: "succeeded",
+        attempt: 1,
+        last_status: 200,
+        last_error: null,
+      })),
+    );
+    expect(await messagesIn(workspace, "chat_ping")).toEqual(
+      Array.from({ length: 3 * pingCount }, () => ({
+        state: "succeeded",
+        attempt: 1,
+        last_status: 200,
+        last_error: null,
+      })),
+    );
+  }, 30_000);
 
   test.each([
     { table: "chat_delivery", answer: slowDown(1800) },
