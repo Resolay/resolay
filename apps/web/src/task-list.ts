@@ -31,6 +31,8 @@ type SortKey = (task: ListedTask) => number | string;
 const updatedAt: SortKey = (task) => task.updatedAt;
 const createdAt: SortKey = (task) => task.createdAt;
 const myActivityAt: SortKey = (task) => task.myActivityAt ?? "";
+const statusSince: SortKey = (task) => task.statusSince ?? "";
+const holderSince: SortKey = (task) => task.holderSince ?? "";
 const priorityDueOn: SortKey = (task) =>
   `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
 
@@ -44,6 +46,10 @@ const sortOrders: Record<TaskSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   priorityDueOn: { keyOf: priorityDueOn, direction: 1 },
   myActivityAt: { keyOf: myActivityAt, direction: 1 },
   "-myActivityAt": { keyOf: myActivityAt, direction: -1 },
+  statusSince: { keyOf: statusSince, direction: 1 },
+  "-statusSince": { keyOf: statusSince, direction: -1 },
+  holderSince: { keyOf: holderSince, direction: 1 },
+  "-holderSince": { keyOf: holderSince, direction: -1 },
 };
 
 function compare(a: number | string, b: number | string): number {

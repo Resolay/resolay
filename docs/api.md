@@ -175,7 +175,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 
 ## Pagination
 
-A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`.
+A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, or `holderSince`, a task whose time changes between two pages can be missing or come twice.
 
 Two lists page by sequence number instead:
 
@@ -193,6 +193,20 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 Entries have kind `created`, `change`, or `comment`. Each entry gives the actor and the task's current identifier and title. Changes include the changed fields, with status names resolved only from teams you can read. Changes to `outcomeId` also include `outcome: { from, to }`. Each side contains `{ id, name }` for a shared project you can read, or `null` if the side is absent or unreadable. Creation and change entries include `handoff: { id, excerpt }` for a live hand-off note, or `handoff: null` if the note is absent or deleted. Discussion comments and hand-off notes give a plain-text excerpt of at most 200 characters. Deleted discussion comments are left out.
 
 Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `comment`, or `other`. Repeat `kind` or separate values with commas to match any selected kind. A change touching both status and assignment appears once. Use `joined=true` to keep only tasks of teams you have joined. Continue an activity cursor with the same signed-in actor and filters. A cursor issued to another actor or for different filters answers `400 validation` with the pointer `/cursor`.
+
+## Since when, and for whom a task waits
+
+Every task answer carries these fields:
+
+| Field         | Value                                                                                                                                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `statusSince` | Since when the task has its status. A move to another team starts it again.                                                                                                                                                                                                     |
+| `holderSince` | Since when the task is with `holderId`, or since it was reopened when that was later. `null` without a holder.                                                                                                                                                                  |
+| `isWaiting`   | `true` while the task waits for its holder: its status is `unstarted` or `started`, it is neither blocked nor archived, and somebody else or the server gave it to the holder or reopened it. It ends when the holder changes the status. A comment or an edit does not end it. |
+
+`GET /tasks?waiting=true` keeps the tasks that wait. `sort=statusSince` and `sort=holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `GET /tasks?holder={id}&waiting=true&sort=holderSince` lists what waits for one person or agent. An older server ignores `waiting` but answers `400` to the new sorts, so send both. Everybody who can read a task gets these fields. Events leave them out.
+
+For a task from before the upgrade that added these fields, the server takes them from its history. Where a status that was deleted since, or a move by the holder, leaves open what happened, it takes the later time and counts the task as not waiting.
 
 ## Projects (outcomes)
 
