@@ -90,6 +90,7 @@ describe("shellKeyOf", () => {
     const target = inside(selector);
     expect(shellKeyOf(press("c", { target }), on)).toBeNull();
     expect(shellKeyOf(press("k", { ctrlKey: true, target }), on)).toBeNull();
+    expect(shellKeyOf(press("?", { shiftKey: true, target }), on)).toBeNull();
   });
 
   test("with single-key shortcuts off, C, Space and ? do nothing and Ctrl+K still opens the command menu", () => {

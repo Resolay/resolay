@@ -1318,9 +1318,12 @@ test("each result starts with an icon outside its name, a command with a key des
   ).toHaveText("G");
 
   const create = option("Create new task");
+  const shortcuts = option("Keyboard shortcuts");
   await expect(create).toHaveAccessibleDescription("C");
-  await expect(create.locator("kbd")).toBeVisible();
-  await expect(menu.locator("kbd")).toHaveCount(1);
+  await expect(create.locator("kbd")).toHaveText("C");
+  await expect(shortcuts).toHaveAccessibleDescription("?");
+  await expect(shortcuts.locator("kbd")).toHaveText("?");
+  await expect(menu.locator("kbd")).toHaveCount(2);
 
   await menu.getByRole("combobox").fill("TASK new");
   await expect(create.locator("mark")).toHaveText(["new", "task"]);
@@ -1339,6 +1342,8 @@ test("each result starts with an icon outside its name, a command with a key des
   await page.keyboard.press("Control+k");
   await expect(create).toBeVisible();
   await expect(create).toHaveAccessibleDescription("");
+  await expect(shortcuts).toBeVisible();
+  await expect(shortcuts).toHaveAccessibleDescription("");
   await expect(menu.locator("kbd")).toHaveCount(0);
 });
 

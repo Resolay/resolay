@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { type ShellKey, singleKeyShortcutsOn } from "../shell-keys.ts";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
@@ -14,35 +14,55 @@ export type ShortcutEntry = {
 
 type Row = [string, string, string, (ShellKey | true)?];
 
-const groups: readonly [string, readonly Row[]][] = [
+const outside = "Outside text fields and open controls";
+const focused = "Focused task in a list or board";
+const taskOrSelected = "Task page, focused task or selected tasks";
+const inboxItem = "Focused notification in Inbox";
+const inboxTask = "Task opened from Inbox";
+
+const rawGroups: readonly [string, readonly Row[]][] = [
   [
     "Anywhere and New task",
     [
-      ["Mod+K", "Open command menu", "Anywhere", "commandMenu"],
-      ["C", "Create new task", "Anywhere", "createTask"],
-      ["?", "Open keyboard shortcuts", "Anywhere", "shortcutHelp"],
+      ["Mod+K", "Open command menu", outside, "commandMenu"],
+      [
+        "Mod+K",
+        "Insert or edit link",
+        "Description, comment or hand-off editor",
+      ],
+      ["C", "Create new task", outside, "createTask"],
+      ["?", "Open keyboard shortcuts", outside, "shortcutHelp"],
       ["Mod+Enter", "Create task", "New task dialog"],
+      ["Mod+Enter", "Send comment or reply", "Comment or reply editor"],
+      ["Mod+Enter", "Save edited comment", "Comment editor"],
+      ["Mod+Enter", "Send hand-off note", "Delegate or hand-back dialog"],
+      ["Enter", "Create task or sub-task", "New task or sub-task title field"],
     ],
   ],
   [
     "Tasks and selection",
     [
-      ["J", "Move to next row", "Lists and board columns", true],
-      ["K", "Move to previous row", "Lists and board columns", true],
-      ["Down / Up", "Move between rows", "Lists and board columns"],
+      ["J", "Move to next row", "Lists, Inbox and board columns", true],
+      ["K", "Move to previous row", "Lists, Inbox and board columns", true],
+      ["Down / Up", "Move between rows", "Lists, Inbox and board columns"],
       ["Left / Right", "Move between columns", "Boards"],
-      ["Enter", "Open focused task", "Lists and boards"],
-      ["Space", "Peek at task", "Focused task in a list or board", "peek"],
-      ["X", "Select task", "Focused task in a list or board", "select"],
+      ["Enter", "Open focused task", "Lists, Inbox and boards"],
+      ["Space", "Peek at task", focused, "peek"],
+      ["Space", "Close Peek", "Peek dialog heading"],
+      ["X", "Select task", focused, "select"],
       ["Shift+Up / Shift+Down", "Extend selection", "Task lists and boards"],
-      ["Mod+A", "Select all shown tasks", "Focused task in a list or board"],
+      ["Mod+A", "Select all shown non-archived tasks", focused],
       ["Esc", "Clear selection", "When tasks are selected"],
-      ["S", "Change status", "Task page or focused task", "status"],
-      ["P", "Change priority", "Task page or focused task", "priority"],
-      ["A", "Change assignee", "Task page or focused task", "assignee"],
-      ["L", "Change labels", "Task page or focused task", "labels"],
+      ["S", "Change status", taskOrSelected, "status"],
+      ["P", "Change priority", taskOrSelected, "priority"],
+      ["A", "Change assignee", taskOrSelected, "assignee"],
+      ["L", "Change labels", taskOrSelected, "labels"],
       ["I", "Assign to me", "Task page or focused task", "take"],
-      ["Mod+Z", "Undo last change", "Recent task or Inbox change"],
+      [
+        "Mod+Z",
+        "Undo last change",
+        "Status, priority or assignee change, or single Inbox archive or snooze",
+      ],
       ["Mod+Shift+.", "Copy git branch name", "Task page (HTTPS or localhost)"],
     ],
   ],
@@ -51,27 +71,16 @@ const groups: readonly [string, readonly Row[]][] = [
     [
       ["F", "Open filters", "Team list or board", true],
       ["Alt+V", "Save view", "Team list or board with filters"],
-      ["U", "Mark as read or unread", "Focused notification in Inbox"],
+      ["U", "Mark as read or unread", inboxItem],
       ["Alt+U", "Mark all in tab as read", "Inbox"],
-      ["H", "Snooze notification", "Inbox or task opened from Inbox"],
-      ["Backspace", "Archive notification", "Inbox or task opened from Inbox"],
+      ["H", "Snooze notification", inboxItem],
+      ["H", "Snooze notification", inboxTask, true],
+      ["Backspace", "Archive notification", inboxItem],
+      ["Backspace", "Archive notification", inboxTask, true],
       ["Shift+Backspace", "Archive read notifications", "Inbox"],
     ],
   ],
 ];
-
-export const shortcutEntries: readonly ShortcutEntry[] = groups.flatMap(
-  ([group, rows]) =>
-    rows.map(([keys, action, scope, flag]) => ({
-      group,
-      keys,
-      action,
-      scope,
-      singleKey:
-        flag === true || (flag !== undefined && flag !== "commandMenu"),
-      ...(typeof flag === "string" ? { shellKey: flag } : {}),
-    })),
-);
 
 const tokens: Record<string, [string, string, string, string]> = {
   Mod: ["⌘", "Ctrl", "Command", "Control"],
@@ -86,25 +95,48 @@ const tokens: Record<string, [string, string, string, string]> = {
   "?": ["?", "?", "Question mark", "Question mark"],
 };
 
-const chordsOf = (keys: string) => keys.split(" / ").map((c) => c.split("+"));
 const labelOf = (token: string, mac: boolean, spoken: boolean) =>
   tokens[token]?.[(mac ? 0 : 1) + (spoken ? 2 : 0)] ?? token;
 
-const matches = (entry: ShortcutEntry, words: string[], mac: boolean) => {
-  if (words.length === 0) return true;
-  const keys = chordsOf(entry.keys)
+const keyForms = (chords: string[][]) => {
+  const one = chords
     .flat()
-    .flatMap((t) => [
-      labelOf(t, mac, false),
-      labelOf(t, mac, true),
-      labelOf(t, !mac, false),
-      labelOf(t, !mac, true),
-    ]);
-  const text = [entry.action, entry.scope, entry.group, ...keys]
-    .join(" ")
-    .toLowerCase();
-  return words.every((word) => text.includes(word));
+    .flatMap((t) => [0, 1, 2, 3].map((i) => tokens[t]?.[i] ?? t));
+  const joined = chords.flatMap((c) =>
+    [0, 1, 2, 3].flatMap((i) => {
+      const p = c.map((t) => tokens[t]?.[i] ?? t);
+      return [p.join("+"), p.join("")];
+    }),
+  );
+  return {
+    one: one.map((s) => s.toLowerCase()),
+    all: [...one, ...joined].join(" ").toLowerCase(),
+  };
 };
+
+const catalog = rawGroups.map(([group, rows]) => ({
+  group,
+  entries: rows.map(([keys, action, scope, flag]) => {
+    const chords = keys.split(" / ").map((c) => c.split("+"));
+    const { one, all } = keyForms(chords);
+    return {
+      group,
+      keys,
+      action,
+      scope,
+      singleKey:
+        flag === true || (flag !== undefined && flag !== "commandMenu"),
+      ...(typeof flag === "string" ? { shellKey: flag } : {}),
+      chords,
+      one,
+      search: `${action} ${scope} ${group} ${all}`.toLowerCase(),
+    };
+  }),
+}));
+
+export const shortcutEntries: readonly ShortcutEntry[] = catalog.flatMap(
+  ({ entries }) => entries,
+);
 
 const kbd =
   "inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-ink";
@@ -115,18 +147,20 @@ export function ShortcutHelpDialog({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const [query, setQuery] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
   const mac = /Mac|iPhone|iPad|iPod/i.test(
     navigator.platform || navigator.userAgent,
   );
   const singleKeysOn = singleKeyShortcutsOn();
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = groups
-    .map(([group]) => ({
+  const trimmed = query.trim().toLowerCase();
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const shown = catalog
+    .map(({ group, entries }) => ({
       group,
-      entries: shortcutEntries.filter(
-        (entry) => entry.group === group && matches(entry, words, mac),
+      entries: entries.filter((entry) =>
+        trimmed.length === 1
+          ? entry.one.includes(trimmed)
+          : words.every((word) => entry.search.includes(word)),
       ),
     }))
     .filter(({ entries }) => entries.length > 0);
@@ -135,16 +169,12 @@ export function ShortcutHelpDialog({
   return (
     <DialogContent
       title="Keyboard shortcuts"
-      onOpenAutoFocus={(event) => {
-        event.preventDefault();
-        inputRef.current?.focus();
-      }}
+      placement="compose"
       onCloseAutoFocus={onCloseAutoFocus}
     >
-      <label>
+      <label className="shrink-0">
         <span className="sr-only">Find a shortcut</span>
         <input
-          ref={inputRef}
           type="search"
           autoComplete="off"
           spellCheck={false}
@@ -154,9 +184,15 @@ export function ShortcutHelpDialog({
           className="h-9 w-full rounded-md border border-field-boundary bg-surface px-3 text-sm text-ink placeholder:text-ink-muted"
         />
       </label>
-      <div>
+      <section
+        ref={(node) => {
+          if (node) node.tabIndex = 0;
+        }}
+        aria-label="Shortcut list"
+        className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-[-2px]"
+      >
         {shown.map(({ group, entries }, i) => (
-          <section key={group} className="mb-4 last:mb-0">
+          <div key={group} className="mb-4 last:mb-0">
             <h3
               id={`${baseId}-${i}`}
               className="mb-1 text-xs font-medium text-ink-muted"
@@ -169,13 +205,12 @@ export function ShortcutHelpDialog({
             >
               {entries.map((entry) => {
                 const off = entry.singleKey && !singleKeysOn;
-                const chords = chordsOf(entry.keys);
-                const spoken = chords
+                const spoken = entry.chords
                   .map((c) => c.map((t) => labelOf(t, mac, true)).join(" "))
                   .join(" or ");
                 return (
                   <li
-                    key={`${entry.group}-${entry.action}`}
+                    key={`${entry.action}-${entry.scope}`}
                     className="flex flex-col gap-1 py-2 sm:flex-row-reverse sm:items-baseline sm:justify-between sm:gap-4"
                   >
                     <span className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -184,7 +219,7 @@ export function ShortcutHelpDialog({
                         aria-hidden
                         className={`flex flex-wrap items-center gap-1 ${off ? "opacity-50" : ""}`}
                       >
-                        {chords.map((chord, c) => (
+                        {entry.chords.map((chord, c) => (
                           <span
                             key={chord.join("+")}
                             className="inline-flex items-center gap-1"
@@ -218,9 +253,9 @@ export function ShortcutHelpDialog({
                 );
               })}
             </ul>
-          </section>
+          </div>
         ))}
-      </div>
+      </section>
       <div className="flex shrink-0 items-center justify-between gap-2 pt-1">
         <p role="status" className="text-xs text-ink-muted">
           {total === 0
