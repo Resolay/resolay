@@ -565,11 +565,12 @@ function InboxRow({
         <MenuContent
           align="end"
           onCloseAutoFocus={(event) => {
+            const moved = event.defaultPrevented && document.activeElement;
             event.preventDefault();
-            if (chosen.current || document.activeElement === document.body)
-              link.current?.focus();
+            if (chosen.current || !moved) link.current?.focus();
             if (chosen.current !== null) onCommand(chosen.current);
             chosen.current = null;
+            if (moved) (moved as HTMLElement).focus();
           }}
         >
           {actions.map(([command, label, key]) => (
@@ -715,7 +716,7 @@ export function useInboxUndo(
     if (online)
       setMessage((shown) =>
         typeof shown === "object" && shown?.error === offlineMessage
-          ? null
+          ? { step: shown.step }
           : shown,
       );
   }, [online, setMessage]);
@@ -756,10 +757,11 @@ export function useInboxUndo(
       record: async (
         change: UndoChange,
         sent: Promise<Written[]>,
-        many = false,
+        asked = 1,
       ) => {
-        const step = undoOf(queryClient, change, sent);
-        const show = many || told || change === "labelIds" || "dueOn" in change;
+        const step = undoOf(queryClient, change, sent, asked);
+        const show =
+          asked > 1 || told || typeof change === "string" || "dueOn" in change;
         if (!step) return;
         steps.push(step);
         await step.settled;

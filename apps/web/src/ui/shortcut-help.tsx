@@ -62,7 +62,7 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       [
         "Mod+Z",
         "Undo last change",
-        "Status, priority, assignee, due date or label change, or Inbox archive or snooze",
+        "Status, priority, assignee, due date or label change, archiving selected tasks, or Inbox archive or snooze",
       ],
       ["Mod+Shift+.", "Copy git branch name", "Task page (HTTPS or localhost)"],
     ],

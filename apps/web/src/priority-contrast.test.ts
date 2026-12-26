@@ -1,19 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { contrast, declarations, rootBlock } from "./color-contrast.ts";
+import { contrast, themes } from "./color-contrast.ts";
 import styles from "./styles.css?raw";
 import { PriorityIcon } from "./ui/priority.tsx";
 
-const light = declarations(rootBlock(styles));
-const dark = new Map([
-  ...light,
-  ...declarations(
-    rootBlock(
-      styles.slice(styles.indexOf("@media (prefers-color-scheme: dark)")),
-    ),
-  ),
-]);
+const { light, dark } = themes(styles);
 
 test("no priority has a named dash glyph that reaches 3:1 on row and card surfaces", () => {
   const glyph = renderToStaticMarkup(
