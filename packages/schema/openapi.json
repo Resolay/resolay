@@ -27441,6 +27441,85 @@
         }
       }
     },
+    "/api/v1/tasks/{ref}/notifications/read": {
+      "post": {
+        "operationId": "readTaskNotifications",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
+            "name": "ref",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Every unread notification of the caller on this task that is not archived or snoozed is read, except mentions by the agent that currently holds the task. Calling again changes nothing."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/notifications/archive-read": {
       "post": {
         "operationId": "archiveReadNotifications",

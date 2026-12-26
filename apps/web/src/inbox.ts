@@ -34,13 +34,23 @@ export function inboxSentence({
   type,
   pullRequest,
   status,
-}: Pick<Notification, "actor" | "type" | "pullRequest" | "status">): string {
+  task,
+}: Pick<Notification, "actor" | "type" | "pullRequest" | "status"> & {
+  task?: Pick<Notification["task"], "statusType">;
+}): string {
   const pr = pullRequest
     ? `${pullRequest.repository}#${pullRequest.number}`
     : "A pull request";
   if (type === "taskStatusChanged" && pullRequest) {
     const move = status ? `moved it to ${status.name}` : inboxPhrases[type];
     return `${serverName} ${move} · ${pr}`;
+  }
+  if (type === "taskStatusChanged") {
+    const now =
+      task?.statusType === "completed" || task?.statusType === "canceled"
+        ? ` · now ${task.statusType}`
+        : "";
+    return `${actor?.displayName ?? serverName} ${inboxPhrases[type]}${now}`;
   }
   return (
     prPhrases[type]?.(pr) ??

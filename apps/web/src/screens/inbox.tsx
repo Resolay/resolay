@@ -450,7 +450,6 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
               item={item}
               onOpen={(click) => {
                 rememberOpened(item.task.identifier, click);
-                if (item.readAt === null) inbox.markRead(item.id, true);
               }}
               onCommand={(command) => commands[command](focusedRow())}
             />
@@ -795,7 +794,6 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
   const here = () => location.pathname === `/tasks/${item?.task.identifier}`;
   const inbox = useInboxChanges(async ({ done }) => {
     if (!here() || done.startsWith("Unsnoozed ")) return;
-    if (next?.readAt === null) inbox.markRead(next.id, true);
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     await navigate({
       href: next ? taskHref(next).href : inboxHref,

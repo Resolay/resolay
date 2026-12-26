@@ -8,6 +8,7 @@ import {
   listNotificationsRoute,
   listTaskSubscribersRoute,
   readAllNotificationsRoute,
+  readTaskNotificationsRoute,
   restoreNotificationRoute,
   subscribeToTaskRoute,
   unsubscribeFromEmailRoute,
@@ -25,6 +26,7 @@ import {
   namedNotification,
   ownNotificationSeq,
   readAllUpTo,
+  readTaskNotifications,
   restoreGroup,
   storedSettings,
   updateGroup,
@@ -122,6 +124,15 @@ export function registerNotificationRoutes(
     const together = c.req.valid("query").archivedTogether === "true";
     const taskId = together ? undefined : named.taskId;
     await restoreGroup(db, auth.user, id, taskId);
+    return c.body(null, 204);
+  });
+
+  app.openapi(readTaskNotificationsRoute, async (c) => {
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
+    if (!located) return problem(c, "not-found");
+    await readTaskNotifications(db, auth.user, located.id);
     return c.body(null, 204);
   });
 

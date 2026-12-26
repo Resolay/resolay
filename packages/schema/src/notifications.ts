@@ -375,6 +375,22 @@ export const readAllNotificationsRoute = createRoute({
   },
 });
 
+export const readTaskNotificationsRoute = createRoute({
+  method: "post",
+  path: "/api/v1/tasks/{ref}/notifications/read",
+  operationId: "readTaskNotifications",
+  security: authenticated,
+  request: { params: z.object({ ref: TaskRef }) },
+  responses: {
+    ...readAllNotificationsRoute.responses,
+    204: {
+      description:
+        "Every unread notification of the caller on this task that is not archived or snoozed is read, except mentions by the agent that currently holds the task. Calling again changes nothing.",
+    },
+    404: taskNotFound,
+  },
+});
+
 export const archiveReadNotificationsRoute = createRoute({
   method: "post",
   path: "/api/v1/notifications/archive-read",

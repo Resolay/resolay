@@ -11,6 +11,7 @@ import {
   type OutcomeId,
   type Project,
   type ProjectId,
+  readTaskNotificationsRoute,
   restoreTaskRoute,
   subscribeToTaskRoute,
   type TaskDetail,
@@ -316,6 +317,33 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
 
 type TaskWrite = ReturnType<typeof useTaskWrite>;
 
+function useReadTaskNotifications(identifier: string) {
+  const queryClient = useQueryClient();
+  const marked = useRef(false);
+  useEffect(() => {
+    const read = () => {
+      if (marked.current || document.visibilityState !== "visible") return;
+      marked.current = true;
+      document.removeEventListener("visibilitychange", read);
+      const session = captureSession(queryClient);
+      void api
+        .request(readTaskNotificationsRoute, { params: { ref: identifier } })
+        .then(
+          () => {
+            if (session?.isCurrent())
+              void queryClient.invalidateQueries({
+                queryKey: ["notifications"],
+              });
+          },
+          () => {},
+        );
+    };
+    read();
+    if (!marked.current) document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, [identifier, queryClient]);
+}
+
 function TaskDetailView({
   task,
   project,
@@ -323,6 +351,7 @@ function TaskDetailView({
   task: TaskDetail;
   project: Project;
 }) {
+  useReadTaskNotifications(task.identifier);
   const { data: me } = useSuspenseQuery(meQuery);
   const names = useNames(task);
   const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));

@@ -322,4 +322,29 @@ describe("inboxSentence", () => {
     );
     expect(inboxSentence(moved)).toBe("Resolay changed the status");
   });
+
+  test("adds the present state for completed and canceled tasks, and nothing for an open task", () => {
+    const beacon = { ...actor, displayName: "Beacon" };
+    expect(
+      inboxSentence({
+        actor: beacon,
+        type: "taskStatusChanged",
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Beacon changed the status · now completed");
+    expect(
+      inboxSentence({
+        actor: beacon,
+        type: "taskStatusChanged",
+        task: { statusType: "canceled" },
+      }),
+    ).toBe("Beacon changed the status · now canceled");
+    expect(
+      inboxSentence({
+        actor: beacon,
+        type: "taskStatusChanged",
+        task: { statusType: "started" },
+      }),
+    ).toBe("Beacon changed the status");
+  });
 });

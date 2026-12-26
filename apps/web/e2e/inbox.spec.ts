@@ -5,6 +5,7 @@ import {
   createTaskRoute,
   deleteCommentRoute,
   listNotificationsRoute,
+  listStatusesRoute,
   Notification,
   type NotificationType,
   page as pageOf,
@@ -1810,7 +1811,11 @@ for (const { on, use } of [
           { title: "Book the venue", type: "taskAssignedToYou" },
         ]);
         const row = await openInbox(page, reader);
-        const read = markedReadOrUnread(page);
+        const read = answered(
+          page,
+          "POST",
+          new RegExp(`^/api/v1/tasks/${identifier}/notifications/read$`),
+        );
         await row("Book the venue").click();
         await read;
         const place = await say(identifier, `${at} which venue?`);
@@ -1820,8 +1825,8 @@ for (const { on, use } of [
           return item?.unreadMentionCommentId;
         };
         await expect.poll(unreadMention).toBe(place.id);
+        await expect(page.getByText("which date?")).toBeVisible();
         await page.route("**/api/v1/events?*", (route) => route.abort());
-        await page.reload();
         const menu = page.getByRole("button", { name: "Open navigation" });
         const link = page
           .getByRole("navigation", { name: "Main" })
@@ -2084,4 +2089,210 @@ test("a preference cell and a channel switch hold after a reload, and a channel 
   await expect(
     grid.getByRole("checkbox", { name: "Assignments on Mobile" }),
   ).toBeEnabled();
+});
+
+test("Inbox shows hand-back and delegation notes on one line, and names finished and canceled status changes", async ({
+  page,
+}) => {
+  const { api, project, reader } = await setUp();
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const done = statuses.find((status) => status.type === "completed");
+  const canceled = statuses.find((status) => status.type === "canceled");
+  expect(done).toBeDefined();
+  expect(canceled).toBeDefined();
+  const beacon = await api.request(createAgentRoute, {
+    body: {
+      displayName: "Beacon",
+      handle: reader.user.handle.replace("reader", "beacon"),
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: beacon.id },
+    body: { role: "member" },
+  });
+  const bot = await agentApi(beacon);
+
+  const { task: handedBack } = await reader.api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Check invoice rounding",
+      assigneeId: reader.user.id,
+      delegateId: beacon.id,
+    },
+  });
+  await bot.request(updateTaskRoute, {
+    params: { ref: handedBack.identifier },
+    body: {
+      delegateId: null,
+      handoffNote: "**Error** or wait?\n\nTwo currencies disagree.",
+    },
+  });
+
+  const { task: silentHandBack } = await reader.api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Refresh cache headers",
+      assigneeId: reader.user.id,
+      delegateId: beacon.id,
+    },
+  });
+  await bot.request(updateTaskRoute, {
+    params: { ref: silentHandBack.identifier },
+    body: { delegateId: null },
+  });
+
+  const { task: finished } = await reader.api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Export CSV totals" },
+  });
+  await bot.request(updateTaskRoute, {
+    params: { ref: finished.identifier },
+    body: { statusId: done?.id },
+  });
+
+  const { task: dropped } = await reader.api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Retire old webhook" },
+  });
+  await bot.request(updateTaskRoute, {
+    params: { ref: dropped.identifier },
+    body: { statusId: canceled?.id },
+  });
+
+  await untilInbox(reader, [
+    { title: "Retire old webhook", type: "taskStatusChanged" },
+    { title: "Export CSV totals", type: "taskStatusChanged" },
+    { title: "Refresh cache headers", type: "taskReturnedToYou" },
+    { title: "Check invoice rounding", type: "taskReturnedToYou" },
+  ]);
+
+  const row = await openInbox(page, reader);
+  await expect(row("Check invoice rounding")).toContainText(
+    "Beacon handed it back to you",
+  );
+  await expect(row("Check invoice rounding")).toContainText(
+    "Error or wait? Two currencies disagree.",
+  );
+  await expect(row("Refresh cache headers")).toContainText(
+    "Beacon handed it back to you",
+  );
+  await expect(row("Refresh cache headers")).not.toContainText(
+    "Error or wait?",
+  );
+
+  await page.getByRole("link", { name: /^Other\b/ }).click();
+  await expect(row("Export CSV totals")).toContainText(
+    "Beacon changed the status · now completed",
+  );
+  await expect(row("Retire old webhook")).toContainText(
+    "Beacon changed the status · now canceled",
+  );
+});
+
+test("opening a task marks its unread notifications read, while hover, Peek, a background tab, manual unread, and snooze keep theirs", async ({
+  page,
+  context,
+}) => {
+  const { api, reader, assign } = await setUp();
+  const opened = await assign("Verify nightly backup");
+  const peeked = await assign("Inspect queue lag");
+  const snoozed = await assign("Audit key rotation");
+  await untilInbox(reader, [
+    { title: "Audit key rotation", type: "taskAssignedToYou" },
+    { title: "Inspect queue lag", type: "taskAssignedToYou" },
+    { title: "Verify nightly backup", type: "taskAssignedToYou" },
+  ]);
+
+  const [snoozedItem] = (await inboxOf(reader)).filter(
+    (item) => item.task.id === snoozed.id,
+  );
+  if (!snoozedItem) throw new Error("Expected snoozed notification");
+  const snoozeUntil = new Date(Date.now() + 3_600_000).toISOString();
+  await reader.api.request(updateNotificationRoute, {
+    params: { id: snoozedItem.id },
+    body: { snoozedUntilAt: snoozeUntil },
+  });
+
+  await signIn(page, reader.credentials);
+  await page.goto("/");
+  const inboxNav = page.getByRole("navigation", { name: "Main" });
+  await expect(
+    inboxNav.getByRole("link", { name: "Inbox 2 unread" }),
+  ).toBeVisible();
+
+  const peekRow = page.getByRole("link", { name: "Inspect queue lag" });
+  await peekRow.hover();
+  await peekRow.focus();
+  await page.keyboard.press("Space");
+  await expect(
+    page.getByRole("dialog", { name: `Peek at ${peeked.identifier}` }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(
+    inboxNav.getByRole("link", { name: "Inbox 2 unread" }),
+  ).toBeVisible();
+
+  const background = await context.newPage();
+  await background.addInitScript(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+  });
+  await background.goto(`/tasks/${peeked.identifier}`);
+  await expect(
+    background.getByRole("heading", { name: "Inspect queue lag" }),
+  ).toBeVisible();
+  expect(
+    (await inboxOf(reader)).find((item) => item.task.id === peeked.id)?.readAt,
+  ).toBeNull();
+  await background.close();
+
+  const readDone = answered(
+    page,
+    "POST",
+    new RegExp(`^/api/v1/tasks/${opened.identifier}/notifications/read$`),
+  );
+  await page.getByRole("link", { name: "Verify nightly backup" }).click();
+  await readDone;
+  await expect(
+    inboxNav.getByRole("link", { name: "Inbox 1 unread" }),
+  ).toBeVisible();
+
+  const [openedItem] = (await inboxOf(reader)).filter(
+    (item) => item.task.id === opened.id,
+  );
+  if (!openedItem) throw new Error("Expected opened notification");
+  expect(openedItem.readAt).not.toBeNull();
+  await reader.api.request(updateNotificationRoute, {
+    params: { id: openedItem.id },
+    body: { read: false },
+  });
+  await api.request(createCommentRoute, {
+    params: { ref: opened.identifier },
+    body: { body: "Follow-up note" },
+  });
+  await expect(page.getByText("Follow-up note")).toBeVisible();
+  expect(
+    (await inboxOf(reader)).find((item) => item.task.id === opened.id)?.readAt,
+  ).toBeNull();
+
+  await page.goto(`/tasks/${snoozed.identifier}`);
+  await expect(
+    page.getByRole("heading", { name: "Audit key rotation" }),
+  ).toBeVisible();
+  const afterSnoozed = (await inboxOf(reader)).find(
+    (item) => item.task.id === snoozed.id,
+  );
+  expect(afterSnoozed?.snoozedUntilAt).toBe(snoozeUntil);
+  expect(afterSnoozed?.readAt).toBeNull();
+
+  await inboxNav.getByRole("link", { name: /^Inbox\b/ }).click();
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Verify nightly backup" }),
+  ).toContainText("Unread");
+  await expect(
+    page.getByRole("link", { name: "Inspect queue lag" }),
+  ).toContainText("Unread");
 });

@@ -33,6 +33,9 @@ const inboxColumns = {
   pullRequestUrl: sql<
     string | null
   >`CASE WHEN ${event.type} = 'pull_request.updated' THEN ${event.data} -> 'object' ->> 'url' END`,
+  handoffCommentId: sql<
+    string | null
+  >`CASE WHEN ${event.type} = 'task.delegated' THEN ${event.data} -> 'handoff' ->> 'id' END`,
 };
 
 async function checksFailureState(
@@ -136,7 +139,9 @@ export async function fanOutEventsAfter(
         commentId:
           row.subject.type === "comment"
             ? CommentId.parse(row.subject.id)
-            : null,
+            : row.handoffCommentId
+              ? CommentId.parse(row.handoffCommentId)
+              : null,
         actorId: row.actorKind === "system" ? null : ActorId.parse(row.actorId),
         pullRequestUrl: row.pullRequestUrl,
         pullRequestHeadSha: headSha,
