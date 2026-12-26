@@ -24,6 +24,9 @@ const display = {
   fieldLabels: options.fieldLabels.unwrap().default(true),
   showEmptyGroupsList: options.showEmptyGroupsList.unwrap().default(false),
   showEmptyGroupsBoard: options.showEmptyGroupsBoard.unwrap().default(true),
+  fieldTimeInStatus: options.fieldTimeInStatus,
+  fieldTimeWithHolder: options.fieldTimeWithHolder,
+  orderByTimeInStatus: options.orderByTimeInStatus,
 };
 
 export const ViewDisplay = z.object(display).partial().openapi("ViewDisplay", {

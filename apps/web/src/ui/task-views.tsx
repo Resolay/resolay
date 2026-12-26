@@ -43,6 +43,7 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
+import { HolderTime, heldSince, StatusTime } from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
@@ -57,7 +58,7 @@ import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 
 export type TaskPresentation = {
-  fields: Pick<Display, "fieldPriority" | "fieldAssignee" | "fieldLabels">;
+  fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
   statusInHeading: boolean;
   holder: "name" | "role";
   timeZone?: string | undefined;
@@ -345,6 +346,8 @@ function useRowIds() {
     status: `${base}status`,
     summary: `${base}summary`,
     holder: `${base}holder`,
+    held: `${base}held`,
+    since: `${base}since`,
     labels: `${base}labels`,
     selected: `${base}selected`,
   };
@@ -354,11 +357,14 @@ type RowIds = ReturnType<typeof useRowIds>;
 
 function describedBy(
   ids: RowIds,
-  { task }: TaskRowData,
+  row: TaskRowData,
   { fields, holder }: TaskPresentation,
 ): string {
+  const delegated = row.task.delegateId !== null;
+  const timeNamesHolder = fields.fieldTimeWithHolder && heldSince(row);
   const holderShown =
-    fields.fieldAssignee && (holder === "name" || task.delegateId !== null);
+    fields.fieldAssignee &&
+    (delegated || (holder === "name" && !timeNamesHolder));
   return [
     ids.selected,
     fields.fieldPriority ? ids.priority : null,
@@ -366,6 +372,8 @@ function describedBy(
     ids.summary,
     fields.fieldLabels ? ids.labels : null,
     holderShown ? ids.holder : null,
+    ids.held,
+    ids.since,
   ]
     .filter((id) => id !== null)
     .join(" ");
@@ -463,7 +471,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32 md:@max-[44rem]/rows:w-24" : "w-32"}`}
       >
         <ClippedName
           label={
@@ -481,13 +489,39 @@ function Holder({
     <span
       id={id}
       title={`Delegated to ${name}`}
-      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
       <span className="order-1 grow basis-16 overflow-hidden whitespace-pre">
         Delegated to{" "}
       </span>
       <span className="max-w-full truncate">{name}</span>
     </span>
+  );
+}
+
+const heldInRow =
+  "md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
+const sinceInRow =
+  "ml-auto justify-end md:order-1 @min-[44rem]/rows:min-w-14 md:@max-[28rem]/rows:-ml-2 md:@max-[28rem]/rows:w-0 md:@max-[28rem]/rows:overflow-hidden";
+
+function HeldTime({
+  id,
+  row,
+  presentation: { fields, holder },
+  inRow = false,
+}: Parameters<typeof Holder>[0]) {
+  if (!fields.fieldAssignee || !fields.fieldTimeWithHolder) return null;
+  if (inRow && holder === "name" && heldSince(row) === null)
+    return (
+      <span className="max-md:hidden md:order-1 md:@max-[44rem]/rows:hidden md:w-18" />
+    );
+  return (
+    <HolderTime
+      id={id}
+      row={row}
+      onlyWaiting={holder === "role" && row.task.delegateId === null}
+      className={inRow ? heldInRow : ""}
+    />
   );
 }
 
@@ -616,12 +650,16 @@ function TaskRow(item: ItemProps) {
       />
       <div className="flex w-full min-w-0 items-center gap-2 md:contents">
         <Holder id={ids.holder} row={row} presentation={presentation} inRow />
+        <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
         {taskLabels(ids.labels, item, true)}
         <TaskPropertySummary
           id={ids.summary}
           row={row}
           presentation={presentation}
         />
+        {presentation.fields.fieldTimeInStatus && (
+          <StatusTime id={ids.since} row={row} className={sinceInRow} />
+        )}
       </div>
     </li>
   );
@@ -673,6 +711,7 @@ function TaskCard(
           {task.identifier}
         </span>
         <Holder id={ids.holder} row={row} presentation={presentation} />
+        <HeldTime id={ids.held} row={row} presentation={presentation} />
       </div>
       <Link
         to="/tasks/$identifier"
@@ -701,6 +740,9 @@ function TaskCard(
           presentation={presentation}
         />
         <PeekButton task={task} peek={peek} className="relative ml-auto" />
+        {presentation.fields.fieldTimeInStatus && (
+          <StatusTime id={ids.since} row={row} className="max-md:ml-auto" />
+        )}
       </div>
     </li>
   );
@@ -802,7 +844,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   useFocusOnTheMovedRow(listRef);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
-    <ul className={rowsStyle}>
+    <ul className={`@container/rows ${rowsStyle}`}>
       {group.rows.map((row) => (
         <TaskRow
           key={row.task.id}

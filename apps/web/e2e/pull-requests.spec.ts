@@ -355,9 +355,11 @@ for (const view of ["list", "board"]) {
     const description = `Priority: No priority Status: ${status}`;
     await expect(
       page.getByRole("link", { name: other.task.identifier }),
-    ).toHaveAccessibleDescription(`${description} Unassigned`);
+    ).toHaveAccessibleDescription(
+      `${description} Unassigned ${status} just now`,
+    );
     await expect(row).toHaveAccessibleDescription(
-      `${description} 1 pull request Unassigned`,
+      `${description} 1 pull request Unassigned ${status} just now`,
     );
     await api.request(updateTaskRoute, {
       params: { ref: task.identifier },
@@ -367,12 +369,12 @@ for (const view of ["list", "board"]) {
     });
     await page.reload();
     await expect(row).toHaveAccessibleDescription(
-      `${description} 2 pull requests Unassigned`,
+      `${description} 2 pull requests Unassigned ${status} just now`,
     );
     await readAcmeWebFromGitHub(context);
     await page.reload();
     await expect(row).toHaveAccessibleDescription(
-      `${description} 2 pull requests, open Unassigned`,
+      `${description} 2 pull requests, open Unassigned ${status} just now`,
     );
   });
 }

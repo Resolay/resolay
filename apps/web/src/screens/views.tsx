@@ -30,7 +30,7 @@ import {
   viewsQuery,
   viewTasksQuery,
 } from "../api.ts";
-import { type Display, savable, sortOf } from "../display-options.ts";
+import { type Display, sortOf, viewDisplay } from "../display-options.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -409,7 +409,7 @@ function ViewTasks({ project, view, draft }: At) {
     const next = {
       version: (change ?? view).version,
       filter: viewFilterOf(filters),
-      display: savable(view.viewType, display) as ViewDraft["display"],
+      display: viewDisplay(view.viewType, display) as ViewDraft["display"],
     };
     if (!save.isPending) save.reset();
     show(save.isPending || isChanged(view, next) ? { draft: next } : {});
@@ -419,7 +419,7 @@ function ViewTasks({ project, view, draft }: At) {
     view: { viewType: view.viewType, project: project.key },
     display,
     saved: true,
-    change: (key, value) => edit(filters, { ...display, [key]: value }),
+    change: (changes) => edit(filters, { ...display, ...changes }),
   };
   const send = ({ version, ...body }: ViewDraft) =>
     save.mutate({ view: { ...view, version }, body });
