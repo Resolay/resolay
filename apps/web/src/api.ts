@@ -100,7 +100,12 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import { savedAnswerReasonOf } from "./offline.ts";
+import {
+  changesSession,
+  readJson,
+  savedAnswerReasonOf,
+  sessionRefused,
+} from "./offline.ts";
 import {
   outcomeDetailKey,
   outcomeListsKey,
@@ -204,16 +209,21 @@ export const apiFetch: typeof fetch = async (input, init) => {
   );
   startingOver.signal.throwIfAborted();
   if (response.status !== 401 && response.status !== 409) return response;
-  const { type }: { type?: string } = await response
-    .clone()
-    .json()
-    .catch(() => ({}));
+  const type = (await readJson(response))?.type;
   if (type === problemType("session-user-changed"))
     await checkTheSession(request.signal);
-  if (person === undefined || type !== problemType("unauthenticated"))
+  if (
+    person === undefined ||
+    response.status !== 401 ||
+    !sessionRefused(request, type) ||
+    new URL(request.url).origin !== location.origin
+  )
     return response;
-  if (session === currentSession() && !session.ended)
+  if (session === currentSession() && !session.ended) {
+    if (!workerSaves && !changesSession(request))
+      workerWhenSent?.postMessage(type);
     void checkTheSession().catch(() => {});
+  }
   endSession(session);
   if (isWrite) return response;
   await firstAborted([
