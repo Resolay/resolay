@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   createAgentRoute,
   createProjectRoute,
@@ -12,6 +12,7 @@ import {
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
+  updateViewRoute,
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -82,6 +83,7 @@ async function answerSpans(
           from: at(hours),
           to: next ? at(next[0]) : null,
           statusId: known.task.statusId,
+          statusType: "started",
           holderId,
           waiting: false,
           ...more,
@@ -111,12 +113,26 @@ const showTimeline = async (page: Page, key: string, search = "") => {
 const bars = (page: Page, task: Task) =>
   item(page, task).locator("[data-span]");
 
-const longRow = ({ mira, agent, status }: Seed): Holding[] => [
+function spanRequests(page: Page) {
+  const requests: { ids: string[]; since: number; keys: string[] }[] = [];
+  page.on("request", (request) => {
+    if (!request.url().includes("/task-spans?")) return;
+    const { searchParams } = new URL(request.url());
+    requests.push({
+      ids: searchParams.get("ids")?.split(",") ?? [],
+      since: Date.parse(searchParams.get("since") ?? ""),
+      keys: [...searchParams.keys()].sort(),
+    });
+  });
+  return requests;
+}
+
+const longRow = ({ mira, agent }: Seed): Holding[] => [
   [10 * 24, null],
   [4.5 * 24, agent.id],
   [3 * 24, mira.user.id, { waiting: true }],
   [2 * 24, mira.user.id],
-  [24, mira.user.id, { statusId: status("Done") }],
+  [24, mira.user.id, { statusId: randomUUID(), statusType: "completed" }],
   [2, mira.user.id, { waiting: true }],
 ];
 
@@ -130,7 +146,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   await expect(link(page, row)).toHaveAccessibleDescription(
-    /With nobody over 2 days, then with Pruner 1 day, then waits for Mira Vane 1 day, then with Mira Vane 1 day, then closed 22 h, then waits for Mira Vane 2 h/,
+    /With nobody for more than 2 days, then with Pruner 1 day, then waits for Mira Vane 1 day, then with Mira Vane 1 day, then closed 22 h, then waits for Mira Vane 2 h/,
   );
   const kindsShown = ["nobody", "agent", "waits", "person", "nobody", "waits"];
   await expect
@@ -142,7 +158,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
     .toEqual(kindsShown);
   await expect(bars(page, row).nth(0)).toHaveAttribute(
     "title",
-    "With nobody over 2 days",
+    "With nobody for more than 2 days",
   );
   await expect(bars(page, row).nth(1)).toHaveAttribute(
     "title",
@@ -225,7 +241,9 @@ test("at 390 px words for the two newest spans take the place of the bars, and s
   await expect(bars(page, row).filter({ visible: true })).toHaveCount(0);
   await expect(main(page).getByText("With an agent")).toBeHidden();
   await expect(link(page, row)).toHaveAccessibleDescription(
-    new RegExp(`With nobody over 2 days, then with Pruner .*, then c${words}`),
+    new RegExp(
+      `With nobody for more than 2 days, then with Pruner .*, then c${words}`,
+    ),
   );
   await expectNoHorizontalScroll(page);
 });
@@ -236,10 +254,7 @@ test("the last span grows without a request, and a task handed over while the ti
   const { key, mira, agent, task, change } = await seed();
   const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
   await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
-  let asked = 0;
-  page.on("request", (request) => {
-    if (request.url().includes("/task-spans?")) asked += 1;
-  });
+  const requests = spanRequests(page);
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   const described = (words: RegExp) =>
@@ -247,11 +262,11 @@ test("the last span grows without a request, and a task handed over while the ti
   await described(/ Waits for Mira Vane 2 days /);
   await page.clock.fastForward(5_000);
   await page.waitForLoadState("networkidle");
-  await expect.poll(() => asked).toBeGreaterThan(0);
-  const before = asked;
+  await expect.poll(() => requests.length).toBeGreaterThan(0);
+  const before = requests.length;
   await page.clock.fastForward(day);
   await described(/ Waits for Mira Vane 3 days /);
-  expect(asked).toBe(before);
+  expect(requests).toHaveLength(before);
   await change(row, { delegateId: agent.id });
   await expect(async () => {
     await page.clock.fastForward(5_000);
@@ -376,10 +391,10 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
   if (!other) throw new Error("No browser");
   const theirs = await other.newPage();
   await signIn(theirs, reader.credentials);
-  const asked = theirs.waitForRequest(/task-spans/);
+  const requests = spanRequests(theirs);
   await theirs.goto(path);
   await expect(bars(theirs, kept)).toHaveCount(1);
-  expect(new URL((await asked).url()).searchParams.get("view")).toBe(made.id);
+  expect(requests.map(({ ids }) => ids)).toEqual([[kept.id]]);
   await expect(link(theirs, left)).toHaveCount(0);
   const changed = theirs.getByText("Changed, not saved");
   await layout(theirs, "Board").click();
@@ -390,95 +405,219 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
   await other.close();
 });
 
-test("50 tasks come first and the others on request, also those of a group that had none, and a filter reads on until it has its tasks", async ({
+test("a saved view whose filter another person changes shows the tasks of the new filter with their bars", async ({
   page,
 }) => {
-  const { key, mira, status, task } = await seed();
-  const last = { statusId: status("Todo") };
-  await Promise.all(
-    Array.from({ length: 51 }, (_, n) =>
-      task(`Water tree ${n}`, { priority: 1 }),
-    ),
-  );
-  const late = [
-    await task("Sweep the barn", { ...last, priority: 3 }),
-    await task("Lock the gate", { ...last, priority: 4 }),
+  const { api, key, team, mira, task } = await seed();
+  const urgent = await task("Prune the pear trees", { priority: 1 });
+  const high = await task("Order grafting knives", { priority: 2 });
+  const filterOf = (value: "1" | "2") => [
+    { field: "priority" as const, operator: "is" as const, values: [value] },
   ];
-  const requests: URL[] = [];
-  page.on("request", (request) => {
-    if (request.url().includes("/task-spans?"))
-      requests.push(new URL(request.url()));
+  const made = await api.request(createViewRoute, {
+    body: {
+      teamId: team.id,
+      name: "Urgent work",
+      shared: true,
+      filter: filterOf("1"),
+      display: { showTimeline: true, taskGrouping: "none" },
+    },
   });
+  await page.clock.install({ time: Date.now() });
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
+  await expect(bars(page, high)).toHaveCount(1);
+  await page.getByRole("link", { name: `Views of ${team.name}` }).click();
+  await main(page).getByRole("link", { name: "Urgent work" }).click();
+  await expect(bars(page, urgent)).toHaveCount(1);
+  await expect(link(page, high)).toHaveCount(0);
+  await api.request(updateViewRoute, {
+    params: { id: made.id },
+    body: { filter: filterOf("2") },
+  });
+  await expect(async () => {
+    await page.clock.fastForward(31_000);
+    await expect(bars(page, high)).toHaveCount(1, { timeout: 1_000 });
+  }).toPass();
+  await expect(link(page, urgent)).toHaveCount(0);
+});
+
+test("50 of 120 rows ask once for their spans, also with a filter on due dates, and Show more asks for the next 50 and moves the focus there", async ({
+  page,
+}) => {
+  test.slow();
+  const { key, mira, status, task } = await seed();
+  const make = (count: number, body: object) =>
+    Promise.all(
+      Array.from({ length: count }, (_, n) => task(`Water tree ${n}`, body)),
+    );
+  await make(58, { dueOn: "2020-01-01", statusId: status("Todo") });
+  const [late] = await make(1, {
+    dueOn: "2020-01-01",
+  });
+  await make(61, { statusId: status("Todo") });
+  const requests = spanRequests(page);
+  const rows = main(page).locator("[data-row]");
+  const barsShown = main(page).locator("[data-span]");
   const group = (name: string, count: string) =>
     expect(
       main(page).getByRole("region", { name }).getByRole("heading"),
     ).toHaveText(`${name}${count}`);
-  await group("In Progress", "50 of 51");
-  await group("Todo", "0 of 2");
-  await expect(main(page).getByText("50 of 53 tasks")).toBeVisible();
+  await signIn(page, mira.credentials);
+  await showTimeline(page, key);
+  await group("Todo", "50 of 119");
+  await group("In Progress", "0 of 1");
+  await expect(barsShown).toHaveCount(50);
+  await expect(main(page).getByText("50 of 120 tasks")).toBeVisible();
   expect(requests).toHaveLength(1);
-  await page.getByRole("button", { name: "Show more" }).press("Enter");
-  await group("In Progress", "51");
-  await group("Todo", "2");
-  for (const each of late) await expect(bars(page, each)).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
-  expect(requests).toHaveLength(2);
-  expect(requests[1]?.searchParams.get("cursor")).toBeTruthy();
-  await expect(main(page).locator("[data-row]:focus")).toHaveCount(1);
+  expect(requests[0]?.ids).toHaveLength(50);
+  expect(requests[0]?.keys).toEqual(["ids", "since"]);
 
   requests.length = 0;
-  await page.goto(`/teams/${key}?priority=3,4`);
-  for (const each of late) await expect(bars(page, each)).toHaveCount(1);
+  await page.goto(`/teams/${key}?due=overdue`);
+  await group("Todo", "50 of 58");
+  await expect(barsShown).toHaveCount(50);
+  expect(requests).toHaveLength(1);
+  const first = requests[0]?.ids ?? [];
+  expect(
+    await rows.evaluateAll((all) => all.map((row) => row.dataset.row)),
+  ).toEqual(first);
+  await page.getByRole("button", { name: "Show more" }).press("Enter");
+  await expect(rows.nth(50)).toBeFocused();
+  await expect(barsShown).toHaveCount(59);
+  await group("Todo", "58");
+  await expect(bars(page, late as Task)).toHaveCount(1);
   expect(requests).toHaveLength(2);
-  requests.length = 0;
-  await page.goto(`/teams/${key}?priority=3`);
-  await expect(main(page).locator("[data-row]")).toHaveCount(1);
-  await expect(bars(page, late[0] as Task)).toHaveCount(1);
-  expect(requests.map((url) => url.searchParams.get("priority"))).toEqual([
-    "3",
-  ]);
+  expect(requests[1]?.ids).toHaveLength(9);
+  expect(requests[1]?.ids.filter((id) => first.includes(id))).toEqual([]);
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
-test("a refused and a failed request say so and can be tried again, also for the next page, which keeps the rows", async ({
+test("30 days asks for 30 days on the clock of the bars, so that a span cut at the start says for more than and names no start", async ({
+  page,
+}) => {
+  const { key, mira, agent, task } = await seed();
+  const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
+  const passed = new Date(Date.now() - 10 * day - hour).toISOString();
+  await page.route("**/api/v1/task-spans?*", async (route) => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    const since = new URL(route.request().url()).searchParams.get("since");
+    const last = { ...answer.data[0].spans.at(-1), waiting: false };
+    answer.data[0].spans =
+      String(since) < passed
+        ? [
+            { ...last, from: since, to: passed },
+            { ...last, from: passed, holderId: agent.id },
+          ]
+        : [{ ...last, from: since, holderId: agent.id }];
+    await route.fulfill({ response, json: answer });
+  });
+  const requests = spanRequests(page);
+  await signIn(page, mira.credentials);
+  await showTimeline(page, key);
+  const titles = (expected: (string | RegExp)[]) =>
+    Promise.all(
+      expected.map((title, n) =>
+        expect(bars(page, row).nth(n)).toHaveAttribute("title", title),
+      ),
+    );
+  await titles(["With Pruner for more than 7 days"]);
+  await page.getByRole("button", { name: "30 days" }).click();
+  await titles([
+    "With Mira Vane for more than 19 days",
+    /^With Pruner 10 days, from /,
+  ]);
+  expect(requests).toHaveLength(2);
+  for (const [n, days] of [7, 30].entries()) {
+    const since = requests[n]?.since ?? 0;
+    expect(since % 10_000).toBe(0);
+    expect(Math.abs(Date.now() - days * day - since)).toBeLessThan(60_000);
+  }
+});
+
+test("two selected tasks that move behind the first 50 with a new priority stay selected and shown, also after a change of the days", async ({
   page,
 }) => {
   const { key, mira, task } = await seed();
   await Promise.all(
-    Array.from({ length: 51 }, (_, n) => task(`Water tree ${n}`)),
+    Array.from({ length: 51 }, (_, n) =>
+      task(`Water tree ${n}`, { priority: 2 }),
+    ),
   );
-  let answer: { status: number; detail: string } | null = null;
+  const urgent = [
+    await task("Prune the pear trees", { priority: 1 }),
+    await task("Order grafting knives", { priority: 1 }),
+  ];
+  await signIn(page, mira.credentials);
+  await showTimeline(page, key);
+  const rows = main(page).locator("[data-row]");
+  const picked = main(page).locator("li[data-selected]");
+  await expect(rows).toHaveCount(50);
+  for (const each of urgent) {
+    await link(page, each).focus();
+    await page.keyboard.press("x");
+  }
+  await expect(picked).toHaveCount(2);
+  await page.keyboard.press("p");
+  await page.getByRole("menuitem", { name: "Low" }).press("Enter");
+  await expect(rows).toHaveCount(52);
+  await expect(main(page).getByText("52 of 53 tasks")).toBeVisible();
+  await page.getByRole("button", { name: "30 days" }).click();
+  for (const each of urgent) {
+    await expect(bars(page, each)).toHaveCount(1);
+    await expect(item(page, each)).toHaveAttribute("data-selected", "true");
+  }
+  await expect(picked).toHaveCount(2);
+  await link(page, urgent[0] as Task).focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(picked).toHaveCount(52);
+  await page.keyboard.press("Escape");
+  await expect(rows).toHaveCount(50);
+});
+
+test("when the spans cannot be read, the rows and the bars that are there stay, and a line says so and reads them again", async ({
+  page,
+}) => {
+  const { key, mira, task, change } = await seed();
+  const row = await task("Prune the pear trees");
+  await task("Order grafting knives");
+  let fails = true;
   await page.route("**/api/v1/task-spans?*", async (route) => {
-    if (!answer) return route.fallback();
-    const { status, detail } = answer;
-    const slug = status === 400 ? "validation" : "internal";
+    if (!fails) return route.fallback();
     await route.fulfill({
-      status,
+      status: 400,
       contentType: problemMediaType,
-      json: { type: problemType(slug), title: "Refused", status, detail },
+      json: {
+        type: problemType("validation"),
+        title: "Refused",
+        status: 400,
+        detail: "Use a time in the last 90 days.",
+      },
     });
   });
   await signIn(page, mira.credentials);
-  await page.goto(`/teams/${key}`);
+  await showTimeline(page, key);
   const rows = main(page).locator("[data-row]");
-  await expect(rows).toHaveCount(51);
-  answer = { status: 400, detail: "Use a time in the last 90 days." };
-  await layout(page, "Timeline").click();
+  const barsShown = main(page).locator("[data-span]");
   const alert = main(page).getByRole("alert");
-  await expect(alert).toContainText("Use a time in the last 90 days.");
-  await expect(rows).toHaveCount(0);
-  answer = null;
-  await alert.getByRole("button", { name: "Try again" }).click();
-  await expect(rows).toHaveCount(50);
-  answer = { status: 500, detail: "The server failed." };
-  const more = page.getByRole("button", { name: "Show more" });
-  await more.click();
-  await expect(alert).toBeVisible({ timeout: 15_000 });
-  await expect(rows).toHaveCount(50);
-  answer = null;
-  await more.click();
-  await expect(rows).toHaveCount(51);
+  await expect(alert).toHaveText(
+    "The times could not be read. Use a time in the last 90 days.",
+  );
+  await expect(rows).toHaveCount(2);
+  await expect(barsShown).toHaveCount(0);
+  const again = main(page).getByRole("button", { name: "Try again" });
+  fails = false;
+  await again.click();
+  await expect(barsShown).toHaveCount(2);
+  await expect(alert).toHaveCount(0);
+  fails = true;
+  await change(row, { assigneeId: mira.user.id });
+  await expect(alert).toBeVisible({ timeout: 20_000 });
+  await expect(barsShown).toHaveCount(2);
+  fails = false;
+  await again.click();
+  await expect(bars(page, row).last()).toHaveAttribute("data-span", "waits");
   await expect(alert).toHaveCount(0);
 });
 

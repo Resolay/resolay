@@ -48,7 +48,13 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
-import { HolderTime, heldSince, StatusTime, Total } from "./elapsed.tsx";
+import {
+  HolderTime,
+  heldSince,
+  isClosed,
+  StatusTime,
+  Total,
+} from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
@@ -61,7 +67,11 @@ import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
-import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
+import {
+  type SelectedIds,
+  type TaskSelection,
+  useTaskSelection,
+} from "./use-task-selection.ts";
 
 export type TaskPresentation = {
   fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
@@ -367,13 +377,20 @@ function useRowIds() {
 
 type RowIds = ReturnType<typeof useRowIds>;
 
+function holderInSpans({ id }: ListedTask, axis: Axis | undefined) {
+  const last = axis?.spans.get(id)?.at(-1);
+  return !!last && !isClosed(last.statusType);
+}
+
 function describedBy(
   ids: RowIds,
   { task }: TaskRowData,
   { fields, holder, axis }: TaskPresentation,
 ): string {
   const holderShown =
-    fields.fieldAssignee && (holder === "name" || task.delegateId !== null);
+    fields.fieldAssignee &&
+    (holder === "name" || task.delegateId !== null) &&
+    !holderInSpans(task, axis);
   return [
     ids.selected,
     fields.fieldPriority ? ids.priority : null,
@@ -419,7 +436,7 @@ export function DueDate({
 export function TaskPropertySummary({
   id,
   row: { task, status },
-  presentation: { statusInHeading, timeZone },
+  presentation: { statusInHeading, timeZone, axis },
 }: {
   id: string;
   row: TaskRowData;
@@ -428,7 +445,9 @@ export function TaskPropertySummary({
   return (
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
-        <span className="min-w-0 shrink-[99] truncate text-xs text-ink-muted max-sm:sr-only">
+        <span
+          className={`min-w-0 shrink-[99] truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "xl:max-w-20" : ""}`}
+        >
           {status.name}
         </span>
       )}
@@ -466,7 +485,7 @@ export function TaskPropertySummary({
 function Holder({
   id,
   row: { task, delegatedToMe },
-  presentation: { fields, holder },
+  presentation: { fields, holder, axis },
   inRow = false,
 }: {
   id: string;
@@ -498,10 +517,11 @@ function Holder({
     <span
       id={id}
       title={`Delegated to ${name}`}
-      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 lg:max-w-56 ${axis ? "xl:max-w-44" : ""} ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
-      <span className="order-1 grow basis-16 overflow-hidden whitespace-pre">
-        Delegated to{" "}
+      <span className="order-2 shrink-0 whitespace-nowrap">Delegated to</span>
+      <span className="order-1 grow basis-0.5 overflow-hidden whitespace-pre">
+        {" "}
       </span>
       <span className="max-w-full truncate">{name}</span>
     </span>
@@ -597,6 +617,8 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   );
 }
 
+const axisRow =
+  "col-span-full md:h-14 md:pb-5 md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:h-10 @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:pb-0";
 const rowPadding =
   "pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
@@ -609,7 +631,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${rowPadding}`}
+      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${axis ? axisRow : "md:h-10"} ${rowPadding}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -649,7 +671,7 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -664,10 +686,14 @@ function TaskRow(item: ItemProps) {
         className="absolute top-2 right-2 max-xl:bg-surface"
       />
       <div
-        className={`flex w-full min-w-0 items-center gap-2 ${axis ? "md:w-auto md:overflow-hidden" : "md:contents"}`}
+        className={`flex w-full min-w-0 items-center gap-2 md:contents ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
       >
-        <Holder id={ids.holder} row={row} presentation={presentation} inRow />
-        <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
+        <span
+          className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : ""}`}
+        >
+          <Holder id={ids.holder} row={row} presentation={presentation} inRow />
+          <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
+        </span>
         {taskLabels(ids.labels, item, true)}
         <TaskPropertySummary
           id={ids.summary}
@@ -864,9 +890,18 @@ type ViewProps = {
   empty?: ReactNode;
 };
 
-export function TaskList({ groups, presentation, empty }: ViewProps) {
+export function TaskList({
+  groups,
+  presentation,
+  empty,
+  selected,
+}: ViewProps & { selected?: SelectedIds }) {
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
-  const selection = useTaskSelection(groups, (task) => write.followFocus(task));
+  const selection = useTaskSelection(
+    groups,
+    (task) => write.followFocus(task),
+    selected,
+  );
   const peek = useTaskPeek(groups);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
@@ -874,7 +909,9 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   useFocusOnTheMovedRow(listRef);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
-    <ul className={`@container/rows ${rowsStyle}`}>
+    <ul
+      className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(4rem,1fr)_max-content_minmax(10rem,40%)]" : ""}`}
+    >
       {presentation.axis && (
         <AxisMarks days={presentation.axis.days} className={rowPadding} />
       )}

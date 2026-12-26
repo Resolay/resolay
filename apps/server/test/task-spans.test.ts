@@ -97,14 +97,14 @@ test("spans follow the status and the holder through a hand-off, a reopening and
   const [todo, doing, done] = [ids.todo, ids.doing, ids.done];
   expect(await spans(task.id)).toEqual(
     [
-      [task.createdAt, taken, todo, bo.id, true],
-      [taken, passed, doing, bo.id, false],
-      [passed, closed, doing, ada.id, true],
-      [closed, again, done, ada.id, false],
-      [again, moved, todo, ada.id, true],
-      [moved, null, inOps, ada.id, true],
-    ].map(([from, to, statusId, holderId, waiting]) => ({
-      ...{ from, to, statusId, holderId, waiting },
+      [task.createdAt, taken, todo, "unstarted", bo.id, true],
+      [taken, passed, doing, "started", bo.id, false],
+      [passed, closed, doing, "started", ada.id, true],
+      [closed, again, done, "completed", ada.id, false],
+      [again, moved, todo, "unstarted", ada.id, true],
+      [moved, null, inOps, "unstarted", ada.id, true],
+    ].map(([from, to, statusId, statusType, holderId, waiting]) => ({
+      ...{ from, to, statusId, statusType, holderId, waiting },
     })),
   );
 });
@@ -149,6 +149,11 @@ test("a deleted status keeps its span without waiting, its unknown type counts a
   await act(workspace, workspace.admin, "DELETE", path);
   const shown = async (id: string) =>
     (await spans(id))?.map(({ statusId, waiting }) => [statusId, waiting]);
+  expect((await spans(task.id))?.map(({ statusType }) => statusType)).toEqual([
+    "unstarted",
+    null,
+    "started",
+  ]);
   expect(await shown(task.id)).toEqual([
     [ids.todo, true],
     [gone.id, false],
@@ -217,7 +222,7 @@ test("an archived task shows with archived=true only and does not wait until it 
   expect(await spans(blocker.id, "archived=true")).toHaveLength(1);
 });
 
-test("a reader of the team that a task moved to sees the statuses of a private team it came from without their waiting", async () => {
+test("a reader of the team that a task moved to sees the statuses of a private team it came from without their type and waiting", async () => {
   const { workspace, ada, bo, teams, ids, create, write, page } = await team();
   const cy = await person(workspace, "cy");
   await setMember(workspace, "OPS", cy.id);
@@ -226,19 +231,74 @@ test("a reader of the team that a task moved to sees the statuses of a private t
   await write(ada.credentials, task.id, { projectId: teams.OPS.id });
   const waits = async (as: Credentials) =>
     (await page("", daysAgo(1), as)).data[0]?.spans.map(
-      ({ statusId, waiting }) => [statusId, waiting],
+      ({ statusId, statusType, waiting }) => [statusId, statusType, waiting],
     );
   const inOps = await statusIdOf(workspace, "OPS", "started");
   expect(await waits(ada.credentials)).toEqual([
-    [ids.todo, true],
-    [ids.doing, true],
-    [inOps, true],
+    [ids.todo, "unstarted", true],
+    [ids.doing, "started", true],
+    [inOps, "started", true],
   ]);
   expect(await waits(cy.credentials)).toEqual([
-    [ids.todo, false],
-    [ids.doing, false],
-    [inOps, true],
+    [ids.todo, null, false],
+    [ids.doing, null, false],
+    [inOps, "started", true],
   ]);
+});
+
+test("ids answers the named tasks on one page, archived ones too, and leaves out unknown tasks and those of a hidden team alike", async () => {
+  const { workspace, ada, create, page, spans } = await team();
+  const [open, archived, other] = [
+    await create(ada.credentials),
+    await create(ada.credentials),
+    await create(ada.credentials),
+  ];
+  await taskAction(workspace, ada.credentials, archived.id, "archive");
+  const cy = await person(workspace, "cy");
+  const named = [open.id, archived.id, open.id, crypto.randomUUID()];
+  const answer = await page(`ids=${named}`);
+  expect(answer.nextCursor).toBeNull();
+  expect(answer.data.map(({ taskId }) => taskId).sort()).toEqual(
+    [open.id, archived.id].sort(),
+  );
+  expect(await spans(other.id, `ids=${other.id.toUpperCase()}`)).toEqual(
+    await spans(other.id),
+  );
+  expect(await page(`ids=${named}`, daysAgo(1), cy.credentials)).toEqual({
+    data: [],
+    nextCursor: null,
+  });
+});
+
+test("ids takes 1 to 50 task IDs and nothing beside since", async () => {
+  const { ada, ids, create, request, page } = await team();
+  const { id } = await create(ada.credentials);
+  const since = `since=${daysAgo(1)}`;
+  const many = (count: number) =>
+    Array.from({ length: count }, () => crypto.randomUUID()).join();
+  await page(`ids=${many(50)}`);
+  for (const query of ["ids=", "ids=ENG-1", `ids=${id},`, `ids=${many(51)}`]) {
+    const { errors } = refused(
+      await request(`${since}&${query}`),
+      "validation",
+    );
+    expect(JSON.stringify(errors)).toContain('"pointer":"/ids');
+  }
+  for (const other of [
+    `status=${ids.todo}`,
+    "team=ENG",
+    "archived=false",
+    "sort=-updatedAt",
+    "limit=50",
+    `cursor=${(await page("limit=1")).nextCursor ?? "x"}`,
+  ]) {
+    const answer = await request(`${since}&ids=${id}&${other}`);
+    const pointer = `/${other.split("=")[0]}`;
+    expect(refused(answer, "validation").errors).toMatchObject([
+      { in: "query", pointer },
+    ]);
+  }
+  refused(await request(`ids=${id}`), "validation");
 });
 
 test("a private team stays hidden, and naming it or a task in it answers 404 as the task list does", async () => {

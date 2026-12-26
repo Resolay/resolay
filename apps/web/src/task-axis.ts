@@ -6,11 +6,13 @@ const day = 24 * 60 * 60 * 1000;
 export type AxisDays = 7 | 30;
 export type Axis = {
   days: AxisDays;
-  spans: ReadonlyMap<string, readonly TaskSpan[]>;
+  spans: ReadonlyMap<string, readonly TaskSpan[] | undefined>;
 };
 export type SpanKind = "agent" | "person" | "waits" | "nobody";
 export type Held = { holderId: ActorId | null; kind: SpanKind; who: string };
 export type Stay = Held & { from: number; to: number; isCut: boolean };
+
+export const clock = () => Math.floor(Date.now() / 10_000) * 10_000;
 
 export const startOfAxis = (days: AxisDays, now: number) => now - days * day;
 
@@ -35,7 +37,7 @@ export function staysOf(
 }
 
 export const stayInWords = ({ who, from, to, isCut }: Stay) =>
-  `${who} ${isCut ? "over " : ""}${duration(to - from)}`;
+  `${who} ${isCut ? "for more than " : ""}${duration(to - from)}`;
 
 export const staysInWords = (stays: readonly Stay[]) =>
   stays
@@ -53,6 +55,7 @@ export function daysOnAxis(days: AxisDays, now: number) {
     const at = new Date(today);
     at.setHours(0, 0, 0, 0);
     at.setDate(at.getDate() - index * step);
-    return { at, left: (at.getTime() - start) / (now - start) };
-  }).filter(({ left }) => left > 0 && left < 0.8);
+    const left = (at.getTime() - start) / (now - start);
+    return { at, left, isMajor: index > 0 && index % 2 === 0 };
+  }).filter(({ left }) => left > 0.1 && left < 0.9);
 }

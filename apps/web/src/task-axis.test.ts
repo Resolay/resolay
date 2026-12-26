@@ -48,13 +48,13 @@ test("spans that follow each other with the same holder and words are one, and t
   expect(stays.map(stayInWords)).toEqual(["With Ada 2 days", "With Ada 1 day"]);
 });
 
-test("a span that began before the axis is cut there and says over, and one that ended before it is left out", () => {
+test("a span that began before the axis is cut there and says for more than, and one that ended before it is left out", () => {
   const spans = spansOf([20 * day], [7 * day, "ada"], [7 * day - minute / 2]);
   const stays = staysOf(spans, start, now, heldIn);
   expect(stays.map(stayInWords)).toEqual(["With nobody 6 days"]);
   const [held] = staysOf(spansOf([20 * day, "ada"]), start, now, heldIn);
   expect(held).toMatchObject({ from: start, to: now, isCut: true });
-  expect(held && stayInWords(held)).toBe("With Ada over 7 days");
+  expect(held && stayInWords(held)).toBe("With Ada for more than 7 days");
 });
 
 test("the last span ends now, also with a clock that is behind the server", () => {
@@ -70,11 +70,12 @@ test.each([
   "%i days have a mark every %i days at midnight, none before the start and none under Now",
   (days, step) => {
     const marks = daysOnAxis(days, now);
-    expect(marks.length).toBeGreaterThan(2);
+    expect(marks.length).toBeGreaterThan(3);
+    expect(marks.filter(({ isMajor }) => isMajor)).toHaveLength(2);
     for (const { at, left } of marks) {
       expect([at.getHours(), at.getMinutes()]).toEqual([0, 0]);
-      expect(left).toBeGreaterThan(0);
-      expect(left).toBeLessThan(0.8);
+      expect(left).toBeGreaterThan(0.1);
+      expect(left).toBeLessThan(0.9);
       const ago = Math.round((now - at.getTime()) / day - 0.5);
       expect(ago % step).toBe(0);
     }

@@ -4,7 +4,6 @@ import {
   type ProjectId,
   type Status,
   TeamViewType,
-  type ViewId,
 } from "@resolay/schema";
 import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -203,7 +202,6 @@ type Results = {
   onClearFilters?: (() => void) | undefined;
   noMatch?: ReactNode;
   timeZone?: string;
-  viewId?: ViewId | undefined;
   onLayout: (change: Partial<Display>) => void;
 };
 
@@ -260,7 +258,6 @@ export function TeamTasks({
           {...results}
           tasks={filtered}
           groupStatuses={shown.statuses}
-          start={start}
           newTask={newTask}
         />
       ) : tasks.isError ? (
@@ -386,18 +383,15 @@ function ProjectTaskResults({
   tasks,
   groupStatuses,
   display,
-  start,
   newTask,
   onClearFilters,
   noMatch,
   timeZone,
-  viewId,
   onLayout,
 }: TeamView &
   Results & {
     tasks: readonly ListedTask[];
     groupStatuses: readonly Status[];
-    start: ComposeStart;
     newTask: ComposeContext;
   }) {
   const { data: me } = useSuspenseQuery(meQuery);
@@ -459,22 +453,9 @@ function ProjectTaskResults({
     );
   }
   if (layout === "timeline" && tasks.length > 0) {
-    const types = new Set(groupStatuses.map(({ type }) => type));
-    const ofTeam = {
-      project: project.key,
-      status: start.statusId ?? undefined,
-      assignee: start.assigneeId ?? undefined,
-      priority: start.priority,
-      label: start.labelIds?.[0],
-      statusType: types.size === 1 ? groupStatuses[0]?.type : undefined,
-      open: viewType === "activeTasks" ? ("true" as const) : undefined,
-    };
-    const { orderByTimeInStatus, viewOrdering } = display;
-    const sort = orderByTimeInStatus ? "statusSince" : sortOf[viewOrdering];
     return (
       <div className="mx-auto max-w-248">
         <TaskAxis
-          filter={{ sort, ...(viewId ? { view: viewId } : ofTeam) }}
           groups={groups}
           presentation={presentation}
           onList={() => onLayout(layoutChange("list", display))}

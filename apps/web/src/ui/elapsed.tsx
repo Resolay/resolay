@@ -1,4 +1,4 @@
-import type { ActorId, TimelineItem } from "@resolay/schema";
+import type { ActorId, StatusType, TimelineItem } from "@resolay/schema";
 import { useState, useSyncExternalStore } from "react";
 import type { Names } from "../changes.ts";
 import {
@@ -57,11 +57,13 @@ function Since({
   );
 }
 
-export const isClosed = (status: TaskRowData["status"] | undefined) =>
-  status?.type === "completed" || status?.type === "canceled";
+export const isClosed = (type: StatusType | null | undefined) =>
+  type === "completed" || type === "canceled";
 
 export function heldSince({ task, status }: Row): string | null {
-  return isClosed(status) || !task.holderId ? null : (task.holderSince ?? null);
+  return isClosed(status?.type) || !task.holderId
+    ? null
+    : (task.holderSince ?? null);
 }
 
 export function useHolderWords() {

@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { type MouseEventHandler, useSyncExternalStore } from "react";
 import {
   type Axis,
+  clock,
   daysOnAxis,
   type Held,
   type SpanKind,
@@ -15,7 +16,10 @@ import type { TaskRowData } from "../task-list.ts";
 import { isClosed, startFormat, useHolderWords } from "./elapsed.tsx";
 import { everyTenSeconds } from "./when.tsx";
 
-const column = "shrink-0 md:w-1/3 @min-[44rem]/rows:w-2/5";
+const column =
+  "relative md:@max-[60rem]/rows:absolute md:@max-[60rem]/rows:right-2 md:@max-[60rem]/rows:left-5 @min-[60rem]/rows:col-start-6";
+const systemColor =
+  "forced-color-adjust-none forced-colors:text-[color:CanvasText]";
 const looks: Record<SpanKind, string> = {
   agent: "text-accent-text bg-current",
   person:
@@ -36,8 +40,7 @@ const dayFormats = {
   30: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }),
 };
 
-const tenSeconds = () => Math.floor(Date.now() / 10_000);
-const useNow = () => useSyncExternalStore(everyTenSeconds, tenSeconds) * 10_000;
+const useNow = () => useSyncExternalStore(everyTenSeconds, clock);
 
 export const Legend = () => (
   <ul
@@ -46,7 +49,7 @@ export const Legend = () => (
   >
     {legend.map(([kind, label]) => (
       <li key={kind} className="flex items-center gap-1.5">
-        <span className={`h-3 w-6 forced-color-adjust-none ${looks[kind]}`} />
+        <span className={`h-3 w-6 ${systemColor} ${looks[kind]}`} />
         {label}
       </li>
     ))}
@@ -60,13 +63,13 @@ export function AxisMarks({
   return (
     <li
       aria-hidden
-      className={`flex justify-end border-line border-b text-ink-muted text-xs max-md:hidden ${className}`}
+      className={`relative col-span-full h-6 border-line border-b text-ink-muted text-xs max-md:hidden @min-[60rem]/rows:grid @min-[60rem]/rows:grid-cols-subgrid ${className}`}
     >
-      <span className={`relative h-6 leading-6 ${column}`}>
-        {daysOnAxis(days, useNow()).map(({ at, left }) => (
+      <span className={`@container/axis h-6 leading-6 ${column}`}>
+        {daysOnAxis(days, useNow()).map(({ at, left, isMajor }) => (
           <span
             key={at.getTime()}
-            className="absolute whitespace-nowrap border-line border-l pl-1 @max-[44rem]/rows:not-nth-4:hidden @max-[56rem]/rows:odd:hidden"
+            className={`absolute -translate-x-full whitespace-nowrap border-line border-r pr-1 ${isMajor ? "" : "@max-[22rem]/axis:hidden"}`}
             style={{ left: `${left * 100}%` }}
           >
             {dayFormats[days].format(at)}
@@ -79,7 +82,7 @@ export function AxisMarks({
 }
 
 export function RowSpans({
-  row: { task, statusChoices },
+  row: { task },
   axis: { days, spans },
   id,
   onClick,
@@ -92,10 +95,9 @@ export function RowSpans({
   const now = useNow();
   const start = startOfAxis(days, now);
   const holderWords = useHolderWords();
-  const heldIn = ({ statusId, holderId, waiting }: TaskSpan): Held => {
-    const closed = isClosed(statusChoices.find(({ id }) => id === statusId));
+  const heldIn = ({ statusType, holderId, waiting }: TaskSpan): Held => {
     const nobody = { holderId: null, kind: "nobody" } as const;
-    if (closed) return { ...nobody, who: "Closed" };
+    if (isClosed(statusType)) return { ...nobody, who: "Closed" };
     if (!holderId) return { ...nobody, who: "With nobody" };
     const { kind, who, waits } = holderWords(holderId, waiting);
     if (waits) return { holderId, kind: "waits", who: waits };
@@ -110,7 +112,7 @@ export function RowSpans({
         aria-hidden
         tabIndex={-1}
         onClick={onClick}
-        className={`relative z-10 flex h-full pointer-coarse:pointer-events-none items-center justify-end gap-px overflow-hidden forced-color-adjust-none max-md:hidden md:order-2 ${column}`}
+        className={`z-10 flex h-3 pointer-coarse:pointer-events-none items-center justify-end gap-px overflow-hidden max-md:hidden md:@max-[60rem]/rows:bottom-1.5 ${column}`}
       >
         <span style={{ flexGrow: (stays[0]?.from ?? now) - start }} />
         {stays.map((stay) => (
@@ -118,7 +120,7 @@ export function RowSpans({
             key={stay.from}
             data-span={stay.kind}
             title={`${stayInWords(stay)}${stay.isCut ? "" : `, from ${startFormat.format(stay.from)}`}`}
-            className={`h-3 min-w-[3px] basis-0 ${looks[stay.kind]}`}
+            className={`h-3 min-w-[3px] basis-0 ${systemColor} ${looks[stay.kind]}`}
             style={{ flexGrow: stay.to - stay.from }}
           />
         ))}
