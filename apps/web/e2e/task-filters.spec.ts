@@ -368,17 +368,24 @@ test("keyboard-only filtering opens the menu with F, toggles a filter, and remov
 test.describe("when labels fail to load", () => {
   test.use({ serviceWorkers: "block" });
 
-  test("team page still opens, offers No label, and shows ellipsis on label chips", async ({
+  test("team page still opens, offers No label, shows ellipsis on label chips, and loads labels on reconnect", async ({
     page,
   }) => {
     const { project, reader, bug } = await seedTeam();
     await signIn(page, reader.credentials);
-    await page.route(/\/api\/v1\/labels/, (route) =>
-      route.fulfill({ status: 503, body: "Unavailable" }),
-    );
+    let fail = true;
+    let attempts = 0;
+    await page.route(/\/api\/v1\/labels/, (route) => {
+      if (fail) {
+        attempts += 1;
+        return route.fulfill({ status: 400, body: "Unavailable" });
+      }
+      return route.continue();
+    });
     await open(page, `/teams/${project.key}?label=${bug.id}`);
 
     await expect(rowsOf(page)).toHaveCount(2);
+    await expect.poll(() => attempts).toBeGreaterThan(0);
     await expect(activeFilters(page)).toContainText("Labels: …");
     await expect(activeFilters(page)).not.toContainText("Unknown label");
 
@@ -387,6 +394,18 @@ test.describe("when labels fail to load", () => {
     await expect(
       page.getByRole("menu").last().getByRole("menuitemcheckbox"),
     ).toHaveText(["No label"]);
+    await page.keyboard.press("Escape");
+
+    fail = false;
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+
+    await expect(activeFilters(page)).toContainText("Labels: Bug");
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Labels" }).hover();
+    await expect(
+      page.getByRole("menu").last().getByRole("menuitemcheckbox"),
+    ).toHaveText(["No label", "Bug", "Docs"]);
   });
 });
 
@@ -463,6 +482,45 @@ test("assignee menu includes non-member assignees on team tasks and disambiguate
   await expect(activeFilters(page)).toContainText(
     `Assignee: Sam Lee @${samOutsider.handle}`,
   );
+});
+
+test("selected assignee with no remaining team task stays in the Assignee menu so it can be unchecked alone", async ({
+  page,
+}) => {
+  const { project, reader } = await seedTeam();
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex");
+  const outsider = await joinByInvite(api, {
+    email: `outsider-${suffix}@example.test`,
+    handle: `outsider-${suffix}`,
+    displayName: `Outsider ${suffix}`,
+    password: passphrases.reader,
+    role: "member",
+  });
+
+  await signIn(page, reader.credentials);
+  await open(
+    page,
+    `/teams/${project.key}?assignee=${reader.user.id},${outsider.id}`,
+  );
+  await expect(activeFilters(page)).toContainText(
+    `Assignee: ${reader.user.displayName}, ${outsider.displayName}`,
+  );
+
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Assignee" }).hover();
+  const menu = page.getByRole("menu").last();
+  const outsiderItem = menu.getByRole("menuitemcheckbox", {
+    name: outsider.displayName,
+  });
+  await expect(outsiderItem).toHaveAttribute("aria-checked", "true");
+  await outsiderItem.click();
+  await page.keyboard.press("Escape");
+
+  await expect(activeFilters(page)).toContainText(
+    `Assignee: ${reader.user.displayName}`,
+  );
+  await expect(activeFilters(page)).not.toContainText(outsider.displayName);
 });
 
 test.describe("at 390 pixels by touch", () => {

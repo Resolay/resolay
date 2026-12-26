@@ -57,12 +57,15 @@ const actorLabel = (
       ? `${a.displayName} @${a.handle}`
       : a.displayName;
 
+const useLabels = (k: ProjectKey) =>
+  useQuery({ ...labelsQuery(k), refetchOnReconnect: true }).data;
+
 export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { projectKey, filters, statuses, onChange, tasks } = p;
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: members } = useSuspenseQuery(membersQuery(projectKey));
   const { data: actors } = useSuspenseQuery(actorsQuery);
-  const { data: labels } = useQuery(labelsQuery(projectKey));
+  const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -82,6 +85,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       me.id,
       ...members.flatMap((m) => (m.actor.deactivatedAt ? [] : [m.actor.id])),
       ...tasks.flatMap((t) => (t.assigneeId ? [t.assigneeId] : [])),
+      ...(filters.assignee.filter((id) => id !== "none") as ActorId[]),
     ]),
   ];
   const dupes = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
@@ -155,7 +159,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
 
 export function TaskFilterChips(p: Props) {
   const { projectKey, filters, statuses, onChange } = p;
-  const { data: labels } = useQuery(labelsQuery(projectKey));
+  const labels = useLabels(projectKey);
   const { data: actors } = useSuspenseQuery(actorsQuery);
   if (!hasFilters(filters)) return null;
   const dupes = duplicateNames(actors);
