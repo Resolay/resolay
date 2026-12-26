@@ -104,6 +104,7 @@ import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import {
+  AfterMarkdown,
   Markdown,
   type MarkdownEditorHandle,
   type MentionSource,
@@ -1221,10 +1222,16 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   );
 }
 
-function HandoffNote({ item }: { item: ChangeTimelineItem }) {
+type NoteProps = { item: ChangeTimelineItem; id?: string };
+
+function HandoffNote({ item, id }: NoteProps) {
   if (item.handoff === null) return null;
   return item.handoff.deletedAt === null ? (
-    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
+    <div
+      id={id}
+      tabIndex={-1}
+      className="mt-1.5 scroll-mt-16 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]"
+    >
       <Markdown source={item.handoff.body} />
     </div>
   ) : (
@@ -1299,12 +1306,22 @@ function ChangeLine({
 }
 
 function hasLiveComment(items: readonly TimelineItem[], anchor: string) {
-  return items.some(
-    (item) =>
-      item.kind === "comment" &&
-      item.comment.deletedAt === null &&
-      anchor === `comment-${item.comment.id}`,
-  );
+  return items.some((item) => {
+    const comment = item.kind === "comment" ? item.comment : item.handoff;
+    return comment?.deletedAt === null && anchor === `comment-${comment.id}`;
+  });
+}
+
+function ShowComment({ anchor }: { anchor: string }) {
+  useEffect(() => {
+    const target = document.getElementById(anchor);
+    if (target === null) return;
+    const progress = target.closest("details");
+    if (progress) progress.open = true;
+    target.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
+  }, [anchor]);
+  return null;
 }
 
 function Activity({
@@ -1343,15 +1360,6 @@ function Activity({
     hasLiveComment(items, anchor)
       ? anchor
       : null;
-  useEffect(() => {
-    if (commentAnchor === null) return;
-    const target = document.getElementById(commentAnchor);
-    if (target === null) return;
-    const progress = target.closest("details");
-    if (progress) progress.open = true;
-    target.scrollIntoView({ block: "center" });
-    target.focus({ preventScroll: true });
-  }, [commentAnchor]);
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
@@ -1373,7 +1381,7 @@ function Activity({
                 />
                 <div className="min-w-0 flex-1">
                   <ChangeLine item={row} names={names} />
-                  <HandoffNote item={row} />
+                  <HandoffNote item={row} id={`comment-${row.handoff?.id}`} />
                 </div>
               </>
             ) : row.kind === "comment" ? (
@@ -1390,6 +1398,11 @@ function Activity({
           </li>
         ))}
       </ol>
+      {commentAnchor && (
+        <AfterMarkdown>
+          <ShowComment anchor={commentAnchor} />
+        </AfterMarkdown>
+      )}
     </section>
   );
 }
@@ -1824,6 +1837,7 @@ export function CommentForm({
         typed.current = "";
         setBody("");
       }
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
       if (typed.current === "") reply?.onClose();
     },
