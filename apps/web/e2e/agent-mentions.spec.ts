@@ -289,10 +289,10 @@ test("the task page answers the mention in its thread, and a reply in another th
   await expect(thread(first.id)).toContainText("Euro.");
 });
 
-test("the task page answers a mention in a progress update, and loses the line when it is marked as read or somebody else gets the task", async ({
+test("the task page answers a mention in a progress update, and loses the line when it is marked as read", async ({
   page,
 }) => {
-  const { api, reader, shared, say } = await setUp();
+  const { reader, shared, say } = await setUp();
   const task = await shared("Set the prices");
   await say(task, "@me two lists are ready", null, undefined, "agent_progress");
   await signIn(page, reader.credentials);
@@ -313,9 +313,17 @@ test("the task page answers a mention in a progress update, and loses the line w
   await expect(
     page.getByRole("heading", { name: task.title, level: 1 }),
   ).toBeFocused();
+});
 
+test("the task page loses the line when somebody else gets the task", async ({
+  page,
+}) => {
+  const { api, reader, shared, say } = await setUp();
+  const task = await shared("Set the prices");
   await say(task, "@me which tax?");
-  await expect(box(page)).toContainText("which tax?", untilRead);
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(box(page)).toContainText("which tax?");
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { delegateId: null },
