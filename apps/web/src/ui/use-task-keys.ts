@@ -8,7 +8,8 @@ import {
 export function useTaskKeys(onKey: (key: TaskKey, event: Event) => void) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const key = shellKeyOf(event, singleKeyShortcutsOn);
-    if (key === null || key === "commandMenu" || key === "createTask") return;
+    if (key === null || key === "commandMenu") return;
+    if (key === "createTask" || key === "select") return;
     onKey(key, event);
   });
   useEffect(() => {
