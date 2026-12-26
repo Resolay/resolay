@@ -567,6 +567,44 @@ test.describe("at 390 pixels by touch", () => {
       .tap();
     await expect(activeFilters(page)).toHaveCount(0);
   });
+
+  test("Assignee submenu with a 60-letter name stays inside the viewport and selects by touch", async ({
+    page,
+  }) => {
+    const { project, reader } = await seedTeam();
+    const { api } = await workspace();
+    const suffix = randomBytes(3).toString("hex");
+    const longName =
+      "AlexandriaBartholomewConstellationMontgomeryVanderbiltABCDEF";
+    const member = await joinByInvite(api, {
+      email: `long-${suffix}@example.test`,
+      handle: `long-${suffix}`,
+      displayName: longName,
+      password: passphrases.reader,
+      role: "member",
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: member.id },
+      body: { role: "member" },
+    });
+
+    await signIn(page, reader.credentials);
+    await open(page, `/teams/${project.key}`);
+
+    await page.getByRole("button", { name: "Filter", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Assignee" }).tap();
+    const sub = page.getByRole("menu", { name: "Assignee" });
+    await expect(sub).toBeVisible();
+    const box = await sub.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+
+    await sub.getByRole("menuitemcheckbox", { name: longName }).tap();
+    await page.keyboard.press("Escape");
+    await expect(activeFilters(page)).toContainText(`Assignee is ${longName}`);
+    await expectNoHorizontalScroll(page);
+  });
 });
 
 test("switching a chip operator between is and is not updates tasks, status announcement, address, and board", async ({
