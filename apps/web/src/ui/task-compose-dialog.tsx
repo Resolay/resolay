@@ -114,27 +114,18 @@ function openingDraft(
   );
   if (isKept) return draft;
   const filter = context?.start;
-  const fromContext = context?.projectId === project.id ? context : null;
-  const start = filter
-    ? Object.fromEntries(
-        Object.entries(filter).filter(
-          ([name]) =>
-            !(name === "statusId" && fromContext?.statusId !== undefined) &&
-            !(name === "assigneeId" && fromContext?.assigneeId !== undefined),
-        ),
-      )
-    : undefined;
-  return {
-    ...draft,
-    ...(fromContext?.statusId !== undefined
-      ? { statusId: fromContext.statusId }
-      : {}),
-    ...(fromContext?.assigneeId !== undefined
-      ? { assigneeId: fromContext.assigneeId }
-      : {}),
-    start,
-    filter,
-  };
+  const column =
+    context?.projectId === project.id
+      ? {
+          ...(context.statusId === undefined
+            ? {}
+            : { statusId: context.statusId }),
+          ...(context.assigneeId === undefined
+            ? {}
+            : { assigneeId: context.assigneeId }),
+        }
+      : {};
+  return { ...draft, start: { ...filter, ...column }, filter };
 }
 
 const unavailableAssignee = "Choose another assignee or No assignee.";
