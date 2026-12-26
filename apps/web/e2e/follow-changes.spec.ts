@@ -100,6 +100,45 @@ test("a task page shows another person's changes and keeps the comment being typ
   ).toBeVisible();
 });
 
+for (const field of ["Comment", "Reply to Ada Admin"]) {
+  test(`on a page at its top, a long comment that arrives leaves the field ${field} in view with its text and focus`, async ({
+    page,
+  }) => {
+    const { api, create } = await setUp(page);
+    const task = await create("Choose the paint");
+    const post = (body: string) =>
+      api.request(createCommentRoute, {
+        params: { ref: task.identifier },
+        body: { body },
+      });
+    const lines = (text: string) => Array(6).fill(text).join("\n\n");
+    if (field !== "Comment") await post(lines("Which green?"));
+    await page.goto(`/tasks/${task.identifier}`);
+    const typing = page.getByRole("textbox", { name: field, exact: true });
+    if (field !== "Comment")
+      await page.getByRole("button", { name: field }).click();
+    await typing.click();
+    await page.keyboard.type("Half a thou");
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(typing).toBeInViewport({ ratio: 1 });
+
+    for (const text of ["First coat", "Second coat", "Third coat"]) {
+      if (field === "Comment") await post(lines(text));
+      else
+        await api.request(updateTaskRoute, {
+          params: { ref: task.identifier },
+          body: { description: lines(`${text}, and more`) },
+        });
+      await nextQuestion(page);
+      await expect(page.getByText(text)).toHaveCount(6);
+      await expect(typing).toBeInViewport({ ratio: 1 });
+    }
+    await expect(typing).toBeFocused();
+    await page.keyboard.type("ght");
+    await expect(typing).toHaveText("Half a thought");
+  });
+}
+
 for (const layout of ["list", "board"]) {
   test(`a team ${layout} shows new, changed and archived tasks, and the focus follows a task that moves`, async ({
     page,

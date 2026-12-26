@@ -715,17 +715,23 @@ for (const width of [768, 1440, 390]) {
       await expect(row).toContainText(commenter.displayName);
       await expect(row).toContainText("Snoozed until");
       await expect(row).toContainText(task.identifier);
-      const times: string[] = [];
-      for (const [name, at] of [
-        ["the time of the mention", snoozed.createdAt],
-        ["the time the snooze ends", snoozed.snoozedUntilAt],
-      ]) {
-        const time = row.locator(`time[datetime="${at}"]`);
-        await expect(time, `the row shows ${name}`).toBeVisible();
-        times.push(((await time.textContent()) ?? "").trim());
-      }
       await page.evaluate("document.fonts.ready.then(() => true)");
       await expect(async () => {
+        const times: string[] = [];
+        for (const [name, at] of [
+          ["the time of the mention", snoozed.createdAt],
+          ["the time the snooze ends", snoozed.snoozedUntilAt],
+        ]) {
+          const time = row.locator(`time[datetime="${at}"]`);
+          await expect(time, `the row shows ${name}`).toBeVisible();
+          times.push(
+            await time.evaluate(
+              (shown) =>
+                (shown.querySelector("[aria-hidden]") ?? shown).textContent ??
+                "",
+            ),
+          );
+        }
         const shown = await row.evaluate(shownTextBoxes);
         expect(
           shown.texts.map(({ label }) => label),
