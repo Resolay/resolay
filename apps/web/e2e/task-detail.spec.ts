@@ -14,7 +14,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -137,7 +137,9 @@ test("a direct link and a previous identifier open the task under its project, i
   await expect(page.getByRole("link", { name: identifier })).toBeFocused();
 
   await page.goto(`/tasks/${identifier}`);
-  await header(page).getByRole("link", { name: after.name }).click();
+  const crumb = header(page).getByRole("link", { name: after.name });
+  await expect(crumb).toHaveAttribute("href", `/teams/${after.key}`);
+  await crumb.click();
   await expect(page).toHaveURL(`/teams/${after.key}`);
   await page.getByRole("link", { name: identifier }).focus();
   await page.keyboard.press("Enter");
@@ -171,7 +173,7 @@ test("at 390 pixels a long team name ends in an ellipsis and Task actions stays 
   page,
 }) => {
   const { api, project: other } = await workspace();
-  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会";
+  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会".repeat(4);
   const project = await api.request(createProjectRoute, {
     body: { key: `D${suffix().toUpperCase()}`, name },
   });
@@ -536,6 +538,7 @@ test("a property change waits for the server: two quick changes both save, a cha
     .toBe(2);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 
+  const followAgain = await stopFollowingChanges(page);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { priority: 1 },
@@ -550,6 +553,7 @@ test("a property change waits for the server: two quick changes both save, a cha
   await expect(
     properties(page).getByRole("button", { name: "Status: Todo" }),
   ).toBeVisible();
+  await followAgain();
 
   await choose("Status", "Todo", "In Progress");
   await expect(

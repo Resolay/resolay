@@ -103,7 +103,11 @@ test("a hand-back posts exactly one message to the user's personal Discord and S
       },
       {
         type: "section",
-        text: { type: "mrkdwn", text: "The export is ready for review." },
+        text: {
+          type: "plain_text",
+          text: "The export is ready for review.",
+          emoji: false,
+        },
       },
     ],
   });
