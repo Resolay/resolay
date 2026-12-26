@@ -292,7 +292,7 @@ test("only a complete copy of scanned failure files becomes a CI output", async 
     expect((await runWith({ ...failed, ...change })).output).toBe("");
 });
 
-function shards(count: string, scan = 0) {
+function shards(count: string, scan = 0, part = "1/1") {
   const dir = fixture();
   mkdirSync(join(dir, "kept"));
   const script = readFileSync(join(root, "docker/e2e.sh"), "utf8").replace(
@@ -323,6 +323,7 @@ exit 9
       PATH: `${dir}:${process.env.PATH}`,
       CI: "true",
       E2E_SHARDS: count,
+      E2E_PART: part,
     },
     encoding: "utf8",
   });
@@ -347,6 +348,18 @@ test.for(["", "0", "-1", "01", "1x"])(
     });
   },
 );
+
+test("a part runs only its own shards of all the parts", () => {
+  const { calls } = shards("2", 0, "2/4");
+  expect(
+    calls
+      .match(/--shard=\S+/g)
+      ?.sort()
+      .join(),
+  ).toBe("--shard=3/8,--shard=4/8");
+  for (const part of ["", "2", "0/2", "3/2"])
+    expect(shards("2", 0, part)).toMatchObject({ status: 2, calls: "" });
+});
 
 test("shards run through clean-run, keep the first failure in launch order and mark only scanned files", () => {
   const result = shards("2");

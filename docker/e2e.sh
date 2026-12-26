@@ -10,17 +10,24 @@ if ! [[ $shards =~ ^[1-9][0-9]*$ ]]; then
   echo "E2E_SHARDS must be a positive integer." >&2
   exit 2
 fi
+if ! [[ ${E2E_PART-1/1} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+  echo "E2E_PART must be a part and the number of parts, such as 2/4." >&2
+  exit 2
+fi
+first=$(((BASH_REMATCH[1] - 1) * shards + 1))
+last=$((BASH_REMATCH[1] * shards))
+total=$((BASH_REMATCH[2] * shards))
 mkdir -p "$output" || exit 1
 
 run_shard() {
   local shard=$1
   shift
-  RESOLAY_E2E_PORT=$((4318 + shard)) node ../../scripts/clean-run.ts pnpm exec playwright test --shard="$shard/$shards" \
+  RESOLAY_E2E_PORT=$((4318 + shard)) node ../../scripts/clean-run.ts pnpm exec playwright test --shard="$shard/$total" \
     --output="$output/shard-$shard" "$@" 2>&1 | sed -u "s|^|[shard $shard] |" | tee "$output/shard-$shard.log"
 }
 
 pids=()
-for ((shard = 1; shard <= shards; shard++)); do
+for ((shard = first; shard <= last; shard++)); do
   run_shard "$shard" "$@" &
   pids+=("$!")
 done
