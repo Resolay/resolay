@@ -1388,58 +1388,36 @@ describe("the notification tools", () => {
     expect((await call(mcp, "whoami", {})).content).toHaveLength(1);
   });
 
-  test("validation errors keep SDK wording, add accurate field hints, and keep 404 identical", async () => {
-    const { mcp, workspace, project } = await team();
-    const task = await newTask(workspace, workspace.admin, {
-      projectId: project.id,
-      title: "Guidance target",
-    });
-    const hiddenTeam = await createProject(workspace, workspace.admin, "OPS");
-    const hiddenTask = await newTask(workspace, workspace.admin, {
-      projectId: hiddenTeam.id,
-      title: "Hidden",
-    });
+  test("tool list describes ID fields, save_task requires teamId or projectId on create, and 404 stays identical for missing and hidden tasks", async () => {
+    const { mcp, workspace } = await team();
+    const { tools } = await mcp.listTools();
+    const propsOf = (toolName: string) =>
+      (tools.find(({ name }) => name === toolName)?.inputSchema
+        .properties as Record<string, { description?: string }>) ?? {};
 
-    const cases: Array<[string, Record<string, unknown>, string]> = [
-      [
-        "save_task",
-        { id: task.identifier, statusId: "In Progress" },
-        "list_task_statuses",
-      ],
-      ["save_task", { id: task.identifier, assigneeId: "mia" }, "list_users"],
-      [
-        "save_task",
-        { id: task.identifier, labelIds: ["bug"] },
-        "list_task_labels",
-      ],
-      ["save_task", { title: "Bad team", teamId: "ENG" }, "list_teams"],
-      ["save_task", { title: "Missing team" }, "teamId or projectId"],
-      ["get_task", { id: "ENG_1" }, "ENG-42"],
-      [
-        "save_comment",
-        { taskId: task.identifier, body: "Reply", parentId: "ENG-7" },
-        "list_comments",
-      ],
-      ["get_task_status", { team: "ENG", id: "In Progress" }, "name"],
-    ];
-    for (const [toolName, args, expectedHint] of cases) {
-      const res = await call(mcp, toolName, args);
-      expect(res.isError, `${toolName} ${JSON.stringify(args)}`).toBe(true);
-      expect(res.content[0]).toMatchObject({
-        type: "text",
-        text: expect.stringContaining(expectedHint),
-      });
-    }
-
-    const bothAliases = await call(mcp, "save_task", {
-      title: "Dup team",
-      teamId: project.id,
-      projectId: project.id,
-    });
-    expect(bothAliases.isError).toBe(true);
-    expect((bothAliases.content[0] as { text: string }).text).not.toContain(
-      "list_teams",
+    const saveTaskProps = propsOf("save_task");
+    expect(saveTaskProps.statusId?.description).toContain(
+      "A status ID from list_task_statuses.",
     );
+    expect(saveTaskProps.assigneeId?.description).toContain(
+      "A person or agent ID from list_users.",
+    );
+    expect(saveTaskProps.labelIds?.description).toContain(
+      "A label ID from list_task_labels.",
+    );
+    expect(saveTaskProps.id?.description).toContain("ENG-42");
+
+    const saveCommentProps = propsOf("save_comment");
+    expect(saveCommentProps.parentId?.description).toContain(
+      "A comment ID from list_comments.",
+    );
+
+    const missingTeam = await call(mcp, "save_task", { title: "Missing team" });
+    expect(missingTeam.isError).toBe(true);
+    expect(missingTeam.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("teamId or projectId"),
+    });
 
     const sdkError = await call(mcp, "list_tasks", { limit: 0 });
     expect(sdkError.isError).toBe(true);
@@ -1448,6 +1426,11 @@ describe("the notification tools", () => {
       text: expect.stringContaining("MCP error -32602: Input validation error"),
     });
 
+    const hiddenTeam = await createProject(workspace, workspace.admin, "OPS");
+    const hiddenTask = await newTask(workspace, workspace.admin, {
+      projectId: hiddenTeam.id,
+      title: "Hidden",
+    });
     const missing = await call(mcp, "get_task", { id: "ENG-99999" });
     const hidden = await call(mcp, "get_task", { id: hiddenTask.id });
     expect(missing.isError).toBe(true);

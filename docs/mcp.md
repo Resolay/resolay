@@ -260,7 +260,7 @@ No answer carries a CORS header, so a web page on another site cannot call `/mcp
 
 ### Sessions and protocol
 
-There are no sessions. The server never assigns an `Mcp-Session-Id`. Each request stands alone. The server checks its token, answers it, and keeps no MCP session state for the next one. Answers are JSON, never an event stream. A client sends `Content-Type: application/json` and `Accept: application/json, text/event-stream`, as the transport requires. Without them the answer is `406` or `415`.
+There are no sessions. The server never assigns an `Mcp-Session-Id`. Each request stands alone. The server checks its token, answers it, and keeps nothing for the next one. Answers are JSON, never an event stream. A client sends `Content-Type: application/json` and `Accept: application/json, text/event-stream`, as the transport requires. Without them the answer is `406` or `415`.
 
 The server supports the MCP protocol revisions 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, and 2024-10-07.
 

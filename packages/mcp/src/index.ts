@@ -86,59 +86,66 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   }
 }
 
-const hints: [RegExp, string][] = [
-  [/^save_comment:parentId$/, "Use list_comments."],
-  [/^get_task_status:id$/, "Pass name or use list_task_statuses."],
-  [/:status(Id)?$/, "Use list_task_statuses or get_task_status."],
-  [
-    /:((assignee|delegate)(Id)?|holder|subscriber|creator)$|^get_user:query$/,
-    "Use list_users.",
-  ],
-  [/:label(Ids)?$/, "Use list_task_labels."],
-  [/:((project|team|leadTeam)Id|teamIds)$/, "Use list_teams."],
-  [
-    /:(taskId|parent(Id)?|ancestor|(remove)?(Blocks|BlockedBy)|blocks|blockedBy)$|^(get|save)_task:id$/,
-    "Use a task UUID or ENG-42.",
-  ],
-];
+const strictReadTools = new Set<ToolName>(["list_outcomes", "get_outcome"]);
 
-function withHint(s: z.ZodType, k: string): z.ZodType {
-  const h = hints.find(([re]) => re.test(k))?.[1];
-  if (!h) return s;
-  const d = s.def as { innerType?: z.ZodType; element?: z.ZodType };
-  const err = (i: { input?: unknown }) =>
-    typeof i.input === "string" ? h : undefined;
-  const next = d.innerType
-    ? { ...s.def, innerType: withHint(d.innerType, k) }
-    : d.element
-      ? { ...s.def, element: withHint(d.element, k) }
-      : { ...s.def, error: err };
-  const out = s.clone(next as z.core.$ZodTypeDef);
-  return s.description ? out.describe(s.description) : out;
+const fieldNotes = new Map(
+  Object.entries({
+    "A comment ID from list_comments.":
+      "save_comment:parentId save_comment:id delete_comment:id",
+    "A status ID from list_task_statuses, or pass name.": "get_task_status:id",
+    "A status ID from list_task_statuses.": "status statusId",
+    "A person or agent ID from list_users.":
+      "assigneeId delegateId get_user:query",
+    "A person or agent ID from list_users, or me.":
+      "assignee delegate holder subscriber creator",
+    "A label ID from list_task_labels.": "label labelIds",
+    "A team ID from list_teams.": "projectId teamId teamIds",
+    "A task ID, or an identifier such as ENG-42.":
+      "get_task:id save_task:id taskId parent parentId ancestor blocks blockedBy removeBlocks removeBlockedBy",
+  }).flatMap(([note, keys]) =>
+    keys.split(" ").map((key) => [key, note] as const),
+  ),
+);
+
+const trimName = (name: string) =>
+  name.length > 50 ? `${name.slice(0, 50)}…` : name;
+
+type ToolHandler = (
+  ...args: unknown[]
+) => CallToolResult | Promise<CallToolResult>;
+
+function describeFields(tool: ToolName, schema?: z.ZodObject) {
+  if (!schema) return undefined;
+  const entries = Object.entries(schema.shape).flatMap(([field, item]) => {
+    const typed = item as z.ZodType;
+    const note = fieldNotes.get(`${tool}:${field}`) ?? fieldNotes.get(field);
+    if (!note || typed.description?.includes(note)) return [];
+    const text = typed.description ? `${typed.description} ${note}` : note;
+    return [[field, typed.describe(text)] as const];
+  });
+  return entries.length ? schema.extend(Object.fromEntries(entries)) : schema;
 }
 
-const cut = (k: string) => (k.length > 50 ? `${k.slice(0, 50)}…` : k);
-type AnyCb = (...a: unknown[]) => CallToolResult | Promise<CallToolResult>;
-
 function withReadWarning(
-  hinted: z.ZodObject | undefined,
-  fn: AnyCb,
-): ToolCallback<z.ZodObject | undefined> {
-  const known = hinted ? Object.keys(hinted.shape) : [];
+  schema: z.ZodObject | undefined,
+  handler: ToolHandler,
+): ToolCallback<z.ZodObject> {
+  const known = schema ? Object.keys(schema.shape) : [];
   return async (args, extra) => {
     const raw = args as Record<string, unknown>;
-    const ignored = Object.keys(raw).filter((k) => !known.includes(k));
+    const ignored = Object.keys(raw).filter((name) => !known.includes(name));
     const clean = Object.fromEntries(
-      known.filter((k) => k in raw).map((k) => [k, raw[k]]),
+      known.filter((name) => name in raw).map((name) => [name, raw[name]]),
     );
-    const res = await (hinted ? fn(clean, extra) : fn(extra));
-    if (!ignored.length || res.structuredContent?.status === 404) return res;
+    const result = await (schema ? handler(clean, extra) : handler(extra));
+    if (!ignored.length || result.structuredContent?.status === 404)
+      return result;
     const more = ignored.length > 5 ? ` (+${ignored.length - 5} more)` : "";
-    const ok = known.length
+    const accepted = known.length
       ? `Accepted: ${known.join(", ")}.`
       : "Takes no arguments.";
-    const text = `Ignored unknown ${ignored.length === 1 ? "argument" : "arguments"}: ${ignored.slice(0, 5).map(cut).join(", ")}${more}. ${ok}`;
-    return { ...res, content: [...res.content, { type: "text", text }] };
+    const text = `Ignored unknown ${ignored.length === 1 ? "argument" : "arguments"}: ${ignored.slice(0, 5).map(trimName).join(", ")}${more}. ${accepted}`;
+    return { ...result, content: [...result.content, { type: "text", text }] };
   };
 }
 
@@ -215,25 +222,18 @@ export function createMcpServer(
     callback: ToolCallback<Input>,
   ): void {
     if (readOnly && writeToolScopes.has(name)) return;
-    const base = definition.inputSchema;
-    const hinted = base?.clone({
-      ...base.def,
-      shape: Object.fromEntries(
-        Object.entries(base.shape).map(([f, s]) => [
-          f,
-          withHint(s as z.ZodType, `${name}:${f}`),
-        ]),
-      ),
-    });
-    const loose = !writeToolScopes.has(name) && !hinted?.def.catchall;
-    const inputSchema = loose ? (hinted?.loose() ?? z.looseObject({})) : hinted;
-    const cb = loose
-      ? withReadWarning(hinted, callback as AnyCb)
+    const described = describeFields(name, definition.inputSchema);
+    const loose = !writeToolScopes.has(name) && !strictReadTools.has(name);
+    const inputSchema = loose
+      ? (described?.loose() ?? z.looseObject({}))
+      : described;
+    const handler = loose
+      ? withReadWarning(described, callback as ToolHandler)
       : (callback as ToolCallback<z.ZodObject>);
     server.registerTool(
       name,
       { ...definition, ...(inputSchema && { inputSchema }) },
-      cb as ToolCallback<z.ZodObject>,
+      handler,
     );
   }
 
