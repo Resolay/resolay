@@ -292,7 +292,7 @@ function StatusPicker({
     <span id={id} className="contents">
       <Menu>
         <MenuTrigger
-          disabled={!write.available}
+          disabled={!write.available || !statusChoices.length}
           aria-label={`Status: ${status?.name ?? "Unknown"}`}
           className={pickerTrigger}
         >
@@ -856,11 +856,14 @@ function GroupTitle({
   heading,
   count,
   accessibleName,
+  handle,
 }: {
   heading: GroupHeading;
   count: number | string;
   accessibleName?: string | undefined;
+  handle?: string | undefined;
 }) {
+  const shownHandle = heading.kind === "assignee" ? heading.handle : handle;
   return (
     <h2
       aria-label={accessibleName}
@@ -879,12 +882,12 @@ function GroupTitle({
           heading.label
         )}
       </span>
-      {heading.kind === "assignee" && heading.handle ? (
+      {shownHandle ? (
         <span
-          className="max-w-1/2 shrink-0 truncate"
-          title={`@${heading.handle}`}
+          className={`max-w-1/2 shrink-0 ${handle ? "wrap-anywhere" : "truncate"}`}
+          title={`@${shownHandle}`}
         >
-          @{heading.handle}
+          @{shownHandle}
         </span>
       ) : null}
       <span className="shrink-0 text-ink-muted">
@@ -940,7 +943,11 @@ type ViewProps = {
   presentation: TaskPresentation;
   empty?: ReactNode;
 };
-type GroupDetails = { accessibleName?: string; footer?: ReactNode };
+type GroupDetails = {
+  accessibleName?: string;
+  footer?: ReactNode;
+  handle?: string | undefined;
+};
 
 export function TaskList({
   groups,
@@ -1017,6 +1024,7 @@ export function TaskList({
               heading={group.heading}
               count={group.count ?? group.rows.length}
               accessibleName={group.accessibleName}
+              handle={group.handle}
             />
             {groupContents(group)}
           </section>
