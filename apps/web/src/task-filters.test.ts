@@ -9,8 +9,10 @@ import {
 import { describe, expect, test } from "vitest";
 import type { KeyPress } from "./shell-keys.ts";
 import {
+  clearFilter,
   filtersFromSearch,
   filterTasks,
+  flipFilter,
   hasFilters,
   isFilterKey,
   searchWithFilters,
@@ -228,6 +230,69 @@ describe("filterTasks", () => {
       teamSearchOf({ status: `${todoId.toUpperCase()},${todoId}` }),
     ).toEqual({ status: todoId });
   });
+
+  test("excludes tasks matching any chosen value when negated", () => {
+    expect(titles({ status: `!${doneId}` })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Later unassigned",
+      "Old canceled",
+    ]);
+    expect(titles({ assignee: `!${ada}` })).toEqual([
+      "Soon docs",
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ assignee: "!none" })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Undated done",
+      "Old done",
+    ]);
+    expect(titles({ assignee: `!${ada},${grace}` })).toEqual([
+      "Later unassigned",
+      "Old canceled",
+    ]);
+    expect(titles({ priority: "!1,2" })).toEqual([
+      "Later unassigned",
+      "Undated done",
+      "Old done",
+    ]);
+    expect(titles({ label: `!${bug}` })).toEqual([
+      "Soon docs",
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ label: "!none" })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Undated done",
+    ]);
+    expect(titles({ label: `!${bug},${docs}` })).toEqual([
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ due: "!overdue" })).toEqual([
+      "Soon docs",
+      "Later unassigned",
+      "Undated done",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ due: "!none" })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ status: `!${doneId}`, assignee: ada })).toEqual([
+      "Overdue bug",
+    ]);
+  });
 });
 
 describe("teamSearchOf and helpers", () => {
@@ -252,18 +317,44 @@ describe("teamSearchOf and helpers", () => {
     });
     expect(teamSearchOf({ priority: 4 })).toEqual({ priority: 4 });
     expect(teamSearchOf({ view: "grid", priority: "bad" })).toEqual({});
+    expect(
+      teamSearchOf({
+        status: `!${todoId.toUpperCase()},bad`,
+        priority: "!1",
+        label: "!",
+        assignee: `!not-a-uuid`,
+        due: `!!overdue`,
+      }),
+    ).toEqual({
+      status: `!${todoId}`,
+      priority: "!1",
+    });
   });
 
-  test("toggles filter values and reports active state", () => {
+  test("toggles, flips, and clears filter values while resetting negation when empty", () => {
     const empty = filtersFromSearch({});
     expect(hasFilters(empty)).toBe(false);
+    expect(flipFilter(empty, "priority").not).toEqual([]);
     const added = toggleFilter(empty, "priority", "2");
     expect(hasFilters(added)).toBe(true);
     expect(searchWithFilters(added, "list")).toEqual({
       view: "list",
       priority: 2,
     });
-    expect(hasFilters(toggleFilter(added, "priority", "2"))).toBe(false);
+    const negated = flipFilter(added, "priority");
+    expect(searchWithFilters(negated, "list")).toEqual({
+      view: "list",
+      priority: "!2",
+    });
+    expect(searchWithFilters(flipFilter(negated, "priority"))).toEqual({
+      priority: 2,
+    });
+    const clearedByToggle = toggleFilter(negated, "priority", "2");
+    expect(hasFilters(clearedByToggle)).toBe(false);
+    expect(clearedByToggle.not).toEqual([]);
+    const cleared = clearFilter(negated, "priority");
+    expect(hasFilters(cleared)).toBe(false);
+    expect(cleared.not).toEqual([]);
   });
 });
 

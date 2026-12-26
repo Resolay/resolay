@@ -5,8 +5,10 @@ import { useEffect, useState } from "react";
 import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
+  clearFilter,
   type FilterKey,
   filtersFromSearch,
+  flipFilter,
   hasFilters,
   isFilterKey,
   type TaskFilters,
@@ -185,6 +187,7 @@ export function TaskFilterChips(p: Props) {
     onChange(next);
     focusFilterButton();
   };
+  const isNot = (k: FilterKey) => filters.not.includes(k);
   return (
     <section
       aria-label="Active filters"
@@ -195,16 +198,24 @@ export function TaskFilterChips(p: Props) {
         .map(([k, label]) => (
           <span
             key={k}
-            className="inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-xs text-ink"
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-xs text-ink"
           >
-            <span className="truncate">
-              <span className="text-ink-muted">{label}:</span>{" "}
+            <span className="shrink-0 text-ink-muted">{label}</span>{" "}
+            <button
+              type="button"
+              aria-label={`${label} ${isNot(k) ? "is not" : "is"}, switch to ${isNot(k) ? "is" : "is not"}`}
+              onClick={() => onChange(flipFilter(filters, k))}
+              className="h-5 shrink-0 rounded px-1 font-medium text-ink-muted hover:bg-hover hover:text-ink"
+            >
+              {isNot(k) ? "is not" : "is"}
+            </button>{" "}
+            <span className="min-w-0 truncate">
               {filters[k].map(nameOf[k]).join(", ")}
             </span>
             <button
               type="button"
               aria-label={`Remove ${label} filter`}
-              onClick={() => update({ ...filters, [k]: [] })}
+              onClick={() => update(clearFilter(filters, k))}
               className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
             >
               ×

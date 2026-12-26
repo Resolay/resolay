@@ -18,7 +18,7 @@ export const filterKeys = [
   "due",
 ] as const;
 export type FilterKey = (typeof filterKeys)[number];
-export type TaskFilters = Record<FilterKey, string[]>;
+export type TaskFilters = Record<FilterKey, string[]> & { not: FilterKey[] };
 export type TeamSearch = Partial<Record<FilterKey, string | number>> & {
   view?: Layout;
 };
@@ -31,18 +31,27 @@ const valid: Record<FilterKey, (t: string) => boolean> = {
   due: (t) => t === "overdue" || t === "soon" || t === "none",
 };
 
-export const filtersFromSearch = (s: Record<string, unknown>) =>
-  Object.fromEntries(
+export const filtersFromSearch = (s: Record<string, unknown>) => {
+  const f = Object.fromEntries(
     filterKeys.map((k) => {
       const raw = typeof s[k] === "number" ? String(s[k]) : s[k];
       return [
         k,
         typeof raw === "string" && raw
-          ? [...new Set(raw.toLowerCase().split(",").filter(valid[k]))]
+          ? [
+              ...new Set(
+                raw.replace(/^!/, "").toLowerCase().split(",").filter(valid[k]),
+              ),
+            ]
           : [],
       ];
     }),
   ) as TaskFilters;
+  f.not = filterKeys.filter(
+    (k) => f[k].length > 0 && typeof s[k] === "string" && s[k].startsWith("!"),
+  );
+  return f;
+};
 
 export const searchWithFilters = (f: TaskFilters, view?: Layout): TeamSearch =>
   Object.fromEntries([
@@ -51,9 +60,9 @@ export const searchWithFilters = (f: TaskFilters, view?: Layout): TeamSearch =>
       .filter((k) => f[k].length)
       .map((k) => [
         k,
-        k === "priority" && f[k].length === 1
+        !f.not.includes(k) && k === "priority" && f[k].length === 1
           ? Number(f[k][0])
-          : f[k].join(","),
+          : `${f.not.includes(k) ? "!" : ""}${f[k].join(",")}`,
       ]),
   ]);
 
@@ -65,10 +74,26 @@ export const teamSearchOf = (s: Record<string, unknown>): TeamSearch =>
 
 export const hasFilters = (f: TaskFilters) =>
   filterKeys.some((k) => f[k].length > 0);
-export const toggleFilter = (f: TaskFilters, k: FilterKey, v: string) => ({
+export const clearFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
   ...f,
-  [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v],
+  [k]: [],
+  not: f.not.filter((x) => x !== k),
 });
+export const toggleFilter = (f: TaskFilters, k: FilterKey, v: string) => {
+  const next = f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v];
+  return next.length ? { ...f, [k]: next } : clearFilter(f, k);
+};
+export const flipFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
+  ...f,
+  not: f.not.includes(k)
+    ? f.not.filter((x) => x !== k)
+    : f[k].length
+      ? [...f.not, k]
+      : f.not,
+});
+
+const pass = (f: TaskFilters, k: FilterKey, hit: boolean) =>
+  !f[k].length || hit !== f.not.includes(k);
 
 export function filterTasks(
   tasks: readonly ListedTask[],
@@ -80,22 +105,26 @@ export function filterTasks(
   const byId = f.due.length ? new Map(statuses.map((s) => [s.id, s])) : null;
   return tasks.filter((t) => {
     const ok =
-      (!f.status.length || f.status.includes(t.statusId)) &&
-      (!f.assignee.length || f.assignee.includes(t.assigneeId ?? "none")) &&
-      (!f.priority.length || f.priority.includes(String(t.priority))) &&
-      (!f.label.length ||
-        (t.labelIds.length
+      pass(f, "status", f.status.includes(t.statusId)) &&
+      pass(f, "assignee", f.assignee.includes(t.assigneeId ?? "none")) &&
+      pass(f, "priority", f.priority.includes(String(t.priority))) &&
+      pass(
+        f,
+        "label",
+        t.labelIds.length
           ? t.labelIds.some((id) => f.label.includes(id))
-          : f.label.includes("none")));
+          : f.label.includes("none"),
+      );
     if (!ok || !byId) return ok;
-    if (t.dueOn === null) return f.due.includes("none");
+    const notDue = f.not.includes("due");
+    if (t.dueOn === null) return f.due.includes("none") !== notDue;
     const type = byId.get(t.statusId)?.type;
     const d = dueOf(
       t.dueOn,
       today,
       type === "completed" || type === "canceled",
     );
-    return d !== "later" && f.due.includes(d);
+    return (d !== "later" && f.due.includes(d)) !== notDue;
   });
 }
 

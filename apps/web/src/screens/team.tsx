@@ -258,7 +258,16 @@ function ProjectTaskHeader({
       <ListHeader
         title={project.name}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
-        note={count}
+        note={
+          count === undefined ? undefined : (
+            <span role="status">
+              {count}
+              <span className="sr-only">
+                {count === 1 ? " task" : " tasks"}
+              </span>
+            </span>
+          )
+        }
         newTask={newTask}
         controls={
           <>
