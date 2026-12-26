@@ -27,6 +27,7 @@ const display = {
   fieldTimeInStatus: options.fieldTimeInStatus,
   fieldTimeWithHolder: options.fieldTimeWithHolder,
   orderByTimeInStatus: options.orderByTimeInStatus,
+  showTimeline: options.showTimeline,
 };
 
 export const ViewDisplay = z.object(display).partial().openapi("ViewDisplay", {

@@ -48,6 +48,7 @@ import {
   listProjectsRoute,
   listPushSubscriptionsRoute,
   listStatusesRoute,
+  listTaskSpansRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
   listTokensRoute,
@@ -81,6 +82,7 @@ import {
   idempotencyKey,
   isProblem,
   ProblemError,
+  type RequestOptions,
 } from "@resolay/sdk";
 import {
   infiniteQueryOptions,
@@ -115,6 +117,7 @@ import {
   replaceSession,
   startingOver,
 } from "./session-tabs.ts";
+import { type AxisDays, startOfAxis } from "./task-axis.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import {
   keepingANewerShownTask,
@@ -373,6 +376,24 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
       ),
     ),
     select: withoutArchived,
+  });
+}
+
+export type SpanFilter = Omit<
+  RequestOptions<typeof listTaskSpansRoute>["query"],
+  "since" | "cursor"
+>;
+
+export function taskSpansQuery(filter: SpanFilter, days: AxisDays) {
+  return infiniteQueryOptions({
+    queryKey: ["tasks", "spans", filter, days],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam: cursor, signal }) => {
+      const since = new Date(startOfAxis(days, Date.now())).toISOString();
+      const query = { ...filter, since, cursor };
+      return api.request(listTaskSpansRoute, { query, signal });
+    },
+    getNextPageParam: ({ nextCursor }) => nextCursor,
   });
 }
 

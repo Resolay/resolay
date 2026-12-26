@@ -37,6 +37,7 @@ import { problemMessage } from "../problem-message.ts";
 import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
 import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
+import type { Axis } from "../task-axis.ts";
 import type {
   CardDrop,
   GroupHeading,
@@ -52,6 +53,7 @@ import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
+import { AxisMarks, RowSpans } from "./row-spans.tsx";
 import { rows as rowsStyle } from "./section.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { TaskKeyMenu } from "./task-key-menu.tsx";
@@ -66,6 +68,7 @@ export type TaskPresentation = {
   statusInHeading: boolean;
   holder: "name" | "role";
   timeZone?: string | undefined;
+  axis?: Axis;
 };
 
 export type TaskChange =
@@ -357,6 +360,7 @@ function useRowIds() {
     held: `${base}held`,
     since: `${base}since`,
     labels: `${base}labels`,
+    spans: `${base}spans`,
     selected: `${base}selected`,
   };
 }
@@ -366,7 +370,7 @@ type RowIds = ReturnType<typeof useRowIds>;
 function describedBy(
   ids: RowIds,
   { task }: TaskRowData,
-  { fields, holder }: TaskPresentation,
+  { fields, holder, axis }: TaskPresentation,
 ): string {
   const holderShown =
     fields.fieldAssignee && (holder === "name" || task.delegateId !== null);
@@ -377,7 +381,7 @@ function describedBy(
     ids.summary,
     fields.fieldLabels ? ids.labels : null,
     ids.since,
-    ids.held,
+    axis ? ids.spans : ids.held,
     holderShown ? ids.holder : null,
   ]
     .filter((id) => id !== null)
@@ -593,15 +597,19 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   );
 }
 
+const rowPadding =
+  "pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
+
 function TaskRow(item: ItemProps) {
   const { row, presentation, write, selection } = item;
+  const { axis } = presentation;
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
   return (
     <li
       data-selected={selected || undefined}
-      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${rowPadding}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -655,7 +663,9 @@ function TaskRow(item: ItemProps) {
         peek={item.peek}
         className="absolute top-2 right-2 max-xl:bg-surface"
       />
-      <div className="flex w-full min-w-0 items-center gap-2 md:contents">
+      <div
+        className={`flex w-full min-w-0 items-center gap-2 ${axis ? "md:w-auto md:overflow-hidden" : "md:contents"}`}
+      >
         <Holder id={ids.holder} row={row} presentation={presentation} inRow />
         <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
         {taskLabels(ids.labels, item, true)}
@@ -668,6 +678,11 @@ function TaskRow(item: ItemProps) {
           <StatusTime id={ids.since} row={row} className={sinceInRow} />
         )}
       </div>
+      {axis && (
+        <RowSpans
+          {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}
+        />
+      )}
     </li>
   );
 }
@@ -770,7 +785,7 @@ function GroupTitle({
   count,
 }: {
   heading: GroupHeading;
-  count: number;
+  count: number | string;
 }) {
   return (
     <h2 className="flex min-w-0 items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
@@ -852,6 +867,9 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
     <ul className={`@container/rows ${rowsStyle}`}>
+      {presentation.axis && (
+        <AxisMarks days={presentation.axis.days} className={rowPadding} />
+      )}
       {group.rows.map((row) => (
         <TaskRow
           key={row.task.id}
@@ -885,7 +903,10 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
           <div key={group.key}>{rowsOf(group)}</div>
         ) : (
           <section key={group.key} aria-label={headingLabel(group.heading)}>
-            <GroupTitle heading={group.heading} count={group.rows.length} />
+            <GroupTitle
+              heading={group.heading}
+              count={group.count ?? group.rows.length}
+            />
             {group.rows.length === 0 ? null : rowsOf(group)}
           </section>
         ),

@@ -4,6 +4,7 @@ import {
   type ProjectId,
   type Status,
   TeamViewType,
+  type ViewId,
 } from "@resolay/schema";
 import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -26,7 +27,9 @@ import {
   boardGrouping,
   type Display,
   emptyGroupsKey,
+  layoutChange,
   resolveDisplay,
+  shownLayout,
   sortOf,
   storedDisplay,
   untouched,
@@ -59,6 +62,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { SaveView } from "../ui/save-view.tsx";
+import { TaskAxis } from "../ui/task-axis.tsx";
 import {
   focusFilterButton,
   TaskFilterChips,
@@ -129,7 +133,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const filters = filtersFromSearch(search);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
-    layout === undefined ? {} : { layout },
+    layout === undefined ? {} : { layout, showTimeline: false },
   );
   const setFilters = (next: TaskFilters) =>
     void navigate({
@@ -164,6 +168,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       filters={filters}
       start={startOf(forReader(filters, me.id))}
       display={options.display}
+      onLayout={options.change}
       onClearFilters={hasFilters(filters) ? clearFilters : undefined}
       controls={(statuses) => (
         <>
@@ -198,6 +203,8 @@ type Results = {
   onClearFilters?: (() => void) | undefined;
   noMatch?: ReactNode;
   timeZone?: string;
+  viewId?: ViewId | undefined;
+  onLayout: (change: Partial<Display>) => void;
 };
 
 export function TeamTasks({
@@ -253,6 +260,7 @@ export function TeamTasks({
           {...results}
           tasks={filtered}
           groupStatuses={shown.statuses}
+          start={start}
           newTask={newTask}
         />
       ) : tasks.isError ? (
@@ -378,14 +386,18 @@ function ProjectTaskResults({
   tasks,
   groupStatuses,
   display,
+  start,
   newTask,
   onClearFilters,
   noMatch,
   timeZone,
+  viewId,
+  onLayout,
 }: TeamView &
   Results & {
     tasks: readonly ListedTask[];
     groupStatuses: readonly Status[];
+    start: ComposeStart;
     newTask: ComposeContext;
   }) {
   const { data: me } = useSuspenseQuery(meQuery);
@@ -393,8 +405,9 @@ function ProjectTaskResults({
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
-  const onBoard = display.layout === "board";
-  const showEmptyGroups = display[emptyGroupsKey[display.layout]];
+  const layout = shownLayout(display);
+  const onBoard = layout === "board";
+  const showEmptyGroups = display[emptyGroupsKey[layout]];
   const { label, types } = teamViews[viewType];
   if (noMatch && tasks.length === 0) return noMatch;
   if (onClearFilters && tasks.length === 0)
@@ -443,6 +456,30 @@ function ProjectTaskResults({
         empty={empty}
         onNewTaskIn={(start) => openComposer({ ...newTask, ...start })}
       />
+    );
+  }
+  if (layout === "timeline" && tasks.length > 0) {
+    const types = new Set(groupStatuses.map(({ type }) => type));
+    const ofTeam = {
+      project: project.key,
+      status: start.statusId ?? undefined,
+      assignee: start.assigneeId ?? undefined,
+      priority: start.priority,
+      label: start.labelIds?.[0],
+      statusType: types.size === 1 ? groupStatuses[0]?.type : undefined,
+      open: viewType === "activeTasks" ? ("true" as const) : undefined,
+    };
+    const { orderByTimeInStatus, viewOrdering } = display;
+    const sort = orderByTimeInStatus ? "statusSince" : sortOf[viewOrdering];
+    return (
+      <div className="mx-auto max-w-248">
+        <TaskAxis
+          filter={{ sort, ...(viewId ? { view: viewId } : ofTeam) }}
+          groups={groups}
+          presentation={presentation}
+          onList={() => onLayout(layoutChange("list", display))}
+        />
+      </div>
     );
   }
   return (

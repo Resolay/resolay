@@ -116,6 +116,7 @@ export type TaskGroup<Row> = {
   key: string;
   heading: GroupHeading | null;
   rows: Row[];
+  count?: number | string;
 };
 
 export type TaskRowData = {

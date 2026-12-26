@@ -472,6 +472,8 @@ function ViewTasks({ project, view, draft }: At) {
       filters={(updating && filtersOfView(view.filter)) || filters}
       display={display}
       timeZone={view.timeZone}
+      viewId={refiltered ? undefined : view.id}
+      onLayout={options.change}
       noMatch={<EmptyState title="No tasks in this view" />}
       controls={(shown) => (
         <>

@@ -6863,6 +6863,10 @@
           "showEmptyGroupsBoard": {
             "type": "boolean"
           },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
+          },
           "fieldTimeInStatus": {
             "type": "boolean"
           },
@@ -6938,6 +6942,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7032,6 +7040,10 @@
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
                   },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
+                  },
                   "fieldTimeInStatus": {
                     "type": "boolean"
                   },
@@ -7124,6 +7136,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7524,6 +7540,10 @@
               "showEmptyGroupsBoard": {
                 "type": "boolean"
               },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
+              },
               "fieldTimeInStatus": {
                 "type": "boolean"
               },
@@ -7708,6 +7728,10 @@
           "orderByTimeInStatus": {
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+          },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
           }
         },
         "description": "How the view shows its tasks. A later version can leave out an option."
@@ -7793,6 +7817,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               }
             },
             "default": {
@@ -7905,6 +7933,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               }
             },
             "additionalProperties": false,
