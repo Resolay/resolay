@@ -4350,6 +4350,20 @@
           "statusId": {
             "$ref": "#/components/schemas/StatusId"
           },
+          "statusType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StatusType"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Null when the status was deleted or belongs to a team that the caller cannot read."
+              }
+            ]
+          },
           "holderId": {
             "allOf": [
               {
@@ -4372,6 +4386,7 @@
           "from",
           "to",
           "statusId",
+          "statusType",
           "holderId",
           "waiting"
         ]
@@ -6863,6 +6878,10 @@
           "showEmptyGroupsBoard": {
             "type": "boolean"
           },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
+          },
           "fieldTimeInStatus": {
             "type": "boolean"
           },
@@ -6944,6 +6963,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7044,6 +7067,10 @@
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
                   },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
+                  },
                   "fieldTimeInStatus": {
                     "type": "boolean"
                   },
@@ -7142,6 +7169,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7572,6 +7603,10 @@
               "showEmptyGroupsBoard": {
                 "type": "boolean"
               },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
+              },
               "fieldTimeInStatus": {
                 "type": "boolean"
               },
@@ -7763,6 +7798,10 @@
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
           },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
+          },
           "fieldParent": {
             "type": "boolean"
           },
@@ -7853,6 +7892,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               },
               "fieldParent": {
                 "type": "boolean"
@@ -7971,6 +8014,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               },
               "fieldParent": {
                 "type": "boolean"
@@ -24797,6 +24844,16 @@
           {
             "schema": {
               "type": "string",
+              "description": "Comma-separated task IDs, at most 50, to answer these tasks, archived ones too, on one page. Only `since` goes with it. The answer leaves out every ID that is not a task the caller can read."
+            },
+            "required": false,
+            "description": "Comma-separated task IDs, at most 50, to answer these tasks, archived ones too, on one page. Only `since` goes with it. The answer leaves out every ID that is not a task the caller can read.",
+            "name": "ids",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "format": "date-time",
               "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
             },
@@ -24817,7 +24874,7 @@
         ],
         "responses": {
           "200": {
-            "description": "For each task that `GET /api/v1/tasks` answers to the same filters, which status and holder it had since `since`, oldest first.",
+            "description": "For each task that `GET /api/v1/tasks` answers to the same filters, or that `ids` names, which status and holder it had since `since`, oldest first.",
             "content": {
               "application/json": {
                 "schema": {

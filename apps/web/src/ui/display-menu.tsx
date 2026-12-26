@@ -4,7 +4,9 @@ import {
   boardGrouping,
   displayViews,
   emptyGroupsKey,
-  layoutChoices,
+  layoutChange,
+  shownLayout,
+  teamLayouts,
 } from "../display-options.ts";
 import { buttonStyles } from "./button.tsx";
 import {
@@ -96,28 +98,36 @@ const fields: readonly {
   { key: "fieldSubTasks", label: "Sub-tasks" },
 ];
 
+const notOnTimeline = ["fieldLabels", "fieldTimeInStatus"];
+
 const timeInStatus = "timeInStatus";
 
-export function LayoutSwitch({
-  options: { display, change, saved },
+export function Segments<Value extends string | number>({
+  label,
+  value: chosen,
+  choices,
+  onChoose,
+  children,
 }: {
-  options: DisplayOptions;
+  label: string;
+  value: Value;
+  choices: readonly { value: Value; label: string }[];
+  onChoose: (value: Value) => void;
+  children?: ReactNode;
 }) {
   return (
     <div className="flex items-center gap-2">
-      <p role="status" className="text-xs text-ink-muted empty:sr-only">
-        {saved ? null : "Not saved"}
-      </p>
+      {children}
       <fieldset
-        aria-label="Layout"
+        aria-label={label}
         className="flex min-w-0 rounded-md border border-line bg-surface p-0.5"
       >
-        {layoutChoices.map(({ value, label }) => (
+        {choices.map(({ value, label }) => (
           <button
             key={value}
             type="button"
-            aria-pressed={display.layout === value}
-            onClick={() => change({ layout: value })}
+            aria-pressed={chosen === value}
+            onClick={() => onChoose(value)}
             className="min-h-6.5 min-w-0 rounded px-2 text-[13px] font-medium text-ink-muted [overflow-wrap:anywhere] hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
           >
             {label}
@@ -125,6 +135,25 @@ export function LayoutSwitch({
         ))}
       </fieldset>
     </div>
+  );
+}
+
+export function LayoutSwitch({
+  options: { display, change, saved },
+}: {
+  options: DisplayOptions;
+}) {
+  return (
+    <Segments
+      label="Layout"
+      value={shownLayout(display)}
+      choices={teamLayouts}
+      onChoose={(chosen) => change(layoutChange(chosen, display))}
+    >
+      <p role="status" className="text-xs text-ink-muted empty:sr-only">
+        {saved ? null : "Not saved"}
+      </p>
+    </Segments>
   );
 }
 
@@ -169,8 +198,9 @@ export function DisplayMenu({
         ],
       }
     : displayViews[options.view.viewType].choices;
-  const onBoard = choices.layout !== null && display.layout === "board";
-  const emptyGroups = emptyGroupsKey[display.layout];
+  const layout = shownLayout(display);
+  const onBoard = choices.layout !== null && layout === "board";
+  const emptyGroups = emptyGroupsKey[layout];
   const offersEmptyGroups =
     !localOnly &&
     choices.layout !== null &&
@@ -185,9 +215,9 @@ export function DisplayMenu({
         {choices.layout === null ? null : (
           <ChoiceGroup
             label="Layout"
-            value={display.layout}
-            choices={choices.layout}
-            onChoose={(layout) => change({ layout })}
+            value={layout}
+            choices={localOnly ? choices.layout : teamLayouts}
+            onChoose={(chosen) => change(layoutChange(chosen, display))}
           />
         )}
         <ChoiceGroup
@@ -229,14 +259,16 @@ export function DisplayMenu({
         ) : null}
         <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
           <MenuLabel>Display properties</MenuLabel>
-          {fields.map(({ key, label }) => (
-            <CheckChoice
-              key={key}
-              label={label}
-              checked={display[key]}
-              onChange={(shown) => change({ [key]: shown })}
-            />
-          ))}
+          {fields.map(({ key, label }) =>
+            display.showTimeline && notOnTimeline.includes(key) ? null : (
+              <CheckChoice
+                key={key}
+                label={label}
+                checked={display[key]}
+                onChange={(shown) => change({ [key]: shown })}
+              />
+            ),
+          )}
         </DropdownMenu.Group>
         {options.setAsDefault && options.resetToDefault && !localOnly && (
           <>

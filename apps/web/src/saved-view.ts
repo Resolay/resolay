@@ -6,7 +6,7 @@ import {
   ViewDisplay,
   ViewFilter,
 } from "@resolay/schema";
-import { type Display, displayViews } from "./display-options.ts";
+import { type Display, displayViews, shownLayout } from "./display-options.ts";
 import {
   filterKeys,
   filtersFromSearch,
@@ -62,8 +62,9 @@ export const displayOf = ({ viewType, display }: SavedView) =>
   ({ ...displayViews[viewType].builtIn, ...display }) as Display;
 
 const shownDisplay = (view: SavedView) => {
-  const { viewOrdering, ...shown } = displayOf(view);
-  return JSON.stringify([shown, shown.orderByTimeInStatus || viewOrdering]);
+  const { viewOrdering, layout, ...shown } = displayOf(view);
+  const ordering = shown.orderByTimeInStatus || viewOrdering;
+  return JSON.stringify([shown, ordering, shownLayout({ ...shown, layout })]);
 };
 
 const comparable = (filter: readonly ViewCondition[]) =>
