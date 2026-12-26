@@ -355,7 +355,7 @@ test("at 390 pixels Tab visits a task row's checkbox, priority, status and title
 });
 
 const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
-const teamTabs = ["All", "Active", "Backlog", "Views"];
+const teamTabs = ["All", "Active", "Backlog", "Views", "Members"];
 const teamPages = ["Settings", "Projects", expect.stringMatching(/ actions$/)];
 const teamLinks = [...teamTabs, ...teamPages];
 
