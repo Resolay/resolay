@@ -20,6 +20,7 @@ import {
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
+  type ListedTask,
   listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
@@ -78,6 +79,7 @@ import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import {
   infiniteQueryOptions,
   type QueryClient,
+  type QueryFunctionContext,
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
@@ -327,6 +329,8 @@ export function statusesQuery(key: ProjectKey) {
 }
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
+const withoutArchived = (rows: ListedTask[]) =>
+  rows.filter((task) => task.archivedAt === null);
 
 export function myTasksQuery(view: MyTasksView, display: Display) {
   const requests = myTasksRequests(view, display);
@@ -347,6 +351,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
         ? uniqueById(only)
         : mergeInSortOrder(lists, sort);
     }),
+    select: withoutArchived,
   });
 }
 
@@ -361,6 +366,7 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
         }),
       ),
     ),
+    select: withoutArchived,
   });
 }
 
@@ -383,27 +389,31 @@ const clientFor = (understands: (answer: unknown) => boolean) =>
     },
   });
 
-const readAgain = {
+const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
+  queryFn: async (context: QueryFunctionContext) => {
+    if (!navigator.onLine) throw new TypeError("Failed to fetch");
+    return read(context);
+  },
   refetchInterval: () => (navigator.onLine ? 30_000 : false),
-  refetchOnReconnect: "always",
-} as const;
+  refetchOnReconnect: "always" as const,
+});
 
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({
     queryKey: ["views", "of", team ?? null],
-    queryFn: ({ signal }) =>
+    ...readAgain(({ signal }) =>
       clientFor(isKnownList).requestAll(listViewsRoute, {
         query: { team, limit: 200 },
         signal,
       }),
-    ...readAgain,
+    ),
   });
 }
 
 export function viewQuery(id: string) {
   return queryOptions({
     queryKey: ["views", id],
-    queryFn: async ({ signal }) => {
+    ...readAgain(async ({ signal }) => {
       try {
         const client = clientFor(isKnownView);
         return await client.request(getViewRoute, { params: { id }, signal });
@@ -412,8 +422,7 @@ export function viewQuery(id: string) {
           return null;
         throw error;
       }
-    },
-    ...readAgain,
+    }),
   });
 }
 
@@ -435,6 +444,7 @@ export function viewTasksQuery(view: SavedView) {
         await tasks.requestAll(listTasksRoute, { query, signal }),
       );
     }),
+    select: withoutArchived,
     retry: (failures, error) =>
       (failures === 0 && isProblem(error, "validation")) ||
       shouldRetry(failures, error),
@@ -757,10 +767,18 @@ export function taskSubscribersQuery(identifier: string) {
   });
 }
 
-export const actorsQuery = queryOptions({
+export const everyActorQuery = queryOptions({
   queryKey: ["actors"],
   queryFn: ({ signal }) =>
-    api.requestAll(listActorsRoute, { query: { limit: 200 }, signal }),
+    api.requestAll(listActorsRoute, {
+      query: { limit: 200, includeDeactivated: "true" },
+      signal,
+    }),
+});
+
+export const actorsQuery = queryOptions({
+  ...everyActorQuery,
+  select: (everyone) => everyone.filter((actor) => !actor.deactivatedAt),
 });
 
 export const agentsQuery = queryOptions({
