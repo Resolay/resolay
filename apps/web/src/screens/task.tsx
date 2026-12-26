@@ -72,6 +72,7 @@ import {
   type DraftSlot,
   keepCommentDraft,
   keptCommentDraft,
+  keptRecipient,
   keptTaskDrafts,
   restoreCommentDraft,
 } from "../comment-draft.ts";
@@ -1112,13 +1113,13 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const all = candidates ? [...candidates.members, ...candidates.others] : [];
   const empty = candidates !== null && all.length === 0;
   const duplicates = duplicateNames(all);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(keptRecipient(me.id, slot));
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
   useEffect(() => {
-    if (selectedId !== "" && chosenId === "") setSelectedId("");
-  }, [selectedId, chosenId]);
+    keepCommentDraft(me.id, slot, [keptCommentDraft(me.id, slot), selectedId]);
+  }, [me.id, slot, selectedId]);
   const optionLabel = (actor: { displayName: string; handle: string }) =>
     duplicates.has(actor.displayName)
       ? `${actor.displayName} (@${actor.handle})`
@@ -1140,7 +1141,8 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           const note = textOf(form, "note").trim();
           const delegateId = candidates === null ? null : (chosenId as ActorId);
           const sent = () => {
-            if (keptCommentDraft(me.id, slot).trim() === note)
+            const sameRecipient = keptRecipient(me.id, slot) === chosenId;
+            if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               keepCommentDraft(me.id, slot, "");
             props.onDone();
           };
@@ -1189,7 +1191,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           label="Hand-off note"
           name="note"
           defaultValue={keptCommentDraft(me.id, slot)}
-          onChange={(note) => keepCommentDraft(me.id, slot, note)}
+          onChange={(note) => keepCommentDraft(me.id, slot, [note, chosenId])}
           placeholder="What they need to know. Optional."
           mentions={props.mentions}
         />

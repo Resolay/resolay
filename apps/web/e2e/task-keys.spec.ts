@@ -388,10 +388,12 @@ for (const layout of ["list", "board"] as const)
     await page.keyboard.press("l");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await page.keyboard.press("p");
-    await expect(focusedItem(page)).toHaveText("Urgent");
+    await expect(focusedItem(page)).toHaveText("No priority");
     await page.keyboard.press("Escape");
     await expect(link).toBeFocused();
     await page.keyboard.press("p");
+    await expect(focusedItem(page)).toHaveText("No priority");
+    await page.keyboard.press("Home");
     await expect(focusedItem(page)).toHaveText("Urgent");
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await stored(task)).priority).toBe(1);
