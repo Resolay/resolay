@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { focusPageHeading } from "../shell/command-host.tsx";
+import { pageHeading } from "../shell/command-host.tsx";
 import { shellKeyOf, singleKeyShortcutsOn } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import { useActorText } from "./actor-name.tsx";
@@ -21,7 +21,7 @@ type Peek = ReturnType<typeof useTaskPeek>;
 export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
   const [id, setId] = useState<string | null>(null);
   const opener = useRef<HTMLElement>(null);
-  const rows = groups.flatMap((group) => group.rows);
+  const rows = id === null ? [] : groups.flatMap((group) => group.rows);
   const row = rows.find(({ task }) => task.id === id);
   if (id !== null && !row) setId(null);
   const open = (taskId: string, event: SyntheticEvent<HTMLElement>) => {
@@ -31,6 +31,8 @@ export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
   const onRowKey =
     (taskId: string) => (event: KeyboardEvent<HTMLAnchorElement>) => {
       const key = shellKeyOf(event.nativeEvent, singleKeyShortcutsOn);
+      if (event.repeat && event.key === " " && !event.shiftKey)
+        if (singleKeyShortcutsOn()) event.preventDefault();
       if (key !== "peek" || document.querySelector("[data-dragging]")) return;
       event.preventDefault();
       open(taskId, event);
@@ -96,8 +98,12 @@ export function TaskPeek({
           const link = `main a[data-row][href="/tasks/${task.identifier}"]`;
           const moved = document.querySelector<HTMLElement>(link);
           const back = opener.current?.isConnected ? opener.current : moved;
+          const heading = pageHeading();
           if (back) back.focus({ preventScroll: true });
-          else if (document.activeElement === document.body) focusPageHeading();
+          else if (heading && document.activeElement === document.body) {
+            heading.tabIndex = -1;
+            heading.focus({ preventScroll: true });
+          }
         }}
       >
         <p className="wrap-anywhere font-medium">{task.title}</p>

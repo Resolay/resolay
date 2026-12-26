@@ -154,6 +154,49 @@ test("Space keeps its own meaning on the checkbox, on Close, while a card is dra
   await expect(headingOf(page, task)).toBeFocused();
 });
 
+test("holding Space opens or closes the dialog once and scrolls the page only with single-key shortcuts off", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  for (let index = 0; index < 20; index += 1) await newTask(`Shard ${index}`);
+  const task = await newTask("Hold the ladle");
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const link = linkOf(page, task);
+  await link.focus();
+  await page.evaluate("scrollTo(0, 0)");
+  const scrolled = () => page.evaluate<number>("scrollY");
+  await expect.poll(scrolled).toBe(0);
+
+  await page.keyboard.down("Space");
+  await expect(headingOf(page, task)).toBeFocused();
+  await page.keyboard.down("Space");
+  await expect(headingOf(page, task)).toBeFocused();
+  await page.keyboard.up("Space");
+  await page.keyboard.down("Space");
+  await expect(link).toBeFocused();
+  await page.evaluate(
+    'window.kept = []; addEventListener("keydown", (event) => kept.push(event.repeat && event.defaultPrevented))',
+  );
+  await page.keyboard.down("Space");
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  expect(await page.evaluate("kept")).toEqual([true, true]);
+  await expect(peekAt(page, task)).toHaveCount(0);
+  expect(await scrolled()).toBe(0);
+
+  await page.evaluate(
+    'localStorage.setItem("resolay.single-key-shortcuts.off", "true")',
+  );
+  await page.keyboard.down("Space");
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  await expect.poll(scrolled).toBeGreaterThan(0);
+  expect(await page.evaluate("kept")).toEqual([true, true, false, false]);
+  await expect(peekAt(page, task)).toHaveCount(0);
+});
+
 test("the button of a row shows on hover, a long description is cut between characters, and an empty one says so", async ({
   page,
 }) => {
@@ -182,15 +225,18 @@ test("the button of a row shows on hover, a long description is cut between char
   await expect(peekAt(page, empty).getByText("No holder")).toBeVisible();
 });
 
-test("a peeked task that leaves the list closes the dialog and moves the focus to the page heading", async ({
+test("a peeked task that leaves the list closes the dialog and moves the focus to the page heading without scrolling", async ({
   page,
 }) => {
   const { api, project, me, newTask } = await team();
+  for (let index = 0; index < 12; index += 1) await newTask(`Slip ${index}`);
   const task = await newTask("Fire the test tile");
-  await newTask("Mix the slip");
+  await page.setViewportSize({ width: 1280, height: 400 });
   await signIn(page, me.credentials);
   await page.goto(`/teams/${project.key}`);
   await linkOf(page, task).focus();
+  await page.evaluate("scrollTo(0, 150)");
+  await expect.poll(() => page.evaluate("scrollY")).toBe(150);
   const release = Promise.withResolvers<void>();
   await page.route(
     (url) => url.pathname === "/api/v1/tasks",
@@ -209,6 +255,7 @@ test("a peeked task that leaves the list closes the dialog and moves the focus t
   release.resolve();
   await expect(peekAt(page, task)).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  expect(await page.evaluate("scrollY")).toBe(150);
 });
 
 test("offline the dialog says that it shows a saved copy", async ({
