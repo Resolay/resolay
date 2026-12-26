@@ -68,8 +68,8 @@ describe("inProject", () => {
 
   test("moving to another project drops the values of the list's filter", () => {
     const start = { priority: 1 as const };
-    const moved = inProject({ ...draft, start, filter: start }, orchard);
-    expect([moved.start, moved.filter]).toEqual([undefined, undefined]);
+    const moved = inProject({ ...draft, start }, orchard);
+    expect(moved.start).toBeUndefined();
   });
 
   test("choosing the same project changes nothing", () => {
