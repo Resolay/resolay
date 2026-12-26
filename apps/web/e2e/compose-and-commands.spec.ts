@@ -327,7 +327,7 @@ test("away from a team, C focuses the title and preselects the first public team
   }
 });
 
-test("a typed draft whose team is gone opens without a team, and an empty one starts with a team", async ({
+test("a kept draft keeps its team when reopened from another team, and clears it if access is lost", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -343,6 +343,17 @@ test("a typed draft whose team is gone opens without a team, and an empty one st
     await page.keyboard.press("c");
     await team.selectOption(closed.id);
     await dialog.getByRole("textbox", { name: "Title" }).fill("Private plan");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: orchard.name })
+      .click();
+    await page.keyboard.press("c");
+    await expect(team).toHaveValue(closed.id);
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Private plan",
+    );
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await api.request(removeProjectMemberRoute, {
@@ -1047,9 +1058,9 @@ test("Create more accepts three keyboard submissions, waits for the pending writ
   const more = dialog.getByRole("button", { name: "Create more" });
   const submit = () => page.keyboard.press("Control+Shift+Enter");
   const ready = async (number: number) => {
-    await expect(dialog.getByRole("status")).toHaveText(
-      `Created ${team.key}-${number}. Enter the next task title.`,
-    );
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-${number}. Enter the next task title.`);
     await expect(title).toHaveValue("");
     await expect(title).toBeFocused();
     await expect(dialog.getByRole("combobox", { name: "Team" })).toHaveValue(
@@ -1121,9 +1132,9 @@ test("Create more uses the same key when the server saved the task before its an
   await expect(title).toHaveValue("Check the drain");
 
   await more.click();
-  await expect(dialog.getByRole("status")).toHaveText(
-    `Created ${team.key}-1. Enter the next task title.`,
-  );
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Created " }),
+  ).toHaveText(`Created ${team.key}-1. Enter the next task title.`);
   expect(keys).toEqual([expect.any(String), keys[0]]);
   const tasks = await reader.api.requestAll(listTasksRoute, {
     query: { project: team.key },
@@ -1131,81 +1142,125 @@ test("Create more uses the same key when the server saved the task before its an
   expect(tasks.map(({ title }) => title)).toEqual(["Check the drain"]);
 });
 
-test("Create more rechecks the assignee and team after each save", async ({
-  page,
-  context,
-}) => {
-  const { api } = await workspace();
-  const team = await newProject(api, "Garden");
-  const reader = await newReader(api, team);
-  const agent = await api.request(createAgentRoute, {
-    body: { handle: `planner-${suffix()}`, displayName: "Planner" },
-  });
-  await api.request(setProjectMemberRoute, {
-    params: { key: team.key, actorId: agent.id },
-    body: { role: "member" },
-  });
-  await signIn(page, reader.credentials);
-  await stopFollowingChanges(page);
-  await visit(page, "/my-tasks/assigned");
+test.describe(() => {
+  test.use({ serviceWorkers: "block" });
 
-  await page.keyboard.press("c");
-  const dialog = composer(page);
-  const title = dialog.getByRole("textbox", { name: "Title" });
-  const assignee = propertyChip(dialog, "Assignee");
-  const more = dialog.getByRole("button", { name: "Create more" });
-  const teamField = dialog.getByRole("combobox", { name: "Team" });
-  await teamField.selectOption(team.id);
-  await title.fill("Check the tools");
-  await chooseFromChip(assignee, "Planner");
-  await more.click();
-  await expect(dialog.getByRole("status")).toHaveText(
-    `Created ${team.key}-1. Enter the next task title.`,
-  );
-  await expect(assignee).toHaveAccessibleName("Assignee: Planner");
-
-  await page.route("**/api/v1/tasks", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    const response = await fetchFromItsOwnAddress(route, context);
-    expect(response.status()).toBe(201);
-    await api.request(removeProjectMemberRoute, {
+  test("Create more rechecks the assignee and team after each save", async ({
+    page,
+    context,
+  }) => {
+    const { api } = await workspace();
+    const team = await newProject(api, "Garden");
+    const reader = await newReader(api, team);
+    const agent = await api.request(createAgentRoute, {
+      body: { handle: `planner-${suffix()}`, displayName: "Planner" },
+    });
+    await api.request(setProjectMemberRoute, {
       params: { key: team.key, actorId: agent.id },
+      body: { role: "member" },
     });
-    await route.fulfill({ response });
-  });
-  await title.fill("Repair the tools");
-  await more.click();
-  await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
-  await expect(assignee).toHaveAccessibleDescription(
-    "Choose another assignee or No assignee.",
-  );
-  await page.unroute("**/api/v1/tasks");
-  await title.fill("Count the tools");
-  await page.keyboard.press("Control+Shift+Enter");
-  await expect(assignee).toBeFocused();
-  await expect(title).toHaveValue("Count the tools");
-  await chooseFromChip(assignee, "No assignee");
-  await more.click();
-  await expect(dialog.getByRole("status")).toHaveText(
-    `Created ${team.key}-3. Enter the next task title.`,
-  );
+    await signIn(page, reader.credentials);
+    await stopFollowingChanges(page);
+    await visit(page, "/my-tasks/assigned");
 
-  await page.route("**/api/v1/tasks", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    const response = await fetchFromItsOwnAddress(route, context);
-    expect(response.status()).toBe(201);
-    await api.request(removeProjectMemberRoute, {
-      params: { key: team.key, actorId: reader.user.id },
+    await page.keyboard.press("c");
+    const dialog = composer(page);
+    const title = dialog.getByRole("textbox", { name: "Title" });
+    const assignee = propertyChip(dialog, "Assignee");
+    const more = dialog.getByRole("button", { name: "Create more" });
+    const teamField = dialog.getByRole("combobox", { name: "Team" });
+    await teamField.selectOption(team.id);
+    await title.fill("Check the tools");
+    await chooseFromChip(assignee, "Planner");
+    await more.click();
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-1. Enter the next task title.`);
+    await expect(assignee).toHaveAccessibleName("Assignee: Planner");
+    await expect(more).toBeEnabled();
+
+    const readPaths = [
+      "/api/v1/tasks",
+      "/api/v1/projects",
+      `/api/v1/projects/${team.key}/members`,
+      "/api/v1/actors",
+    ];
+    const reads = new Set<string>();
+    let held = false;
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) => readPaths.includes(url.pathname),
+      async (route) => {
+        if (held && route.request().method() === "GET") {
+          reads.add(new URL(route.request().url()).pathname);
+          await release.promise;
+        }
+        await route.fallback();
+      },
+    );
+
+    await page.route("**/api/v1/tasks", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, context);
+      expect(response.status()).toBe(201);
+      await api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: agent.id },
+      });
+      held = true;
+      await route.fulfill({ response });
     });
-    await route.fulfill({ response });
+    await title.fill("Repair the tools");
+    await more.click();
+    try {
+      await expect.poll(() => [...reads].sort()).toEqual([...readPaths].sort());
+      await expect(
+        dialog.getByRole("status").filter({ hasText: "Created " }),
+      ).toHaveText(`Created ${team.key}-2. Enter the next task title.`);
+      await expect(title).toBeFocused();
+      await page.keyboard.type("Count the tools");
+      await expect(title).toHaveValue("Count the tools");
+      await expect(more).toBeDisabled();
+      await page.keyboard.press("Control+Shift+Enter");
+      await expect(
+        dialog.getByText(/Your task will be created when they finish/),
+      ).toBeVisible();
+    } finally {
+      held = false;
+      release.resolve();
+    }
+    await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+    await expect(assignee).toHaveAccessibleDescription(
+      "Choose another assignee or No assignee.",
+    );
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Count the tools");
+    await page.unroute("**/api/v1/tasks");
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(assignee).toBeFocused();
+    await expect(title).toHaveValue("Count the tools");
+    await chooseFromChip(assignee, "No assignee");
+    await more.click();
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-3. Enter the next task title.`);
+
+    await page.route("**/api/v1/tasks", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, context);
+      expect(response.status()).toBe(201);
+      await api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: reader.user.id },
+      });
+      await route.fulfill({ response });
+    });
+    await title.fill("Return the tools");
+    await more.click();
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-4. Enter the next task title.`);
+    await expect(teamField).toHaveValue("");
+    await expect(teamField).toHaveAccessibleDescription("Choose a team again.");
   });
-  await title.fill("Return the tools");
-  await more.click();
-  await expect(dialog.getByRole("status")).toHaveText(
-    `Created ${team.key}-4. Enter the next task title.`,
-  );
-  await expect(teamField).toHaveValue("");
-  await expect(teamField).toHaveAccessibleDescription("Choose a team again.");
 });
 
 test("Create more fits a narrow board dialog, resets its fields, and only keeps an edited draft", async ({
@@ -1240,9 +1295,9 @@ test("Create more fits a narrow board dialog, resets its fields, and only keeps 
   await expect(more).toBeInViewport({ ratio: 1 });
   await expectNoHorizontalScroll(page);
   await more.click();
-  await expect(dialog.getByRole("status")).toHaveText(
-    `Created ${team.key}-1. Enter the next task title.`,
-  );
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Created " }),
+  ).toHaveText(`Created ${team.key}-1. Enter the next task title.`);
   await expect(description).toBeEmpty();
   await expect(priority).not.toHaveAccessibleName("Priority: High");
   await expect(status).toHaveAccessibleName(/^Status: Default/);

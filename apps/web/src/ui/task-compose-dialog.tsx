@@ -100,7 +100,7 @@ function openingDraft(
   const kept = keptComposeDraft(userId);
   const isKept = kept !== emptyDraft;
   const last = isKept ? kept.projectId : lastTeam(userId);
-  const wanted = context?.projectId ?? last;
+  const wanted = isKept ? last : (context?.projectId ?? last);
   const project =
     projects.find(({ id }) => id === wanted) ??
     projects.find((a) => !isKept && a.myRole && a.visibility === "public");
@@ -139,6 +139,7 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const draft = { ...ownDraft, ...ownDraft.start };
+  if (context?.projectId !== ownDraft.projectId) context = null;
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
   const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
@@ -148,6 +149,7 @@ export function TaskComposeDialog({
   const [partDate, setPartDate] = useState(false);
   const [queued, setQueued] = useState<SubmitEvent | null>(null);
   const [created, setCreated] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const retry = useRef<{ body: string; key: string }>(null);
   const projectFieldId = useId();
   const loadingMessageId = useId();
@@ -185,7 +187,8 @@ export function TaskComposeDialog({
     members?.isSuccess === true &&
     !assigneeGroups.members.some(({ id }) => id === chosenAssigneeId);
   const checkingActors =
-    assigneeOutsideMembers && (actors.isPending || actors.isFetching);
+    refreshing ||
+    (assigneeOutsideMembers && (actors.isPending || actors.isFetching));
   const actorsFailed = assigneeOutsideMembers && actors.isError;
   const checkingAssignee =
     chosenAssigneeId !== null &&
@@ -219,6 +222,10 @@ export function TaskComposeDialog({
   }, [edited, ownDraft, session]);
 
   useLayoutEffect(() => {
+    if (created && draft.projectId && !project && sessionIsCurrent) {
+      setDraft((current) => inProject(current, null));
+      setProblems({ projectId: "Choose a team again." });
+    }
     if (
       columnAssignee !== undefined ||
       !members?.isSuccess ||
@@ -240,6 +247,8 @@ export function TaskComposeDialog({
     );
   }, [
     columnAssignee,
+    project,
+    sessionIsCurrent,
     created,
     members?.isSuccess,
     checkingAssignee,
@@ -329,31 +338,32 @@ export function TaskComposeDialog({
       if (!session?.isCurrent()) return;
       lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      if (!session.isCurrent()) return;
-      const [teams] = more
-        ? await Promise.all([
+      const tasks = queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      const refresh = more
+        ? Promise.all([
+            tasks,
             refreshTeams(),
             task.assigneeId && members?.refetch(),
             task.assigneeId && actors.refetch(),
           ])
-        : [];
+        : tasks;
+      if (!more) await refresh;
       if (!session.isCurrent()) return;
       retry.current = null;
       forgetComposeDraft();
       if (!more) return onCreated(task.identifier);
-      const team = teams?.isSuccess && projectById(teams.data, task.projectId);
       setEdited(false);
       setStartingStatusId(undefined);
       setColumnAssignee(undefined);
       setDraft({
         ...emptyDraft,
-        projectId: team ? team.id : null,
-        assigneeId: team ? task.assigneeId : null,
+        projectId: task.projectId,
+        assigneeId: task.assigneeId,
       });
-      if (!team) setProblems({ projectId: "Choose a team again." });
       setCreated(task.identifier);
       focusField("title");
+      setRefreshing(true);
+      void refresh.finally(() => setRefreshing(false));
     },
     onError: async (error, { body }) => {
       const refused = await discardRefusedOutcome(
@@ -382,6 +392,7 @@ export function TaskComposeDialog({
   const submissionPending =
     create.isPending ||
     checkingOutcomes ||
+    checkingActors ||
     checkingAssignee ||
     actorsFailed ||
     teamLabels?.isPending ||
@@ -398,6 +409,7 @@ export function TaskComposeDialog({
 
   const lookupFailed =
     actorsFailed ||
+    (!loadingTeamOptions && (!project || chosenAssigneeId !== assigneeId)) ||
     [members, statuses, outcomes, teamLabels].some((query) => query?.isError);
   useLayoutEffect(() => {
     if (!queued || (loadingTeamOptions && !lookupFailed)) return;
@@ -409,6 +421,7 @@ export function TaskComposeDialog({
     event.preventDefault();
     const sent = event.nativeEvent as SubmitEvent;
     if (create.isPending || !session?.isCurrent()) return;
+    if (refreshing) return setQueued(sent);
     const missing = missingFields({ ...draft, projectId: project?.id ?? null });
     if (problems.assigneeId === unavailableAssignee)
       missing.assigneeId = unavailableAssignee;
@@ -448,8 +461,7 @@ export function TaskComposeDialog({
         if (event.ctrlKey === event.metaKey || event.altKey) return;
         if (queued || event.repeat || event.defaultPrevented) return;
         if ((event.target as Element).closest(ownKeys)) return;
-        if (create.isPending || document.querySelector("[data-dragging]"))
-          return;
+        if (create.isPending) return;
         event.preventDefault();
         event.stopPropagation();
         const button = event.shiftKey ? moreButton.current : null;
