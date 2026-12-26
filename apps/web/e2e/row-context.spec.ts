@@ -65,20 +65,20 @@ async function seed() {
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: "Workshop plans", leadTeamId: team.id },
   });
-  const labels = await Promise.all(
-    ["Workshop maintenance", "Review schedule"].map((name) =>
-      api.request(createLabelRoute, {
-        body: { projectId: team.id, color: "#aa3300", name },
-      }),
-    ),
-  );
+  const label = await api.request(createLabelRoute, {
+    body: {
+      projectId: team.id,
+      color: "#aa3300",
+      name: "Workshop maintenance",
+    },
+  });
   const shown = await task(
     "Prepare supplies and coordinate the maintenance schedule for the workshop",
     {
       parentId: parent.id,
       outcomeId: outcome.id,
       assigneeId: reader.user.id,
-      labelIds: labels.map(({ id }) => id),
+      labelIds: [label.id],
       dueOn: new Date(Date.now() + 14 * day).toISOString().slice(0, 10),
     },
   );
@@ -127,7 +127,7 @@ const item = (page: Page, task: Task) =>
       has: page.getByRole("link", { name: task.identifier }),
     });
 
-for (const width of [390, 768, 1024, 1280])
+for (const width of [390, 768, 1024, 1280, 1920])
   test(`relationship details fit list rows and cards at ${width} px`, async ({
     page,
   }, testInfo) => {
@@ -160,11 +160,17 @@ for (const width of [390, 768, 1024, 1280])
         await progress.hover();
       }
       if (width === 390 && layout === "list") {
-        const titleBox = await link(page, shown).boundingBox();
+        const titleBox = await row.locator("[id$=title]").boundingBox();
         const progressBox = await progress.boundingBox();
         expect(progressBox?.y).toBeGreaterThan(titleBox?.y ?? Infinity);
       }
-      if (layout === "list" && (width === 1024 || width === 1280)) {
+      if (layout === "list" && width >= 1024) {
+        await expect(
+          row.getByText(`Parent ${parent.identifier}`, { exact: true }),
+        ).toBeInViewport({ ratio: 1 });
+        await expect(progress).toBeInViewport({ ratio: 1 });
+        const longTitle = await row.locator("[id$=title]").boundingBox();
+        expect(longTitle?.width).toBeGreaterThanOrEqual(152);
         const parentText = item(page, short).getByText(
           `Parent ${parent.identifier}`,
           { exact: true },
@@ -174,7 +180,7 @@ for (const width of [390, 768, 1024, 1280])
           item(page, short).getByTitle("1 of 1 sub-tasks done"),
         ).toBeInViewport({ ratio: 1 });
         const [titleBox, parentBox] = await Promise.all([
-          link(page, short).boundingBox(),
+          item(page, short).locator("[id$=title]").boundingBox(),
           parentText.boundingBox(),
         ]);
         expect(parentBox?.x).toBeGreaterThanOrEqual(
@@ -194,12 +200,32 @@ for (const width of [390, 768, 1024, 1280])
         expect(await columns(short)).toEqual(withoutParent);
       }
       await expectNoHorizontalScroll(page);
-      if (width === 390 || layout === "list") {
+      if (layout === "list" && width >= 1024) {
         await row.scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
         await page.screenshot({
           path: testInfo.outputPath(`${layout}-${width}.png`),
         });
+      }
+      if (width === 1920) {
+        const ratio = progress.getByText("2/4", { exact: true });
+        const path = `/tasks/${shown.identifier}`;
+        for (const click of [
+          { button: "middle" },
+          { modifiers: ["Control"] },
+        ] as const) {
+          const opened = page.context().waitForEvent("page");
+          await ratio.click(
+            "button" in click
+              ? { button: click.button }
+              : { modifiers: [...click.modifiers] },
+          );
+          const tab = await opened;
+          await expect(tab).toHaveURL(path);
+          await tab.close();
+        }
+        await ratio.click();
+        await expect(page).toHaveURL(path);
       }
     }
   });

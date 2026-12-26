@@ -4,17 +4,6 @@ export const offlineTaskLimit = 50;
 
 export const liveOnlyHeader = "resolay-live-only";
 
-export function previousTaskListAddress(url: string): string | undefined {
-  const address = new URL(url);
-  if (
-    address.pathname !== "/api/v1/tasks" ||
-    address.searchParams.get("rowContext") !== "true"
-  )
-    return;
-  address.searchParams.delete("rowContext");
-  return address.href;
-}
-
 export type OfflineRule =
   | { kind: "owner" }
   | { kind: "public" }

@@ -524,12 +524,12 @@ function rowContext(
   return (
     <span
       id={id}
-      className={`flex min-w-0 gap-2 whitespace-nowrap text-xs text-ink-muted ${inRow ? "w-full max-md:order-1 md:@max-[44rem]/rows:sr-only md:@min-[44rem]/rows:contents" : "flex-wrap"}`}
+      className={`flex h-4 min-w-0 max-w-full shrink-0 flex-wrap content-start gap-2 overflow-hidden whitespace-nowrap text-xs text-ink-muted ${inRow ? "max-md:absolute max-md:inset-x-2 max-md:left-5 max-md:bottom-1 md:@max-[44rem]/rows:sr-only md:@min-[44rem]/rows:flex-row-reverse md:@min-[44rem]/rows:justify-end md:@min-[44rem]/rows:before:order-first md:@min-[44rem]/rows:before:h-4 md:@min-[44rem]/rows:before:w-px md:@min-[44rem]/rows:before:shrink-0 md:@min-[44rem]/rows:before:-mr-2 md:@min-[44rem]/rows:before:content-['']" : "absolute inset-x-2.5 bottom-2.5"}`}
     >
       {parent && <span className="shrink-0">Parent {parent}</span>}
       {fields.fieldSubTasks && total > 0 && (
         <span
-          className="flex shrink-0 items-center gap-0.5 pointer-fine:relative pointer-fine:z-10"
+          className={`flex shrink-0 items-center gap-0.5 pointer-fine:relative pointer-fine:z-10 ${inRow ? "md:@min-[44rem]/rows:-order-1" : ""}`}
           title={words}
         >
           <MenuIcon />
@@ -588,7 +588,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
   const size = inRow
-    ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64 lg:@min-[40rem]/rows:min-w-13"
+    ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64"
     : "min-w-12";
   const names = inRow
     ? "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
@@ -600,7 +600,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
       </span>
       <span
         aria-hidden
-        className={`flex gap-1 ${inRow ? "@max-[3rem]:hidden md:justify-end" : ""}`}
+        className={`flex gap-1 ${inRow ? `md:justify-end ${row.task.labelIds.length === 1 ? "@max-[0.5rem]:hidden" : "@max-[3rem]:hidden"}` : ""}`}
       >
         {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
@@ -636,7 +636,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -667,29 +667,25 @@ function TaskRow(item: ItemProps) {
         {task.identifier}
       </span>
       <StatusPicker id={ids.status} row={row} write={write} />
-      <div
-        className={`contents ${context ? `${titleWidth} md:@min-[44rem]/rows:flex md:@min-[44rem]/rows:grow md:@min-[44rem]/rows:basis-60 md:@min-[44rem]/rows:h-5 md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:content-start md:@min-[44rem]/rows:items-center md:@min-[44rem]/rows:gap-x-2 md:@min-[44rem]/rows:gap-y-5 md:@min-[44rem]/rows:overflow-hidden` : ""}`}
+      <Link
+        to="/tasks/$identifier"
+        params={{ identifier: task.identifier }}
+        data-row={task.id}
+        data-moved-by-key={write.movedByKey(task) || undefined}
+        aria-labelledby={`${ids.identifier} ${ids.title}`}
+        aria-describedby={describedBy(ids, row, presentation)}
+        onClick={openOrSelect(item)}
+        onKeyDown={item.peek.onRowKey(task.id)}
+        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
-        <Link
-          to="/tasks/$identifier"
-          params={{ identifier: task.identifier }}
-          data-row={task.id}
-          data-moved-by-key={write.movedByKey(task) || undefined}
-          aria-labelledby={`${ids.identifier} ${ids.title}`}
-          aria-describedby={describedBy(ids, row, presentation)}
-          onClick={openOrSelect(item)}
-          onKeyDown={item.peek.onRowKey(task.id)}
-          className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${context ? "md:@min-[44rem]/rows:flex-none md:@min-[44rem]/rows:min-w-0 md:@min-[44rem]/rows:max-w-full" : ""} md:grow md:shrink md:basis-60 ${stretchedLink}`}
+        <span
+          id={ids.title}
+          className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
         >
-          <span
-            id={ids.title}
-            className={`min-w-0 flex-1 truncate ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
-          >
-            {task.title}
-          </span>
-        </Link>
+          {task.title}
+        </span>
         {context}
-      </div>
+      </Link>
       <PeekButton
         task={task}
         peek={item.peek}
@@ -727,6 +723,7 @@ function TaskCard(
   const selected = selection.ids?.has(row.task.id);
   const { task } = row;
   const ids = useRowIds();
+  const context = rowContext(ids.context, props);
   return (
     <li
       draggable={write.available}
@@ -745,7 +742,7 @@ function TaskCard(
         onDrag(true);
       }}
       onDragEnd={() => onDrag(false)}
-      className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40 data-selected:border-focus data-selected:bg-tint"
+      className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40 data-selected:border-focus data-selected:bg-tint ${context ? "pb-8" : ""}`}
     >
       <span id={ids.selected} hidden>
         {selected && "Selected"}
@@ -774,6 +771,7 @@ function TaskCard(
         <span id={ids.title} className="line-clamp-2">
           {task.title}
         </span>
+        {context}
       </Link>
       {taskLabels(ids.labels, props)}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -791,7 +789,6 @@ function TaskCard(
           <StatusTime id={ids.since} row={row} className="max-md:ml-auto" />
         )}
       </div>
-      {rowContext(ids.context, props)}
     </li>
   );
 }

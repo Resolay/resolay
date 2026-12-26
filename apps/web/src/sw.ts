@@ -8,7 +8,6 @@ import {
   type OfflineRule,
   offlineRuleFor,
   openTask,
-  previousTaskListAddress,
   savedAnswerInTheSameSession,
   withoutPullRequestDetails,
   withoutSavedAnswerHeader,
@@ -213,7 +212,6 @@ async function networkFirst(
   const { request } = event;
   const startedIn = session;
   const deletionsAtStart = deletions;
-  const previous = previousTaskListAddress(request.url);
   const { response, savable } = await answerNetworkFirst(
     () => fetch(request),
     (reason) =>
@@ -221,11 +219,7 @@ async function networkFirst(
         lookUp: () =>
           afterPendingWrites(async () => {
             const cache = await openSavedAnswers();
-            if (personUnknown) return undefined;
-            return (
-              (await cache.match(request)) ??
-              (previous === undefined ? undefined : cache.match(previous))
-            );
+            return personUnknown ? undefined : cache.match(request);
           }),
         sessionChanged: () => startedIn !== session,
         reason,

@@ -473,7 +473,7 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
   }
 });
 
-test("My tasks keeps saved relationships offline and can open a list saved at the previous address", async ({
+test("My tasks keeps saved relationships offline", async ({
   page,
   context,
   browserName,
@@ -509,29 +509,6 @@ test("My tasks keeps saved relationships offline and can open a list saved at th
   await page.reload();
   await expect(offlineBanner(page)).toBeVisible();
   await expect(shown).toHaveAccessibleDescription(relationships);
-
-  const legacy = await page.evaluate(async () => {
-    const cache = await caches.open("resolay-api-2");
-    let lists = 0;
-    for (const request of await cache.keys()) {
-      const address = new URL(request.url);
-      if (address.searchParams.get("rowContext") !== "true") continue;
-      const response = await cache.match(request);
-      if (!response) continue;
-      const answer = await response.json();
-      for (const row of answer.data) delete row.parentIdentifier;
-      address.searchParams.delete("rowContext");
-      await cache.put(address.href, Response.json(answer));
-      await cache.delete(request);
-      lists += 1;
-    }
-    return lists;
-  });
-  expect(legacy).toBeGreaterThan(0);
-  await page.reload();
-  await expect(offlineBanner(page)).toBeVisible();
-  await expect(shown).toBeVisible();
-  await expect(shown).not.toHaveAccessibleDescription(/Parent |sub-tasks done/);
 });
 
 test("a recently opened task page opens offline with its comments", async ({
