@@ -680,13 +680,11 @@ export function activityQuery(
 export function timelineQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier, "timeline"],
-    queryFn: async ({ signal }) =>
-      (
-        await api.request(getTaskTimelineRoute, {
-          params: { ref: identifier },
-          signal,
-        })
-      ).data,
+    queryFn: ({ signal }) =>
+      api.request(getTaskTimelineRoute, {
+        params: { ref: identifier },
+        signal,
+      }),
   });
 }
 

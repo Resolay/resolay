@@ -305,6 +305,12 @@ Each page names the view and the version whose filter it used, as `"view": { "id
 
 A cursor continues only the list it came from: the same version of the same view, or a list without a view. With a `due` condition it also ends with the day in the view's time zone. Any other cursor returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. Two answers come before that check: `404 not-found` when you can no longer read the view or it was deleted, and `422 view-filter-unsupported` when the server does not know a condition of the filter.
 
+## Inbox
+
+`GET /api/v1/tasks/{ref}/timeline` returns `lastSeq`, the newest event sequence number read before the entries, so every event up to `lastSeq` is in `data`.
+
+`POST /api/v1/tasks/{ref}/notifications/read` (for people, requiring `tasks:write`) takes `{ "upToEventSeq": <number> }` and marks the caller's unread, unarchived, awake notifications on that task with an event sequence number up to `upToEventSeq` as read, except mentions by the agent currently holding the task. Snoozed notifications stay snoozed. Repeating the call with the same `upToEventSeq` changes nothing.
+
 ## Safe retries
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.

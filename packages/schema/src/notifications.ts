@@ -199,6 +199,16 @@ export const UpdateNotification = z
   .openapi("UpdateNotification");
 export type UpdateNotification = z.infer<typeof UpdateNotification>;
 
+export const ReadTaskNotifications = z
+  .object({
+    upToEventSeq: z.number().int().min(0).openapi({
+      description:
+        "The newest event sequence number the client has loaded for the task. Notifications with a higher sequence number stay unread.",
+    }),
+  })
+  .openapi("ReadTaskNotifications");
+export type ReadTaskNotifications = z.infer<typeof ReadTaskNotifications>;
+
 export const NotificationsUpTo = z
   .object({
     upToId: NotificationId.openapi({
@@ -372,6 +382,25 @@ export const readAllNotificationsRoute = createRoute({
     401: unauthenticatedResponse,
     403: humansOnlyResponse,
     404: upToNotFound,
+  },
+});
+
+export const readTaskNotificationsRoute = createRoute({
+  method: "post",
+  path: "/api/v1/tasks/{ref}/notifications/read",
+  operationId: "readTaskNotifications",
+  security: authenticated,
+  request: {
+    params: z.object({ ref: TaskRef }),
+    body: { required: true, ...json(ReadTaskNotifications) },
+  },
+  responses: {
+    ...readAllNotificationsRoute.responses,
+    204: {
+      description:
+        "Every unread notification of the caller on this task up to `upToEventSeq` that is not archived or snoozed is read, except mentions by the agent that currently holds the task. Repeating with the same `upToEventSeq` changes nothing.",
+    },
+    404: taskNotFound,
   },
 });
 

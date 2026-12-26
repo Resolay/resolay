@@ -1,6 +1,6 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { and, asc, gt, lte, max, sql } from "drizzle-orm";
-import type { Database, Transaction } from "../db/client.ts";
+import type { Database, Queryable, Transaction } from "../db/client.ts";
 import {
   archivedNow,
   readAnsweredMentions,
@@ -33,6 +33,9 @@ const inboxColumns = {
   pullRequestUrl: sql<
     string | null
   >`CASE WHEN ${event.type} = 'pull_request.updated' THEN ${event.data} -> 'object' ->> 'url' END`,
+  handoffCommentId: sql<
+    string | null
+  >`CASE WHEN ${event.type} = 'task.delegated' THEN ${event.data} -> 'handoff' ->> 'id' END`,
 };
 
 async function checksFailureState(
@@ -70,8 +73,8 @@ export async function fanOutNotifications(db: Database): Promise<number> {
   });
 }
 
-export async function newestEventSeq(tx: Transaction): Promise<number> {
-  const [newest] = await tx.select({ seq: max(event.seq) }).from(event);
+export async function newestEventSeq(db: Queryable): Promise<number> {
+  const [newest] = await db.select({ seq: max(event.seq) }).from(event);
   return newest?.seq ?? 0;
 }
 
@@ -136,7 +139,9 @@ export async function fanOutEventsAfter(
         commentId:
           row.subject.type === "comment"
             ? CommentId.parse(row.subject.id)
-            : null,
+            : row.handoffCommentId
+              ? CommentId.parse(row.handoffCommentId)
+              : null,
         actorId: row.actorKind === "system" ? null : ActorId.parse(row.actorId),
         pullRequestUrl: row.pullRequestUrl,
         pullRequestHeadSha: headSha,
