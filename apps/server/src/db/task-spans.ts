@@ -4,13 +4,13 @@ import { spansOf } from "../domain/task-spans.ts";
 import type { Caller } from "../http/caller.ts";
 import { type Database, readSnapshot } from "./client.ts";
 import { callerInSnapshot } from "./outcomes.ts";
-import { status, taskChange } from "./schema.ts";
-import { taskPage, visibleTo } from "./tasks.ts";
+import { status, task, taskChange } from "./schema.ts";
+import { readTasks, taskPage, visibleTo } from "./tasks.ts";
 
 export async function listTaskSpans(
   db: Database,
   caller: Caller,
-  { since, ...query }: TaskSpansQuery,
+  { since, ids: named, ...query }: TaskSpansQuery,
   now: Date,
 ) {
   const start = new Date(since);
@@ -23,10 +23,15 @@ export async function listTaskSpans(
   return db.transaction(async (tx) => {
     const current = await callerInSnapshot(tx, caller);
     if (!current) return { problem: "not-found" } as const;
-    const page = await taskPage(tx, current, query, now);
+    const page = named
+      ? {
+          data: await readTasks(tx, current, inArray(task.id, named)),
+          nextCursor: null,
+        }
+      : await taskPage(tx, current, query, now);
     if ("problem" in page) return page;
     const { changes, taskId, actorId, createdAt, id } = taskChange;
-    const ids = page.data.map((task) => task.id);
+    const ids = page.data.map((shown) => shown.id);
     const entries = await tx
       .select({ id, taskId, actorId, at: sql<string>`${createdAt}`, changes })
       .from(taskChange)
@@ -43,9 +48,9 @@ export async function listTaskSpans(
       .from(status)
       .where(visibleTo(current, status.projectId));
     const types = new Map(statuses.map((row) => [row.id, row.type]));
-    const data = page.data.map((task) => ({
-      taskId: task.id,
-      spans: spansOf(task, entriesOf.get(task.id) ?? [], types, start),
+    const data = page.data.map((shown) => ({
+      taskId: shown.id,
+      spans: spansOf(shown, entriesOf.get(shown.id) ?? [], types, start),
     }));
     return { ...page, data };
   }, readSnapshot);

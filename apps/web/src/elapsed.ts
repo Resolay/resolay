@@ -10,6 +10,11 @@ export function elapsed(milliseconds: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
+export function duration(milliseconds: number): string {
+  const shown = elapsed(milliseconds);
+  return shown === "now" ? "under 1 min" : shown;
+}
+
 export const millisecondsSince = (at: string) =>
   Math.max(Date.now() - Date.parse(at), 0);
 

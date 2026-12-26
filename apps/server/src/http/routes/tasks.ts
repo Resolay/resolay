@@ -149,6 +149,16 @@ export function registerTaskRoutes(
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
     const query = c.req.valid("query");
+    const others = query.ids
+      ? Object.keys(c.req.query()).filter((name) => !/^(ids|since)$/.test(name))
+      : [];
+    if (others.length > 0) {
+      const detail = "Leave this out when `ids` is given.";
+      const errors = others.map((name) => {
+        return { in: "query" as const, pointer: `/${name}`, detail };
+      });
+      return problem(c, "validation", { errors });
+    }
     const page = await listTaskSpans(db, auth.caller, query, now());
     if (!("problem" in page)) return c.json(page, 200);
     return page.problem === "validation"
