@@ -9,7 +9,6 @@ import {
   restoreNotificationRoute,
   type TaskId,
   type UpdateNotification,
-  type UpdateTask,
   updateNotificationRoute,
 } from "@resolay/schema";
 import {
@@ -49,7 +48,7 @@ import { currentSession, onSessionChange } from "../session-tabs.ts";
 import { focusPageHeading } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
-import { undoOf, type Written } from "../task-undo.ts";
+import { type UndoChange, undoOf, type Written } from "../task-undo.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
@@ -686,12 +685,12 @@ export function useInboxUndo(
       restored,
       show: (step: Undo) => setMessage({ step }),
       record: async (
-        change: UpdateTask,
+        change: UndoChange,
         sent: Promise<Written[]>,
         many = false,
       ) => {
         const step = undoOf(queryClient, change, sent);
-        const show = many || told;
+        const show = many || told || change === "labelIds" || "dueOn" in change;
         if (!step) return;
         steps.push(step);
         await step.settled;
