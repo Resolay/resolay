@@ -11,6 +11,7 @@ import {
   listTasksRoute,
   setProjectMemberRoute,
   type Task,
+  updateTaskRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
@@ -249,8 +250,9 @@ test("a refused sub-task is shown with the reason beside the next title, and is 
     }),
   );
   await shown.field.press("Enter");
-  await expect(shown.section.getByRole("alert")).toHaveText("Not allowed here");
-  await expect(shown.section).toContainText("Sharpen the shears");
+  await expect(shown.section.getByRole("alert")).toHaveText(
+    "Sharpen the shears: Not allowed here",
+  );
   await expect(shown.field).toHaveValue("");
   await shown.field.fill("Oil the shears");
   await shown.section.getByRole("button", { name: "Discard" }).click();
@@ -340,8 +342,8 @@ test("when the first of two sub-tasks is refused, the second is saved, and the f
   expect(await childrenOf(task)).toHaveLength(2);
 });
 
-for (const meanwhile of ["the parent changed", "the title is typed again"]) {
-  test(`a sub-task whose answer was lost shows its title, and sending it again adds it once, also when ${meanwhile}`, async ({
+for (const meanwhile of ["the parent changed", "an equal title was added"]) {
+  test(`a sub-task whose answer was lost shows its title, and a repeat adds nothing, also when ${meanwhile}`, async ({
     page,
   }) => {
     const { newTask, reader, childrenOf } = await team();
@@ -367,16 +369,66 @@ for (const meanwhile of ["the parent changed", "the title is typed again"]) {
       await expect(
         page.getByRole("button", { name: "Priority: High" }),
       ).toBeVisible();
-    } else await shown.field.fill("Sharpen the shears ");
+    } else {
+      await shown.field.fill("Sharpen the shears");
+      await shown.field.press("Enter");
+      await expect(shown.subtasks.getByRole("link")).toHaveCount(2);
+      await expect(shown.section.getByRole("alert")).toHaveCount(1);
+    }
+    const count = (await childrenOf(task)).length;
+    expect(count).toBe(meanwhile === "the parent changed" ? 1 : 2);
     const again = answered(page, "POST", /\/tasks$/);
-    if (meanwhile === "the parent changed") await shown.again.click();
-    else await shown.field.press("Enter");
+    await shown.again.click();
     expect((await again).headers()["idempotency-replayed"]).toBe("true");
-    await expect(shown.subtasks.getByRole("link")).toHaveCount(1);
+    await expect(shown.section.getByRole("alert")).toHaveCount(0);
+    await expect(shown.subtasks.getByRole("link")).toHaveCount(count);
     await expect(shown.field).toHaveValue("");
-    expect(await childrenOf(task)).toHaveLength(1);
+    expect(await childrenOf(task)).toHaveLength(count);
   });
 }
+
+test("a sub-task that waits takes the team and priority that its parent has when its turn comes", async ({
+  page,
+}) => {
+  const { api, newProject, project, newTask, reader, childrenOf } =
+    await team();
+  const target = await newProject("Target");
+  await api.request(setProjectMemberRoute, {
+    params: { key: target.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  const task = await newTask("Move the hives", { priority: 1 });
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  const created = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks", async (route) => {
+    const response = await route.fetch();
+    created.resolve();
+    await held.promise;
+    await route.fulfill({ response });
+  });
+  await shown.add.click();
+  for (const title of ["Smoke the hives", "Strap the hives"]) {
+    await page.keyboard.type(title);
+    await page.keyboard.press("Enter");
+  }
+  await created.promise;
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { projectId: target.id, priority: 3 },
+  });
+  held.resolve();
+  await expect(shown.subtasks.getByRole("link")).toHaveCount(2);
+  const [first, second] = await childrenOf(task);
+  expect(first).toMatchObject({ title: "Smoke the hives", priority: 1 });
+  expect(second).toMatchObject({
+    title: "Strap the hives",
+    projectId: target.id,
+    priority: 3,
+  });
+  expect(project.id).not.toBe(target.id);
+});
 
 test("a sub-task that is saved late leaves the next title that is being typed", async ({
   page,
@@ -424,7 +476,7 @@ test("a sub-task of a task in an archived project is refused once with its title
   await shown.field.fill("Sweep the barn");
   await shown.field.press("Enter");
   await expect(shown.section.getByRole("alert")).toHaveText(
-    "The project is archived",
+    "Sweep the barn: The project is archived",
   );
   await expect(shown.section).toContainText("Sweep the barn");
   await shown.again.click();

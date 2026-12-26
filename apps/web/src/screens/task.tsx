@@ -1041,7 +1041,7 @@ function Handoff(props: HandoffProps) {
 }
 
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
-  const write = useTaskWrite(props.task);
+  const write = useTaskWrite(props.task, undefined, false);
   const { data: me } = useSuspenseQuery(meQuery);
   const candidates = "candidates" in props ? props.candidates : null;
   const slot: DraftSlot = `${props.task.id}/${candidates ? "to" : "back"}`;

@@ -15,7 +15,13 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import {
+  api,
+  captureSession,
+  invalidateOutcomeProgress,
+  taskQuery,
+} from "../api.ts";
+import { problemMessage } from "../problem-message.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import { inTurn } from "../task-writes.ts";
@@ -23,7 +29,7 @@ import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
@@ -175,7 +181,7 @@ function TaskLink({ node }: { node: GraphNode }) {
   );
 }
 
-type Submission = { title: string; parent: TaskDetail; key: string };
+type Submission = { title: string; key: string; parent?: TaskDetail };
 type Sent = Mutation<unknown, Error, Submission>;
 
 function AddSubtask({ task }: { task: TaskDetail }) {
@@ -188,16 +194,19 @@ function AddSubtask({ task }: { task: TaskDetail }) {
   const create = useMutation({
     mutationKey,
     gcTime: Number.POSITIVE_INFINITY,
-    mutationFn: ({ title, parent, key }: Submission) => {
-      const { projectId, id: parentId, priority, outcomeId } = parent;
-      const me = captureSession(queryClient)?.userId;
-      const assigneeId = parent.assigneeId === me ? me : null;
-      const sub = { projectId, title, parentId, priority, outcomeId };
-      const headers = { "idempotency-key": key };
-      return inTurn(`${parentId}/sub-tasks`, () =>
-        api.request(createTaskRoute, { headers, body: { ...sub, assigneeId } }),
-      );
-    },
+    mutationFn: (sent: Submission) =>
+      inTurn(`${task.id}/sub-tasks`, async () => {
+        const now = { ...taskQuery(task.identifier), staleTime: 0 };
+        sent.parent ??= await queryClient.fetchQuery(now);
+        const { title, parent, key } = sent;
+        const { projectId, id: parentId, priority, outcomeId } = parent;
+        const me = captureSession(queryClient)?.userId;
+        const assigneeId = parent.assigneeId === me ? me : null;
+        const sub = { projectId, title, parentId, priority, outcomeId };
+        const headers = { "idempotency-key": key };
+        const body = { ...sub, assigneeId };
+        return api.request(createTaskRoute, { headers, body });
+      }),
     onMutate: () => captureSession(queryClient),
     onSuccess: ({ task: { outcomeId } }, _, session) => {
       if (!session?.isCurrent()) return;
@@ -216,7 +225,7 @@ function AddSubtask({ task }: { task: TaskDetail }) {
   const sendAgain = (mutation: Sent) => {
     const sent = mutation.state.variables as Submission;
     const archived = isProblem(mutation.state.error, "outcome-archived");
-    const parent = { ...sent.parent, outcomeId: null };
+    const parent = { ...(sent.parent ?? task), outcomeId: null };
     forget(mutation);
     create.mutate(archived ? { ...sent, parent, key: idempotencyKey() } : sent);
   };
@@ -229,10 +238,7 @@ function AddSubtask({ task }: { task: TaskDetail }) {
     if (title === "") return create.isPending ? undefined : close();
     flushSync(() => setDraft(""));
     field.current?.focus();
-    const same = unsaved.find((each) => each.state.variables?.title === title);
-    if (same) sendAgain(same);
-    else if (title)
-      create.mutate({ title, parent: task, key: idempotencyKey() });
+    if (title) create.mutate({ title, key: idempotencyKey() });
   };
   return (
     <div className="grid gap-2">
@@ -254,8 +260,10 @@ function AddSubtask({ task }: { task: TaskDetail }) {
       )}
       {unsaved.map((sent) => (
         <div key={sent.mutationId} className="wrap-anywhere *:m-1">
-          {sent.state.variables?.title}
-          <ErrorAlert error={sent.state.error} />
+          <FormAlert>
+            {sent.state.variables?.title}:{" "}
+            {sent.state.error && problemMessage(sent.state.error)}
+          </FormAlert>
           <Button onClick={() => sendAgain(sent)}>Add again</Button>
           <Button onClick={() => forget(sent)}>Discard</Button>
         </div>

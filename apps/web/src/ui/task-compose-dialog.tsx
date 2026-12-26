@@ -76,7 +76,16 @@ function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   );
 }
 
-const lastTeam = "resolay.last-team.";
+function lastTeam(userId: ActorId, used?: ProjectId): string | null {
+  const key = `resolay.last-team.${userId}`;
+  try {
+    if (used) localStorage.setItem(key, used);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function openingDraft(
   queryClient: QueryClient,
   userId: ActorId,
@@ -84,11 +93,12 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const wanted = context?.projectId ?? (hasContent(kept) && kept.projectId);
+  const typed = hasContent(kept);
+  const last = typed ? kept.projectId : lastTeam(userId);
+  const wanted = context?.projectId ?? last;
   const project =
     projects.find(({ id }) => id === wanted) ??
-    projects.find(({ id }) => id === localStorage.getItem(lastTeam + userId)) ??
-    projects.find((team) => team.myRole && team.visibility === "public");
+    projects.find((a) => !typed && a.myRole && a.visibility === "public");
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
@@ -272,7 +282,7 @@ export function TaskComposeDialog({
     },
     onSuccess: async ({ task }) => {
       if (!session?.isCurrent()) return;
-      localStorage.setItem(lastTeam + session.userId, task.projectId);
+      lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
@@ -438,7 +448,6 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               ) : (
                 <ProjectDescription
@@ -447,7 +456,6 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               )}
             </Suspense>
@@ -580,7 +588,6 @@ function ProjectDescription({
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
-  onSubmit: () => void;
 }) {
   return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
 }
@@ -590,10 +597,8 @@ function DescriptionEditor({
   draft,
   error,
   edit,
-  onSubmit,
 }: {
   mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
-  onSubmit: () => void;
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
@@ -601,7 +606,6 @@ function DescriptionEditor({
   return (
     <MarkdownField
       label="Description"
-      onSubmit={onSubmit}
       placeholder="Add description…"
       defaultValue={draft.description}
       mentions={mentions}

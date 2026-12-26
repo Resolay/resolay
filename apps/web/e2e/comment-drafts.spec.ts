@@ -236,6 +236,11 @@ test("a hand-off note closed with Escape or a click outside is there again for t
     }
     await route.fallback();
   });
+  const read = Promise.withResolvers<void>();
+  await page.route(/\/api\/v1\/tasks\/[^/]+(\/timeline)?\?/, async (route) => {
+    await read.promise;
+    await route.fallback();
+  });
   await dialog.getByLabel("Delegate").selectOption(teammate.user.id);
   await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
   await arrived.promise;
@@ -243,8 +248,10 @@ test("a hand-off note closed with Escape or a click outside is there again for t
   await expect(dialog).toHaveCount(0);
   held.resolve();
   await expect(page.getByRole("button", { name: "Hand back" })).toBeVisible();
-  await open(task.identifier);
+  await page.getByRole("button", { name: "Delegate to…" }).click();
   await expect(note).toHaveText("");
+  await page.keyboard.press("Escape");
+  read.resolve();
 
   await open(task.identifier, "Hand back");
   await note.click();

@@ -15,12 +15,14 @@ function onConnectivityChange(notify: () => void): () => void {
 
 export function resendWhenConnected(error: Error, send: () => void): Error {
   if (error.message !== offlineMessage) return error;
-  const stop = onConnectivityChange(() => {
+  const attempt = () => {
     if (connectivity.current() === "offline") return;
     stop();
+    clearTimeout(timer);
     send();
-  });
-  if (connectivity.current() !== "offline") setTimeout(send, 1000);
+  };
+  const stop = onConnectivityChange(attempt);
+  const timer = setTimeout(attempt, 1000);
   return new Error("Not saved yet. It is saved when you are back online.");
 }
 

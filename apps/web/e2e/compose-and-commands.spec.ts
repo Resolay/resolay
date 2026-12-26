@@ -315,6 +315,76 @@ test("away from a team, C focuses the title and preselects the first public team
   }
 });
 
+test("a typed draft whose team is gone opens without a team, and an empty one starts with a team", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const closed = await teamOf(api, "Closed", "private");
+  const orchard = await teamOf(api, "Orchard", "public");
+  const reader = await newReader(api, closed);
+  await join(api, orchard, reader);
+  const dialog = composer(page);
+  const team = dialog.getByRole("combobox", { name: "Team" });
+  try {
+    await signIn(page, reader.credentials);
+    await visit(page, "/my-tasks/assigned");
+    await page.keyboard.press("c");
+    await team.selectOption(closed.id);
+    await dialog.getByRole("textbox", { name: "Title" }).fill("Private plan");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await api.request(removeProjectMemberRoute, {
+      params: { key: closed.key, actorId: reader.user.id },
+    });
+    await expect(
+      page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: closed.name }),
+    ).toHaveCount(0, { timeout: 20_000 });
+    await page.keyboard.press("c");
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Private plan",
+    );
+    await expect(team).toHaveValue("");
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await page.keyboard.press("c");
+    await expect(team).toHaveValue(orchard.id);
+  } finally {
+    await api.request(updateProjectRoute, {
+      params: { key: orchard.key },
+      body: { visibility: "private" },
+    });
+  }
+});
+
+test("without a usable browser storage New task opens away from a team, and a created task closes it", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  await signIn(page, reader.credentials);
+  await page.addInitScript(`
+    for (const name of ["getItem", "setItem"]) {
+      const real = Storage.prototype[name];
+      Storage.prototype[name] = function (key, ...rest) {
+        if (key.startsWith("resolay.last-team.")) throw new DOMException("Refused");
+        return real.call(this, key, ...rest);
+      };
+    }
+  `);
+  await visit(page, "/inbox");
+  await page.keyboard.press("c");
+  const dialog = composer(page);
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Weed the beds");
+  await dialog.getByRole("combobox", { name: "Team" }).selectOption(garden.id);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Weed the beds" }),
+  ).toBeVisible();
+});
+
 test("Ctrl+Enter and Meta+Enter create the task from every field of New task, once, and not while an input method composes", async ({
   page,
 }) => {
@@ -359,7 +429,7 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
       await cdp.send("Input.insertText", { text: "課題" });
       await expect(field).toHaveText("課題");
     }
-    for (const init of ["Title", "Due date"].includes(name)
+    for (const init of ["Title", "Description", "Due date"].includes(name)
       ? [{ isComposing: true }, { keyCode: 229 }]
       : [])
       await field.dispatchEvent("keydown", {

@@ -189,7 +189,11 @@ export const inventory = {
       "loseAnswer",
       "sendAgain",
     ],
-    invariants: ["noSubTaskIsMadeTwice", "titlesAreSavedInTheOrderTyped"],
+    invariants: [
+      "noSubTaskIsMadeTwice",
+      "everyTypedTitleIsAccountedFor",
+      "titlesAreSavedInTheOrderTyped",
+    ],
   },
   visibility: {
     actions: [
@@ -1233,6 +1237,12 @@ export const checks = {
     "enterTitle sendNext reachServer(0) loseAnswer(0) sendAgain(0) sendNext reachServer(1)",
     valueIs("made", 0, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/sub-task-queue-drop-unsaved.tla.ts": mutant(
+    "sub-task-queue",
+    "everyTypedTitleIsAccountedFor",
+    "enterTitle sendNext loseAnswer(0)",
+    valueIs("typed", 1),
   ),
   "formal/mutants/sub-task-queue-no-wait.tla.ts": mutant(
     "sub-task-queue",

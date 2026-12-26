@@ -5,6 +5,7 @@ const mutation = {};
 const subTaskQueueOptions = {
   waitForAnswer: true,
   keepKey: true,
+  keepUnsaved: true,
   ...mutation,
 };
 
@@ -51,7 +52,7 @@ export const loseAnswer = (title: Title) => {
   const at = awaited.indexOf(title);
   if (at < 0) return;
   awaited.splice(at, 1);
-  failed.push(title);
+  if (subTaskQueueOptions.keepUnsaved) failed.push(title);
   everFailed[title] = true;
 };
 
@@ -65,6 +66,16 @@ export const sendAgain = (title: Title) => {
 export const noSubTaskIsMadeTwice = () =>
   made.every((task, at) =>
     made.every((other, index) => index === at || other.title !== task.title),
+  );
+
+export const everyTypedTitleIsAccountedFor = () =>
+  ([0, 1] as const).every(
+    (title) =>
+      title >= typed ||
+      queue.includes(title) ||
+      awaited.includes(title) ||
+      failed.includes(title) ||
+      made.some((task) => task.title === title),
   );
 
 export const titlesAreSavedInTheOrderTyped = () =>
