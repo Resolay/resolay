@@ -453,10 +453,12 @@ test("when the session ends during a change of many tasks, the ones that wait ar
   const tasks = await newTasks(8);
   await signIn(page, me.credentials);
   await openTeam(page, `/teams/${project.key}`, 8);
+  await page.route("**/api/v1/events?*", (route) => route.abort());
   await selectAll(page);
+  await page.keyboard.press("p");
+  await expect(page.getByRole("menu")).toBeVisible();
   await page.context().clearCookies();
   const sent = patchesOf(page);
-  await page.keyboard.press("p");
   await page.getByRole("menuitem", { name: "High" }).click();
   await expect(
     page.getByRole("dialog", { name: "Sign in again" }),
