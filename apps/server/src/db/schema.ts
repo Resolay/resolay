@@ -1218,6 +1218,11 @@ export const task = pgTable(
     number: integer().notNull(),
     title: text().notNull(),
     description: text().notNull().default(""),
+    searchText: text()
+      .notNull()
+      .generatedAlwaysAs(
+        sql`lower(normalize(title || ' ' || description, NFKC) collate pg_c_utf8)`,
+      ),
     statusId: uuid().notNull().$type<StatusId>(),
     priority: smallint().notNull().default(0),
     assigneeId: uuid()

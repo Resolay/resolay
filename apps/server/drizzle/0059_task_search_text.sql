@@ -1,0 +1,1 @@
+ALTER TABLE "task" ADD COLUMN "search_text" text GENERATED ALWAYS AS (lower(normalize(title || ' ' || description, NFKC) collate pg_c_utf8)) STORED NOT NULL;

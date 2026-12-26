@@ -1547,6 +1547,53 @@ describe("listing tasks", () => {
     }
   });
 
+  test("q matches katakana, voiced marks, Latin letters, and digits across half-width and full-width in both directions", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const tasks = [
+      ["cartFull", "カートの配送日時を確認", "売上１２３件"],
+      ["cartHalf", "ｶｰﾄの割引コード適用", "Order 123"],
+      ["voicedFull", "ガソリン代の精算", "ﾊﾟﾝフレット"],
+      ["voicedHalf", "ｶﾞｲﾄﾞﾗｲﾝの更新", "カ\u3099イド確認"],
+      ["latinFull", "ＡＢＣ株式会社への提案", "進捗１００％"],
+      ["latinHalf", "ABC API integration", "Reach 100%"],
+    ] as const;
+    const names = new Map<string, string>();
+    for (const [name, title, description] of tasks) {
+      const { identifier } = await newTask(workspace, as, {
+        projectId: eng.id,
+        title,
+        description,
+      });
+      names.set(identifier, name);
+    }
+    for (const [q, expected] of [
+      ["ｶｰﾄ", ["cartFull", "cartHalf"]],
+      ["カート", ["cartFull", "cartHalf"]],
+      ["ｶﾞ", ["voicedFull", "voicedHalf"]],
+      ["ガ", ["voicedFull", "voicedHalf"]],
+      ["カ\u3099", ["voicedFull", "voicedHalf"]],
+      ["ﾊﾟﾝ", ["voicedFull"]],
+      ["パン", ["voicedFull"]],
+      ["ＡＢＣ", ["latinFull", "latinHalf"]],
+      ["abc", ["latinFull", "latinHalf"]],
+      ["１２３", ["cartFull", "cartHalf"]],
+      ["123", ["cartFull", "cartHalf"]],
+      ["１００％", ["latinFull", "latinHalf"]],
+      ["％", ["latinFull", "latinHalf"]],
+      ["ＥＮＧ－１", ["cartFull"]],
+    ] as const) {
+      const found = await listed(workspace, as, `q=${encodeURIComponent(q)}`);
+      expect([q, found.map((id) => names.get(id)).sort()]).toEqual([
+        q,
+        [...expected].sort(),
+      ]);
+    }
+    expect(
+      await listed(workspace, as, `q=${encodeURIComponent("ｶｰﾄ")}`),
+    ).toEqual(await listed(workspace, as, `q=${encodeURIComponent("カート")}`));
+  });
+
   test("q keeps the other filters and the tasks that the caller may read, in every form", async () => {
     const { workspace, alice, bob, eng } = await teamWorkspace();
     const as = alice.credentials;
