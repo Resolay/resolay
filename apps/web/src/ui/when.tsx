@@ -1,3 +1,6 @@
+import { useSyncExternalStore } from "react";
+import { shortTime } from "../activity.ts";
+
 const timeFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
@@ -17,6 +20,29 @@ export function When({
   return (
     <time dateTime={at} className={`text-xs ${className}`}>
       {shownTime(at)}
+    </time>
+  );
+}
+
+function everyTenSeconds(renew: () => void) {
+  const timer = setInterval(renew, 10_000);
+  return () => clearInterval(timer);
+}
+
+export function ShortWhen({ at }: { at: string }) {
+  const time = () => shortTime(at, new Date());
+  const shown = useSyncExternalStore(everyTenSeconds, () => time().shown);
+  return (
+    <time
+      dateTime={at}
+      title={new Date(at).toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "long",
+      })}
+      className="shrink-0 text-ink-muted text-xs"
+    >
+      <span aria-hidden>{shown}</span>
+      <span className="sr-only">{time().spoken}</span>
     </time>
   );
 }

@@ -6,6 +6,7 @@ import {
   type TaskChanges,
 } from "@resolay/schema";
 import { pullRequestSentence } from "./changes.ts";
+import { calendarDay, shortDay } from "./due.ts";
 
 export const kindLabels: Record<ActivityKind, string> = {
   created: "Created",
@@ -166,10 +167,15 @@ export function groupByDay<Entry extends { at: string }>(
   return [...groups.values()];
 }
 
-export function relativeActivityTime(at: string, now: Date): string {
-  const minutes = Math.trunc((new Date(at).getTime() - now.getTime()) / 60_000);
-  if (Math.abs(minutes) < 60) return relativeTime.format(minutes, "minute");
+export function shortTime(at: string, now: Date) {
+  const age = Math.max(now.getTime() - Date.parse(at), 0);
+  const minutes = Math.trunc(age / 60_000);
   const hours = Math.trunc(minutes / 60);
-  if (Math.abs(hours) < 24) return relativeTime.format(hours, "hour");
-  return relativeTime.format(Math.trunc(hours / 24), "day");
+  const day = shortDay(calendarDay(new Date(at)), calendarDay(now));
+  if (hours >= 24) return { shown: day, spoken: day };
+  const spoken = hours
+    ? relativeTime.format(-hours, "hour")
+    : relativeTime.format(-minutes, "minute");
+  if (hours) return { shown: `${hours} h`, spoken };
+  return { shown: minutes ? `${minutes} min` : "now", spoken };
 }

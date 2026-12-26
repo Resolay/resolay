@@ -442,6 +442,183 @@ test("the Undo message leaves the focus alone, stays while its button has the fo
   await expect(row("Order the desks")).toBeFocused();
 });
 
+test("Ctrl+Z takes back the last archive or snooze and then the one before, and stays with the text in a field", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  const titles = ["Order the desks", "Order lamps", "Order chairs"];
+  for (const title of titles) await assign(title);
+  await untilInbox(
+    reader,
+    titles.toReversed().map((title) => ({ title, type: "taskAssignedToYou" })),
+  );
+
+  const row = await openInbox(page, reader);
+  const { links, oneHour, undo } = rowActions(page);
+  await row("Order chairs").focus();
+  await page.keyboard.press("Backspace");
+  await expect(row("Order lamps")).toBeFocused();
+  await page.keyboard.press("h");
+  await oneHour.click();
+  await expect(links).toHaveCount(1);
+  await expect(undo).toBeVisible();
+
+  await page.keyboard.press("h");
+  await page.getByLabel("Date and time").focus();
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Escape");
+  await expect(row("Order the desks")).toBeFocused();
+  await expect(links).toHaveCount(1);
+
+  await page.keyboard.press("Control+z");
+  await expect(row("Order lamps")).toBeFocused();
+  await expect(undo).toHaveCount(0);
+  await expect(links).toHaveCount(2);
+  await page.keyboard.press("Meta+z");
+  await expect(row("Order chairs")).toBeFocused();
+  await expect(links).toHaveCount(3);
+  await page.keyboard.press("Control+z");
+  await page.reload();
+  await expect(links).toHaveCount(3);
+});
+
+test("a refused Ctrl+Z says so, and the next one tries the same step again", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Order the desks");
+  await untilInbox(reader, [
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  const row = await openInbox(page, reader);
+  const { undo } = rowActions(page);
+  const restore = "**/api/v1/notifications/*/restore";
+  await page.route(restore, (route) => route.abort());
+  await row("Order the desks").focus();
+  await page.keyboard.press("Backspace");
+  await expect(undo).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await expect(row("Order the desks")).toHaveCount(0);
+  await page.unroute(restore);
+  await page.keyboard.press("Control+z");
+  await expect(row("Order the desks")).toBeFocused();
+});
+
+test("a row shows how long ago it came, renews it by itself, and holds the full time with its zone", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Order the desks");
+  await untilInbox(reader, [
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  const at = (await inboxOf(reader))[0]?.createdAt ?? "";
+  await page.clock.install({ time: new Date(at) });
+  const row = await openInbox(page, reader);
+  const time = row("Order the desks").locator("time");
+  await expect(time).toContainText("now");
+  await expect(time).toHaveAttribute("datetime", at);
+  await expect(time).toHaveAttribute(
+    "title",
+    /\d:\d\d:\d\d.* (UTC|GMT|[A-Z]+)/,
+  );
+  await page.context().setOffline(true);
+  await page.clock.fastForward("05:20");
+  await expect(time).toHaveText("5 min5 minutes ago");
+  await page.clock.fastForward("03:00:00");
+  await expect(time).toHaveText("3 h3 hours ago");
+});
+
+test("on a task opened from the Inbox, Backspace archives and H snoozes its notification, and each opens the next one of the tab", async ({
+  page,
+}) => {
+  const { reader, assign, commentOnTaskOfReader } = await setUp();
+  const desks = await assign("Order the desks");
+  const lamps = await assign("Order lamps");
+  await commentOnTaskOfReader("Paint the lobby");
+  const chairs = await assign("Order chairs");
+  await untilInbox(reader, [
+    { title: "Order chairs", type: "taskAssignedToYou" },
+    { title: "Paint the lobby", type: "taskNewComment" },
+    { title: "Order lamps", type: "taskAssignedToYou" },
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+
+  const row = await openInbox(page, reader);
+  const { links, oneHour } = rowActions(page);
+  const hint = page.getByText("Backspace archives this notification");
+  await row("Order chairs").focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/tasks/${chairs.identifier}`);
+  await expect(hint).toBeVisible();
+
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  await comment.click();
+  await page.keyboard.type("Oak");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("h");
+  await expect(comment).toHaveText("Oah");
+  await comment.blur();
+  await page.keyboard.press("Backspace");
+  await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
+  await expect(
+    page.getByRole("heading", { name: "Order lamps", level: 1 }),
+  ).toBeFocused();
+
+  await page.keyboard.press("h");
+  await oneHour.click();
+  await expect(page).toHaveURL(`/tasks/${desks.identifier}`);
+  await expect(
+    page.getByRole("heading", { name: "Order the desks", level: 1 }),
+  ).toBeFocused();
+  await expect(hint).toBeVisible();
+  await page.keyboard.press("Backspace");
+  await expect(page).toHaveURL("/inbox");
+  await expect(links).toHaveCount(0);
+  await untilInbox(reader, [
+    { title: "Paint the lobby", type: "taskNewComment" },
+    { title: "Order lamps", type: "taskAssignedToYou" },
+  ]);
+  await page.keyboard.press("Control+z");
+  await expect(row("Order the desks")).toBeFocused();
+
+  await page.goto(`/tasks/${desks.identifier}`);
+  await expect(comment).toBeVisible();
+  await expect(hint).toHaveCount(0);
+  await page.keyboard.press("Backspace");
+  await page.goto("/inbox");
+  await expect(row("Order the desks")).toBeVisible();
+});
+
+test("with single-key shortcuts off, a task opened from the Inbox names no keys and Backspace leaves its notification", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Order the desks");
+  await untilInbox(reader, [
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  await page.addInitScript(() =>
+    localStorage.setItem("resolay.single-key-shortcuts.off", "true"),
+  );
+  const row = await openInbox(page, reader);
+  await row("Order the desks").click();
+  await expect(
+    page.getByRole("heading", { name: "Order the desks", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("From your Inbox")).toHaveCount(0);
+  const archives: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/archive")) archives.push(request.url());
+  });
+  await page.keyboard.press("Backspace");
+  await page.goBack();
+  await page.reload();
+  await expect(row("Order the desks")).toBeVisible();
+  expect(archives).toEqual([]);
+});
+
 test("Alt+U marks every notification on the page read, and one that arrived after the page loaded stays unread", async ({
   page,
 }) => {
