@@ -352,13 +352,14 @@ for (const view of ["list", "board"]) {
     await signIn(page, reader.credentials);
     await page.goto(`/teams/${project.key}?view=${view}`);
     const row = page.getByRole("link", { name: task.identifier });
-    const description = `Priority: No priority Status: ${status}`;
+    const described = (pulls: string) =>
+      new RegExp(
+        `^Priority: No priority Status: ${status} ${pulls && `${pulls} `}In this status since [^.]+ Unassigned$`,
+      );
     await expect(
       page.getByRole("link", { name: other.task.identifier }),
-    ).toHaveAccessibleDescription(`${description} Unassigned`);
-    await expect(row).toHaveAccessibleDescription(
-      `${description} 1 pull request Unassigned`,
-    );
+    ).toHaveAccessibleDescription(described(""));
+    await expect(row).toHaveAccessibleDescription(described("1 pull request"));
     await api.request(updateTaskRoute, {
       params: { ref: task.identifier },
       body: {
@@ -366,13 +367,11 @@ for (const view of ["list", "board"]) {
       },
     });
     await page.reload();
-    await expect(row).toHaveAccessibleDescription(
-      `${description} 2 pull requests Unassigned`,
-    );
+    await expect(row).toHaveAccessibleDescription(described("2 pull requests"));
     await readAcmeWebFromGitHub(context);
     await page.reload();
     await expect(row).toHaveAccessibleDescription(
-      `${description} 2 pull requests, open Unassigned`,
+      described("2 pull requests, open"),
     );
   });
 }

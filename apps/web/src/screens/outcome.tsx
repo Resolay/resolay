@@ -47,6 +47,7 @@ import {
 import { composing } from "../shell-keys.ts";
 import {
   groupRows,
+  inDisplayOrder,
   localActivityDate,
   taskRows,
   withoutEmptyGroups,
@@ -312,7 +313,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       visibleIds.includes(task.projectId) &&
       (taskTeam === null || task.projectId === taskTeam),
   );
-  const rows = taskRows(visibleTasks, statuses, me.id).filter(
+  const ordered = inDisplayOrder(visibleTasks, display);
+  const rows = taskRows(ordered, statuses, me.id).filter(
     (row) =>
       display.showCompletedTasks === "all" ||
       (row.status?.type !== "completed" && row.status?.type !== "canceled"),
@@ -332,8 +334,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     display,
     saved: true,
     hasPersonal: false,
-    change: <Key extends keyof Display>(key: Key, value: Display[Key]) =>
-      setDisplay((current) => ({ ...current, [key]: value })),
+    change: (changes: Partial<Display>) =>
+      setDisplay((current) => ({ ...current, ...changes })),
     setAsDefault: () => {},
     resetToDefault: () => {},
   };
