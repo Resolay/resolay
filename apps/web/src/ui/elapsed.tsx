@@ -1,4 +1,9 @@
-import type { ActorId, StatusType, TimelineItem } from "@resolay/schema";
+import type {
+  ActorId,
+  StatusId,
+  StatusType,
+  TimelineItem,
+} from "@resolay/schema";
 import { useState, useSyncExternalStore } from "react";
 import type { Names } from "../changes.ts";
 import {
@@ -103,12 +108,19 @@ export function Total({ past, since }: Omit<StatusTotal, "statusId">) {
   return <span className="shrink-0 text-ink-muted">{shown}</span>;
 }
 
+export type StatusNames = Names & {
+  statusType: (id: StatusId) => StatusType | undefined;
+};
+
 export function TimeInStatus(props: {
   timeline: readonly TimelineItem[];
-  names: Names;
+  names: StatusNames;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const totals = statusTotals(props.timeline);
+  const { status, statusType } = props.names;
+  const totals = statusTotals(props.timeline, (id) =>
+    JSON.stringify([status(id), statusType(id)]),
+  );
   return (
     <DetailDisclosure
       label="Time in status"
@@ -119,7 +131,7 @@ export function TimeInStatus(props: {
         {totals.map((total) => (
           <li key={total.statusId} className="flex justify-between gap-2">
             <span className="min-w-0 wrap-anywhere first-letter:uppercase">
-              {props.names.status(total.statusId)}
+              {status(total.statusId)}
             </span>
             <Total {...total} />
           </li>

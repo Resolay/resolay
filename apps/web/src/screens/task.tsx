@@ -102,7 +102,12 @@ import {
   pickerTrigger,
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
-import { HolderTime, StatusTime, TimeInStatus } from "../ui/elapsed.tsx";
+import {
+  HolderTime,
+  type StatusNames,
+  StatusTime,
+  TimeInStatus,
+} from "../ui/elapsed.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
@@ -118,7 +123,7 @@ import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
-import { DueDate } from "../ui/task-views.tsx";
+import { DueDate, Holder } from "../ui/task-views.tsx";
 import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
@@ -189,7 +194,7 @@ function projectsOfHistory(
   return projects.filter((project) => ids.has(project.id));
 }
 
-function useNames(task: TaskDetail): Names {
+function useNames(task: TaskDetail): StatusNames {
   const actor = useActorNames();
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -216,9 +221,9 @@ function useNames(task: TaskDetail): Names {
   const labels = useSuspenseQueries({
     queries: homes.map(({ key }) => labelsQuery(key)),
   });
-  const statusNames = new Map(
+  const statusById = new Map(
     statuses.flatMap(({ data }) =>
-      data.map((each) => [each.id, each.name] as const),
+      data.map((each) => [each.id, each] as const),
     ),
   );
   const labelNames = new Map(
@@ -233,7 +238,8 @@ function useNames(task: TaskDetail): Names {
   );
   return {
     actor,
-    status: (id) => statusNames.get(id) ?? "a deleted status",
+    status: (id) => statusById.get(id)?.name ?? "a deleted status",
+    statusType: (id) => statusById.get(id)?.type,
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
     outcome: (id) => outcomeNames.get(id),
@@ -662,7 +668,19 @@ function Properties({
         </Menu>
       </Property>
       {underTitle &&
-        createPortal(<ErrorAlert error={above.error} />, underTitle)}
+        createPortal(
+          <>
+            {task.delegateId !== null && (
+              <span className="flex min-h-8 min-w-0 items-center px-2">
+                <Holder
+                  row={{ task, delegatedToMe: task.delegateId === me.id }}
+                />
+              </span>
+            )}
+            <ErrorAlert error={above.error} />
+          </>,
+          underTitle,
+        )}
       <Property label="Delegate">
         <div className="flex flex-wrap items-center gap-1">
           <span className="min-w-0 grow px-2 text-[13px] [overflow-wrap:anywhere]">
@@ -922,9 +940,11 @@ function useBranchCopy(task: TaskDetail) {
 
 type BranchCopy = ReturnType<typeof useBranchCopy>;
 
-function useArchive({ id, identifier, archivedAt }: TaskDetail) {
+function useArchive(task: TaskDetail) {
+  const { id, identifier, archivedAt } = task;
   const queryClient = useQueryClient();
-  const { mutate, error } = useMutation({
+  const notice = useContext(UndoNotice);
+  const { mutateAsync, error } = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: () =>
       inTurn(id, () =>
@@ -939,7 +959,14 @@ function useArchive({ id, identifier, archivedAt }: TaskDetail) {
     },
   });
   const label = archivedAt ? "Restore task" : "Archive task";
-  const command = { id: "archive", label, run: () => mutate() };
+  const run = () => {
+    const sent = mutateAsync().then(
+      (saved) => [{ before: task, saved }],
+      () => [],
+    );
+    if (!archivedAt) void notice?.record("archivedAt", sent);
+  };
+  const command = { id: "archive", label, run };
   usePageCommands(identifier, () => [command]);
   return { ...command, error };
 }
@@ -1884,6 +1911,11 @@ function ProgressRun({
             : `${comments.length} progress updates`}
         </span>
         <ShortWhen at={latest.createdAt} />
+        {latest.deletedAt === null && (
+          <span className="w-0 min-w-full truncate group-open:hidden">
+            {latest.body}
+          </span>
+        )}
       </summary>
       <ol className="mt-2 grid gap-2">
         {comments.map((comment) => (

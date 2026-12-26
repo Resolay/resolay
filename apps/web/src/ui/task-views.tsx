@@ -431,6 +431,18 @@ export function DueDate({
   );
 }
 
+export function BlockedSign() {
+  return (
+    <span
+      title="Blocked"
+      className="relative z-10 flex shrink-0 items-center text-danger"
+    >
+      <BlockedIcon />
+      <span className="sr-only">Blocked</span>
+    </span>
+  );
+}
+
 export function TaskPropertySummary({
   id,
   row: { task, status },
@@ -449,15 +461,7 @@ export function TaskPropertySummary({
           {status.name}
         </span>
       )}
-      {task.isBlocked ? (
-        <span
-          title="Blocked"
-          className="relative z-10 flex shrink-0 items-center text-danger"
-        >
-          <BlockedIcon />
-          <span className="sr-only">Blocked</span>
-        </span>
-      ) : null}
+      {task.isBlocked ? <BlockedSign /> : null}
       {task.dueOn === null ? null : (
         <DueDate dueOn={task.dueOn} status={status} timeZone={timeZone} />
       )}
@@ -480,15 +484,22 @@ export function TaskPropertySummary({
   );
 }
 
-function Holder({
+export function Holder({
   id,
   row: { task, delegatedToMe },
-  presentation: { fields, holder },
+  presentation: { fields, holder } = {
+    fields: { fieldAssignee: true },
+    holder: "name",
+  },
   inRow = false,
 }: {
-  id: string;
-  row: TaskRowData;
-  presentation: TaskPresentation;
+  id?: string;
+  row: Pick<TaskRowData, "delegatedToMe"> & {
+    task: Pick<Task, "holderId" | "delegateId">;
+  };
+  presentation?: Pick<TaskPresentation, "holder"> & {
+    fields: Pick<Display, "fieldAssignee">;
+  };
   inRow?: boolean;
 }) {
   const actorName = useActorNames();
@@ -497,7 +508,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "max-w-32"}`}
       >
         <ClippedName
           label={
@@ -574,7 +585,7 @@ function HeldTime({
   row,
   presentation: { fields, holder },
   inRow = false,
-}: Parameters<typeof Holder>[0]) {
+}: Pick<ItemProps, "row" | "presentation"> & { id: string; inRow?: boolean }) {
   if (!fields.fieldAssignee || !fields.fieldTimeWithHolder) return null;
   if (inRow && holder === "name" && heldSince(row) === null)
     return (

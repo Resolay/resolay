@@ -3,7 +3,9 @@ import {
   type GraphNode,
   type LabelId,
   type Project,
+  type Status,
   type TaskDetail,
+  type TaskId,
   type TaskRef,
   type UpdateTask,
 } from "@resolay/schema";
@@ -12,6 +14,8 @@ import {
   type Mutation,
   useMutation,
   useMutationState,
+  useQueries,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -19,6 +23,7 @@ import { Link } from "@tanstack/react-router";
 import {
   createContext,
   type KeyboardEvent,
+  type ReactNode,
   useContext,
   useRef,
   useState,
@@ -29,8 +34,13 @@ import {
   captureSession,
   invalidateOutcomeProgress,
   labelsQuery,
+  meQuery,
+  projectsQuery,
+  statusesQuery,
+  subTasksQuery,
 } from "../api.ts";
 import { connectivity } from "../connectivity.ts";
+import { projectKeysOf } from "../my-tasks.ts";
 import { problemMessage } from "../problem-message.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
@@ -43,6 +53,7 @@ import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { PropertyChip } from "../ui/task-compose-dialog.tsx";
+import { BlockedSign, Holder } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
 
@@ -151,6 +162,21 @@ export function TaskRelations({ task, project }: Shown) {
   );
 }
 
+function useSubTaskStatuses({ identifier }: TaskDetail, enabled: boolean) {
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { data: tasks = [] } = useQuery({
+    ...subTasksQuery(identifier),
+    enabled,
+  });
+  const statuses = useQueries({
+    queries: projectKeysOf(tasks, projects).map(statusesQuery),
+  }).flatMap(({ data }) => data ?? []);
+  return (id: TaskId) => {
+    const statusId = tasks.find((task) => task.id === id)?.statusId;
+    return statuses.find((status) => status.id === statusId);
+  };
+}
+
 function RelatedTasks({ task, label }: Listed) {
   const removal = relations[label][3];
   const { completed, canceled, ...open } = task.childCounts;
@@ -159,6 +185,8 @@ function RelatedTasks({ task, label }: Listed) {
   const editable = useOnline();
   const { mutate, error } = useTaskWrite(task);
   const nodes = related({ task, label });
+  const { data: me } = useSuspenseQuery(meQuery);
+  const statusOf = useSubTaskStatuses(task, !removal && nodes.length > 0);
   if (nodes.length === 0) return null;
   return (
     <div className="text-[13px]">
@@ -169,7 +197,19 @@ function RelatedTasks({ task, label }: Listed) {
       <ul aria-label={label}>
         {nodes.map((node) => (
           <li key={node.id} className="flex items-center gap-1">
-            <TaskLink node={node} />
+            <TaskLink node={node} status={statusOf(node.id)}>
+              {removal || isHiddenTask(node) ? null : (
+                <>
+                  {node.isBlocked && <BlockedSign />}
+                  <Holder
+                    row={{
+                      task: node,
+                      delegatedToMe: node.delegateId === me.id,
+                    }}
+                  />
+                </>
+              )}
+            </TaskLink>
             {removal && editable && !isHiddenTask(node) && (
               <Button
                 variant="ghost"
@@ -190,7 +230,15 @@ function RelatedTasks({ task, label }: Listed) {
   );
 }
 
-function TaskLink({ node }: { node: GraphNode }) {
+function TaskLink({
+  node,
+  status,
+  children,
+}: {
+  node: GraphNode;
+  status?: Status | undefined;
+  children?: ReactNode;
+}) {
   if (isHiddenTask(node))
     return <span className="px-2 py-1.5">A task you cannot see</span>;
   const { identifier, title, statusType: type, assigneeId } = node;
@@ -201,15 +249,17 @@ function TaskLink({ node }: { node: GraphNode }) {
       params={{ identifier }}
       className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-ink-muted wrap-anywhere hover:bg-hover"
     >
-      <StatusDot status={{ type, color: "var(--ink-muted)" }} />
-      <span className="sr-only">{finished ? "Finished" : "Open"}</span>{" "}
+      <StatusDot status={status ?? { type, color: "var(--ink-muted)" }} />
+      <span className="sr-only">
+        {status?.name ?? (finished ? "Finished" : "Open")}
+      </span>{" "}
       <span className="shrink-0 font-mono text-xs">{identifier}</span>{" "}
       <span
         className={`wrap-anywhere ${finished ? "line-through" : "font-medium text-ink"}`}
       >
         {title}
       </span>{" "}
-      {assigneeId && <ActorName id={assigneeId} />}
+      {children ?? (assigneeId && <ActorName id={assigneeId} />)}
     </Link>
   );
 }
