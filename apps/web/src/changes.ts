@@ -11,7 +11,7 @@ import { priorityOf } from "./ui/priority.tsx";
 
 export type Names = {
   actor: (id: ActorId, missing?: string) => string;
-  status: (id: StatusId) => string;
+  status: (id: StatusId, includeTeam?: boolean) => string;
   label: (id: LabelId) => string;
   task: (id: TaskId) => string | undefined;
   outcome: (id: OutcomeId) => string | undefined;

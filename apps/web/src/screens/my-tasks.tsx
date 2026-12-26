@@ -187,10 +187,12 @@ function MyTasksResults({
       statuses,
       activityDate: localActivityDate,
     });
+  const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
     myTasksViews[view].viewType === "myTasks"
-      ? waitingFirst(rows, me.id, grouped)
+      ? waitingFirst(rows, me.id, grouped, atWaiting)
       : grouped(rows),
+    atWaiting ? "waiting" : undefined,
   );
   if (groups.length === 0) {
     const { empty } = myTasksViews[view];

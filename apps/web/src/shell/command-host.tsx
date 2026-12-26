@@ -1,4 +1,4 @@
-import type { ProjectId } from "@resolay/schema";
+import { accountSecurityPath, type ProjectId } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import {
   Link,
@@ -312,7 +312,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       id,
       label: `Go to ${page}`,
       icon: <Chevron className="-rotate-90" />,
-      run: () => closeAndNavigate(() => navigate({ to })),
+      run: () => closeAndNavigate(() => navigate({ href: to })),
     });
     const last = ({ label }: CommandGroup) => Number(label === "Relations");
     const fromPage = mergedByLabel(
@@ -373,6 +373,32 @@ export function CommandHost({ children }: { children: ReactNode }) {
               ),
           })),
           goTo("settings", "Settings", "/settings/account/notifications"),
+        ],
+      },
+      {
+        label: "Find a page or setting",
+        searchOnly: true,
+        commands: [
+          ...["System", "Light", "Dark"].map((name) => ({
+            id: name,
+            label: `Appearance: ${name === "System" ? "Same as the system" : name}${document.documentElement.dataset.appearance === name.toLowerCase() ? " (current)" : ""}`,
+            keywords: "theme",
+            icon: <MenuIcon />,
+            run: () => {
+              localStorage.setItem("resolay.appearance", name.toLowerCase());
+              dispatchEvent(new StorageEvent("storage"));
+              close();
+            },
+          })),
+          ...projects.map(({ id, key, name }) =>
+            goTo(`team-views-${id}`, `Views of ${name}`, `/teams/${key}/views`),
+          ),
+          goTo("waiting", "Waiting for you", "/my-tasks/assigned#waiting"),
+          goTo("browse", "Browse teams", "/teams"),
+          goTo("prefs", "Preferences", "/settings/account/preferences"),
+          goTo("notify", "Notifications", "/settings/account/notifications"),
+          goTo("security", "Security & access", accountSecurityPath),
+          goTo("keys", "API keys", "/settings/account/api-keys"),
         ],
       },
       {

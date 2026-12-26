@@ -109,6 +109,8 @@ export function TimeInStatus(props: {
 }) {
   const [expanded, setExpanded] = useState(false);
   const totals = statusTotals(props.timeline);
+  const names = totals.map(({ statusId }) => props.names.status(statusId));
+  const repeated = names.filter((name, index) => names.indexOf(name) !== index);
   return (
     <DetailDisclosure
       label="Time in status"
@@ -116,10 +118,10 @@ export function TimeInStatus(props: {
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
     >
       <ul className="grid gap-1 text-[13px]">
-        {totals.map((total) => (
-          <li key={total.statusId} className="flex justify-between gap-2">
+        {totals.map(({ statusId, ...total }, i) => (
+          <li key={statusId} className="flex justify-between gap-2">
             <span className="min-w-0 wrap-anywhere first-letter:uppercase">
-              {props.names.status(total.statusId)}
+              {props.names.status(statusId, repeated.includes(names[i] ?? ""))}
             </span>
             <Total {...total} />
           </li>

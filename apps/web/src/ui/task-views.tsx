@@ -993,6 +993,7 @@ export function TaskList({
           <div key={group.key}>{rowsOf(group)}</div>
         ) : (
           <section key={group.key} aria-label={headingLabel(group.heading)}>
+            {group.key === "waiting" && <span id="waiting" />}
             <GroupTitle
               heading={group.heading}
               count={group.count ?? group.rows.length}

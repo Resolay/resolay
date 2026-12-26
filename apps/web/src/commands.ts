@@ -5,6 +5,7 @@ export type Command = {
   label: string;
   icon: ReactNode;
   shortcut?: string;
+  keywords?: string;
   run: () => void;
 };
 
@@ -12,6 +13,7 @@ export type CommandGroup = {
   label: string;
   commands: Command[];
   afterTasks?: boolean;
+  searchOnly?: boolean;
 };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -57,10 +59,12 @@ export function matchingCommands(
 ): CommandGroup[] {
   const words = wordsOf(query.toLowerCase());
   return groups
+    .filter(({ searchOnly }) => !searchOnly || words.length > 0)
     .map((group) => ({
       ...group,
       commands: group.commands.filter((command) => {
-        const label = command.label.toLowerCase();
+        const label =
+          `${command.label} ${command.keywords ?? ""}`.toLowerCase();
         return words.every((word) => label.includes(word));
       }),
     }))

@@ -216,9 +216,9 @@ function useNames(task: TaskDetail): Names {
   const labels = useSuspenseQueries({
     queries: homes.map(({ key }) => labelsQuery(key)),
   });
-  const statusNames = new Map(
+  const statusById = new Map(
     statuses.flatMap(({ data }) =>
-      data.map((each) => [each.id, each.name] as const),
+      data.map((each) => [each.id, each] as const),
     ),
   );
   const labelNames = new Map(
@@ -233,7 +233,12 @@ function useNames(task: TaskDetail): Names {
   );
   return {
     actor,
-    status: (id) => statusNames.get(id) ?? "a deleted status",
+    status: (id, includeTeam) => {
+      const status = statusById.get(id);
+      if (!status) return "a deleted status";
+      const team = includeTeam && projectById(homes, status.projectId);
+      return team ? `${status.name} (${team.name})` : status.name;
+    },
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
     outcome: (id) => outcomeNames.get(id),
