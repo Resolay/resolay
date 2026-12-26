@@ -3,8 +3,12 @@ import {
   McpServer,
   type ToolCallback,
 } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  CallToolRequestSchema,
+  type CallToolResult,
+} from "@modelcontextprotocol/sdk/types.js";
+import {
+  BooleanQuery,
   CreateComment,
   CreateLabel,
   CreateLabelRequest,
@@ -22,6 +26,7 @@ import {
   getTaskRoute,
   getTeamRoute,
   getWorkspaceRoute,
+  IdempotencyKey,
   LabelScopeInput,
   listActorsRoute,
   listCommentsRoute,
@@ -84,16 +89,73 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   }
 }
 
-const noMatchingStatus: CallToolResult = {
-  content: [{ type: "text", text: "No status of the project matches." }],
+const textError = (text: string): CallToolResult => ({
+  content: [{ type: "text", text }],
   isError: true,
-};
+});
+const noMatchingStatus = textError("No status of the project matches.");
 
-function invalid(error: z.ZodError): CallToolResult {
-  return {
-    content: [{ type: "text", text: z.prettifyError(error) }],
-    isError: true,
+function hintFor(issue: z.core.$ZodIssue, tool?: string): string | undefined {
+  const f = typeof issue.path[0] === "string" ? issue.path[0] : "";
+  if (
+    f === "projectId" &&
+    issue.code === "invalid_type" &&
+    issue.message.includes("undefined")
+  )
+    return "To create a task, supply teamId or projectId (use list_teams to find a team ID).";
+  if (
+    /^(taskId|parent(Id)?|ancestor|(remove)?(Blocks|BlockedBy)|blocks|blockedBy)$/.test(
+      f,
+    ) ||
+    (f === "id" && (tool === "get_task" || tool === "save_task"))
+  )
+    return "A task ID is a UUID or an identifier such as ENG-42.";
+  if (/^status(Id)?$/.test(f))
+    return "Use list_task_statuses or get_task_status to find a status ID.";
+  if (
+    /^((assignee|delegate)(Id)?|holder|subscriber|creator)$/.test(f) ||
+    (f === "query" && tool === "get_user")
+  )
+    return "Use list_users to find a person or agent ID.";
+  if (/^label(Ids)?$/.test(f))
+    return "Use list_task_labels to find a label ID.";
+  if (/^((project|team|leadTeam)Id|teamIds)$/.test(f))
+    return "Use list_teams to find a team ID.";
+  return undefined;
+}
+
+function invalid(error: z.ZodError, tool?: string): CallToolResult {
+  const hints = [
+    ...new Set(error.issues.map((i) => hintFor(i, tool)).filter(Boolean)),
+  ];
+  return textError([z.prettifyError(error), ...hints].join("\n"));
+}
+
+const McpBoolean = z.union([z.boolean(), BooleanQuery]);
+
+function writeHeaders(idempotencyKey?: string, ifMatch?: number) {
+  const headers = {
+    ...(idempotencyKey !== undefined && { "idempotency-key": idempotencyKey }),
+    ...(ifMatch !== undefined && { "if-match": `"${ifMatch}"` }),
   };
+  return Object.keys(headers).length ? { headers } : {};
+}
+
+function withIgnoredWarning(
+  result: CallToolResult,
+  raw: Record<string, unknown>,
+  schema?: z.ZodObject,
+): CallToolResult {
+  const known = schema ? Object.keys(schema.shape) : [];
+  const ignored = Object.keys(raw).filter((k) => !known.includes(k));
+  if (!ignored.length || !result.structuredContent) return result;
+  const accepted = known.length
+    ? `Accepted arguments: ${known.join(", ")}.`
+    : "This tool takes no arguments.";
+  return resultOf({
+    warning: `Ignored unknown ${ignored.length === 1 ? "argument" : "arguments"}: ${ignored.join(", ")}. ${accepted}`,
+    ...result.structuredContent,
+  });
 }
 
 function flag(value: boolean | undefined): "true" | "false" | undefined {
@@ -150,6 +212,10 @@ export function createMcpServer(
   { readOnly = false }: { readOnly?: boolean } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
+  const registered = new Map<
+    string,
+    { schema: z.ZodObject | undefined; callback: (...a: unknown[]) => unknown }
+  >();
 
   function register<Input extends z.ZodObject | undefined = undefined>(
     name: ToolName,
@@ -157,6 +223,10 @@ export function createMcpServer(
     callback: ToolCallback<Input>,
   ): void {
     if (readOnly && writeToolScopes.has(name)) return;
+    registered.set(name, {
+      schema: definition.inputSchema,
+      callback: callback as (...a: unknown[]) => unknown,
+    });
     server.registerTool(name, definition, callback);
   }
 
@@ -187,7 +257,11 @@ export function createMcpServer(
     "list_tasks",
     {
       description: "List tasks that match the filters.",
-      inputSchema: TaskListInput,
+      inputSchema: TaskListInput.extend({
+        open: McpBoolean.optional(),
+        blocked: McpBoolean.optional(),
+        archived: McpBoolean.default(false),
+      }),
     },
     ({ open, blocked, archived, ...query }) =>
       answer(async () => {
@@ -207,22 +281,29 @@ export function createMcpServer(
     "save_task",
     {
       description:
-        "Create a task, or update the task named by `id`. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels.",
+        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
+          ifMatch: z.int().positive(),
+          idempotencyKey: IdempotencyKey,
           ...CreateTask.shape,
           teamId: CreateTask.shape.projectId,
           ...UpdateTask.shape,
         })
         .partial(),
     },
-    ({ id, ...fields }) => {
+    ({ id, ifMatch, idempotencyKey, ...fields }) => {
       if (id === undefined) {
+        if (ifMatch !== undefined)
+          return textError(
+            "ifMatch is only valid when updating a task with id.",
+          );
         const body = CreateTaskRequest.safeParse(fields);
         if (!body.success) return invalid(body.error);
         return answer(async () => {
           const result = await client.request(createTaskRoute, {
+            ...writeHeaders(idempotencyKey),
             body: body.data,
           });
           return { ...result, task: withTeamId(result.task) };
@@ -233,6 +314,7 @@ export function createMcpServer(
       return answer(async () => {
         const result = await client.request(updateTaskRoute, {
           params: { ref: id },
+          ...writeHeaders(idempotencyKey, ifMatch),
           body: body.data,
         });
         return { ...result, task: withTeamId(result.task) };
@@ -259,7 +341,7 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, or edit the comment named by `id`.",
+        "Post a comment on a task, or edit the comment named by `id`. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
@@ -267,16 +349,21 @@ export function createMcpServer(
           body: NewComment.shape.body,
           type: NewComment.shape.type.unwrap(),
           parentId: NewComment.shape.parentId.unwrap(),
+          idempotencyKey: IdempotencyKey,
         })
         .partial(),
     },
-    ({ id, ...fields }) => {
+    ({ id, idempotencyKey, ...fields }) => {
       if (id === undefined) {
         const comment = NewComment.safeParse(fields);
         if (!comment.success) return invalid(comment.error);
         const { taskId, ...body } = comment.data;
         return answer(() =>
-          client.request(createCommentRoute, { params: { ref: taskId }, body }),
+          client.request(createCommentRoute, {
+            params: { ref: taskId },
+            ...writeHeaders(idempotencyKey),
+            body,
+          }),
         );
       }
       const body = UpdateComment.safeParse(fields);
@@ -597,6 +684,30 @@ export function createMcpServer(
         });
         return { ...notice, task: withTeamId(notice.task) };
       }),
+  );
+
+  server.server.setRequestHandler(
+    CallToolRequestSchema,
+    async ({ params: { name, arguments: raw = {} } }, extra) => {
+      const tool = registered.get(name);
+      if (!tool) return textError(`Tool ${name} not found`);
+      const checked = tool.schema
+        ? await tool.schema.safeParseAsync(raw)
+        : undefined;
+      if (checked && !checked.success) return invalid(checked.error, name);
+      try {
+        const result = (await (checked
+          ? tool.callback(checked.data, extra)
+          : tool.callback(extra))) as CallToolResult;
+        return !writeToolScopes.has(name) && !result.isError
+          ? withIgnoredWarning(result, raw, tool.schema)
+          : result;
+      } catch (error) {
+        return textError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    },
   );
 
   return server;

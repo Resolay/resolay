@@ -379,10 +379,17 @@
             ]
           },
           "open": {
-            "type": "string",
-            "enum": [
-              "true",
-              "false"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
             ]
           },
           "assignee": {
@@ -512,10 +519,17 @@
             ]
           },
           "blocked": {
-            "type": "string",
-            "enum": [
-              "true",
-              "false"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
             ]
           },
           "pullRequest": {
@@ -546,10 +560,17 @@
             "maxLength": 200
           },
           "archived": {
-            "type": "string",
-            "enum": [
-              "true",
-              "false"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
             ]
           },
           "sort": {
@@ -691,6 +712,11 @@
                 "type": "null"
               }
             ]
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#",
@@ -818,6 +844,16 @@
                 "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$"
               }
             ]
+          },
+          "ifMatch": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
           },
           "projectId": {
             "type": "string",
