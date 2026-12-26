@@ -564,7 +564,7 @@ const noteInput = ({ type }: Event) => {
   told = type !== "pointerdown";
 };
 for (const type of ["keydown", "drop", "pointerdown"])
-  addEventListener(type, noteInput, true);
+  globalThis.addEventListener?.(type, noteInput, true);
 
 export function useInboxUndo(
   message: CommandNotice | null,
