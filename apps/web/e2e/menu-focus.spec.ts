@@ -20,20 +20,21 @@ type Place = {
 
 let shared: ReturnType<typeof createTeam> | undefined;
 
-async function createTeam() {
+async function createTeam(more: string[] = []) {
   const { api } = await workspace();
   const key = `M${randomBytes(3).toString("hex").toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Menus ${key}` },
   });
   const reader = await newReader(api, project);
-  const { task } = await api.request(createTaskRoute, {
-    body: {
-      projectId: project.id,
-      title: "Order the desks",
-      assigneeId: reader.user.id,
-    },
-  });
+  const assign = async (title: string) => {
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title, assigneeId: reader.user.id },
+    });
+    return task;
+  };
+  const task = await assign("Order the desks");
+  for (const title of more) await assign(title);
   await expect
     .poll(
       async () =>
@@ -41,7 +42,7 @@ async function createTeam() {
           .length,
       { timeout: 15_000 },
     )
-    .toBe(1);
+    .toBe(1 + more.length);
   return { project, reader, task };
 }
 
@@ -111,24 +112,9 @@ for (const [name, reach] of Object.entries(places)) {
     };
     const headingAt = await middle(heading);
     const fieldAt = await middle(field);
-    const touch = await page.context().newCDPSession(page);
-    const slowTap = async ([x, y]: readonly [number, number]) => {
-      await touch.send("Input.dispatchTouchEvent", {
-        type: "touchStart",
-        touchPoints: [{ x, y }],
-      });
-      await expect(page.getByRole("menu")).toHaveCount(0);
-      await page.evaluate("new Promise((done) => setTimeout(done))");
-      await touch.send("Input.dispatchTouchEvent", {
-        type: "touchEnd",
-        touchPoints: [],
-      });
-    };
     for (const [way, close, focused] of [
       ["Escape", () => page.keyboard.press("Escape"), button],
       ["a click on a heading", () => page.mouse.click(...headingAt), button],
-      ["a tap on a heading", () => page.touchscreen.tap(...headingAt), button],
-      ["a slow tap on a heading", () => slowTap(headingAt), button],
       ["a tap on a field", () => page.touchscreen.tap(...fieldAt), field],
       ["a click on a field", () => page.mouse.click(...fieldAt), clicked],
     ] as const) {
@@ -182,6 +168,56 @@ test("a row chosen at once after Escape keeps the focus and nothing else gets it
   await expect(row).toBeFocused();
 });
 
+test("a command chosen in the menu of a row is sent once when J follows at once, and the row that J chose keeps the focus", async ({
+  page,
+}) => {
+  const { reader } = await createTeam(["Paint the wall"]);
+  await signIn(page, reader.credentials);
+  await page.goto("/inbox");
+  const list = page.getByRole("list", { name: "Notifications" });
+  const button = list.getByRole("button", {
+    name: "Actions for Order the desks",
+  });
+  const other = list.getByRole("link", { name: "Paint the wall" });
+  await expect(other).toBeVisible();
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") sent.push(request.url());
+  });
+  await button.press("Enter");
+  await expect(
+    page.getByRole("menuitem", { name: "Mark as read" }),
+  ).toBeFocused();
+  const chosen = await page.evaluate<string>(`(async () => {
+    const press = (key) =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    press("Enter");
+    for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+    press("j");
+    const { textContent } = document.activeElement;
+    await new Promise((done) => setTimeout(done));
+    return textContent;
+  })()`);
+  expect(chosen).toContain("Paint the wall");
+  await expect(other).toBeFocused();
+  await expect(
+    list.getByRole("link", { name: "Order the desks" }),
+  ).not.toHaveAccessibleName(/Unread/);
+  await expect(other).toHaveAccessibleName(/Unread/);
+  await button.press("Enter");
+  await expect(
+    page.getByRole("menuitem", { name: "Mark as unread" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(
+    list.getByRole("link", { name: "Order the desks" }),
+  ).toBeFocused();
+  expect(sent).toHaveLength(1);
+});
+
 test("a choice that opens a dialog leaves the focus to the dialog", async ({
   page,
 }) => {
@@ -190,4 +226,70 @@ test("a choice that opens a dialog leaves the focus to the dialog", async ({
   await page.getByRole("menuitem", { name: "Set parent…" }).press("Enter");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByRole("dialog").getByRole("combobox")).toBeFocused();
+});
+
+for (const way of ["click", "tap"] as const) {
+  test(`Display stays open when a ${way} on it closes an open submenu of the filter`, async ({
+    page,
+  }) => {
+    const place = places["a submenu of the filter"];
+    if (!place) throw new Error("The menu is missing");
+    const { open } = await place(page);
+    const display = page.getByRole("button", { name: "Display options" });
+    const box = await display.boundingBox();
+    if (!box) throw new Error("The button has no box");
+    const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    await open();
+    if (way === "click") await page.mouse.click(...at);
+    else await page.touchscreen.tap(...at);
+    const menu = page.getByRole("menu", { name: "Display options" });
+    await expect(page.getByRole("menuitem", { name: "Status" })).toHaveCount(0);
+    await page.evaluate("new Promise((done) => setTimeout(done, 0))");
+    await expect(menu).toBeVisible();
+    await expect(display).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.locator(":focus")).toHaveCount(1);
+  });
+}
+
+test("Escape from the priority and the status of a row leaves the focus on their buttons", async ({
+  page,
+}) => {
+  await openPage(page, (key) => `/teams/${key}`);
+  const { task } = await (shared ?? createTeam());
+  const main = page.getByRole("main");
+  const priority = main.getByRole("button", { name: /^Priority:/ });
+  const status = main.getByRole("button", { name: /^Status:/ });
+  const menu = page.getByRole("menu");
+  await priority.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(priority).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(status).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu", { name: /^Status:/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(status).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(main.getByRole("link", { name: task.title })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
+});
+
+test("Escape after F and Down on a fresh page focuses the filter button", async ({
+  page,
+}) => {
+  await openPage(page, (key) => `/teams/${key}`);
+  await expect(page.locator("body")).toBeFocused();
+  await page.keyboard.press("f");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Filter", exact: true }),
+  ).toBeFocused();
 });

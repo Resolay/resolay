@@ -146,8 +146,10 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         onCloseAutoFocus={(event) => {
           const back = place.current;
           place.current = null;
+          if (event.defaultPrevented) return;
           if (back?.at !== location.href || !back.from.isConnected) return;
           event.preventDefault();
+          if (back.from === document.body) focusFilterButton();
           back.from.focus({ preventScroll: true });
           scrollTo(0, back.y);
         }}
