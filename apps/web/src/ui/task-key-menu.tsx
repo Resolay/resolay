@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   actorsQuery,
   labelsQuery,
@@ -72,6 +72,18 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const resized = new ResizeObserver(([entry]) => {
+      const row = document.activeElement
+        ?.closest("li")
+        ?.getBoundingClientRect();
+      const over = entry?.target.getBoundingClientRect();
+      if (row && over && row.top < over.bottom && row.bottom > over.top)
+        scrollBy(0, row.bottom - over.top + 4);
+    });
+    if (bar.current) resized.observe(bar.current);
+    return () => resized.disconnect();
+  }, []);
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const count = selection.rows.length;

@@ -29,6 +29,7 @@ import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
+import { currentSession } from "../session-tabs.ts";
 import { focusPageHeading } from "../shell/command-host.tsx";
 import type {
   CardDrop,
@@ -37,7 +38,7 @@ import type {
   TaskRowData,
 } from "../task-list.ts";
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
-import { inTurn } from "../task-writes.ts";
+import { inTurn, withASlot } from "../task-writes.ts";
 import { ActorName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
@@ -125,18 +126,22 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
   });
 }
 
-async function send(seen: ListedTask, body: TaskChange): Promise<Task> {
+async function send(
+  seen: ListedTask,
+  body: UpdateTask | "archive",
+): Promise<Task> {
   if (body === "archive")
     return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
-  const fields = typeof body === "function" ? body(seen) : body;
-  return (await saveChange(seen, fields)).task;
+  return (await saveChange(seen, body)).task;
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const available = useOnline();
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
-  const written = useRef(new Map<string, Task>());
+  const written = useRef(
+    new Map<string, Partial<Task> & { version: number }>(),
+  );
   const followingFocus = useRef<MutationObserver | null>(null);
   const followFocus = (task: ListedTask) => {
     followingFocus.current?.disconnect();
@@ -144,34 +149,36 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   };
   const change = async (tasks: ListedTask[], body: TaskChange) => {
     const session = captureSession(queryClient);
-    const waiting = [...tasks];
+    const signedIn = currentSession();
     const changed = new Set<string>();
     const reasons = new Set<string>();
     setProblem(null);
-    const sendNext = async (): Promise<void> => {
-      const task = waiting.shift();
-      if (!task || !session?.isCurrent()) return;
-      try {
-        const saved = await inTurn(task.id, () => {
-          const own = written.current.get(task.id);
-          return send(
-            own && own.version > task.version ? { ...task, ...own } : task,
-            body,
-          );
-        });
-        written.current.set(task.id, saved);
-        changed.add(task.id);
-        showSavedTask(queryClient, saved, session, task);
-      } catch (error) {
-        reasons.add(
-          isProblem(error, "precondition-failed")
-            ? `${tasks.length === 1 ? task.identifier : "A task"} changed since the list loaded, so your change was not saved. The list now shows the latest.`
-            : problemMessage(error as Error),
-        );
-      }
-      return sendNext();
+    const sendOne = async (task: ListedTask) => {
+      if (signedIn.ended || !session?.isCurrent())
+        throw new Error("Your session ended before this change was sent.");
+      const last = written.current.get(task.id);
+      const own = last && last.version > task.version ? last : null;
+      if (!own) written.current.delete(task.id);
+      const seen = { ...task, ...own, version: task.version };
+      const now = typeof body === "function" ? body(seen) : body;
+      const fields = now === "archive" ? {} : now;
+      const saved = await send(seen, now);
+      const sent = Object.entries(saved).filter(([name]) => name in fields);
+      const kept = { ...own, ...Object.fromEntries(sent) };
+      written.current.set(task.id, { ...kept, version: saved.version });
+      changed.add(task.id);
+      showSavedTask(queryClient, saved, session, task);
     };
-    await Promise.all([sendNext(), sendNext(), sendNext(), sendNext()]);
+    const changeOne = (task: ListedTask) =>
+      inTurn(task.id, () => withASlot(() => sendOne(task))).catch(
+        (error: Error) =>
+          reasons.add(
+            isProblem(error, "precondition-failed")
+              ? `${tasks.length === 1 ? task.identifier : "A task"} changed since the list loaded, so your change was not saved. The list now shows the latest.`
+              : problemMessage(error),
+          ),
+      );
+    await Promise.all(tasks.map(changeOne));
     if (!session?.isCurrent()) return changed;
     const failed = tasks.filter(({ id }) => !changed.has(id));
     const names = failed.map(({ identifier }) => identifier).join(", ");
@@ -476,7 +483,7 @@ function TaskRow(item: ItemProps) {
           checked={selected}
           onCheckedChange={() => selection.toggle(task.id)}
           aria-label={`Select ${task.identifier}`}
-          className="absolute inset-y-0 left-0 z-10 grid w-5 place-items-center opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:opacity-100"
+          className="absolute top-1 left-0 z-10 grid h-6 w-5 place-items-center md:top-0 md:h-full opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:opacity-100"
         >
           <span className="grid size-3.5 place-items-center rounded border border-field-boundary bg-surface text-xs leading-none">
             <Checkbox.Indicator>✓</Checkbox.Indicator>
