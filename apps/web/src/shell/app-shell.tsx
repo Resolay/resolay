@@ -16,6 +16,7 @@ import {
   Outlet,
   type ParsedLocation,
   useMatch,
+  useNavigate,
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
@@ -53,6 +54,7 @@ import {
   MyTasksIcon,
   PrivateTeamIcon,
   TeamTile,
+  ViewsIcon,
 } from "../ui/icons.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
 import {
@@ -64,7 +66,28 @@ import {
   MenuTrigger,
 } from "../ui/menu.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
-import { CommandHost, useCommandHost } from "./command-host.tsx";
+import {
+  CommandHost,
+  useCommandHost,
+  whenNothingHasFocus,
+} from "./command-host.tsx";
+
+const skipProps = {
+  to: ".",
+  hash: "main",
+  activeOptions: { includeHash: true },
+  onClick: focusMain,
+  className:
+    "fixed top-2 left-2 z-50 rounded-md border border-line bg-surface px-3 py-1.5 text-[13px] font-medium text-ink shadow-md not-focus-visible:pointer-events-none not-focus-visible:sr-only",
+} as const;
+function focusMain(event: MouseEvent) {
+  event.preventDefault();
+  const main = document.getElementById("main");
+  if (!main) return;
+  main.tabIndex = -1;
+  main.onblur = () => main.removeAttribute("tabindex");
+  main.focus();
+}
 
 export function AppShell() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
@@ -84,6 +107,7 @@ export function AppShell() {
   const wide = useWideEnoughForTheSidebar();
   return (
     <CommandHost>
+      <Link {...skipProps}>Skip to main content</Link>
       <div className={wide ? "flex" : undefined}>
         {wide ? (
           <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
@@ -140,7 +164,7 @@ export function AppShell() {
         <div className={wide ? "min-w-0 flex-1" : undefined}>
           <SessionEndBanner />
           <TwoFactorBanner />
-          <main>
+          <main id="main" className="focus-visible:-outline-offset-2">
             <Outlet />
           </main>
         </div>
@@ -432,18 +456,38 @@ function ProjectNav() {
   );
 }
 
+const viewsItem =
+  "relative grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-1.5 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
+
 function TeamLinks({ teams }: { teams: Project[] }) {
+  const viewsId = "/app/teams/$key/views/{-$id}";
+  const atTeam = useMatch({ from: "/app/teams/$key", shouldThrow: false });
+  const atViews = useMatch({ from: viewsId, shouldThrow: false });
+  const current = (key: string) =>
+    atTeam?.params.key === key && !atViews ? "page" : undefined;
   return (
     <ul className="grid grid-cols-1 gap-px">
       {teams.map((project) => (
-        <li key={project.id}>
+        <li key={project.id} className="flex items-center gap-0.5">
           <Link
             to="/teams/$key"
             params={{ key: project.key }}
+            activeOptions={{ exact: true, includeSearch: false }}
+            aria-current={current(project.key)}
             title={privateTeamTitle(project)}
-            className={sidebarItem}
+            className={`${sidebarItem} min-w-0 flex-1`}
           >
             <ProjectName project={project} />
+          </Link>
+          <Link
+            to="/teams/$key/views/{-$id}"
+            params={{ key: project.key, id: undefined }}
+            activeOptions={{ includeSearch: false }}
+            aria-label="Views"
+            title={`Views of ${project.name}`}
+            className={viewsItem}
+          >
+            <ViewsIcon />
           </Link>
         </li>
       ))}
@@ -594,14 +638,22 @@ function SettingsSection({
 
 function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const navigate = useNavigate();
   const host = useCommandHost();
   const closeDrawer = useContext(DrawerClose);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const openingHelp = useRef(false);
+  const openingSettings = useRef(false);
   const signOut = useMutation({
     mutationFn: () => api.request(logoutRoute),
     onSuccess: () => startOverInEveryTab("/sign-in"),
   });
+  const openSettings = () => {
+    openingSettings.current = true;
+    closeDrawer?.();
+    const to = "/settings/account/notifications";
+    void navigate({ to }).then(() => whenNothingHasFocus());
+  };
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -619,9 +671,11 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
       <MenuContent
         align="start"
         onCloseAutoFocus={(event) => {
-          if (!openingHelp.current) return;
-          openingHelp.current = false;
+          if (!openingHelp.current && !openingSettings.current) return;
+          const help = openingHelp.current;
+          openingHelp.current = openingSettings.current = false;
           event.preventDefault();
+          if (!help) return;
           const opener = closeDrawer
             ? document.querySelector<HTMLElement>(
                 'button[aria-label="Open navigation"]',
@@ -637,9 +691,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         </MenuLabel>
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
-        <MenuItem asChild>
-          <Link to="/settings/account/notifications">Settings</Link>
-        </MenuItem>
+        <MenuItem onSelect={openSettings}>Settings</MenuItem>
         <MenuItem
           onSelect={() => {
             openingHelp.current = true;

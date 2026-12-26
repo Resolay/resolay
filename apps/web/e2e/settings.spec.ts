@@ -412,6 +412,13 @@ test("the Team settings link to their sections in page order, and with the keybo
     page.getByRole("main").getByRole("heading", { level: 2 }),
   ).toHaveText(teamSections);
 
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to main content" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+
   await page.evaluate(
     "new Promise((scrolled) => { addEventListener('scroll', scrolled, { once: true }); scrollTo(0, 40); }).then(() => {})",
   );
@@ -519,3 +526,31 @@ for (const destination of ["webhook", "filtered audit log"] as const) {
     }
   });
 }
+
+test("/settings opens the first visible settings page, and choosing Settings in the workspace menu focuses the Notifications heading so the next Tab enters main", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const [firstHeading, firstPath] = accountPages[0];
+  await signIn(page, reader.credentials);
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+
+  await page.goto("/settings");
+  await expect(page).toHaveURL(firstPath);
+  await expect(
+    page.getByRole("heading", { name: firstHeading, exact: true, level: 1 }),
+  ).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/inbox");
+
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(
+    page.getByRole("heading", { name: "Notifications", exact: true, level: 1 }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("switch", { name: "Desktop" })).toBeFocused();
+});
