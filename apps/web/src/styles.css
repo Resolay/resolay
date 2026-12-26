@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:not(:where([data-appearance="light"], [data-appearance="light"] *)) {
+      @slot;
+    }
+    @media (forced-colors: active) {
+      @slot;
+    }
+  }
+  @media screen and (forced-colors: none) {
+    &:where([data-appearance="dark"], [data-appearance="dark"] *) {
+      @slot;
+    }
+  }
+}
+
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
@@ -44,8 +60,8 @@
   --danger-surface: oklch(0.97 0.014 17);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root {
+  @variant dark {
     color-scheme: dark;
     --canvas: oklch(0.16 0.004 286);
     --surface: oklch(0.2 0.005 286);
