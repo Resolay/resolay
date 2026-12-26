@@ -2,6 +2,7 @@ import {
   type ActorId,
   archiveTaskRoute,
   type ChangeTimelineItem,
+  type CommentId,
   createCommentRoute,
   type DiscussionComment,
   deleteCommentRoute,
@@ -67,8 +68,10 @@ import {
 } from "../api.ts";
 import { describeChange, moveReason, type Names } from "../changes.ts";
 import {
+  type DraftSlot,
   keepCommentDraft,
   keptCommentDraft,
+  keptTaskDrafts,
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
@@ -107,6 +110,7 @@ import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
+import { CommentThread } from "./comment-thread.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
@@ -1136,7 +1140,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
 function HandoffNote({ item }: { item: ChangeTimelineItem }) {
   if (item.handoff === null) return null;
   return item.handoff.deletedAt === null ? (
-    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px] max-lg:[&_.markdown]:wrap-anywhere">
+    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
       <Markdown source={item.handoff.body} />
     </div>
   ) : (
@@ -1267,7 +1271,7 @@ function Activity({
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
-      <ol className="mt-3 grid gap-3">
+      <ol className="mt-3 grid gap-3 wrap-anywhere">
         {rowsOf(items).map((row) => (
           <li
             key={keyOf(row)}
@@ -1289,8 +1293,9 @@ function Activity({
                 </div>
               </>
             ) : row.kind === "comment" ? (
-              <CommentCard
-                comment={row.comment}
+              <CommentThread
+                first={row.comment}
+                replies={row.replies}
                 names={names}
                 mentions={mentions}
                 identifier={identifier}
@@ -1434,16 +1439,18 @@ function Subscription({ identifier }: { identifier: string }) {
   );
 }
 
-function CommentCard({
+export function CommentCard({
   comment,
   names,
   mentions,
   identifier,
+  note,
 }: {
   comment: DiscussionComment;
   names: Names;
   mentions?: MentionSource;
   identifier?: string;
+  note?: string | null;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const live = comment.deletedAt === null;
@@ -1454,6 +1461,7 @@ function CommentCard({
       {live && comment.editedAt ? (
         <span className="text-xs text-ink-muted">Edited</span>
       ) : null}
+      {note && <span className="text-xs text-ink-muted">{note}</span>}
     </p>
   );
   return (
@@ -1651,73 +1659,89 @@ function commentProblem(error: Error | null): Error | null {
 
 function UnsentComment({ taskId }: { taskId: TaskId }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const text = keptCommentDraft(me.id, taskId);
-  if (text === "") return null;
+  const drafts = keptTaskDrafts(me.id, taskId);
+  if (drafts.length === 0) return null;
   return (
     <div className="mx-auto -mt-16 mb-8 grid max-w-xl gap-2 px-6">
       <FormAlert>{lostTask}</FormAlert>
-      <textarea
-        readOnly
-        aria-label="Unsent comment"
-        rows={6}
-        value={text}
-        className="min-w-0 rounded-md border border-field-boundary bg-surface p-2.5 text-sm"
-      />
-      <div className="justify-self-end">
-        <CopyButton label="Copy unsent comment" value={text} />
-      </div>
+      {drafts.map(([slot, text]) => (
+        <div key={slot} className="grid gap-2">
+          <textarea
+            readOnly
+            aria-label={slot === taskId ? "Unsent comment" : "Unsent reply"}
+            rows={6}
+            value={text}
+            className="min-w-0 rounded-md border border-field-boundary bg-surface p-2.5 text-sm"
+          />
+          <div className="justify-self-end">
+            <CopyButton
+              label={`Copy unsent ${slot === taskId ? "comment" : "reply"}`}
+              value={text}
+            />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
 
 const sendKeys = new Map<string, string>();
 
-function CommentForm({
+export function CommentForm({
   taskId,
   identifier,
   mentions,
+  reply,
 }: {
   taskId: TaskId;
   identifier: string;
   mentions: MentionSource;
+  reply?: {
+    to: CommentId;
+    name: string;
+    focusOnMount: boolean;
+    onClose: () => void;
+  };
 }) {
+  const slot: DraftSlot = reply ? `${taskId}/${reply.to}` : taskId;
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
   const editor = useRef<MarkdownEditorHandle>(null);
-  const [initial] = useState(() => keptCommentDraft(me.id, taskId));
+  const [initial] = useState(() => keptCommentDraft(me.id, slot));
   const typed = useRef(initial);
   const [body, setBody] = useState(initial);
   const edit = (markdown: string) => {
     typed.current = markdown;
     setBody(markdown);
-    keepCommentDraft(me.id, taskId, markdown);
+    keepCommentDraft(me.id, slot, markdown);
   };
   const comment = useMutation({
     mutationFn: (text: string) => {
-      const key = sendKeys.get(taskId + text) ?? idempotencyKey();
-      sendKeys.set(taskId + text, key);
+      const key = sendKeys.get(`${slot} ${text}`) ?? idempotencyKey();
+      sendKeys.set(`${slot} ${text}`, key);
       return api.request(createCommentRoute, {
         params: { ref: identifier },
-        body: { body: text },
+        body: { body: text, parentId: reply?.to ?? null },
         headers: { "idempotency-key": key },
       });
     },
     onMutate: () => {
-      keepCommentDraft(me.id, taskId, "");
+      keepCommentDraft(me.id, slot, "");
     },
     onError: (_, sent) => {
-      restoreCommentDraft(me.id, taskId, sent);
+      restoreCommentDraft(me.id, slot, sent);
     },
     onSuccess: async (_, sent) => {
-      sendKeys.delete(taskId + sent);
-      if (keptCommentDraft(me.id, taskId) === sent)
-        keepCommentDraft(me.id, taskId, "");
+      sendKeys.delete(`${slot} ${sent}`);
+      if (keptCommentDraft(me.id, slot) === sent)
+        keepCommentDraft(me.id, slot, "");
       if (typed.current === sent) {
         editor.current?.setMarkdown("");
         typed.current = "";
         setBody("");
       }
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
+      if (typed.current === "") reply?.onClose();
     },
   });
   const online = useOnline();
@@ -1733,7 +1757,7 @@ function CommentForm({
   };
   return (
     <form
-      className="mt-6 grid gap-2"
+      className={reply ? "grid gap-2" : "mt-6 grid gap-2"}
       onSubmit={(event) => {
         event.preventDefault();
         send();
@@ -1741,20 +1765,32 @@ function CommentForm({
     >
       <MarkdownField
         ref={editor}
-        label="Comment"
+        label={reply ? `Reply to ${reply.name}` : "Comment"}
+        focusOnMount={reply?.focusOnMount ?? false}
         defaultValue={initial}
         onChange={edit}
         onSubmit={send}
         mentions={mentions}
-        placeholder="Leave a comment…"
+        placeholder={reply ? "Leave a reply…" : "Leave a comment…"}
         footer={
-          <div className="flex justify-end px-2.5 pb-2">
+          <div className="flex justify-end gap-2 px-2.5 pb-2">
+            {reply && (
+              <Button
+                disabled={comment.isPending}
+                onClick={() => {
+                  keepCommentDraft(me.id, slot, "");
+                  reply.onClose();
+                }}
+              >
+                Cancel
+              </Button>
+            )}
             <Button
               type="submit"
               variant="primary"
               disabled={comment.isPending || body.trim() === ""}
             >
-              Comment
+              {reply ? "Reply" : "Comment"}
             </Button>
           </div>
         }
