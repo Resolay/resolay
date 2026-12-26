@@ -88,6 +88,17 @@ export function focusPageHeading() {
   heading.focus();
 }
 
+export function focusTeam(key: string, fallback?: HTMLElement | null) {
+  setTimeout(() => {
+    const name = document.querySelector<HTMLElement>(
+      `main [data-team="${key}"]`,
+    );
+    if (name) name.focus();
+    else if (fallback?.isConnected) fallback.focus();
+    else focusPageHeading();
+  });
+}
+
 function focusAfterDismissal(invoker: HTMLElement | null) {
   if (invoker === null) return;
   if (invoker.isConnected) invoker.focus();
