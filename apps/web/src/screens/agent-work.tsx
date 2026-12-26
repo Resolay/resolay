@@ -4,9 +4,15 @@ import {
   listTasksRoute,
   type TaskListPage,
 } from "@resolay/schema";
-import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Suspense, useId, useRef } from "react";
+import { Suspense, useId } from "react";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
@@ -17,12 +23,17 @@ import { LoadingRows } from "../ui/loading-rows.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
 
-async function heldTasks(holder: ActorId, pages: number, signal: AbortSignal) {
+async function heldTasks(
+  holder: ActorId,
+  pages: number,
+  visit: string,
+  signal: AbortSignal,
+) {
   const tasks = new Map<ListedTask["id"], ListedTask>();
   const sort = "holderSince";
   const query = { holder, open: "true", sort, limit: 50 } as const;
   let nextCursor: string | null = null;
-  do {
+  for (let page = 0; page < pages; page++) {
     const cursor: string | undefined = nextCursor ?? undefined;
     const answer: TaskListPage = await queries.api.request(listTasksRoute, {
       query: { ...query, cursor, rowContext: "true" as const },
@@ -30,8 +41,28 @@ async function heldTasks(holder: ActorId, pages: number, signal: AbortSignal) {
     });
     for (const task of answer.data) tasks.set(task.id, task);
     nextCursor = answer.nextCursor;
-  } while (nextCursor && --pages > 0);
-  return { tasks: [...tasks.values()], nextCursor };
+    if (!nextCursor) break;
+  }
+  return { tasks: [...tasks.values()], nextCursor, pages, visit };
+}
+
+type AgentTasks = Awaited<ReturnType<typeof heldTasks>>;
+
+const agentTasksKey = (holder: ActorId) =>
+  ["tasks", "agent-work", holder] as const;
+
+function agentTasks(holder: ActorId, visit: string, former: boolean) {
+  const queryKey = agentTasksKey(holder);
+  return queryOptions({
+    queryKey,
+    queryFn: ({ client, signal }) => {
+      const cached = client.getQueryData<AgentTasks>(queryKey);
+      return heldTasks(holder, cached?.pages ?? 1, visit, signal);
+    },
+    enabled: ({ state: { data } }) =>
+      !former || data?.visit !== visit || data.tasks.length > 0,
+    refetchOnMount: former ? "always" : true,
+  });
 }
 
 export function AgentWorkScreen() {
@@ -64,16 +95,13 @@ function AgentGroups() {
     .filter(({ kind }) => kind === "agent")
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
   const visit = useId();
-  const pages = useRef(new Map<ActorId, number>());
+  const client = useQueryClient();
   const results = useQueries({
-    queries: agents.map(({ id, deactivatedAt }) => ({
-      queryKey: [deactivatedAt ? visit : "tasks", "agent-work", id],
-      ...(deactivatedAt && { staleTime: "static" as const, retry: false }),
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        heldTasks(id, pages.current.get(id) ?? 1, signal),
-    })),
+    queries: agents.map(({ id, deactivatedAt }) =>
+      agentTasks(id, visit, Boolean(deactivatedAt)),
+    ),
   });
-  const { data: waiting } = useQuery({
+  const waiting = useQuery({
     queryKey: ["tasks", "agent-work", "waiting"],
     queryFn: ({ signal }) =>
       queries.api.requestAll(listTasksRoute, {
@@ -83,77 +111,88 @@ function AgentGroups() {
     select: (tasks) => tasks.length,
   });
   const shown = results.flatMap(({ data }) => data?.tasks ?? []);
-  const statuses = useQueries({
+  const statusQueries = useQueries({
     queries: projectKeysOf(shown, projects).map(queries.statusesQuery),
-    combine: (answers) => answers.flatMap(({ data }) => data ?? []),
   });
-  const entries = agents.flatMap((agent, index) => {
-    const result = results[index];
-    const tasks = result?.data?.tasks ?? [];
-    if (!result || (agent.deactivatedAt && !tasks.length && !result.isError))
-      return [];
-    const { displayName, handle, deactivatedAt } = agent;
-    const duplicate = agents.some(
-      (other) => other.id !== agent.id && other.displayName === displayName,
-    );
-    const label = `${displayName}${duplicate ? ` @${handle}` : ""}${deactivatedAt ? " (deactivated)" : ""}`;
-    return [{ agent, result, tasks, label }];
-  });
+  const statuses = statusQueries.flatMap(({ data }) => data ?? []);
+  const failedStatuses = statusQueries.filter(({ isError }) => isError);
+  const pending = results.some(({ isPending }) => isPending);
   const idle: string[] = [];
-  const single = entries.length === 1;
-  const groups = entries.flatMap(({ agent, result, tasks, label }) => {
+  const groups = agents.flatMap((agent, index) => {
+    const result = results[index];
+    if (!result || result.isPending) return [];
+    const { id, displayName, handle, deactivatedAt } = agent;
+    const duplicate = agents.some(
+      (other) => other.id !== id && other.displayName === displayName,
+    );
+    const label = deactivatedAt ? `${displayName} (deactivated)` : displayName;
+    const name = duplicate ? `${label} @${handle}` : label;
+    const tasks = result.data?.tasks ?? [];
     if (result.isSuccess && !tasks.length) {
-      idle.push(label);
+      if (!deactivatedAt) idle.push(name);
       return [];
     }
     const more = result.data?.nextCursor;
     const count = more ? `${tasks.length}+` : tasks.length;
     const load = () => {
-      if (!result.isError)
-        pages.current.set(agent.id, Math.ceil(tasks.length / 50) + 1);
+      if (!result.isError && result.data) {
+        client.setQueryData<AgentTasks>(
+          agentTasksKey(id),
+          (data) => data && { ...data, pages: data.pages + 1 },
+        );
+      }
       void result.refetch();
     };
-    const footer = result.isPending ? (
-      <LoadingRows key={agent.id} />
-    ) : (
-      (result.isError || more) && (
-        <div key={agent.id} className="mt-2 flex gap-2 text-sm">
-          {result.isError && "Could not load tasks"}
-          <Button disabled={result.isFetching} onClick={load}>
-            {result.isError ? "Retry" : "Show more"}
-          </Button>
-        </div>
-      )
-    );
     return [
       {
-        key: agent.id,
-        heading:
-          single && !agent.deactivatedAt
-            ? null
-            : { kind: "text" as const, label },
-        count: !single && result.isSuccess ? count : "",
+        key: id,
+        heading: { kind: "text" as const, label },
+        handle: duplicate ? handle : undefined,
+        count: result.isSuccess ? count : "",
         accessibleName: result.isSuccess
-          ? `${label}, ${more ? `at least ${tasks.length}` : tasks.length} visible open ${tasks.length === 1 ? "task" : "tasks"}`
-          : label,
+          ? `${name}, ${more ? `at least ${tasks.length}` : tasks.length} visible open ${tasks.length === 1 ? "task" : "tasks"}`
+          : name,
         rows: taskRows(tasks, statuses, me),
-        footer,
+        footer: (result.isError || more) && (
+          <div key={id} className="mt-2 flex gap-2 text-sm">
+            {result.isError && "Could not load tasks"}
+            <Button disabled={result.isFetching} onClick={load}>
+              {result.isError ? "Retry" : "Show more"}
+            </Button>
+          </div>
+        ),
       },
     ];
   });
-  if (!entries.length && results.some(({ isPending }) => isPending))
-    return <LoadingRows />;
   return (
     <>
-      <Link
-        to="/my-tasks/assigned"
-        search={{ holder: "me" }}
-        hash="waiting"
-        className="mx-2 mt-2 inline-block text-sm text-ink-muted underline"
-      >
-        Waiting for you
-        {waiting === undefined ? "" : ` (${waiting})`}
-      </Link>
+      {waiting.isSuccess && waiting.data === 0 ? (
+        <p className="mx-2 mt-2 text-sm text-ink-muted">
+          Nothing is waiting for you
+        </p>
+      ) : (
+        <Link
+          to="/my-tasks/assigned"
+          search={{ holder: "me" }}
+          hash="waiting"
+          className="mx-2 mt-2 inline-block text-sm text-ink-muted underline"
+        >
+          Waiting for you
+          {waiting.isSuccess ? ` (${waiting.data})` : ""}
+        </Link>
+      )}
+      {failedStatuses.length > 0 && (
+        <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
+          Could not load team statuses
+          <Button
+            onClick={() =>
+              failedStatuses.forEach((query) => void query.refetch())
+            }
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       <TaskList
         groups={groups}
         presentation={{
@@ -161,10 +200,14 @@ function AgentGroups() {
           statusInHeading: false,
           holder: "group",
         }}
-        empty={idle.length <= 1 && <EmptyState title="No visible open tasks" />}
+        empty={
+          !pending &&
+          !idle.length && <EmptyState title="No visible open tasks" />
+        }
       />
-      {!single && idle.length > 0 && (
-        <p className="mt-6 px-2 text-sm text-ink-muted">
+      {pending && <LoadingRows />}
+      {idle.length > 0 && (
+        <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
           No visible open tasks: {idle.join(", ")}
         </p>
       )}
