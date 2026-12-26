@@ -45,9 +45,6 @@ export function ActorChoices({
   const shown = actors.filter(hit).slice(0, limit);
   const extra = others.filter(hit).slice(0, limit - shown.length);
   const firstId = q ? (shown[0]?.id ?? extra[0]?.id) : undefined;
-  const listed = [...shown, ...extra];
-  const start =
-    current === null ? listed[0] : listed.find(({ id }) => id === current);
   const up = (e: KeyboardEvent) => {
     if (searchable && e.key === "ArrowUp") {
       e.preventDefault();
@@ -59,7 +56,7 @@ export function ActorChoices({
       <MenuItem
         key={id}
         current={id === current}
-        ref={id === start?.id ? startRef : undefined}
+        ref={id === current ? startRef : undefined}
         onSelect={() => onChoose(id)}
         onKeyDown={id === firstId ? up : undefined}
       >
@@ -103,6 +100,7 @@ export function ActorChoices({
       {!q && (
         <MenuItem
           current={current === null}
+          ref={current === null ? startRef : undefined}
           onSelect={() => onChoose(null)}
           onKeyDown={up}
         >
