@@ -1705,6 +1705,80 @@ async function filterBy(page: Page, field: string, value: string) {
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
+async function seedWithManyLabels() {
+  const seeded = await seed();
+  const { api, team, bug } = seeded;
+  const labels = [bug.id];
+  for (let number = 2; number <= 100; number += 1) {
+    const label = await api.request(createLabelRoute, {
+      body: { name: `Label ${number}`, color: "#cc2222", projectId: team.id },
+    });
+    labels.push(label.id);
+  }
+  return { ...seeded, labels };
+}
+
+test("saving a team list reports a condition over the value limit without sending it", async ({
+  browser,
+}) => {
+  const { key, ada, labels } = await seedWithManyLabels();
+  const page = await openAs(
+    browser,
+    ada,
+    `/teams/${key}?label=${labels.join(",")},none`,
+  );
+  const saves: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/v1/views"))
+      saves.push(request.url());
+  });
+  await button(page, "Save view").click();
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  const name = dialog.getByLabel("Name");
+  await name.fill("Many labels");
+  await name.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "A condition holds at most 100 values.",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Save view" }),
+  ).toBeDisabled();
+  expect(saves).toEqual([]);
+});
+
+test("an open view limits each filter condition to 100 values", async ({
+  browser,
+}) => {
+  const { key, ada, view, labels } = await seedWithManyLabels();
+  const saved = await view(ada, "Many labels", {
+    filter: [{ field: "label", operator: "is", values: labels }],
+  });
+  const page = await openAs(browser, ada, `/teams/${key}/views/${saved.id}`);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await button(page, "Filter").click();
+  await page.getByRole("menuitem", { name: "Labels", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  const choice = (name: string) =>
+    page.getByRole("menuitemcheckbox", { name, exact: true });
+  const extra = choice("No label");
+  await extra.dispatchEvent("click");
+  expect(errors).toEqual([]);
+  await expect(extra).toBeDisabled();
+  await expect(
+    page.getByText("A condition holds at most 100 values."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menu", { name: "Labels", exact: true }),
+  ).toHaveAccessibleDescription("A condition holds at most 100 values.");
+  await choice("Bug").click();
+  await expect(extra).toBeEnabled();
+  await extra.click();
+  await expect(extra).toBeChecked();
+  await expect(choice("Bug")).toBeDisabled();
+  await expect(heading(page)).toHaveText(saved.name);
+});
+
 async function displayBy(page: Page, group: string, value: string) {
   await button(page, "Display options").focus();
   await page.keyboard.press("Enter");
