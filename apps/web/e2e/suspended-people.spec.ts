@@ -272,8 +272,23 @@ async function expectWordVisible(scope: Locator, label: string) {
   await expect(scope.getByTitle(label, { exact: true })).toBeVisible();
 }
 
+const visibleLetters = (scope: Locator, label: string) =>
+  scope.getByTitle(label, { exact: true }).evaluate((element) => {
+    const clipped = element.firstElementChild;
+    const text = clipped?.firstChild;
+    if (!clipped || !text) return 0;
+    const ellipsis = 14;
+    const end = clipped.getBoundingClientRect().right - ellipsis;
+    return [...(text.textContent ?? "")].filter((letter, index) => {
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + 1);
+      return letter !== " " && range.getBoundingClientRect().right <= end;
+    }).length;
+  });
+
 for (const width of [1280, 390]) {
-  test(`a long name leaves the word suspended visible in rows, cards, the filter and its chip at ${width} pixels`, async ({
+  test(`a long name leaves six letters and the word suspended visible in rows and cards, and the word in the filter and its chip at ${width} pixels`, async ({
     page,
   }) => {
     const { api, project } = await workspace();
@@ -304,8 +319,14 @@ for (const width of [1280, 390]) {
     await signIn(page, viewer.credentials);
     await page.goto(`/teams/${team.key}`);
     await expectWordVisible(rowOf(page, "Oil the hinges"), label);
+    expect(
+      await visibleLetters(rowOf(page, "Oil the hinges"), label),
+    ).toBeGreaterThanOrEqual(6);
     await page.goto(`/teams/${team.key}?view=board`);
     await expectWordVisible(rowOf(page, "Oil the hinges"), label);
+    expect(
+      await visibleLetters(rowOf(page, "Oil the hinges"), label),
+    ).toBeGreaterThanOrEqual(6);
     const filter = await openAssigneeFilter(page);
     const option = filter.getByRole("menuitemcheckbox", { name: label });
     await expectWordVisible(option, label);
