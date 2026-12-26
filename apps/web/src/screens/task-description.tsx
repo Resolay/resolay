@@ -26,6 +26,7 @@ import {
   type MarkdownEditorHandle,
   type MentionSource,
 } from "../ui/markdown.tsx";
+import { resendWhenConnected } from "../ui/use-online.ts";
 
 const normalize = (markdown: string) =>
   serializeMarkdown(parseMarkdown(markdown));
@@ -142,6 +143,7 @@ function descriptionSync({
       settle(next);
     } catch (caught) {
       error = caught instanceof Error ? caught : new Error(String(caught));
+      error = resendWhenConnected(error, () => void flush());
       settle(draft);
       return;
     } finally {
