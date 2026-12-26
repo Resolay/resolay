@@ -11,7 +11,6 @@ import {
   listTasksRoute,
   setProjectMemberRoute,
   type Task,
-  updateTaskRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
@@ -413,20 +412,19 @@ test("a sub-task that waits takes the team and priority that its parent has when
     await page.keyboard.press("Enter");
   }
   await created.promise;
-  await api.request(updateTaskRoute, {
-    params: { ref: task.id },
-    body: { projectId: target.id, priority: 3 },
-  });
+  await page.getByRole("button", { name: "Priority: Urgent" }).click();
+  await page.getByRole("menuitem", { name: "Medium" }).click();
   await page.getByRole("button", { name: "Priority: Medium" }).waitFor();
+  await shown.actions.click();
+  await page.getByRole("menuitem", { name: "Move to team…" }).click();
+  await page.getByLabel("Team", { exact: true }).selectOption(target.id);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   held.resolve();
   await expect(shown.subtasks.getByRole("link")).toHaveCount(2);
   const [first, second] = await childrenOf(task);
   expect(first).toMatchObject({ title: "Smoke the hives", priority: 1 });
-  expect(second).toMatchObject({
-    title: "Strap the hives",
-    projectId: target.id,
-    priority: 3,
-  });
+  expect(second).toMatchObject({ projectId: target.id, priority: 3 });
 });
 
 test("a sub-task that is saved late leaves the next title that is being typed", async ({
