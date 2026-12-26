@@ -1708,6 +1708,70 @@ describe("listing tasks", () => {
       );
     }
   });
+
+  test("sort=priorityDueOn orders ties within a priority by dueOn with nulls last and paginates ties without duplicates or gaps", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const specs = [
+      ["P2-none-a", 2, null],
+      ["P2-late", 2, "2026-12-20"],
+      ["P2-early-a", 2, "2026-12-01"],
+      ["P2-early-b", 2, "2026-12-01"],
+      ["P2-max", 2, "9999-12-31"],
+      ["P2-none-b", 2, null],
+      ["P1-none", 1, null],
+      ["P1-due", 1, "2026-12-30"],
+      ["P0-due", 0, "2026-01-01"],
+      ["P0-none", 0, null],
+    ] as const;
+    for (const [title, priority, dueOn] of specs) {
+      await newTask(workspace, as, {
+        projectId: eng.id,
+        title,
+        priority,
+        dueOn,
+      });
+    }
+    const whole = await listTasks(
+      workspace,
+      as,
+      "sort=priorityDueOn&limit=200",
+    );
+    const ordered = whole.data.map((task) => [task.priority, task.dueOn]);
+    expect(ordered).toEqual([
+      [1, "2026-12-30"],
+      [1, null],
+      [2, "2026-12-01"],
+      [2, "2026-12-01"],
+      [2, "2026-12-20"],
+      [2, "9999-12-31"],
+      [2, null],
+      [2, null],
+      [0, "2026-01-01"],
+      [0, null],
+    ]);
+    for (const [a, b] of [
+      [2, 3],
+      [6, 7],
+    ] as const) {
+      const firstId = whole.data[a]?.id ?? "";
+      const secondId = whole.data[b]?.id ?? "";
+      expect(firstId < secondId).toBe(true);
+    }
+    const visited: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { data: Task[]; nextCursor: string | null } = await listTasks(
+        workspace,
+        as,
+        `sort=priorityDueOn&limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+      );
+      visited.push(...identifiers(page.data));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(visited).toEqual(identifiers(whole.data));
+    expect(new Set(visited).size).toBe(specs.length);
+  });
 });
 
 describe("idempotency keys", () => {
@@ -1838,6 +1902,58 @@ describe("idempotency keys", () => {
     expect(await listed(workspace, alice.credentials, "")).toEqual(["ENG-1"]);
     expect(await readTask(workspace, alice.credentials, "ENG-1")).toMatchObject(
       { title: "First", version: 1, archivedAt: null },
+    );
+  });
+
+  test("a repeated PATCH key with another If-Match is refused with idempotency-key-reused", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    written(
+      await postTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "First",
+      }),
+      201,
+    );
+    const first = written(
+      await patchTask(
+        workspace,
+        alice.credentials,
+        "ENG-1",
+        { title: "Second" },
+        { "Idempotency-Key": "edit-if-match", "If-Match": '"1"' },
+      ),
+      200,
+    );
+    const replayed = await patchTask(
+      workspace,
+      alice.credentials,
+      "ENG-1",
+      { title: "Second" },
+      { "Idempotency-Key": "edit-if-match", "If-Match": '"1"' },
+    );
+    expect(replayed.status).toBe(200);
+    expect(replayed.headers.get("idempotency-replayed")).toBe("true");
+    expect(written(replayed, 200)).toEqual(first);
+
+    refused(
+      await patchTask(
+        workspace,
+        alice.credentials,
+        "ENG-1",
+        { title: "Second" },
+        { "Idempotency-Key": "edit-if-match", "If-Match": '"2"' },
+      ),
+      "idempotency-key-reused",
+    );
+    refused(
+      await patchTask(
+        workspace,
+        alice.credentials,
+        "ENG-1",
+        { title: "Second" },
+        { "Idempotency-Key": "edit-if-match" },
+      ),
+      "idempotency-key-reused",
     );
   });
 

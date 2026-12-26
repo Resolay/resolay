@@ -153,10 +153,10 @@ export function registerTaskRoutes(
       ? await changeItemsOf(db, found.id, true, auth.caller)
       : undefined;
     if (relay === null) return problem(c, "not-found");
-    const comments = include.has("comments")
+    const discussion = include.has("comments")
       ? await latestDiscussion(db, found.id, auth.caller)
       : undefined;
-    if (comments === null) return problem(c, "not-found");
+    if (discussion === null) return problem(c, "not-found");
     const detail: TaskDetail = {
       ...withTeamId(found),
       ...(relay !== undefined ? { relay } : {}),
@@ -171,7 +171,7 @@ export function registerTaskRoutes(
             ),
           }
         : {}),
-      ...(comments !== undefined ? { comments } : {}),
+      ...(discussion !== undefined ? discussion : {}),
       ...(include.has("pullRequests")
         ? { pullRequests: linksInOrder(await linksOf(db, found.id)) }
         : {}),
@@ -225,19 +225,13 @@ export function registerTaskRoutes(
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
-    const headers = c.req.valid("header");
+    const { "idempotency-key": key, "if-match": ifMatch } =
+      c.req.valid("header");
     const patch = c.req.valid("json");
     const run = await transactIdempotently(
       db,
-      idempotencyRequest(c, actor.id, headers["idempotency-key"], patch),
-      (tx) =>
-        updateTask(
-          tx,
-          auth.caller,
-          ref,
-          patch,
-          expectedVersion(headers["if-match"]),
-        ),
+      idempotencyRequest(c, actor.id, key, patch, ifMatch),
+      (tx) => updateTask(tx, auth.caller, ref, patch, expectedVersion(ifMatch)),
       (write) => ({ status: 200, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);

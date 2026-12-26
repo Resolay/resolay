@@ -415,6 +415,10 @@ export const ContextBundle = z
     comments: z.array(DiscussionComment).openapi({
       description: `The latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
     }),
+    hasOlderComments: z.boolean().optional().openapi({
+      description:
+        "True when the task has discussion comments older than those in `comments`.",
+    }),
     guidance: z
       .object({
         workspace: z.string().nullable(),
