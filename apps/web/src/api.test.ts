@@ -537,6 +537,23 @@ describe("saveChange", () => {
     },
   );
 
+  test.each([
+    ["another label", [id(5), id(8)], repeated],
+    ["the chosen label", [id(5), id(9)], repeated.slice(0, 2)],
+    ["a label of its group", [id(7)], repeated.slice(0, 2)],
+  ])(
+    "a choice of one label is sent once more only when the label and its group are as before, here with a change of %s",
+    async (_, labelIds, expected) => {
+      const requests = serverWith({ labelIds });
+      const choose = (task: { labelIds: string[] }) => {
+        const others = task.labelIds.filter((each) => each !== id(5));
+        return UpdateTask.parse({ labelIds: [...others, id(9)] });
+      };
+      await saveChange(seen, choose(seen), choose).catch(() => null);
+      expect(requests).toEqual(expected);
+    },
+  );
+
   const edge = graphWith({ kind: "blocks", from: id(9), to: id(1) });
   test.each([
     ["status", { statusId: id(9) }, { statusId: id(8) }],

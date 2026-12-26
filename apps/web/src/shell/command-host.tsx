@@ -40,13 +40,15 @@ type Overlay =
   | { kind: "teamCreate" }
   | { kind: "composer"; context: ComposeContext | null };
 
-type PageCommand = Omit<Command, "icon">;
+type PageCommand = Omit<Command, "icon" | "run"> & {
+  run: (invoker: HTMLElement | null) => void | Promise<void>;
+};
 
 type PageCommands = { group: string; commands: () => PageCommand[] };
 
 type Closing =
   | { kind: "dismissed" }
-  | { kind: "ranPageCommand"; run: () => void | Promise<void> }
+  | { kind: "ranPageCommand"; run: PageCommand["run"] }
   | { kind: "navigated"; navigate: () => Promise<void> };
 
 const dismissed: Closing = { kind: "dismissed" };
@@ -87,8 +89,10 @@ export function useComposeProject(id?: ProjectId) {
   useEffect(() => id && addComposeProject(id), [addComposeProject, id]);
 }
 
+export const pageHeading = () => document.querySelector<HTMLElement>("main h1");
+
 export function focusPageHeading() {
-  const heading = document.querySelector<HTMLElement>("main h1");
+  const heading = pageHeading();
   if (heading === null) return;
   heading.tabIndex = -1;
   heading.focus();
@@ -176,7 +180,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         focusAfterDismissal(opener);
         return;
       case "ranPageCommand":
-        await how.run();
+        await how.run(opener);
         whenNothingHasFocus(() => focusAfterDismissal(opener));
         return;
       case "navigated":
