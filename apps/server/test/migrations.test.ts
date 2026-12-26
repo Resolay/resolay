@@ -2670,3 +2670,59 @@ test("migration 0061 fills since when each existing task has its status and its 
     },
   ]);
 });
+
+test("migration 0062 adds the favorites, whose rows go with their person and their target, and rewrites no existing table or index", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0061_task_since") });
+  const added = async (text: string, values: unknown[] = []) =>
+    (await pool.query<{ id: string }>(text, values)).rows[0]?.id;
+  const ada = await added(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'member')",
+    [ada],
+  );
+  const team = await added(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name) VALUES ($1, 'ENG', 'Eng')",
+    [team],
+  );
+  const view = await added(
+    "INSERT INTO saved_view (project_id, owner_id, name, shared, view_type, filter, display, time_zone, updated_by) VALUES ($1, $2, 'Bugs', false, 'allTasks', '[]', '{}', 'UTC', $2) RETURNING id",
+    [team, ada],
+  );
+  const files = async () =>
+    (
+      await pool.query(
+        "SELECT relname, relfilenode FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname NOT LIKE 'favorite%' ORDER BY relname",
+      )
+    ).rows;
+  const before = await files();
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await files()).toEqual(before);
+  const add = (columns: string, ...values: unknown[]) =>
+    pool.query(
+      `INSERT INTO favorite (position, ${columns}) VALUES (1, ${values.map((_, at) => `$${at + 1}`)})`,
+      values,
+    );
+  await add("user_id, team_id", ada, team);
+  await add("user_id, view_id", ada, view);
+  await expect(add("user_id, view_id", ada, view)).rejects.toThrow(
+    "favorite_once",
+  );
+  await expect(add("user_id", ada)).rejects.toThrow("favorite_one_target");
+  await expect(
+    add("user_id, team_id, view_id", ada, team, view),
+  ).rejects.toThrow("favorite_one_target");
+  const left = async () => (await pool.query("SELECT FROM favorite")).rowCount;
+  await pool.query("DELETE FROM saved_view");
+  expect(await left()).toBe(1);
+  await pool.query("DELETE FROM app_user");
+  expect(await left()).toBe(0);
+});

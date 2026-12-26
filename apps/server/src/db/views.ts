@@ -53,7 +53,7 @@ type EditRefusal = InputRefusal | StaleRefusal;
 const notFound = { refusal: { problem: "not-found" } } as const;
 const forbidden = { refusal: { problem: "forbidden" } } as const;
 
-function readsView(reader: Reader): SQL {
+export function readsView(reader: Reader): SQL {
   return and(
     readsTeam(reader, savedView.projectId),
     or(savedView.shared, eq(savedView.ownerId, reader.actor.id)),
