@@ -676,4 +676,81 @@ test.describe("at 390 pixels", () => {
     await context.setOffline(false);
     expect((await stored(task)).priority).toBe(2);
   });
+
+  test("with the properties unfolded, a refused change shows its reason once next to where it was made, until a change there succeeds", async ({
+    page,
+  }) => {
+    const { api, me, newTask, stored } = await team();
+    const task = await newTask("Caulk the seams");
+    await api.request(updateTaskRoute, {
+      params: { ref: task.id },
+      body: { description: "Heat the pitch.\n\n".repeat(30) },
+    });
+    await signIn(page, me.credentials);
+    await open(page, `/tasks/${task.identifier}`);
+    await toggle(page).click();
+    const due = page.getByLabel(/^Due date/);
+    await expect(due).toBeVisible();
+    const path = `**/api/v1/tasks/${task.identifier}`;
+    const refuse = () =>
+      page.route(path, (route) =>
+        route.request().method() === "PATCH"
+          ? route.fulfill({
+              status: 403,
+              contentType: "application/problem+json",
+              body: JSON.stringify({
+                type: "about:blank",
+                title: "Forbidden",
+                status: 403,
+                detail: "The harbor master says no.",
+              }),
+            })
+          : route.fallback(),
+      );
+    const choosePriority = async (name: string) => {
+      await property(page, "Priority").click();
+      await page.getByRole("menuitem", { name }).click();
+    };
+    const setDue = async (day: string) => {
+      await due.click();
+      await due.fill(day);
+      await due.press("Enter");
+    };
+    const alert = page.getByRole("alert");
+    const boxOf = async (item: Locator) => {
+      const box = await item.boundingBox();
+      if (!box) throw new Error("The item has no box");
+      return box;
+    };
+
+    await refuse();
+    await choosePriority("High");
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toContainText("The harbor master says no.");
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    const control = await boxOf(property(page, "Priority"));
+    const reason = await boxOf(alert);
+    expect(reason.y).toBeGreaterThanOrEqual(control.y + control.height);
+    expect(reason.y - control.y).toBeLessThan(3 * control.height);
+    await page.unroute(path);
+    await choosePriority("High");
+    await expect(property(page, "Priority")).toHaveText("High");
+    await expect(alert).toHaveCount(0);
+
+    await refuse();
+    await setDue("2027-03-01");
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    expect((await boxOf(alert)).y).toBeGreaterThan(
+      (await boxOf(toggle(page))).y,
+    );
+    await page.unroute(path);
+    await setDue("2027-03-01");
+    await expect(due).toHaveText("Mar 1, 2027");
+    await expect(alert).toHaveCount(0);
+    expect(await stored(task)).toMatchObject({
+      priority: 2,
+      dueOn: "2027-03-01",
+    });
+  });
 });

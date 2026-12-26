@@ -418,6 +418,8 @@ function Properties({
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const write = useTaskWrite(task, project);
+  const above = useTaskWrite(task, project);
+  const titled = underTitle ? above : write;
   const pickerState = (name: Picker) => ({
     open: picker === name,
     onOpenChange: (open: boolean) => {
@@ -440,7 +442,7 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const take = () => write.mutate(() => ({ assigneeId: me.id }));
+  const take = () => titled.mutate(() => ({ assigneeId: me.id }));
   const openPicker = (name: Picker) => {
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
@@ -481,7 +483,7 @@ function Properties({
       label="Properties"
       expanded={expanded}
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
-      error={underTitle && !expanded ? null : write.error}
+      error={write.error}
     >
       <Property label="Status" underTitle={underTitle}>
         <Menu {...pickerState("status")}>
@@ -496,7 +498,7 @@ function Properties({
             <StatusChoices
               statuses={statuses}
               current={task.statusId}
-              onChoose={(statusId) => write.mutate(() => ({ statusId }))}
+              onChoose={(statusId) => titled.mutate(() => ({ statusId }))}
             />
           </MenuContent>
         </Menu>
@@ -513,7 +515,7 @@ function Properties({
           <MenuContent align="start">
             <PriorityChoices
               current={task.priority}
-              onChoose={(priority) => write.mutate(() => ({ priority }))}
+              onChoose={(priority) => titled.mutate(() => ({ priority }))}
             />
           </MenuContent>
         </Menu>
@@ -549,14 +551,13 @@ function Properties({
               current={task.assigneeId}
               emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
+              onChoose={(assigneeId) => titled.mutate(() => ({ assigneeId }))}
             />
           </MenuContent>
         </Menu>
       </Property>
       {underTitle &&
-        !expanded &&
-        createPortal(<ErrorAlert error={write.error} />, underTitle)}
+        createPortal(<ErrorAlert error={above.error} />, underTitle)}
       <Property label="Delegate">
         <div className="flex items-center gap-1">
           <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
