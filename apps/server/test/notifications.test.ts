@@ -1510,6 +1510,136 @@ describe("the inbox", () => {
   });
 });
 
+describe("a person's answer reads their mentions (formal/mention-answers.tla.ts)", () => {
+  type Said = { id: string };
+
+  async function discussion() {
+    const setup = await team();
+    const { workspace, ada, bob } = setup;
+    const { id: ref } = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const say =
+      (as: Credentials) =>
+      async (body: string, parent?: Said): Promise<Said> => {
+        const path = `/api/v1/tasks/${ref}/comments`;
+        const parentId = parent?.id ?? null;
+        const sent = await act(workspace, as, "POST", path, { body, parentId });
+        expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+        return sent.body as Said;
+      };
+    const unread = async () => {
+      const { rows } = await workspace.pool.query<{ body: string }>(
+        `SELECT body FROM notification JOIN comment ON comment.id = comment_id
+         WHERE user_id = $1 AND read_at IS NULL ORDER BY event_seq`,
+        [ada.id],
+      );
+      return rows.map(({ body }) => body);
+    };
+    return {
+      ...setup,
+      unread,
+      deliver: () => fanOut(database(workspace.pool)),
+      shown: async () => (await inbox(workspace, ada.credentials))[0],
+      byAda: say(ada.credentials),
+      byBob: say(bob.credentials),
+      say,
+    };
+  }
+
+  test("a reply reads the mentions of its thread at once, and leaves another thread and other notifications unread", async () => {
+    const { byAda, byBob, deliver, unread, shown } = await discussion();
+    const first = await byBob("Which venue?");
+    const nested = await byBob("@ada Osaka?", first);
+    const second = await byBob("@ada which date?");
+    await deliver();
+    await byAda("Osaka is fine.", first);
+    const left = ["Which venue?", "@ada which date?"];
+    expect(await unread()).toEqual(left);
+    await deliver();
+    expect(await unread()).toEqual(left);
+    expect(await shown()).toMatchObject({
+      unreadMention: true,
+      unreadMentionCommentId: second.id,
+    });
+    await byBob("@ada and lunch?", nested);
+    await deliver();
+    await byAda("Yes.", nested);
+    expect(await unread()).toEqual(left);
+  });
+
+  test("a comment outside a thread reads every earlier mention, and what comes later stays unread", async () => {
+    const { byAda, byBob, deliver, unread, shown } = await discussion();
+    await byBob("@ada which venue?");
+    await byBob("@ada which date?");
+    await byBob("No hurry.");
+    await deliver();
+    await byAda("Osaka, in May.");
+    expect(await unread()).toEqual(["No hurry."]);
+    await byBob("Thanks.");
+    expect(await shown()).toMatchObject({
+      readAt: null,
+      unreadMention: false,
+      unreadMentionCommentId: null,
+    });
+    await byBob("@ada who comes?");
+    await deliver();
+    expect(await unread()).toEqual(["No hurry.", "Thanks.", "@ada who comes?"]);
+  });
+
+  test("an answer that is written before the mention reaches the inbox reads it there, and not a later mention", async () => {
+    const { byAda, byBob, deliver, unread } = await discussion();
+    const question = await byBob("@ada which venue?");
+    await byAda("Osaka.", question);
+    await byBob("@ada which hall?", question);
+    await deliver();
+    expect(await unread()).toEqual(["@ada which hall?"]);
+  });
+
+  test("an answer by someone else or by a mentioned agent leaves the person's mention unread", async () => {
+    const { workspace, cal, say, byBob, deliver, unread } = await discussion();
+    const bot = await agentMember(workspace);
+    const question = await byBob("@ada @bot @cal which venue?");
+    await deliver();
+    await say(bot.credentials)("Osaka has room.", question);
+    await say(cal.credentials)("Osaka.");
+    await deliver();
+    expect((await unread())[0]).toBe("@ada @bot @cal which venue?");
+    const [ofCal] = await rowsOf(workspace, cal.id);
+    expect(ofCal).toMatchObject({
+      type: "taskCommentMention",
+      read_at: expect.any(Date),
+    });
+  });
+
+  test("the inbox names the oldest unread mention whose comment still exists", async () => {
+    const { workspace, ada, bob, byBob, shown } = await discussion();
+    const first = await byBob("@ada which venue?");
+    const second = await byBob("@ada which date?");
+    await byBob("No hurry.");
+    const named = async () => (await shown())?.unreadMentionCommentId;
+    const remove = ({ id }: Said) =>
+      act(workspace, bob.credentials, "DELETE", `/api/v1/comments/${id}`);
+    expect(await named()).toBe(first.id);
+    await remove(first);
+    expect(await named()).toBe(second.id);
+    await remove(second);
+    expect(await named()).toBeNull();
+    await byBob("@ada who comes?");
+    const newest = await shown();
+    expect(newest?.unreadMentionCommentId).toBe(newest?.comment?.id);
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${newest?.id}`,
+      { read: true },
+    );
+    expect(await named()).toBeNull();
+  });
+});
+
 describe("group actions name a notification (formal/Inbox.tla)", () => {
   async function loadedThenNewer() {
     const setup = await team();

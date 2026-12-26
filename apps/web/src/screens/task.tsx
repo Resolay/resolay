@@ -1824,6 +1824,7 @@ export function CommentForm({
         typed.current = "";
         setBody("");
       }
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
       if (typed.current === "") reply?.onClose();
     },

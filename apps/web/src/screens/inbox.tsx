@@ -41,6 +41,7 @@ import {
   inboxSentence,
   newestShownId,
   snoozeChoices,
+  taskHref,
   unreadCountOf,
 } from "../inbox.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -59,7 +60,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useOnline } from "../ui/use-online.ts";
-import { useReturnFocus } from "../ui/use-return-focus.ts";
+import { linkToTask, useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
 
@@ -224,7 +225,7 @@ export function useRestoredRow(listRef: RefObject<HTMLElement | null>) {
     const target =
       restored.ready() &&
       listRef.current?.querySelector<HTMLElement>(
-        `a[data-row][href="/tasks/${restored.identifier}"]`,
+        `[data-row]${linkToTask(restored.identifier)}`,
       );
     if (target == null) return;
     restored.clear();
@@ -440,6 +441,7 @@ function InboxRow({
         ref={link}
         to="/tasks/$identifier"
         params={{ identifier: item.task.identifier }}
+        hash={taskHref(item).hash}
         state={{ opened: { id: item.id, tab: item.inboxTab ?? "priority" } }}
         data-row
         onClick={onOpen}
@@ -724,7 +726,7 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
     if (next?.readAt === null) inbox.markRead(next.id, true);
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     await navigate({
-      href: next ? `/tasks/${next.task.identifier}` : inboxHref,
+      href: next ? taskHref(next).href : inboxHref,
       state: next ? { opened: { id: next.id, tab } } : {},
       replace: true,
     });

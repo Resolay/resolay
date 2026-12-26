@@ -126,6 +126,10 @@ export const Notification = z
       description:
         "`true` while the group has an unread notification of a mention.",
     }),
+    unreadMentionCommentId: CommentId.nullable().optional().openapi({
+      description:
+        "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one.",
+    }),
     snoozedUntilAt: z.iso.datetime().nullable().openapi({
       description:
         "Set while every notification of the group is snoozed. The group shows again at this time, or sooner with new activity.",

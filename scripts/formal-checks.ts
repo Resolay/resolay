@@ -133,6 +133,16 @@ export const inventory = {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
   },
+  "mention-answers": {
+    actions: [
+      "mention",
+      "beginAnswer",
+      "commitAnswer",
+      "beginFanOut",
+      "commitFanOut",
+    ],
+    invariants: ["answeredMentionsAreRead", "openMentionsStayUnread"],
+  },
   inbox: {
     actions: [
       "appendEvent",
@@ -608,6 +618,11 @@ export const checks = {
   "formal/inbox-restore.tla.ts": {
     inventory: inventory["inbox-restore"],
     minimumStates: 330,
+    singleWorker: true,
+  },
+  "formal/mention-answers.tla.ts": {
+    inventory: inventory["mention-answers"],
+    minimumStates: 4100,
     singleWorker: true,
   },
   "formal/inbox.tla.ts": {
@@ -1143,6 +1158,18 @@ export const checks = {
     "restoreMatchesArchive",
     "arrive arrive viewGroup archiveViewed restore(0)",
     valueIs("wrongRestore", true),
+  ),
+  "formal/mutants/mention-answers-only-with-reply.tla.ts": mutant(
+    "mention-answers",
+    "answeredMentionsAreRead",
+    "mention(*) beginAnswer(*) commitAnswer beginFanOut commitFanOut",
+    valueIs("rows", false, 0, "read"),
+  ),
+  "formal/mutants/mention-answers-later-mention.tla.ts": mutant(
+    "mention-answers",
+    "openMentionsStayUnread",
+    "beginAnswer(*) commitAnswer mention(*) beginFanOut commitFanOut",
+    valueIs("rows", true, 0, "read"),
   ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
