@@ -137,9 +137,12 @@ test("menu filters by status, assignee, priority, labels, and due date without e
   await menu.getByRole("menuitem", { name: "Assignee" }).hover();
   const assigneeSub = page.getByRole("menu").last();
   await expect(assigneeSub.getByRole("menuitemcheckbox").nth(0)).toHaveText(
-    "No assignee",
+    "Me",
   );
   await expect(assigneeSub.getByRole("menuitemcheckbox").nth(1)).toHaveText(
+    "No assignee",
+  );
+  await expect(assigneeSub.getByRole("menuitemcheckbox").nth(2)).toHaveText(
     reader.user.displayName,
   );
   await assigneeSub
@@ -773,4 +776,49 @@ test("switching a chip operator between is and is not updates tasks, status anno
   await page.getByRole("button", { name: "New task in Todo" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
+});
+
+test("Me, chosen by keyboard, shows each reader of the address their own tasks", async ({
+  browser,
+  page,
+}) => {
+  const { project, reader, colleague } = await seedTeam();
+  await signIn(page, reader.credentials);
+  await open(page, `/teams/${project.key}`);
+  await expect(rowsOf(page)).toHaveCount(4);
+
+  await page.keyboard.press("f");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Assignee" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Me", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL(/\?assignee=me$/);
+  await expect(activeFilters(page)).toContainText("Assignee is Me");
+  await expect(rowsOf(page)).toHaveCount(2);
+
+  await page.reload();
+  await expect(activeFilters(page)).toContainText("Assignee is Me");
+  await expect(rowsOf(page)).toHaveCount(2);
+
+  const other = await browser.newContext();
+  const colleaguePage = await other.newPage();
+  await signIn(colleaguePage, colleague.credentials);
+  await open(colleaguePage, page.url());
+  await expect(activeFilters(colleaguePage)).toContainText("Assignee is Me");
+  await expect(rowsOf(colleaguePage)).toHaveCount(1);
+  await expect(rowsOf(colleaguePage)).toContainText("Draft field notes");
+  await colleaguePage
+    .getByRole("button", { name: "New task", exact: true })
+    .click();
+  await expect(
+    colleaguePage.getByRole("dialog").getByRole("button", {
+      name: `Assignee: ${colleague.user.displayName}`,
+    }),
+  ).toBeVisible();
+  await other.close();
 });

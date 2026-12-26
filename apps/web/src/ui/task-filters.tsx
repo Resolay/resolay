@@ -94,7 +94,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       me.id,
       ...members.flatMap((m) => (m.actor.deactivatedAt ? [] : [m.actor.id])),
       ...tasks.flatMap((t) => (t.assigneeId ? [t.assigneeId] : [])),
-      ...(filters.assignee.filter((id) => id !== "none") as ActorId[]),
+      ...(filters.assignee.filter(
+        (id) => id !== "me" && id !== "none",
+      ) as ActorId[]),
     ]),
   ];
   const dupes = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
@@ -103,6 +105,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       .sort((a, b) => a.position - b.position)
       .map((s) => [s.id, s.name]),
     assignee: [
+      ["me", "Me"],
       ["none", "No assignee"],
       ...ids.map((id): [string, string] => [
         id,
@@ -190,12 +193,14 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
   const nameOf: Record<FilterKey, (v: string) => string> = {
     status: (v) => statuses.find((s) => s.id === v)?.name ?? "Unknown status",
     assignee: (v) =>
-      v === "none"
-        ? "No assignee"
-        : actorLabel(
-            actors.find((x) => x.id === v),
-            dupes,
-          ),
+      v === "me"
+        ? "Me"
+        : v === "none"
+          ? "No assignee"
+          : actorLabel(
+              actors.find((x) => x.id === v),
+              dupes,
+            ),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) =>
       v === "none"
