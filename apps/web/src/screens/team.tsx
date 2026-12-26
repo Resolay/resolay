@@ -183,6 +183,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
         projectKey={project.key}
         filters={filters}
         statuses={statuses}
+        count={tasks.data && filtered.length}
         onChange={setFilters}
       />
       {tasks.data !== undefined ? (

@@ -5,8 +5,10 @@ import { useEffect, useState } from "react";
 import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
+  clearFilter,
   type FilterKey,
   filtersFromSearch,
+  flipFilter,
   hasFilters,
   isFilterKey,
   type TaskFilters,
@@ -67,6 +69,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
+  const narrow = open && window.matchMedia("(max-width: 767px)").matches;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isFilterKey(e, singleKeyShortcutsOn)) return;
@@ -129,13 +132,14 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         {fields.map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>
-              {label}
+              {filters.not.includes(k) ? `${label} is not` : label}
               <Chevron className="ml-auto -rotate-90" />
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
               <DropdownMenu.SubContent
+                sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
-                className={`${menuSurface} max-w-[calc(100vw-1rem)]`}
+                className={`${menuSurface} max-w-[calc(100vw-1rem)] max-md:min-w-0 max-md:max-w-(--radix-dropdown-menu-content-available-width)`}
               >
                 {choices[k].map(([v, text]) => (
                   <MenuCheckboxItem
@@ -157,8 +161,8 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   );
 }
 
-export function TaskFilterChips(p: Props) {
-  const { projectKey, filters, statuses, onChange } = p;
+export function TaskFilterChips(p: Props & { count: number | undefined }) {
+  const { projectKey, filters, statuses, count, onChange } = p;
   const labels = useLabels(projectKey);
   const { data: actors } = useSuspenseQuery(actorsQuery);
   if (!hasFilters(filters)) return null;
@@ -185,6 +189,7 @@ export function TaskFilterChips(p: Props) {
     onChange(next);
     focusFilterButton();
   };
+  const isNot = (k: FilterKey) => filters.not.includes(k);
   return (
     <section
       aria-label="Active filters"
@@ -195,16 +200,24 @@ export function TaskFilterChips(p: Props) {
         .map(([k, label]) => (
           <span
             key={k}
-            className="inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-xs text-ink"
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-xs text-ink"
           >
-            <span className="truncate">
-              <span className="text-ink-muted">{label}:</span>{" "}
+            <span className="shrink-0 text-ink-muted">{label}</span>{" "}
+            <button
+              type="button"
+              aria-label={`${label} ${isNot(k) ? "is not" : "is"}, switch to ${isNot(k) ? "is" : "is not"}`}
+              onClick={() => onChange(flipFilter(filters, k))}
+              className="h-5 shrink-0 rounded px-1 font-medium text-ink-muted hover:bg-hover hover:text-ink"
+            >
+              {isNot(k) ? "is not" : "is"}
+            </button>{" "}
+            <span className="min-w-0 truncate">
               {filters[k].map(nameOf[k]).join(", ")}
             </span>
             <button
               type="button"
               aria-label={`Remove ${label} filter`}
-              onClick={() => update({ ...filters, [k]: [] })}
+              onClick={() => update(clearFilter(filters, k))}
               className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
             >
               ×
@@ -218,6 +231,11 @@ export function TaskFilterChips(p: Props) {
       >
         Clear filters
       </Button>
+      {count === undefined ? null : (
+        <span role="status" className="sr-only">
+          {`${count} ${count === 1 ? "task" : "tasks"}`}
+        </span>
+      )}
     </section>
   );
 }

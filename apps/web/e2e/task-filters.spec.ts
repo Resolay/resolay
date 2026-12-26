@@ -152,7 +152,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
   await expect(rowsOf(page)).toHaveCount(3);
   await expect(page.locator("main header")).toContainText("3");
   await expect(activeFilters(page)).toContainText(
-    `Assignee: ${reader.user.displayName}, ${colleague.user.displayName}`,
+    `Assignee is ${reader.user.displayName}, ${colleague.user.displayName}`,
   );
 
   await menu.getByRole("menuitem", { name: "Labels" }).hover();
@@ -181,8 +181,8 @@ test("menu filters by status, assignee, priority, labels, and due date without e
   await activeFilters(page)
     .getByRole("button", { name: "Remove Assignee filter" })
     .click();
-  await expect(activeFilters(page)).not.toContainText("Assignee:");
-  await expect(activeFilters(page)).toContainText("Labels: Bug");
+  await expect(activeFilters(page)).not.toContainText("Assignee is");
+  await expect(activeFilters(page)).toContainText("Labels is Bug");
 
   await activeFilters(page)
     .getByRole("button", { name: "Clear filters" })
@@ -238,19 +238,21 @@ test("address keeps filters across reload, back, colleague link, layout switch, 
 
   await page.reload();
   await expect(rowsOf(page)).toHaveCount(1);
-  await expect(activeFilters(page)).toContainText("Priority: Urgent");
-  await expect(activeFilters(page)).toContainText("Labels: Bug");
+  await expect(activeFilters(page)).toContainText("Priority is Urgent");
+  await expect(activeFilters(page)).toContainText("Labels is Bug");
 
   await page.goBack();
   await expect(page).toHaveURL(/\?priority=1$/);
-  await expect(activeFilters(page)).not.toContainText("Labels:");
+  await expect(activeFilters(page)).not.toContainText("Labels is");
 
   const other = await browser.newContext();
   const colleaguePage = await other.newPage();
   await signIn(colleaguePage, colleague.credentials);
   await open(colleaguePage, sharedUrl);
   await expect(rowsOf(colleaguePage)).toHaveCount(1);
-  await expect(activeFilters(colleaguePage)).toContainText("Priority: Urgent");
+  await expect(activeFilters(colleaguePage)).toContainText(
+    "Priority is Urgent",
+  );
   await other.close();
 
   await open(
@@ -258,14 +260,14 @@ test("address keeps filters across reload, back, colleague link, layout switch, 
     `/teams/${project.key}?view=board&priority=1,99,bad&due=overdue,bogus&extra=1`,
   );
   await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
-  await expect(activeFilters(page)).toContainText("Priority: Urgent");
-  await expect(activeFilters(page)).toContainText("Due date: Overdue");
+  await expect(activeFilters(page)).toContainText("Priority is Urgent");
+  await expect(activeFilters(page)).toContainText("Due date is Overdue");
   await expect(rowsOf(page)).toHaveCount(1);
 
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
-  await expect(activeFilters(page)).toContainText("Priority: Urgent");
-  await expect(activeFilters(page)).toContainText("Due date: Overdue");
+  await expect(activeFilters(page)).toContainText("Priority is Urgent");
+  await expect(activeFilters(page)).toContainText("Due date is Overdue");
 
   await page.getByRole("link", { name: "Active", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}/active$`));
@@ -307,9 +309,11 @@ test("gone status, assignee, and label values still show as removable chips", as
     `/teams/${project.key}?status=${goneStatus}&assignee=${goneActor}&label=${goneLabel}`,
   );
 
-  await expect(activeFilters(page)).toContainText("Status: Unknown status");
-  await expect(activeFilters(page)).toContainText("Assignee: A former member");
-  await expect(activeFilters(page)).toContainText("Labels: Unknown label");
+  await expect(activeFilters(page)).toContainText("Status is Unknown status");
+  await expect(activeFilters(page)).toContainText(
+    "Assignee is A former member",
+  );
+  await expect(activeFilters(page)).toContainText("Labels is Unknown label");
 
   await activeFilters(page)
     .getByRole("button", { name: "Remove Status filter" })
@@ -343,7 +347,7 @@ test("keyboard-only filtering opens the menu with F, toggles a filter, and remov
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
 
-  await expect(activeFilters(page)).toContainText("Priority: Urgent");
+  await expect(activeFilters(page)).toContainText("Priority is Urgent");
   await expect(rowsOf(page)).toHaveCount(1);
 
   const remove = activeFilters(page).getByRole("button", {
@@ -391,7 +395,7 @@ test.describe("when labels fail to load", () => {
 
     await expect(rowsOf(page)).toHaveCount(2);
     await expect.poll(() => attempts).toBeGreaterThan(0);
-    await expect(activeFilters(page)).toContainText("Labels: …");
+    await expect(activeFilters(page)).toContainText("Labels is …");
     await expect(activeFilters(page)).not.toContainText("Unknown label");
 
     await page.getByRole("button", { name: "Filter", exact: true }).click();
@@ -405,7 +409,7 @@ test.describe("when labels fail to load", () => {
     await page.context().setOffline(true);
     await page.context().setOffline(false);
 
-    await expect(activeFilters(page)).toContainText("Labels: Bug");
+    await expect(activeFilters(page)).toContainText("Labels is Bug");
     await page.getByRole("button", { name: "Filter", exact: true }).click();
     await page.getByRole("menuitem", { name: "Labels" }).hover();
     await expect(
@@ -485,7 +489,7 @@ test("assignee menu includes non-member assignees on team tasks and disambiguate
   await expect(rowsOf(page)).toHaveCount(1);
   await expect(rowsOf(page).first()).toContainText("Outsider task");
   await expect(activeFilters(page)).toContainText(
-    `Assignee: Sam Lee @${samOutsider.handle}`,
+    `Assignee is Sam Lee @${samOutsider.handle}`,
   );
   await api.request(updateProjectRoute, {
     params: { key },
@@ -513,7 +517,7 @@ test("selected assignee with no remaining team task stays in the Assignee menu s
     `/teams/${project.key}?assignee=${reader.user.id},${outsider.id}`,
   );
   await expect(activeFilters(page)).toContainText(
-    `Assignee: ${reader.user.displayName}, ${outsider.displayName}`,
+    `Assignee is ${reader.user.displayName}, ${outsider.displayName}`,
   );
 
   await page.getByRole("button", { name: "Filter", exact: true }).click();
@@ -527,7 +531,7 @@ test("selected assignee with no remaining team task stays in the Assignee menu s
   await page.keyboard.press("Escape");
 
   await expect(activeFilters(page)).toContainText(
-    `Assignee: ${reader.user.displayName}`,
+    `Assignee is ${reader.user.displayName}`,
   );
   await expect(activeFilters(page)).not.toContainText(outsider.displayName);
 });
@@ -547,8 +551,15 @@ test.describe("at 390 pixels by touch", () => {
     await page.getByRole("menuitemcheckbox", { name: "Urgent" }).tap();
     await page.keyboard.press("Escape");
 
-    await expect(activeFilters(page)).toContainText("Priority: Urgent");
+    await expect(activeFilters(page)).toContainText("Priority is Urgent");
     await expect(rowsOf(page)).toHaveCount(1);
+    await expectNoHorizontalScroll(page);
+
+    await activeFilters(page)
+      .getByRole("button", { name: "Priority is, switch to is not" })
+      .tap();
+    await expect(activeFilters(page)).toContainText("Priority is not Urgent");
+    await expect(rowsOf(page)).toHaveCount(3);
     await expectNoHorizontalScroll(page);
 
     await activeFilters(page)
@@ -556,4 +567,128 @@ test.describe("at 390 pixels by touch", () => {
       .tap();
     await expect(activeFilters(page)).toHaveCount(0);
   });
+
+  test("Assignee submenu with a 60-letter name stays inside the viewport and selects by touch", async ({
+    page,
+  }) => {
+    const { project, reader } = await seedTeam();
+    const { api } = await workspace();
+    const suffix = randomBytes(3).toString("hex");
+    const longName =
+      "AlexandriaBartholomewConstellationMontgomeryVanderbiltABCDEF";
+    const member = await joinByInvite(api, {
+      email: `long-${suffix}@example.test`,
+      handle: `long-${suffix}`,
+      displayName: longName,
+      password: passphrases.reader,
+      role: "member",
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: member.id },
+      body: { role: "member" },
+    });
+
+    await signIn(page, reader.credentials);
+    await open(page, `/teams/${project.key}`);
+
+    await page.getByRole("button", { name: "Filter", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Assignee" }).tap();
+    const sub = page.getByRole("menu", { name: "Assignee" });
+    await expect(sub).toBeVisible();
+    const box = await sub.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+
+    await sub.getByRole("menuitemcheckbox", { name: longName }).tap();
+    await page.keyboard.press("Escape");
+    await expect(activeFilters(page)).toContainText(`Assignee is ${longName}`);
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+test("switching a chip operator between is and is not updates tasks, status announcement, address, and board", async ({
+  browser,
+  page,
+}) => {
+  const { project, reader, colleague } = await seedTeam();
+  await signIn(page, reader.credentials);
+  await open(page, `/teams/${project.key}`);
+  await expect(page.locator("main header span[role=status]")).toHaveCount(0);
+  await expect(activeFilters(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Priority" }).hover();
+  await page.getByRole("menuitemcheckbox", { name: "Urgent" }).click();
+  await page.keyboard.press("Escape");
+
+  const status = activeFilters(page).getByRole("status");
+  await expect(status).toHaveText("1 task");
+  const op = activeFilters(page).getByRole("button", {
+    name: "Priority is, switch to is not",
+  });
+  await op.focus();
+  await page.keyboard.press("Enter");
+
+  const flipped = activeFilters(page).getByRole("button", {
+    name: "Priority is not, switch to is",
+  });
+  await expect(flipped).toBeFocused();
+  await expect(activeFilters(page)).toContainText("Priority is not Urgent");
+  await expect(rowsOf(page)).toHaveCount(3);
+  await expect(status).toHaveText("3 tasks");
+  await expect(page).toHaveURL(/\?priority=(!|%21)1$/);
+
+  await page.keyboard.press("Tab");
+  await expect(
+    activeFilters(page).getByRole("button", { name: "Remove Priority filter" }),
+  ).toBeFocused();
+
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  const filterMenu = page.getByRole("menu");
+  await expect(filterMenu.getByRole("menuitem")).toHaveText([
+    "Status",
+    "Assignee",
+    "Priority is not",
+    "Labels",
+    "Due date",
+  ]);
+  await filterMenu.getByRole("menuitem", { name: "Priority is not" }).hover();
+  await expect(
+    page.getByRole("menu", { name: "Priority is not" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const sharedUrl = page.url();
+  await page.reload();
+  await expect(activeFilters(page)).toContainText("Priority is not Urgent");
+  await expect(rowsOf(page)).toHaveCount(3);
+
+  await page.goBack();
+  await expect(activeFilters(page)).toContainText("Priority is Urgent");
+  await expect(rowsOf(page)).toHaveCount(1);
+
+  const other = await browser.newContext();
+  const colleaguePage = await other.newPage();
+  await signIn(colleaguePage, colleague.credentials);
+  await open(colleaguePage, sharedUrl);
+  await expect(activeFilters(colleaguePage)).toContainText(
+    "Priority is not Urgent",
+  );
+  await expect(rowsOf(colleaguePage)).toHaveCount(3);
+  await other.close();
+
+  await open(page, `/teams/${project.key}?view=board&priority=!1&due=!bad`);
+  await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
+  await expect(activeFilters(page)).toContainText("Priority is not Urgent");
+  await expect(activeFilters(page)).not.toContainText("Due date");
+  await expect(rowsOf(page)).toHaveCount(3);
+
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "New task in Todo" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
 });
