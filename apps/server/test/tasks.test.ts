@@ -292,6 +292,42 @@ describe("creating and reading tasks", () => {
     });
     expect(created.identifier).toBe("ENG-1");
   });
+
+  test("a due date in year zero is a 400 that names the field", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Valid",
+      dueOn: "0001-01-01",
+    });
+    for (const sent of [
+      await postTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Too early",
+        dueOn: "0000-01-01",
+      }),
+      await patchTask(workspace, alice.credentials, "ENG-1", {
+        dueOn: "0000-12-31",
+      }),
+    ]) {
+      expect(refused(sent, "validation").errors).toMatchObject([
+        { pointer: "/dueOn" },
+      ]);
+    }
+  });
+
+  test("an updatedAfter in year zero is a 400 that names the parameter", async () => {
+    const { workspace, alice } = await teamWorkspace();
+    const sent = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/tasks?updatedAfter=0000-01-01T00:00:00Z",
+      { as: alice.credentials },
+    );
+    expect(refused(sent, "validation").errors).toMatchObject([
+      { pointer: "/updatedAfter" },
+    ]);
+  });
 });
 
 describe("task numbers", () => {

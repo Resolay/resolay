@@ -6,6 +6,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
+import { fromYearOne, Instant } from "./dates.ts";
 import { LabelId } from "./labels.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -50,7 +51,9 @@ export const Priority = z.int().min(0).max(4).openapi("Priority", {
 });
 export type Priority = z.infer<typeof Priority>;
 
-export const DueOn = z.iso.date().openapi("DueOn", { example: "2026-12-31" });
+export const DueOn = fromYearOne(z.iso.date()).openapi("DueOn", {
+  example: "2026-12-31",
+});
 
 export const ActorRef = ActorSummary.pick({
   id: true,
@@ -641,7 +644,7 @@ export const TaskListQuery = PageQuery.extend({
     description: "Keeps the tasks whose `pullRequestState` has this value.",
   }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
-  updatedAfter: z.iso.datetime({ offset: true }).optional().openapi({
+  updatedAfter: Instant.optional().openapi({
     description:
       "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
   }),

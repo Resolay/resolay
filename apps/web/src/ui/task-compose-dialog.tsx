@@ -510,7 +510,10 @@ export function TaskComposeDialog({
                 }
               />
             </PropertyChip>
-            <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
+            <label
+              data-field="dueOn"
+              className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
+            >
               Due date
               <input
                 type="date"
@@ -520,9 +523,9 @@ export function TaskComposeDialog({
                 }
               />
             </label>
-            {partDate && draft.dueOn === null && (
+            {(problems.dueOn || (partDate && draft.dueOn === null)) && (
               <p role="alert" className="basis-full text-xs text-danger">
-                The due date is not complete.
+                {problems.dueOn ?? "The due date is not complete."}
               </p>
             )}
             <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
