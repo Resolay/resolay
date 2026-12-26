@@ -27,6 +27,7 @@ export function NewTask({
 
 export function ListHeader({
   title,
+  star,
   prefix,
   note,
   controls,
@@ -34,6 +35,7 @@ export function ListHeader({
   newTask,
 }: {
   title: string;
+  star?: ReactNode;
   prefix?: ReactNode;
   note: ReactNode;
   controls: ReactNode;
@@ -43,11 +45,12 @@ export function ListHeader({
   return (
     <header>
       <div className="flex flex-wrap items-center gap-2 px-2">
-        <div className="flex min-h-8 min-w-0 flex-wrap content-center items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere]">
+        <div className="flex min-h-8 min-w-0 flex-wrap content-center items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] has-[+button]:max-w-[calc(100%-2.5rem)]">
           {prefix}
           <h1 className="text-base font-semibold text-ink">{title}</h1>
           {note}
         </div>
+        {star}
         <div className="ml-auto flex flex-wrap justify-end gap-2 max-lg:gap-1.5">
           {controls}
           <NewTask context={newTask} />

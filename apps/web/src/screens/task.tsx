@@ -103,7 +103,6 @@ import {
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { HolderTime, StatusTime, TimeInStatus } from "../ui/elapsed.tsx";
-import { FavoriteButton } from "../ui/favorite-button.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
@@ -394,7 +393,7 @@ function TaskHeader({
 }) {
   const archive = useArchive(task);
   return (
-    <header className="grid min-w-0 grid-cols-1 gap-2 lg:col-start-1 lg:row-start-1">
+    <header className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
@@ -424,7 +423,6 @@ function TaskHeader({
         >
           Write a comment
         </button>
-        <FavoriteButton type="task" id={task.id} />
         <TaskActions
           key={task.id}
           task={task}

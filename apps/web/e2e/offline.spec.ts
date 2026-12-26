@@ -600,7 +600,7 @@ test("a comment written offline fails with the offline message, and nothing is s
   expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
 });
 
-test("favorites open offline from the saved list, and signing out removes them", async ({
+test("offline, a favorite opens its task from the saved list, and signing out removes the list", async ({
   page,
   context,
   browserName,
@@ -615,7 +615,15 @@ test("favorites open offline from the saved list, and signing out removes them",
   });
   const favorites = page.getByRole("list", { name: "Favorites" });
   await signInWithTheWorker(page, reader.credentials);
-  await expect(favorites.getByRole("link", { name: title })).toBeVisible();
+  const favorite = favorites.getByRole("link", { name: title });
+  const heading = page.getByRole("heading", { name: title });
+  await favorite.click();
+  await expect(heading).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toContain(`/api/v1/tasks/${task.identifier}`);
+  await page.goto("/my-tasks/assigned");
+  await expect(favorite).not.toHaveAttribute("aria-current");
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toEqual(expect.arrayContaining(["/api/v1/favorites", "/api/v1/projects"]));
@@ -623,7 +631,10 @@ test("favorites open offline from the saved list, and signing out removes them",
   await context.setOffline(true);
   await page.reload();
   await expect(offlineBanner(page)).toBeVisible();
-  await expect(favorites.getByRole("link", { name: title })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await favorite.click();
+  await expect(heading).toBeVisible();
+  await expect(favorite).toHaveAttribute("aria-current", "page");
 
   await context.setOffline(false);
   await expect(offlineBanner(page)).toBeHidden();

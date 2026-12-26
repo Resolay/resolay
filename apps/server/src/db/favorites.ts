@@ -5,11 +5,12 @@ import {
   type MoveFavorite,
   maxFavorites,
 } from "@resolay/schema";
-import { and, eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
-import type { Queryable, Transaction } from "./client.ts";
+import { type Database, readSnapshot, type Transaction } from "./client.ts";
 import { holdCallerRole, lockUserAccount } from "./locks.ts";
+import { callerInSnapshot } from "./outcomes.ts";
 import { readsTeam } from "./projects.ts";
 import {
   favorite,
@@ -22,7 +23,6 @@ import {
 import { readsView } from "./views.ts";
 
 const notFound = { refusal: { problem: "not-found" } } as const;
-const maxStoredFavorites = 200;
 type AddRefusal = { problem: "not-found" | "too-many-favorites" };
 
 const targets = {
@@ -32,8 +32,8 @@ const targets = {
   task: { table: task, column: "taskId" },
 } as const;
 
-export async function favoritesOf(db: Queryable, reader: Reader) {
-  const { rows } = await db.execute(sql`
+async function favoritesOf(tx: Transaction, reader: Reader) {
+  const { rows } = await tx.execute(sql`
     SELECT favorite.id, coalesce(team_id, view_id, favorite.outcome_id, task_id) AS "targetId",
       CASE WHEN team_id IS NOT NULL THEN 'team' WHEN view_id IS NOT NULL THEN 'view' WHEN task_id IS NOT NULL THEN 'task' ELSE 'outcome' END AS type,
       coalesce(saved_view.name, outcome.name, task.title, project.name) AS name,
@@ -52,6 +52,13 @@ export async function favoritesOf(db: Queryable, reader: Reader) {
       ELSE ${readsTeam(reader, project.id)} END
     ORDER BY favorite.position`);
   return rows.map((row) => Favorite.parse(row));
+}
+
+export function listFavorites(db: Database, authenticated: Reader) {
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    return caller && favoritesOf(tx, caller);
+  }, readSnapshot);
 }
 
 async function holdList(tx: Transaction, authenticated: Reader) {
@@ -80,8 +87,7 @@ export async function addFavorite(
   const body = list.find((at) => at.type === type && at.targetId === id);
   if (!body) return notFound;
   const added = rowCount === 1;
-  const stored = await tx.$count(favorite, eq(favorite.userId, userId));
-  if (added && (list.length > maxFavorites || stored > maxStoredFavorites))
+  if (added && list.length > maxFavorites)
     return { refusal: { problem: "too-many-favorites" } };
   return { result: { added, body }, events: [] };
 }
@@ -105,11 +111,9 @@ export async function moveFavorite(
   return { result: moved, events: [] };
 }
 
-export async function removeFavorite(
-  db: Queryable,
-  { actor }: Reader,
-  id: FavoriteId,
-) {
-  const own = and(eq(favorite.userId, actor.id), eq(favorite.id, id));
-  await db.delete(favorite).where(own);
+export function removeFavorite(db: Database, me: string, id: FavoriteId) {
+  return db.transaction(async (tx) => {
+    await lockUserAccount(tx, me, "change");
+    await tx.delete(favorite).where(sql`user_id = ${me} AND id = ${id}`);
+  });
 }

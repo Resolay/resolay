@@ -17,6 +17,7 @@ import {
   Link,
   Outlet,
   type ParsedLocation,
+  useLocation,
   useMatch,
   useRouter,
   useRouterState,
@@ -466,15 +467,21 @@ const rowAction =
   "relative grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-1.5 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
 
 function useOpenTeam(): string | undefined {
-  const viewsId = "/app/teams/$key/views/{-$id}";
-  const atTeam = useMatch({ from: "/app/teams/$key", shouldThrow: false });
-  const atViews = useMatch({ from: viewsId, shouldThrow: false });
-  return atViews ? undefined : atTeam?.params.key;
+  const path = useLocation({ select: ({ pathname }) => pathname });
+  return /^\/teams\/([^/]+)(?!\/views\b)(?:\/|$)/.exec(path)?.[1];
 }
+
+const keepFocus = (row: HTMLElement | null) => () => {
+  if (!row?.querySelector("[data-state=open]")) return;
+  const near = [...(row.parentElement?.querySelectorAll("button") ?? [])];
+  const at = near.findIndex((button) => row.contains(button));
+  near.push(...near.splice(0, at).reverse());
+  queueMicrotask(() => near.find((button) => button.isConnected)?.focus());
+};
 
 function FavoritesNav() {
   const { data: favorites = [] } = useQuery(favoritesQuery);
-  const { error, mutate } = useFavoriteChange();
+  const { error, mutate } = useFavoriteChange("order");
   const openTeam = `/teams/${useOpenTeam()}`;
   if (favorites.length === 0) return null;
   const rowOf = ({ id, name, path, ...favorite }: Favorite, at: number) => {
@@ -484,7 +491,7 @@ function FavoritesNav() {
       "Move down": below && { after: below },
     };
     return (
-      <li key={id} className="flex items-center gap-0.5">
+      <li key={id} ref={keepFocus} className="flex items-center gap-0.5">
         <Link
           to={path}
           activeOptions={{ exact: true, includeSearch: false }}

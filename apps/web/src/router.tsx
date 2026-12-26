@@ -237,11 +237,10 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: signInFirst,
-  loader: ({ context: { queryClient } }) =>
-    Promise.all([
-      queryClient.ensureQueryData(projectsQuery),
-      queryClient.prefetchQuery(favoritesQuery),
-    ]),
+  loader: ({ context: { queryClient } }) => {
+    void queryClient.prefetchQuery(favoritesQuery);
+    return queryClient.ensureQueryData(projectsQuery);
+  },
   component: AppShell,
   notFoundComponent: NotFound,
 });

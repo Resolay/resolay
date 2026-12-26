@@ -7,6 +7,8 @@ import {
   createProjectRoute,
   createTaskRoute,
   createViewRoute,
+  deleteFavoriteRoute,
+  type Favorite,
   listFavoritesRoute,
   maxFavorites,
   removeProjectMemberRoute,
@@ -53,8 +55,16 @@ const favorites = (page: Page | Locator) =>
 const links = (page: Page | Locator) => favorites(page).getByRole("link");
 const actionsOf = (page: Page | Locator, name: string) =>
   favorites(page).getByRole("button", { name: `${name} actions`, exact: true });
+const marked = (page: Page) => favorites(page).locator("[aria-current=page]");
 const star = (page: Page, name: "Add to favorites" | "Remove from favorites") =>
   page.getByRole("main").getByRole("button", { name, exact: true });
+
+const titleOf = (page: Page) => page.getByRole("heading", { level: 1 });
+async function placeOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("It has no place on the page");
+  return box;
+}
 
 async function runFromTheCommandMenu(page: Page, command: string) {
   await page.keyboard.press("Control+k");
@@ -96,22 +106,16 @@ test("the star of a team, a view, a project and a task adds it at the end of Fav
     await expect(star(page, "Remove from favorites")).toBeVisible();
     names.push(new RegExp(name));
     await expect(links(page)).toHaveText(names);
-    await expect(favorites(page).locator("[aria-current=page]")).toHaveText(
-      names.slice(-1),
-    );
+    await expect(marked(page)).toHaveText(names.slice(-1));
   }
   await expect(group).toBeVisible();
   await page.goto(`/teams/${key}/active`);
-  await expect(favorites(page).locator("[aria-current=page]")).toHaveText(
-    names.slice(0, 1),
-  );
+  await expect(marked(page)).toHaveText(names.slice(0, 1));
 
   for (const { path, name } of places) {
     await links(page).filter({ hasText: name }).click();
     await expect(page).toHaveURL(path);
-    await expect(favorites(page).locator("[aria-current=page]")).toHaveText([
-      new RegExp(name),
-    ]);
+    await expect(marked(page)).toHaveText([new RegExp(name)]);
     await star(page, "Remove from favorites").click();
     await expect(star(page, "Add to favorites")).toBeVisible();
     await expect(links(page).filter({ hasText: name })).toHaveCount(0);
@@ -231,21 +235,39 @@ test("a renamed favorite shows its new name, an archived task stays with the wor
   await expect(links(page)).toHaveCount(2, inTime);
 });
 
-test("the 51st favorite is refused next to the star with the reason", async ({
+test("the 51st favorite is refused with the reason below the header, and the name of the project keeps its room at 390 px", async ({
   page,
 }) => {
-  const { reader, newTask, favor } = await seed();
+  const { reader, newTask, favor, team, key } = await seed();
   for (let count = 0; count < maxFavorites; count++) {
     await favor("task", (await newTask(`Knot ${count}`)).id);
   }
+  const outcome = await reader.api.request(createOutcomeRoute, {
+    body: { name: `One too many ${key}`, leadTeamId: team.id },
+  });
   const task = await newTask("One too many");
+  await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
-  await star(page, "Add to favorites").click();
-  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-    "A person has at most 50 favorites. Remove one first.",
-  );
-  await expect(star(page, "Add to favorites")).toBeVisible();
+  const main = page.getByRole("main");
+  for (const path of [
+    `/teams/${key}`,
+    `/tasks/${task.identifier}`,
+    `/project/${outcome.id}`,
+  ]) {
+    await page.goto(path);
+    const add = star(page, "Add to favorites");
+    await expect(add).toBeVisible();
+    const before = await placeOf(titleOf(page));
+    await add.click();
+    await expect(main.getByRole("alert")).toHaveText(
+      "A person has at most 50 favorites. Remove one first.",
+    );
+    expect(await placeOf(titleOf(page))).toEqual(before);
+    expect((await placeOf(main.getByRole("alert"))).y).toBeGreaterThanOrEqual(
+      before.y + before.height,
+    );
+    await expect(add).toBeVisible();
+  }
   expect((await reader.api.request(listFavoritesRoute)).data).toHaveLength(
     maxFavorites,
   );
@@ -278,4 +300,189 @@ test("at 390 px the drawer lists favorites with whole menu buttons, moving one k
   await expect(page.getByRole("heading", { name: first })).toBeVisible();
   await expect(star(page, "Remove from favorites")).toBeVisible();
   await expectNoHorizontalScroll(page);
+});
+
+test("the app opens before the favorites have arrived, and shows them when they do", async ({
+  page,
+}) => {
+  const { team, reader, favorTasks } = await seed();
+  const [title] = await favorTasks("Fetch the oars");
+  await signIn(page, reader.credentials);
+  const held = Promise.withResolvers<void>();
+  await page.route("**/api/v1/favorites", async (route) => {
+    await held.promise;
+    await route.fallback();
+  });
+  await page.goto("/inbox");
+  await expect(titleOf(page)).toBeVisible();
+  await expect(
+    sidebar(page).getByRole("link", { name: team.name, exact: true }),
+  ).toBeVisible();
+  await expect(links(page)).toHaveCount(0);
+  held.resolve();
+  await expect(links(page)).toHaveText([title as string]);
+});
+
+test("at 390 px the star of every header stands beside the title, the buttons stay in one row and the breadcrumb of a task keeps its own", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const key = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+  const team = await api.request(createProjectRoute, {
+    body: {
+      key,
+      name: `Harbor maintenance and winter preparation of the north pier ${key}`,
+      visibility: "public",
+    },
+  });
+  const home = await api.request(createProjectRoute, {
+    body: { key: `H${key.slice(1)}`, name: `Home ${key}` },
+  });
+  const reader = await newReader(api, home);
+  const view = await api.request(createViewRoute, {
+    body: {
+      teamId: team.id,
+      name: `Inspections that wait for the next low tide ${key}`,
+      shared: true,
+    },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: `Replacement of the south ramp ${key}`, leadTeamId: team.id },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: team.id, title: `Count the spare buffers ${key}` },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  const main = page.getByRole("main");
+  for (const path of [
+    `/teams/${key}`,
+    `/teams/${key}/views/${view.id}`,
+    `/project/${outcome.id}`,
+    `/tasks/${task.identifier}`,
+  ]) {
+    await page.goto(path);
+    await expect(star(page, "Add to favorites")).toBeVisible();
+    const title = await placeOf(titleOf(page));
+    const own = await placeOf(star(page, "Add to favorites"));
+    expect(own.x - (title.x + title.width), path).toBeLessThanOrEqual(48);
+    expect(own.x, path).toBeGreaterThanOrEqual(title.x + title.width);
+    expect(own.y, path).toBeLessThan(title.y + title.height);
+    expect(own.y + own.height, path).toBeGreaterThan(title.y);
+    await expectNoHorizontalScroll(page);
+    if (path.startsWith("/teams/")) {
+      const buttons = await Promise.all(
+        [`Join ${team.name}`, "New task"].map((name) =>
+          placeOf(main.getByRole("button", { name, exact: true }).first()),
+        ),
+      );
+      const rows = buttons.map(({ y, height }) => y + height / 2);
+      expect(Math.abs((rows[0] ?? 0) - (rows[1] ?? 0)), path).toBeLessThan(8);
+    }
+    if (path.startsWith("/tasks/")) {
+      const crumbs = await placeOf(
+        main.getByRole("navigation", { name: "Breadcrumb" }),
+      );
+      expect(own.y).toBeGreaterThanOrEqual(crumbs.y + crumbs.height);
+    }
+  }
+});
+
+test("a double click on the star sends one request, says that it is busy and keeps the focus", async ({
+  page,
+}) => {
+  const { reader, newTask } = await seed();
+  const task = await newTask("Ring the bell");
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const sent: string[] = [];
+  let held = Promise.withResolvers<void>();
+  await page.route(/\/api\/v1\/favorites/, async (route) => {
+    const method = route.request().method();
+    if (method !== "GET") {
+      sent.push(method);
+      await held.promise;
+    }
+    await route.fallback();
+  });
+  for (const [before, after, method] of [
+    ["Add to favorites", "Remove from favorites", "POST"],
+    ["Remove from favorites", "Add to favorites", "DELETE"],
+  ] as const) {
+    sent.length = 0;
+    held = Promise.withResolvers();
+    await star(page, before).dblclick();
+    await expect(star(page, before)).toHaveAttribute("aria-busy", "true");
+    await expect(star(page, before)).toBeFocused();
+    held.resolve();
+    await expect(star(page, after)).toHaveAttribute("aria-busy", "false");
+    await expect(star(page, after)).toBeFocused();
+    expect(sent).toEqual([method]);
+  }
+});
+
+test("exactly one favorite is marked at every moment while a chosen page is loading", async ({
+  page,
+}) => {
+  const { team, reader, newTask, favor, key } = await seed();
+  const task = await newTask("Read the gauge");
+  await favor("team", team.id);
+  await favor("task", task.id);
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${key}/active`);
+  await expect(marked(page)).toHaveText([new RegExp(team.name)]);
+  await expect(titleOf(page)).toHaveText(team.name);
+  await page.evaluate(`{
+    const list = document.querySelector('ul[aria-label="Favorites"]');
+    window.marks = [];
+    new MutationObserver(() => {
+      window.marks.push(list.querySelectorAll("[aria-current=page]").length);
+    }).observe(list, { attributeFilter: ["aria-current"], subtree: true });
+  }`);
+  const held = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${task.identifier}*`, async (route) => {
+    await held.promise;
+    await route.fallback();
+  });
+  await links(page).last().click();
+  await expect(marked(page).filter({ hasText: task.title })).toHaveCount(1);
+  held.resolve();
+  await expect(titleOf(page).getByRole("textbox")).toHaveValue(task.title);
+  await expect(marked(page)).toHaveText([task.title]);
+  const marks = await page.evaluate<number[]>("window.marks");
+  expect(new Set(marks)).toEqual(new Set([1]));
+});
+
+test("when a favorite goes away while its menu is open, the focus goes to the menu button of the next one, or of the one before the last", async ({
+  page,
+}) => {
+  const { reader, favorTasks } = await seed();
+  const titles = await favorTasks("First", "Second", "Third", "Fourth");
+  await signIn(page, reader.credentials);
+  await expect(links(page)).toHaveText(titles);
+  const { data } = await reader.api.request(listFavoritesRoute);
+  const [first, second, third, fourth] = data as [
+    Favorite,
+    Favorite,
+    Favorite,
+    Favorite,
+  ];
+  const loseWithItsMenuOpen = async (row: Favorite, ...others: Favorite[]) => {
+    await actionsOf(page, row.name).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu")).toBeVisible();
+    for (const { id } of [row, ...others])
+      await reader.api.request(deleteFavoriteRoute, { params: { id } });
+    await page.evaluate(
+      `new BroadcastChannel("resolay-favorites").postMessage(null)`,
+    );
+    await expect(actionsOf(page, row.name)).toHaveCount(0);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  };
+  await loseWithItsMenuOpen(second, third);
+  await expect(actionsOf(page, fourth.name)).toBeFocused();
+  await loseWithItsMenuOpen(fourth);
+  await expect(actionsOf(page, first.name)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
 });

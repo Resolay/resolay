@@ -2706,7 +2706,7 @@ test("migration 0062 adds the favorites, whose rows go with their person and the
     ).rows;
   const before = await files();
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0062_favorite") });
 
   expect(await files()).toEqual(before);
   const add = (columns: string, ...values: unknown[]) =>

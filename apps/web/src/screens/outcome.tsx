@@ -59,7 +59,7 @@ import {
   pickerTrigger,
 } from "../ui/detail-properties.tsx";
 import { DisplayMenu } from "../ui/display-menu.tsx";
-import { FavoriteButton } from "../ui/favorite-button.tsx";
+import { useFavorite } from "../ui/favorite-button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
@@ -294,6 +294,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const disabled =
     edit.isPending || archive.isPending || outcome.archivedAt !== null;
   const teamsDisabled = disabled || outcome.teamsUnread;
+  const favorite = useFavorite("outcome", outcome.id);
   const name = useOutcomeText(outcome, "name", edit.mutate, disabled);
   const description = useOutcomeText(
     outcome,
@@ -358,7 +359,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               }}
             />
           </h1>
-          <FavoriteButton type="outcome" id={outcome.id} />
+          {favorite.star}
           {outcome.leadTeamId ? (
             <Menu>
               <MenuTrigger asChild>
@@ -378,6 +379,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           ) : null}
         </header>
         {name.alert}
+        {favorite.alert}
         <ErrorAlert error={archive.error} />
         <section aria-label="Description" inert={disabled}>
           <MarkdownEditor

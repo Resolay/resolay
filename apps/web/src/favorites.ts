@@ -22,9 +22,10 @@ export function followOtherTabs(client: QueryClient): () => void {
   return () => channel.removeEventListener("message", read);
 }
 
-export function useFavoriteChange() {
+export function useFavoriteChange(target: string) {
   const client = useQueryClient();
   return useMutation({
+    mutationKey: ["favorites", target],
     mutationFn: (send: () => Promise<unknown>) => send(),
     onSettled: () => {
       channel.postMessage(null);

@@ -306,7 +306,7 @@ A cursor continues only the list it came from: the same version of the same view
 
 ## Favorites
 
-Favorites are a person's own short list of teams, saved views, projects and tasks, in an order that the person chooses. Nobody else sees the list. Reads require `read` and writes require `tasks:write`. An agent has no favorites and gets `403 forbidden`.
+Favorites are a person's own short list of teams, saved views, projects and tasks, in an order that the person chooses. Nobody else sees the list. Reads require `read` and writes require `tasks:write`. An agent has no favorites and gets `403 humans-only`.
 
 | Request under `/api/v1`  | Result                                                                                                                                                           |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -319,7 +319,7 @@ Favorites are a person's own short list of teams, saved views, projects and task
 
 A favorite that you cannot read any more is missing from the list, and comes back in its place when you can read it again. Adding something that you cannot read returns `404 not-found`, like an unknown ID. When the thing is deleted, its favorite is deleted too.
 
-You can have 50 favorites that you can read, and 200 in all with those that you cannot read. One more returns `409 too-many-favorites`. Favorites write no events.
+The limit of 50 holds when you add a favorite, and only those that you can read count. One more returns `409 too-many-favorites`. Favorites that come back can bring the list above 50, and then you can add one again when fewer than 50 are left. Favorites write no events.
 
 ## Safe retries
 

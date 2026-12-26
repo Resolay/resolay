@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import {
   addFavorite,
-  favoritesOf,
+  listFavorites,
   moveFavorite,
   removeFavorite,
 } from "../../db/favorites.ts";
@@ -23,7 +23,8 @@ export function registerFavoriteRoutes(
   app.openapi(listFavoritesRoute, async (c) => {
     const auth = visiting(authorizeHuman(c, "read"));
     if ("denied" in auth) return auth.denied;
-    return c.json({ data: await favoritesOf(db, auth.caller) }, 200);
+    const data = await listFavorites(db, auth.caller);
+    return data ? c.json({ data }, 200) : problem(c, "unauthenticated");
   });
 
   app.openapi(createFavoriteRoute, async (c) => {
@@ -50,7 +51,7 @@ export function registerFavoriteRoutes(
   app.openapi(deleteFavoriteRoute, async (c) => {
     const auth = visiting(authorizeHuman(c, "tasks:write"));
     if ("denied" in auth) return auth.denied;
-    await removeFavorite(db, auth.caller, c.req.valid("param").id);
+    await removeFavorite(db, auth.caller.actor.id, c.req.valid("param").id);
     return c.body(null, 204);
   });
 }

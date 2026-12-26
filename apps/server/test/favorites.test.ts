@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Favorite, maxFavorites, SavedView } from "@resolay/schema";
 import { sql } from "drizzle-orm";
+import pg from "pg";
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import { type Credentials, type Sent, send } from "./client.ts";
@@ -15,7 +16,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { heldTransaction, runInLockOrder } from "./held-locks.ts";
+import { heldTransaction, holdQuery, runInLockOrder } from "./held-locks.ts";
 import { act, newTask, person, refused } from "./task-fixtures.ts";
 
 type Type = Favorite["type"];
@@ -108,8 +109,19 @@ async function fill(
 }
 
 test("each type is added at the end and answered with its present name, page, status and archive time", async () => {
-  const { mia, lead, eng, view, outcome, task, act } = await world();
+  const { mia, lead, eng, view, outcome, task, act, workspace } = await world();
   const bug = await task("Bug");
+  const { rows: statuses } = await workspace.pool.query<{
+    id: string;
+    type: string;
+    color: string;
+  }>("SELECT id, type, color FROM status WHERE project_id = $1", [eng.id]);
+  const shown = (
+    matches: (status: { id: string; type: string }) => boolean,
+  ) => {
+    const { type, color } = statuses.find(matches) ?? {};
+    return { type, color };
+  };
   const views = await view(lead.credentials, "Bugs");
   const goal = await outcome("Launch");
   expect(await names(mia)).toEqual([]);
@@ -119,7 +131,6 @@ test("each type is added at the end and answered with its present name, page, st
     one(await mia.add("team", eng.id)),
     one(await mia.add("outcome", goal)),
   ];
-  const status = { type: "unstarted", color: expect.any(String) };
   const plain = { status: null, archivedAt: null };
   expect(added).toMatchObject([
     {
@@ -127,7 +138,7 @@ test("each type is added at the end and answered with its present name, page, st
       targetId: bug.id,
       name: "Bug",
       path: `/tasks/${bug.identifier}`,
-      status: { ...status, type: expect.any(String) },
+      status: shown(({ id }) => id === bug.statusId),
       archivedAt: null,
     },
     {
@@ -155,13 +166,18 @@ test("each type is added at the end and answered with its present name, page, st
   expect(listed(await mia.get())).toEqual(added);
   expect(await names(lead)).toEqual([]);
 
-  await act("PATCH", `tasks/${bug.id}`, { title: "Crash" });
+  const started = statuses.find(({ type }) => type === "started");
+  await act("PATCH", `tasks/${bug.id}`, {
+    title: "Crash",
+    statusId: started?.id,
+  });
   await act("PATCH", `views/${views}`, { name: "Crashes" });
   await act("PATCH", "teams/ENG", { name: "Engine", key: "ENGINE" });
   await act("PATCH", `outcomes/${goal}`, { name: "Lift-off" });
   await act("POST", `tasks/${bug.id}/archive`);
   await act("POST", `outcomes/${goal}/archive`);
   const now = listed(await mia.get());
+  expect(now[0]?.status).toEqual(shown(({ type }) => type === "started"));
   expect(now.map(({ name, path }) => [name, path])).toEqual([
     ["Crash", "/tasks/ENGINE-1"],
     ["Crashes", `/teams/ENGINE/views/${views}`],
@@ -252,31 +268,94 @@ test("what the person cannot read is missing without a hint, does not count, and
   expect(listed(await mia.get())).toEqual(before);
 });
 
-test("hidden favorites leave room for 50 that the person can read", async () => {
+test("only favorites that the person can read count when one is added, and lost ones that return can bring the list above 50", async () => {
   const context = await world();
-  const { workspace, mia, act } = context;
+  const { workspace, mia, lead, act } = context;
   await fill(context, maxFavorites);
   const own = await createProject(workspace, mia.credentials, "OWN");
   refused(await mia.add("team", own.id), "too-many-favorites");
   await act("DELETE", `teams/ENG/members/${mia.id}`);
+  await fill(context, 200);
   one(await mia.add("team", own.id));
   expect(await names(mia)).toEqual(["OWN project"]);
+
+  await setMember(workspace, "ENG", mia.id, "member", lead.credentials);
+  expect(await names(mia)).toHaveLength(251);
+  one(await mia.add("team", own.id), 200);
+  const next = await createProject(workspace, mia.credentials, "NEXT");
+  refused(await mia.add("team", next.id), "too-many-favorites");
 });
 
-test("hidden favorites do not pile up without end: the 201st of one person in all is refused like the 51st", async () => {
+test("a removal waits for an addition or a move at the same time, and the later request sees what the earlier one left", async () => {
   const context = await world();
-  const { workspace, mia, act } = context;
-  await fill(context, 199);
-  await act("DELETE", `teams/ENG/members/${mia.id}`);
-  const own = await createProject(workspace, mia.credentials, "OWN");
-  const next = await createProject(workspace, mia.credentials, "NEXT");
-  one(await mia.add("team", own.id));
-  const sent = refused(await mia.add("team", next.id), "too-many-favorites");
-  expect(sent.title).toBe(
-    "A person has at most 50 favorites. Remove one first.",
+  const { workspace, mia, lead, view } = context;
+  const views: string[] = [];
+  for (const name of ["A", "B", "C"])
+    views.push(await view(lead.credentials, name));
+  const [first, , last] = views as [string, string, string];
+  const add = async (id: string) => one(await mia.add("view", id)).id;
+  const inOrder = async (...requests: (() => Promise<Sent>)[]) => {
+    const [one, two] = requests as [() => Promise<Sent>, () => Promise<Sent>];
+    const gate = await heldAccount(context);
+    const answers = await runInLockOrder(workspace, gate, one, two);
+    return answers.map(({ status }) => status);
+  };
+  let a: string = await add(first);
+  await add(views[1] as string);
+  const c = await add(last);
+
+  expect(
+    await inOrder(
+      () => mia.add("view", first),
+      () => mia.remove(a),
+    ),
+  ).toEqual([200, 204]);
+  expect(await names(mia)).toEqual(["B", "C"]);
+  a = await add(first);
+  expect(
+    await inOrder(
+      () => mia.remove(a),
+      () => mia.add("view", first),
+    ),
+  ).toEqual([204, 201]);
+  a = listed(await mia.get()).at(-1)?.id ?? "";
+  expect(
+    await inOrder(
+      () => mia.move(c, { after: a }),
+      () => mia.remove(a),
+    ),
+  ).toEqual([200, 204]);
+  expect(await names(mia)).toEqual(["B", "C"]);
+  a = await add(first);
+  expect(
+    await inOrder(
+      () => mia.remove(a),
+      () => mia.move(c, { after: a }),
+    ),
+  ).toEqual([204, 404]);
+  expect(await names(mia)).toEqual(["B", "C"]);
+}, 30_000);
+
+test("a person who is suspended while the list is being read is refused and sees no later name", async () => {
+  const { workspace, mia, eng, act } = await world();
+  one(await mia.add("team", eng.id));
+  const reading = holdQuery(
+    workspace,
+    (text) => text.includes("repeatable read"),
+    pg.Client.prototype,
   );
-  one(await mia.add("team", own.id), 200);
-  expect(await names(mia)).toEqual(["OWN project"]);
+  const answer = mia.get();
+  await reading.queried;
+  const suspended = await send(
+    workspace.app,
+    "PATCH",
+    `/api/v1/users/${mia.id}`,
+    { as: workspace.admin, body: { deactivated: true } },
+  );
+  expect(suspended.status, suspended.text).toBe(200);
+  await act("PATCH", "teams/ENG", { name: "Later" });
+  reading.resume();
+  refused(await answer, "unauthenticated");
 });
 
 test("a personal view of somebody else cannot be added, and one that becomes personal is missing until it is shared again", async () => {
@@ -440,12 +519,14 @@ test("two moves at the same time both take effect, one after the other", async (
 
 test("the list takes as many queries with 50 favorites as with none", async () => {
   const context = await world();
-  const queries = vi.spyOn(context.workspace.pool, "query");
+  using queries = vi.spyOn(pg.Client.prototype, "query");
   const asked = async () => {
     queries.mockClear();
     await context.mia.get();
     return queries.mock.calls.map(([config]) =>
-      typeof config === "string" ? config : (config as { text: string }).text,
+      typeof config === "string"
+        ? config
+        : (config as unknown as { text: string }).text,
     );
   };
   const empty = await asked();

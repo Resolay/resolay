@@ -32,7 +32,6 @@ import {
 } from "../api.ts";
 import { type Display, sortOf, viewDisplay } from "../display-options.ts";
 import { calendarDay, shortDay } from "../due.ts";
-import { favoritesQuery } from "../favorites.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import {
@@ -195,10 +194,10 @@ function useViewChange() {
       view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
     onError: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
     onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["views"] }),
-        queryClient.invalidateQueries(favoritesQuery),
-      ]),
+      queryClient.invalidateQueries({
+        predicate: ({ queryKey: [subject] }) =>
+          subject === "views" || subject === "favorites",
+      }),
   });
 }
 

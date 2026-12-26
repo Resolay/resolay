@@ -57,7 +57,7 @@ import {
 import { Button } from "../ui/button.tsx";
 import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { FavoriteButton } from "../ui/favorite-button.tsx";
+import { useFavorite } from "../ui/favorite-button.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { SaveView } from "../ui/save-view.tsx";
@@ -332,19 +332,18 @@ export function ProjectTaskHeader({
   controls?: ReactNode;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const shown = savedView ?? project;
+  const { star, alert } = useFavorite(savedView ? "view" : "team", shown.id);
   return (
-    <div className="mx-auto max-w-248">
+    <div className="mx-auto grid max-w-248 grid-cols-1 gap-3">
       <ListHeader
-        title={savedView?.name ?? project.name}
+        title={shown.name}
+        star={star}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
         note={count}
         newTask={newTask}
         controls={
           <>
-            <FavoriteButton
-              type={savedView ? "view" : "team"}
-              id={savedView?.id ?? project.id}
-            />
             {project.myRole === null ? <JoinTeam team={project} /> : null}
             {controls}
           </>
@@ -374,6 +373,7 @@ export function ProjectTaskHeader({
           </>
         }
       />
+      {alert}
     </div>
   );
 }
