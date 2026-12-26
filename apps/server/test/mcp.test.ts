@@ -61,7 +61,7 @@ const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 
 const toolFields = {
   get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
-  list_tasks: fieldsOf(TaskListInput),
+  list_tasks: [...fieldsOf(TaskListInput), "compact"],
   save_task: [
     "id",
     "ifMatch",
@@ -206,7 +206,9 @@ describe("the MCP server", () => {
         description: "Required to edit: the version last read. Omit to create.",
       },
       name: { description: "Required to create." },
-      leadTeamId: { description: "Required to create." },
+      leadTeamId: {
+        description: "Required to create. A team ID from list_teams.",
+      },
     });
   });
 
@@ -1403,9 +1405,20 @@ describe("the notification tools", () => {
       "A person or agent ID from list_users.",
     );
     expect(saveTaskProps.labelIds?.description).toContain(
-      "A label ID from list_task_labels.",
+      "Label IDs from list_task_labels.",
+    );
+    expect(saveTaskProps.blocks?.description).toContain(
+      "Task IDs, or identifiers such as ENG-42.",
     );
     expect(saveTaskProps.id?.description).toContain("ENG-42");
+
+    const saveOutcomeProps = propsOf("save_outcome");
+    expect(saveOutcomeProps.leadTeamId?.description).toContain(
+      "A team ID from list_teams.",
+    );
+    expect(saveOutcomeProps.teamIds?.description).toContain(
+      "Team IDs from list_teams.",
+    );
 
     const saveCommentProps = propsOf("save_comment");
     expect(saveCommentProps.parentId?.description).toContain(
@@ -1462,6 +1475,96 @@ describe("the notification tools", () => {
       ),
     );
     expect(detail.comments).toEqual([]);
+    expect(detail.hasOlderComments).toBe(false);
     expect(detail.graph).toBeDefined();
+  });
+
+  test("list_tasks with compact returns a compact projection under a quarter of the full nine-row size, and leaves the default unchanged", async () => {
+    const { mcp, workspace, project, coder } = await team();
+    const description = "Detailed specification. ".repeat(10);
+    for (let i = 0; i < 9; i += 1) {
+      await newTask(workspace, workspace.admin, {
+        projectId: project.id,
+        title: `Task ${i + 1}`,
+        description,
+        priority: (i % 4) + 1,
+        assigneeId: coder.id,
+        dueOn: i % 2 === 0 ? `2026-12-0${(i % 8) + 1}` : null,
+      });
+    }
+    const full = await call(mcp, "list_tasks", {
+      holder: "me",
+      open: true,
+      sort: "priorityDueOn",
+      limit: 9,
+    });
+    const compact = await call(mcp, "list_tasks", {
+      holder: "me",
+      open: true,
+      sort: "priorityDueOn",
+      limit: 9,
+      compact: true,
+    });
+    const fullBody = answered(full) as { data: Record<string, unknown>[] };
+    const compactBody = answered(compact) as {
+      data: Record<string, unknown>[];
+    };
+    expect(fullBody.data).toHaveLength(9);
+    expect(compactBody.data).toHaveLength(9);
+    expect(fullBody.data[0]?.description).toBe(description);
+    expect(Object.keys(compactBody.data[0] ?? {}).sort()).toEqual([
+      "dueOn",
+      "identifier",
+      "isBlocked",
+      "priority",
+      "statusId",
+      "title",
+    ]);
+    expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(full)) / 4,
+    );
+  });
+
+  test("get_task with include=comments sets hasOlderComments only when more than 20 discussion comments exist", async () => {
+    const { mcp, workspace, project, asCoder } = await team();
+    const task = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Many comments",
+    });
+    const plain = TaskDetail.parse(
+      answered(await call(mcp, "get_task", { id: task.identifier })),
+    );
+    expect(plain.hasOlderComments).toBeUndefined();
+    for (let i = 0; i < 20; i += 1) {
+      await send(workspace.app, "POST", `/api/v1/tasks/${task.id}/comments`, {
+        as: asCoder,
+        body: { body: `Note ${i}` },
+      });
+    }
+    const atCap = TaskDetail.parse(
+      answered(
+        await call(mcp, "get_task", {
+          id: task.identifier,
+          include: "comments",
+        }),
+      ),
+    );
+    expect(atCap.comments).toHaveLength(20);
+    expect(atCap.hasOlderComments).toBe(false);
+
+    await send(workspace.app, "POST", `/api/v1/tasks/${task.id}/comments`, {
+      as: asCoder,
+      body: { body: "Note 20" },
+    });
+    const overCap = TaskDetail.parse(
+      answered(
+        await call(mcp, "get_task", {
+          id: task.identifier,
+          include: "comments",
+        }),
+      ),
+    );
+    expect(overCap.comments).toHaveLength(20);
+    expect(overCap.hasOlderComments).toBe(true);
   });
 });
