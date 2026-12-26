@@ -36,6 +36,15 @@ export const ViewType = z
   });
 export type ViewType = z.infer<typeof ViewType>;
 
+const times = {
+  fieldTimeInStatus: z.boolean(),
+  fieldTimeWithHolder: z.boolean(),
+  orderByTimeInStatus: z.boolean().openapi({
+    description:
+      "`true` orders by time in status, longest first, instead of `viewOrdering`.",
+  }),
+};
+
 const preferenceValues = {
   layout: z.enum(["list", "board"]),
   taskGrouping: z.enum([
@@ -59,6 +68,7 @@ const preferenceValues = {
   fieldLabels: z.boolean(),
   showEmptyGroupsList: z.boolean(),
   showEmptyGroupsBoard: z.boolean(),
+  ...times,
 };
 
 const {
@@ -88,6 +98,7 @@ const myTasksPreferences = {
   fieldPriority,
   fieldAssignee,
   fieldLabels,
+  ...times,
 };
 
 const myTasksTab = z.strictObject(myTasksPreferences).partial();
@@ -108,6 +119,7 @@ const teamView = z
     fieldLabels,
     showEmptyGroupsList,
     showEmptyGroupsBoard,
+    ...times,
   })
   .partial();
 
