@@ -358,14 +358,11 @@ type RowIds = ReturnType<typeof useRowIds>;
 
 function describedBy(
   ids: RowIds,
-  row: TaskRowData,
+  { task }: TaskRowData,
   { fields, holder }: TaskPresentation,
 ): string {
-  const delegated = row.task.delegateId !== null;
-  const timeNamesHolder = fields.fieldTimeWithHolder && heldSince(row);
   const holderShown =
-    fields.fieldAssignee &&
-    (delegated || (holder === "name" && !timeNamesHolder));
+    fields.fieldAssignee && (holder === "name" || task.delegateId !== null);
   return [
     ids.selected,
     fields.fieldPriority ? ids.priority : null,
@@ -373,9 +370,9 @@ function describedBy(
     ids.summary,
     ids.context,
     fields.fieldLabels ? ids.labels : null,
-    holderShown ? ids.holder : null,
-    ids.held,
     ids.since,
+    ids.held,
+    holderShown ? ids.holder : null,
   ]
     .filter((id) => id !== null)
     .join(" ");
@@ -473,7 +470,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32 md:@max-[44rem]/rows:w-24" : "w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-32"}`}
       >
         <ClippedName
           label={
@@ -502,9 +499,9 @@ function Holder({
 }
 
 const heldInRow =
-  "md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
+  "max-md:-ml-2 max-md:h-4 max-md:min-w-0 max-md:shrink-[9999] max-md:flex-wrap max-md:overflow-hidden max-md:before:w-1 max-md:before:content-[''] md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
 const sinceInRow =
-  "ml-auto justify-end md:order-1 @min-[44rem]/rows:min-w-14 md:@max-[28rem]/rows:-ml-2 md:@max-[28rem]/rows:w-0 md:@max-[28rem]/rows:overflow-hidden";
+  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
 
 function rowContext(
   id: string,
@@ -590,7 +587,9 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   const { row, labels, presentation } = item;
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
-  const size = inRow ? "w-28 min-w-0 shrink-[999] md:w-48 lg:w-64" : "min-w-12";
+  const size = inRow
+    ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64"
+    : "min-w-12";
   const names = inRow
     ? "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
     : "";
@@ -635,7 +634,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -773,7 +772,7 @@ function TaskCard(
         </span>
       </Link>
       {taskLabels(ids.labels, props)}
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {presentation.fields.fieldPriority ? (
           <PriorityPicker id={ids.priority} task={task} write={write} />
         ) : null}
