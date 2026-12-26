@@ -4,8 +4,21 @@ import type { ComponentProps } from "react";
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
+export function focusMenuStart(item: HTMLDivElement | null) {
+  const menu = item?.closest<HTMLElement>('[role="menu"]');
+  if (!item || !menu) return;
+  requestAnimationFrame(() => item.focus({ preventScroll: true }));
+  const observer = new ResizeObserver(() => {
+    if (document.activeElement === item)
+      menu.scrollTop =
+        item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
+  });
+  observer.observe(menu);
+  return () => observer.disconnect();
+}
+
 export const menuSurface =
-  "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
+  "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
 
 export function MenuContent({
   className = "",
@@ -23,7 +36,7 @@ export function MenuContent({
 }
 
 export const menuItem =
-  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
+  "flex h-8 cursor-default select-none items-center gap-2 overflow-hidden rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
 
 export function MenuItem({
   className = "",
@@ -59,15 +72,21 @@ export function MenuCheckboxItem({
 export function MenuItemCheck() {
   return (
     <span className="grid size-4 shrink-0 place-items-center">
-      <DropdownMenu.ItemIndicator>
-        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+      <DropdownMenu.ItemIndicator className="group">
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden
+          className="size-3.5 fill-none stroke-current stroke-[1.75]"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <path
             d="m3.5 8.5 3 3 6-7"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+            className="group-data-[state=indeterminate]:hidden"
+          />
+          <path
+            d="M4 8h8"
+            className="hidden group-data-[state=indeterminate]:inline"
           />
         </svg>
       </DropdownMenu.ItemIndicator>

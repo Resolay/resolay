@@ -13,6 +13,7 @@ import {
   listProjectsRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
+  listTeamsRoute,
   listViewPreferencesRoute,
   loginRoute,
   logoutRoute,
@@ -82,6 +83,7 @@ const ids = {
   token: "0190f6a0-0000-7000-8000-000000000006",
   notification: "0190f6a0-0000-7000-8000-000000000007",
   viewPreferences: "0190f6a0-0000-7000-8000-000000000008",
+  view: "0190f6a0-0000-7000-8000-00000000000a",
 };
 const at = "2026-12-06T10:00:00.000Z";
 
@@ -1041,6 +1043,53 @@ describe("notifications", () => {
     );
     expect(data.map((each) => each.identifier)).toEqual(["ENG-7"]);
     expect(server.sent[0]?.url).toBe("/api/v1/tasks?subscriber=me");
+  });
+
+  test("tasks of a view come only from pages that name the view", async () => {
+    const page = (view?: string, nextCursor: string | null = null) =>
+      json({
+        data: [task(7)],
+        nextCursor,
+        ...(view && { view: { id: view, version: 3 } }),
+      });
+    const asked = { query: { view: ids.view.toUpperCase() } };
+    const client = (...pages: Response[]) =>
+      createClient({ fetch: fakeServer(...pages).fetch });
+    expect(
+      await client(page(ids.view)).request(listTasksRoute, asked),
+    ).toMatchObject({ view: { id: ids.view, version: 3 } });
+    await expect(client(page()).request(listTasksRoute, asked)).rejects.toThrow(
+      "the answer names no view",
+    );
+    await expect(
+      client(page(ids.agent)).request(listTasksRoute, asked),
+    ).rejects.toThrow(`the answer names view ${ids.agent}`);
+    await expect(
+      client(page(ids.view, "next"), page()).requestAll(listTasksRoute, asked),
+    ).rejects.toThrow("the answer names no view");
+    for (const status of [200, 204])
+      await expect(
+        client(new Response(null, { status })).request(listTasksRoute, asked),
+      ).rejects.toThrow("the answer names no view");
+  });
+
+  test("the view of an answer is compared with the view that was sent, and only for tasks", async () => {
+    const answer = { data: [], nextCursor: null };
+    const query = { view: ids.view };
+    const changing = createClient({
+      fetch: async () => {
+        query.view = ids.agent;
+        return json({ ...answer, view: { id: ids.agent, version: 1 } });
+      },
+    });
+    await expect(changing.request(listTasksRoute, { query })).rejects.toThrow(
+      `Asked for the tasks of view ${ids.view}, and the answer names view ${ids.agent}`,
+    );
+    const server = fakeServer(json(answer));
+    const shared = { query: { limit: 1, view: ids.view } };
+    expect(await createClient(server).request(listTeamsRoute, shared)).toEqual(
+      answer,
+    );
   });
 
   test("notification settings are read with GET and merged with PATCH, which answers the merged settings", async () => {

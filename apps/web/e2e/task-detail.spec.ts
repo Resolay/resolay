@@ -9,6 +9,7 @@ import {
   getTaskRoute,
   listNotificationsRoute,
   type Project,
+  problemType,
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
@@ -452,24 +453,29 @@ test("while the server is slow, a description save, a status change and two labe
   const task = await newTask(api, project, `Tune the piano ${suffix()}`);
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
+  const save = Promise.withResolvers<void>();
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
     if (route.request().method() === "PATCH") {
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await save.promise;
     }
     await route.fallback();
   });
 
-  await page.getByRole("textbox", { name: "Description" }).click();
-  await page.keyboard.type("Check every string.");
-  await properties(page)
-    .getByRole("button", { name: "Status: Backlog" })
-    .click();
-  await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
-  for (const name of ["Lighting", "Sound"]) {
+  try {
+    await page.getByRole("textbox", { name: "Description" }).click();
+    await page.keyboard.type("Check every string.");
+    await properties(page)
+      .getByRole("button", { name: "Status: Backlog" })
+      .click();
+    await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
     await properties(page)
       .getByRole("button", { name: /^Labels:/ })
       .click();
-    await page.getByRole("menuitem", { name }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Lighting" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Sound" }).press("Space");
+    await expect(page.getByRole("menu")).toBeVisible();
+  } finally {
+    save.resolve();
   }
 
   await expect
@@ -489,12 +495,52 @@ test("while the server is slow, a description save, a status change and two labe
       labels: 2,
       status: false,
     });
+  await expect(
+    page.getByRole("menuitemcheckbox", { checked: true }),
+  ).toHaveCount(2);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(
     properties(page).getByRole("button", {
       name: "Labels: Lighting, Sound",
     }),
   ).toBeVisible();
+});
+
+test("a refused label change closes the menu and shows the reason once", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Studio");
+  const reader = await newReader(api, project);
+  await api.request(createLabelRoute, {
+    body: { name: "Sound", color: "#82868e", projectId: project.id },
+  });
+  const task = await newTask(api, project, "Tune the piano");
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: {
+            type: problemType("forbidden"),
+            status: 403,
+            title: "Forbidden",
+            detail: "This label change was refused.",
+          },
+        })
+      : route.fallback(),
+  );
+  await properties(page)
+    .getByRole("button", { name: /^Labels:/ })
+    .click();
+  await page.getByRole("menuitemcheckbox", { name: "Sound" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText(
+    "This label change was refused.",
+  );
 });
 
 test("a property change waits for the server: two quick changes both save, a change is kept when someone else changed another field and refused with the latest shown when they changed the same one, and offline it fails with the offline message and is never sent", async ({
@@ -722,17 +768,16 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Backlog" }),
-  ).toBeVisible();
+  const firstInside = properties(page).getByRole("button", {
+    name: "No due date",
+  });
+  await expect(firstInside).toBeVisible();
   await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
   await expect
     .poll(() => top(activity(page)))
     .toBeGreaterThan(await top(properties(page)));
   await page.keyboard.press("Tab");
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Backlog" }),
-  ).toBeFocused();
+  await expect(firstInside).toBeFocused();
   await expectNoHorizontalScroll(page);
 
   await toggle.focus();

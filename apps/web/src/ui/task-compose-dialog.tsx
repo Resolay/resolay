@@ -22,6 +22,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -31,6 +32,7 @@ import {
   captureSession,
   discardRefusedOutcome,
   invalidateOutcomeProgress,
+  labelsQuery,
   membersQuery,
   meQuery,
   outcomesQuery,
@@ -46,9 +48,9 @@ import {
   createBody,
   defaultStatusOf,
   eligibleOutcomeId,
+  emptyDraft,
   firstProblem,
   forgetComposeDraft,
-  hasContent,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -62,6 +64,7 @@ import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
+import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { useMentionSource } from "./markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
@@ -76,6 +79,16 @@ function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   );
 }
 
+function lastTeam(userId: ActorId, used?: ProjectId): string | null {
+  const key = `resolay.last-team.${userId}`;
+  try {
+    if (used) localStorage.setItem(key, used);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function openingDraft(
   queryClient: QueryClient,
   userId: ActorId,
@@ -83,20 +96,21 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const stillVisible =
-    kept.projectId === null || projectById(projects, kept.projectId)
-      ? kept
-      : inProject(kept, null, new Set());
-  if (context === null) return stillVisible;
-  const project = projectById(projects, context.projectId);
-  if (project === undefined) return stillVisible;
+  const isKept = kept !== emptyDraft;
+  const last = isKept ? kept.projectId : lastTeam(userId);
+  const wanted = context?.projectId ?? last;
+  const project =
+    projects.find(({ id }) => id === wanted) ??
+    projects.find((a) => !isKept && a.myRole && a.visibility === "public");
+  if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(
-    stillVisible,
+  const draft = inProject(
+    kept,
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
+  return isKept ? draft : { ...draft, start: context?.start };
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -116,14 +130,17 @@ export function TaskComposeDialog({
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const [session] = useState(() => captureSession(queryClient));
-  const [draft, setDraft] = useState(() =>
+  const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
+  const draft = { ...ownDraft, ...ownDraft.start };
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
   const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const [edited, setEdited] = useState(false);
   const [partDate, setPartDate] = useState(false);
+  const [queued, setQueued] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -141,6 +158,11 @@ export function TaskComposeDialog({
   const [statuses] = useQueries({
     queries: selectedTeams.map(({ key }) => statusesQuery(key)),
   });
+  const [teamLabels] = useQueries({
+    queries: selectedTeams.map(({ key }) => labelsQuery(key)),
+  });
+  const labels = teamLabels?.data ?? [];
+  const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
@@ -184,8 +206,9 @@ export function TaskComposeDialog({
       : undefined;
 
   useEffect(() => {
-    if (session?.isCurrent()) keepComposeDraft(session.userId, draft);
-  }, [draft, session]);
+    if (edited && session?.isCurrent())
+      keepComposeDraft(session.userId, ownDraft);
+  }, [edited, ownDraft, session]);
 
   useEffect(() => {
     if (
@@ -251,27 +274,40 @@ export function TaskComposeDialog({
   }
 
   const edit: Edit = (patch) => {
+    if (create.isPending) return;
+    setQueued(false);
+    setEdited(true);
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
-    setDraft((current) => ({ ...current, ...patch }));
+    setDraft(({ start = {}, ...current }) => {
+      const left = Object.entries(start).filter(([name]) => !(name in patch));
+      return { ...current, ...patch, start: Object.fromEntries(left) };
+    });
     clearProblems(Object.keys(patch));
   };
 
   function chooseProject(projectId: ProjectId | null) {
+    if (create.isPending) return;
+    setQueued(false);
+    setEdited(true);
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
+    clearProblems(["labelIds"]);
   }
 
   const create = useMutation({
     mutationFn: (body: CreateTask) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
+      if (teamLabels?.isSuccess && body.labelIds)
+        body.labelIds = chosenLabels.map(({ id }) => id);
       return api.request(createTaskRoute, { body });
     },
     onSuccess: async ({ task }) => {
       if (!session?.isCurrent()) return;
+      lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
@@ -307,19 +343,29 @@ export function TaskComposeDialog({
     checkingOutcomes ||
     checkingAssignee ||
     actorsFailed ||
+    teamLabels?.isPending ||
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
     !create.isPending &&
     (checkingOutcomes ||
       checkingActors ||
+      teamLabels?.isPending ||
       members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
 
+  const lookupFailed =
+    actorsFailed ||
+    [members, statuses, outcomes, teamLabels].some((query) => query?.isError);
+  useLayoutEffect(() => {
+    if (!queued || (loadingTeamOptions && !lookupFailed)) return;
+    setQueued(false);
+    if (!lookupFailed) formRef.current?.requestSubmit();
+  }, [queued, loadingTeamOptions, lookupFailed]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending || !session?.isCurrent() || submissionPending) return;
+    if (create.isPending || !session?.isCurrent()) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -329,6 +375,8 @@ export function TaskComposeDialog({
       formRef.current?.querySelector<HTMLInputElement>("[type=date]");
     setPartDate(date?.validity.badInput === true);
     if (date?.validity.badInput) return date.focus();
+    if (submissionPending)
+      return setQueued(Boolean(loadingTeamOptions && !lookupFailed));
     setProblems({});
     create.mutate(
       createBody(
@@ -344,9 +392,19 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField(draft.projectId === null ? "projectId" : "title");
+        focusField("title");
       }}
       onCloseAutoFocus={onCloseAutoFocus}
+      onKeyDownCapture={(event) => {
+        if (event.key === "Escape") setQueued(false);
+        const ownKeys = '[data-link-popover], [role="menu"]';
+        if (event.key !== "Enter" || composing(event.nativeEvent)) return;
+        if (!event.ctrlKey && !event.metaKey) return;
+        if ((event.target as Element).closest(ownKeys)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        formRef.current?.requestSubmit();
+      }}
       onEscapeKeyDown={(event) => {
         if (create.isPending) event.preventDefault();
       }}
@@ -408,6 +466,7 @@ export function TaskComposeDialog({
             <TextField
               label="Title"
               value={draft.title}
+              readOnly={create.isPending}
               onChange={(event) => edit({ title: event.target.value })}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !composing(event.nativeEvent)) {
@@ -426,18 +485,18 @@ export function TaskComposeDialog({
                 <DescriptionEditor
                   mentions={noMentions}
                   draft={draft}
+                  readOnly={create.isPending}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               ) : (
                 <ProjectDescription
                   key={project.id}
                   project={project}
                   draft={draft}
+                  readOnly={create.isPending}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               )}
             </Suspense>
@@ -458,19 +517,47 @@ export function TaskComposeDialog({
                 if (actors.isError) void actors.refetch();
               }}
             />
-            <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
+            <PropertyChip
+              field="labelIds"
+              label="Labels"
+              value={
+                chosenLabels.map(({ name }) => name).join(", ") || "Labels"
+              }
+              disabled={!teamLabels?.isSuccess || create.isPending}
+              problem={problems.labelIds}
+              retry={
+                teamLabels?.isError
+                  ? () => void teamLabels.refetch()
+                  : undefined
+              }
+            >
+              <LabelChoices
+                labels={labels}
+                selected={draft.labelIds}
+                onToggle={(label) =>
+                  edit({
+                    labelIds: toggledLabel(draft.labelIds, label, labels),
+                  })
+                }
+              />
+            </PropertyChip>
+            <label
+              data-field="dueOn"
+              className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
+            >
               Due date
               <input
                 type="date"
+                readOnly={create.isPending}
                 value={draft.dueOn ?? ""}
                 onChange={(event) =>
                   edit({ dueOn: event.target.value || null })
                 }
               />
             </label>
-            {partDate && draft.dueOn === null && (
+            {(problems.dueOn || (partDate && draft.dueOn === null)) && (
               <p role="alert" className="basis-full text-xs text-danger">
-                The due date is not complete.
+                {problems.dueOn ?? "The due date is not complete."}
               </p>
             )}
             <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
@@ -518,11 +605,13 @@ export function TaskComposeDialog({
         </div>
         {loadingTeamOptions ? (
           <p id={loadingMessageId} role="status" className="px-4 text-xs">
-            Loading team options. Create is available when they finish.
+            {queued
+              ? "Loading team options. Your task will be created when they finish."
+              : "Loading team options. Create is available when they finish."}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">
-          {hasContent(draft) ? (
+          {edited || keptComposeDraft(me.id) !== emptyDraft ? (
             <Button
               variant="ghost"
               disabled={create.isPending}
@@ -568,9 +657,9 @@ function ProjectDescription({
 }: {
   project: Project;
   draft: ComposeDraft;
+  readOnly: boolean;
   error: string | undefined;
   edit: Edit;
-  onSubmit: () => void;
 }) {
   return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
 }
@@ -578,22 +667,22 @@ function ProjectDescription({
 function DescriptionEditor({
   mentions,
   draft,
+  readOnly,
   error,
   edit,
-  onSubmit,
 }: {
   mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
-  onSubmit: () => void;
   draft: ComposeDraft;
+  readOnly: boolean;
   error: string | undefined;
   edit: Edit;
 }) {
   return (
     <MarkdownField
       label="Description"
-      onSubmit={onSubmit}
       placeholder="Add description…"
       defaultValue={draft.description}
+      readOnly={readOnly}
       mentions={mentions}
       error={error}
       onChange={(description) => edit({ description })}
@@ -716,7 +805,7 @@ function PropertyChip({
 }: {
   field: ComposeField;
   label: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   value: string;
   disabled?: boolean;
   problem: string | undefined;
@@ -733,7 +822,7 @@ function PropertyChip({
       <Menu>
         <MenuTrigger
           disabled={disabled}
-          aria-label={`${label}: ${value}`}
+          aria-label={label === value ? label : `${label}: ${value}`}
           title={value}
           aria-invalid={message === undefined ? undefined : true}
           aria-describedby={message === undefined ? undefined : messageId}

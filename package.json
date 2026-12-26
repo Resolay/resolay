@@ -18,14 +18,14 @@
   "scripts": {
     "lint": "biome ci . && node scripts/check-comments.ts",
     "format": "biome check --write .",
-    "typecheck": "tsc -b",
+    "typecheck": "node scripts/clean-run.ts tsc -b",
     "test": "node scripts/clean-run.ts vitest run",
-    "formal": "node scripts/formal.ts",
-    "api:check": "node scripts/api-check.ts",
-    "build": "tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build",
-    "preflight": "node scripts/preflight.ts",
+    "formal": "node scripts/clean-run.ts node scripts/formal.ts",
+    "api:check": "node scripts/clean-run.ts node scripts/api-check.ts",
+    "build": "node scripts/clean-run.ts sh -c 'tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build \"$@\"' sh",
+    "preflight": "node scripts/clean-run.ts --let-finish node scripts/preflight.ts",
     "docs:dev": "vitepress dev docs",
-    "docs:build": "vitepress build docs"
+    "docs:build": "RESOLAY_RUN_PLACES=0 node scripts/clean-run.ts vitepress build docs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

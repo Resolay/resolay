@@ -171,6 +171,7 @@ test("a partly typed due date creates no task until it is completed", async ({
   await expect(date).toHaveValue("2027-03-01");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(dueButton(page)).toHaveText("Mar 1, 2027");
 });
 
@@ -288,5 +289,47 @@ test("a new task takes the due date of the dialog, which its draft keeps", async
   await page.keyboard.press("c");
   await expect(dialog.getByLabel("Due date")).toHaveValue("2027-03-01");
   await dialog.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(dueButton(page)).toHaveText("Mar 1, 2027");
+});
+
+test("a due date that fails validation shows the reason at its field", async ({
+  page,
+}) => {
+  const { project, reader, newTask } = await team();
+  const task = await newTask("Lime the lawn", "2027-02-01");
+  await signIn(page, reader.credentials);
+  await open(page, `/tasks/${task.identifier}`);
+  const reason = "Enter a year from 0001 onward.";
+  await page.route("**/api/v1/tasks**", (route) =>
+    route.request().method() === "GET"
+      ? route.fallback()
+      : route.fulfill({
+          status: 400,
+          contentType: "application/problem+json",
+          json: {
+            type: "urn:resolay:problem:validation",
+            title: "Validation failed",
+            status: 400,
+            errors: [{ in: "body", pointer: "/dueOn", detail: reason }],
+          },
+        }),
+  );
+
+  await dueButton(page).click();
+  await dueInput(page).fill("2027-03-01");
+  await dueInput(page).press("Enter");
+  await expect(
+    page.getByRole("region", { name: "Properties" }).getByText(reason),
+  ).toBeVisible();
+  await expect(dueButton(page)).toHaveText("Feb 1, 2027");
+
+  await open(page, `/teams/${project.key}`);
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await page.keyboard.press("c");
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Rake the leaves");
+  await dialog.getByLabel("Due date").fill("2027-03-01");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(reason);
+  await expect(dialog.getByLabel("Due date")).toBeFocused();
 });

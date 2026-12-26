@@ -7,18 +7,29 @@ import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { resendWhenConnected } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
 
-type Draft = { text: string; base: string; saving?: true; error?: Error };
+type Confirmation = { confirmed?: string | undefined; busy?: true };
+type Draft = { text: string; base: string; error?: Error } & Confirmation;
 
 const drafts = new Map<TaskId, Draft>();
+function warnAboutTitles(event: BeforeUnloadEvent) {
+  for (const { text, base, confirmed } of drafts.values())
+    if (confirmed != null || text.trim() !== base) event.preventDefault();
+}
 const watchers = new Set<() => void>();
 const watch = (changed: () => void) => {
+  window.addEventListener("beforeunload", warnAboutTitles);
   watchers.add(changed);
   return () => watchers.delete(changed);
 };
 function keep(id: TaskId, draft: Draft | null) {
-  if (draft) drafts.set(id, draft);
+  if (
+    draft &&
+    (draft.confirmed != null || draft.error || draft.text !== draft.base)
+  )
+    drafts.set(id, draft);
   else drafts.delete(id);
   for (const changed of watchers) changed();
 }
@@ -31,15 +42,18 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   const draft = useSyncExternalStore(watch, () => drafts.get(id));
   const shown = draft?.text ?? title;
   const conflict =
-    draft && !draft.saving && ![draft.base, draft.text.trim()].includes(title);
+    draft && !draft.busy && ![draft.base, draft.text.trim()].includes(title);
   usePageCommands(task.identifier, () => [
     { id: "rename", label: "Rename task", run: () => field.current?.focus() },
   ]);
-  const save = async (base: string) => {
-    if (drafts.get(id)?.saving) return;
-    const text = shown.trim();
-    if (text === "" || text === title) return keep(id, null);
-    keep(id, { text, base, saving: true });
+  const save = async (base: string, retry?: string) => {
+    const current = drafts.get(id);
+    const text = retry ?? (current?.text ?? shown).trim();
+    const latest = retry == null ? text : (current?.text ?? text);
+    const next = { ...current, base, text: latest, confirmed: text };
+    if (current?.busy) return keep(id, next);
+    if (!text || text === base) return keep(id, { base, text: latest || base });
+    keep(id, { ...next, busy: true });
     const send = () =>
       mutateAsync((seen) => {
         if (![base, text].includes(seen.title))
@@ -52,13 +66,25 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         await queryClient.fetchQuery(taskQuery(task.identifier));
         await send();
       });
-      notifyManager.schedule(() => keep(id, null));
-    } catch (error) {
-      keep(id, { text, base, error: error as Error });
+      notifyManager.schedule(() => {
+        const { text: latest, confirmed } = drafts.get(id) ?? next;
+        const ahead = confirmed === text ? undefined : confirmed;
+        keep(id, { text: latest, base: text, confirmed: ahead });
+        if (ahead != null) void save(text, ahead);
+      });
+    } catch (caught) {
+      const error = resendWhenConnected(caught as Error, () => {
+        const waiting = drafts.get(id);
+        if (waiting?.error === error) void save(base, waiting.confirmed);
+      });
+      const { busy: _busy, ...pending } = drafts.get(id) ?? next;
+      if (error === caught) delete pending.confirmed;
+      keep(id, { ...pending, error });
     }
   };
   const leave = () => {
-    if (draft && !draft.error && !conflict) void save(draft.base);
+    if (draft && !conflict && (draft.confirmed != null || !draft.error))
+      void save(draft.base);
   };
   const leaveThePage = useEffectEvent(leave);
   useEffect(() => () => leaveThePage(), []);
@@ -75,15 +101,19 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           aria-label="Task title"
           className="resize-none overflow-hidden rounded-md outline-offset-2 hover:bg-hover focus:bg-hover"
           value={shown}
-          readOnly={draft?.saving}
           onChange={({ target }) => {
             const text = target.value.replace(/\s*\n\s*/g, " ");
-            keep(id, { base: draft?.base ?? title, text });
+            const current =
+              draft?.confirmed != null ? draft : { base: draft?.base ?? title };
+            keep(id, { ...current, text });
           }}
           onBlur={leave}
           onKeyDown={(event) => {
             if (composing(event.nativeEvent)) return;
-            if (event.key === "Escape" && !draft?.saving) keep(id, null);
+            if (event.key === "Escape") {
+              const text = draft?.confirmed ?? "";
+              keep(id, draft?.busy ? { ...draft, text } : null);
+            }
             if (event.key !== "Enter") return;
             event.preventDefault();
             if (draft?.error && !conflict) void save(draft.base);

@@ -6,6 +6,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
+import { fromYearOne, Instant } from "./dates.ts";
 import { LabelId } from "./labels.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -14,6 +15,7 @@ import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusId } from "./status-id.ts";
 import { StatusType } from "./statuses.ts";
 import { teamAlias } from "./team-input.ts";
+import { ViewId } from "./view-id.ts";
 
 export const TaskId = brandedId("TaskId");
 export type TaskId = z.infer<typeof TaskId>;
@@ -50,7 +52,9 @@ export const Priority = z.int().min(0).max(4).openapi("Priority", {
 });
 export type Priority = z.infer<typeof Priority>;
 
-export const DueOn = z.iso.date().openapi("DueOn", { example: "2026-12-31" });
+export const DueOn = fromYearOne(z.iso.date()).openapi("DueOn", {
+  example: "2026-12-31",
+});
 
 export const ActorRef = ActorSummary.pick({
   id: true,
@@ -568,17 +572,22 @@ export const taskSorts = [
   "-createdAt",
   "priority",
   "-priority",
+  "priorityDueOn",
   "myActivityAt",
   "-myActivityAt",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 
 export const TaskListQuery = PageQuery.extend({
+  view: ViewId.optional().openapi({
+    description:
+      "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
+  }),
   outcome: z
     .union([OutcomeId, z.literal("none")])
     .optional()
@@ -641,7 +650,7 @@ export const TaskListQuery = PageQuery.extend({
     description: "Keeps the tasks whose `pullRequestState` has this value.",
   }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
-  updatedAfter: z.iso.datetime({ offset: true }).optional().openapi({
+  updatedAfter: Instant.optional().openapi({
     description:
       "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
   }),
@@ -670,6 +679,17 @@ export const ListedTask = Task.extend({
   }),
 });
 export type ListedTask = z.infer<typeof ListedTask>;
+
+export const TaskListPage = page(ListedTask).extend({
+  view: z
+    .object({ id: ViewId, version: z.int().positive() })
+    .optional()
+    .openapi({
+      description:
+        "Present with `view` only: the view and the version whose filter this page used.",
+    }),
+});
+export type TaskListPage = z.infer<typeof TaskListPage>;
 
 export const TaskSummary = z
   .object({
@@ -768,7 +788,9 @@ export const TaskReadQuery = z.object({
   include: z
     .string()
     .optional()
-    .transform((value) => (value ? [...new Set(value.split(","))] : []))
+    .transform((value) =>
+      value ? [...new Set(value.split(",").map((s) => s.trim()))] : [],
+    )
     .pipe(z.array(TaskInclude))
     .openapi({
       type: "string",
@@ -793,6 +815,10 @@ export const TaskDetail = Task.extend({
     .openapi({
       description: `With \`include=comments\`: the latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
     }),
+  hasOlderComments: z.boolean().optional().openapi({
+    description:
+      "With `include=comments`: true when the task has discussion comments older than those in `comments`.",
+  }),
   pullRequests: z.array(PullRequestLink).optional().openapi({
     description:
       "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address.",
@@ -875,14 +901,17 @@ export const listTasksRoute = createRoute({
   responses: {
     200: {
       description:
-        "Tasks in the projects the caller belongs to, or in every project for a workspace admin with the `admin` scope, filtered and sorted.",
-      ...json(page(ListedTask)),
+        "The tasks that the caller can read with these credentials, filtered and sorted.",
+      ...json(TaskListPage),
     },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: missingScopeResponse,
     404: problemResponse(
-      "No such team, outcome, or task named by a filter is visible to the caller.",
+      "No such team, outcome, view, or task named by a filter is visible to the caller.",
+    ),
+    422: problemResponse(
+      "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
     ),
   },
 });

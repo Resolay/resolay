@@ -5,18 +5,32 @@ import {
   ProjectId,
   Status,
   StatusId,
+  StatusType,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import {
+  cases,
+  caseTasks,
+  instant,
+  type Name,
+  named,
+} from "../../../packages/schema/test/view-filter-cases.ts";
+import { calendarDay } from "./due.ts";
 import type { KeyPress } from "./shell-keys.ts";
 import {
+  clearFilter,
   filtersFromSearch,
   filterTasks,
+  flipFilter,
+  forReader,
   hasFilters,
   isFilterKey,
   searchWithFilters,
+  startOf,
   teamSearchOf,
   toggleFilter,
 } from "./task-filters.ts";
+import { inTeamView } from "./task-list.ts";
 
 const projectId = ProjectId.parse("0190f6a0-0000-7000-8000-0000000000e1");
 const at = "2026-12-25T10:00:00.000Z";
@@ -228,6 +242,173 @@ describe("filterTasks", () => {
       teamSearchOf({ status: `${todoId.toUpperCase()},${todoId}` }),
     ).toEqual({ status: todoId });
   });
+
+  test("excludes tasks matching any chosen value when negated", () => {
+    expect(titles({ status: `!${doneId}` })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Later unassigned",
+      "Old canceled",
+    ]);
+    expect(titles({ assignee: `!${ada}` })).toEqual([
+      "Soon docs",
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ assignee: "!none" })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Undated done",
+      "Old done",
+    ]);
+    expect(titles({ assignee: `!${ada},${grace}` })).toEqual([
+      "Later unassigned",
+      "Old canceled",
+    ]);
+    expect(titles({ priority: "!1,2" })).toEqual([
+      "Later unassigned",
+      "Undated done",
+      "Old done",
+    ]);
+    expect(titles({ label: `!${bug}` })).toEqual([
+      "Soon docs",
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ label: "!none" })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Undated done",
+    ]);
+    expect(titles({ label: `!${bug},${docs}` })).toEqual([
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ due: "!overdue" })).toEqual([
+      "Soon docs",
+      "Later unassigned",
+      "Undated done",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ due: "!none" })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Later unassigned",
+      "Old done",
+      "Old canceled",
+    ]);
+    expect(titles({ status: `!${doneId}`, assignee: ada })).toEqual([
+      "Overdue bug",
+    ]);
+  });
+});
+
+test("filterTasks shows the tasks of each case of the table shared with the server", () => {
+  const id = (n: number) =>
+    `0190f6a0-0000-7000-8000-000000000a${String(n).padStart(2, "0")}`;
+  const caseStatuses = StatusType.options.map((type, position) =>
+    Status.parse({
+      id: id(position),
+      projectId,
+      name: type,
+      type,
+      color: "#666666",
+      position,
+    }),
+  );
+  const ids: Partial<Record<Name | "me", string>> = {
+    "gone status": id(20),
+    "gone label": id(21),
+    bug,
+    docs,
+    reader: ada,
+    me: ada,
+    other: grace,
+    leaver: id(22),
+  };
+  for (const status of caseStatuses) ids[status.type] = status.id;
+  const listedTasks = caseTasks.map((at) =>
+    makeTask({
+      title: at.title,
+      priority: at.priority,
+      statusId: StatusId.parse(ids[at.statusType]),
+      assigneeId: at.assignee ? ActorId.parse(ids[at.assignee]) : null,
+      delegateId: at.delegate ? ActorId.parse(ids[at.delegate]) : null,
+      labelIds: at.labels?.map((name) => LabelId.parse(ids[name])) ?? [],
+      dueOn: at.dueOn ?? null,
+    }),
+  );
+  const observed = cases.map((at) => {
+    const search = named(at.filter, ids).map(({ field, operator, values }) => [
+      field,
+      `${operator === "isNot" ? "!" : ""}${values.join(",")}`,
+    ]);
+    const shows = filterTasks(
+      inTeamView(at.viewType ?? "allTasks", listedTasks, caseStatuses).tasks,
+      filtersFromSearch(Object.fromEntries(search)),
+      caseStatuses,
+      calendarDay(new Date(instant), at.timeZone ?? "UTC"),
+    );
+    return { ...at, shows: shows.map(({ title }) => title) };
+  });
+  expect(observed).toEqual(cases);
+});
+
+describe("Me in the assignee filter", () => {
+  const delegated = makeTask({
+    title: "Delegated",
+    assigneeId: ada,
+    delegateId: grace,
+    holderId: grace,
+  });
+  const all = [...tasks, delegated];
+  const seenBy = (reader: typeof ada, assignee: string) =>
+    filterTasks(
+      all,
+      forReader(filtersFromSearch({ assignee }), reader),
+      statuses,
+      today,
+    ).map((t) => t.title);
+  const adas = ["Overdue bug", "Undated done", "Delegated"];
+  const graces = ["Soon docs", "Old done"];
+  const unassigned = ["Later unassigned", "Old canceled"];
+
+  test.each([
+    ["me", ada, adas],
+    ["me", grace, graces],
+    ["!me", ada, [...graces, ...unassigned].sort()],
+    ["!me", grace, [...adas, ...unassigned].sort()],
+    [`me,${ada}`, ada, adas],
+    [`!me,${ada}`, ada, [...graces, ...unassigned].sort()],
+    [`me,${ada}`, grace, [...adas, ...graces].sort()],
+    [`me,${grace}`, ada, [...adas, ...graces].sort()],
+    [ada, grace, adas],
+    ["me,none", grace, [...graces, ...unassigned].sort()],
+  ])("%s read by %s", (assignee, reader, expected) => {
+    expect(seenBy(reader, assignee).sort()).toEqual([...expected].sort());
+  });
+
+  test("the address keeps me, also with is not and other people", () => {
+    for (const assignee of ["me", "!me", `me,${ada}`, `!me,none`]) {
+      expect(teamSearchOf({ assignee })).toEqual({ assignee });
+    }
+    expect(teamSearchOf({ assignee: "ME" })).toEqual({ assignee: "me" });
+    const chosen = toggleFilter(filtersFromSearch({}), "assignee", "me");
+    expect(searchWithFilters(chosen)).toEqual({ assignee: "me" });
+  });
+
+  test("a new task starts with the reader, once, when Me is the one person", () => {
+    const from = (assignee: string) =>
+      startOf(forReader(filtersFromSearch({ assignee }), grace));
+    expect(from("me")).toEqual({ assigneeId: grace });
+    expect(from(`me,${grace}`)).toEqual({ assigneeId: grace });
+    expect(from(`me,${ada}`)).toEqual({});
+    expect(from("!me")).toEqual({});
+  });
 });
 
 describe("teamSearchOf and helpers", () => {
@@ -252,9 +433,21 @@ describe("teamSearchOf and helpers", () => {
     });
     expect(teamSearchOf({ priority: 4 })).toEqual({ priority: 4 });
     expect(teamSearchOf({ view: "grid", priority: "bad" })).toEqual({});
+    expect(
+      teamSearchOf({
+        status: `!${todoId.toUpperCase()},bad`,
+        priority: "!1",
+        label: "!",
+        assignee: `!not-a-uuid`,
+        due: `!!overdue`,
+      }),
+    ).toEqual({
+      status: `!${todoId}`,
+      priority: "!1",
+    });
   });
 
-  test("toggles filter values and reports active state", () => {
+  test("toggles, flips, and clears filter values while resetting negation when empty", () => {
     const empty = filtersFromSearch({});
     expect(hasFilters(empty)).toBe(false);
     const added = toggleFilter(empty, "priority", "2");
@@ -263,7 +456,20 @@ describe("teamSearchOf and helpers", () => {
       view: "list",
       priority: 2,
     });
-    expect(hasFilters(toggleFilter(added, "priority", "2"))).toBe(false);
+    const negated = flipFilter(added, "priority");
+    expect(searchWithFilters(negated, "list")).toEqual({
+      view: "list",
+      priority: "!2",
+    });
+    expect(searchWithFilters(flipFilter(negated, "priority"))).toEqual({
+      priority: 2,
+    });
+    const clearedByToggle = toggleFilter(negated, "priority", "2");
+    expect(hasFilters(clearedByToggle)).toBe(false);
+    expect(clearedByToggle.not).toEqual([]);
+    const cleared = clearFilter(negated, "priority");
+    expect(hasFilters(cleared)).toBe(false);
+    expect(cleared.not).toEqual([]);
   });
 });
 
@@ -308,5 +514,34 @@ describe("isFilterKey", () => {
     ["c", {}],
   ])("ignores %s with %o", (key, mods) => {
     expect(isFilterKey(press(key, mods), () => true)).toBe(false);
+  });
+});
+
+describe("startOf", () => {
+  const from = (search: Record<string, unknown>) =>
+    startOf(filtersFromSearch(search));
+
+  test("a new task takes each filter that is positive and has one value", () => {
+    expect(
+      from({ status: todoId, assignee: ada, priority: 0, label: bug }),
+    ).toEqual({
+      statusId: todoId,
+      assigneeId: ada,
+      priority: 0,
+      labelIds: [bug],
+    });
+  });
+
+  test("it takes nothing from several values, is not, none or a due date", () => {
+    expect(
+      from({
+        status: `${todoId},${doneId}`,
+        assignee: "none",
+        priority: "!1",
+        label: `${bug},${docs}`,
+        due: "soon",
+      }),
+    ).toEqual({});
+    expect(from({ assignee: `!${ada}`, label: "none" })).toEqual({});
   });
 });

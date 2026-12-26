@@ -85,6 +85,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     newTask.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await newTask.getByRole("button", { name: "Create task" }).click();
+  await ada.getByRole("link", { name: "Open", exact: true }).click();
   await expect(ada).toHaveURL(new RegExp(`/tasks/${project.key}-\\d+$`));
   const identifier = new URL(ada.url()).pathname.split("/").at(-1) ?? "";
   await expect(
@@ -92,7 +93,8 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   ).toBeVisible();
 
   await ada.getByRole("button", { name: "Labels" }).click();
-  await ada.getByRole("menuitem", { name: "Web" }).click();
+  await ada.getByRole("menuitemcheckbox", { name: "Web" }).click();
+  await ada.keyboard.press("Escape");
   await expect(ada.getByRole("button", { name: "Labels" })).toContainText(
     "Web",
   );

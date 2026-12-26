@@ -188,9 +188,38 @@ export const inventory = {
     ],
     invariants: ["unseenChangeStays"],
   },
+  "comment-edits": {
+    actions: [
+      "passMillisecond",
+      "showComment",
+      "requestSave",
+      "lockComment",
+      "commitSave",
+    ],
+    invariants: ["unseenTextStays"],
+  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
+  },
+  "sub-task-queue": {
+    actions: [
+      "enterTitle",
+      "sendNext",
+      "reachServer",
+      "receiveAnswer",
+      "loseAnswer",
+      "sendAgain",
+    ],
+    invariants: [
+      "noSubTaskIsMadeTwice",
+      "everyTypedTitleIsAccountedFor",
+      "titlesAreSavedInTheOrderTyped",
+    ],
+  },
+  "label-writes": {
+    actions: ["chooseLabel", "saveLabel"],
+    invariants: ["savedLabelsFollowChoices"],
   },
   visibility: {
     actions: [
@@ -625,10 +654,24 @@ export const checks = {
     minimumStates: 2000,
     singleWorker: true,
   },
+  "formal/comment-edits.tla.ts": {
+    inventory: inventory["comment-edits"],
+    minimumStates: 700,
+    singleWorker: true,
+  },
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
     singleWorker: true,
+  },
+  "formal/sub-task-queue.tla.ts": {
+    inventory: inventory["sub-task-queue"],
+    minimumStates: 400,
+    singleWorker: true,
+  },
+  "formal/label-writes.tla.ts": {
+    inventory: inventory["label-writes"],
+    minimumStates: 10,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1232,6 +1275,20 @@ export const checks = {
     valueIs("unseenChangeLost", true),
     valueIs("savedByRepeat", true),
   ),
+  "formal/mutants/comment-edits-read-before-lock.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("saved", 2),
+  ),
+  "formal/mutants/comment-edits-same-moment.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("comment", 0, "at"),
+  ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",
     "endedSessionAnswersStayDeleted",
@@ -1246,6 +1303,32 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
+    "sub-task-queue",
+    "noSubTaskIsMadeTwice",
+    "enterTitle sendNext reachServer(0) loseAnswer(0) sendAgain(0) sendNext reachServer(1)",
+    valueIs("made", 0, 0, "title"),
+    valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/sub-task-queue-drop-unsaved.tla.ts": mutant(
+    "sub-task-queue",
+    "everyTypedTitleIsAccountedFor",
+    "enterTitle sendNext loseAnswer(0)",
+    valueIs("typed", 1),
+  ),
+  "formal/mutants/sub-task-queue-no-wait.tla.ts": mutant(
+    "sub-task-queue",
+    "titlesAreSavedInTheOrderTyped",
+    "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
+    valueIs("made", 1, 0, "title"),
+    valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
+    "label-writes",
+    "savedLabelsFollowChoices",
+    "chooseLabel(*) chooseLabel(*) saveLabel saveLabel",
+    valueIs("version", 1),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
