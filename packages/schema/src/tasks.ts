@@ -702,7 +702,7 @@ export const TaskListInput = TaskListQuery.extend({
     .boolean()
     .optional()
     .describe(
-      "Include parentIdentifier and count only readable direct children in childCounts.",
+      "Include parentIdentifier in full and compact rows. In full rows, childCounts counts readable direct children by status type, including archived children.",
     ),
 });
 

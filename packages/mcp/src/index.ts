@@ -311,7 +311,7 @@ export function createMcpServer(
         waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set.",
+          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set and parentIdentifier when rowContext is true.",
         ),
       }),
     },
