@@ -175,7 +175,18 @@ test("on a task page keys, the command menu and Undo work, the text of a field k
   await comment.press("x");
   await comment.press("Control+z");
   await expect(comment).toHaveText("");
-  await page.getByRole("textbox", { name: "Task title" }).press("Control+z");
+  const used = await page.getByRole("textbox", { name: "Task title" }).evaluate(
+    (title) =>
+      !title.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+  );
+  expect(used).toBe(false);
   expect((await stored(task)).assigneeId).toBe(me.user.id);
 
   await undoButton(page).press("Enter");

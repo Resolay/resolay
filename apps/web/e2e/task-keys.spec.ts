@@ -402,7 +402,7 @@ for (const layout of ["list", "board"] as const)
     await expect(link).toBeFocused();
 
     await page.keyboard.press("a");
-    await expect(focusedItem(page)).toHaveText(me.user.displayName);
+    await expect(focusedItem(page)).toHaveText("No assignee");
     await page.keyboard.type(other.user.displayName);
     await expect(focusedItem(page)).toHaveText(other.user.displayName);
     await page.keyboard.press("Enter");
