@@ -1,0 +1,3 @@
+CREATE INDEX "task_updated" ON "task" USING btree ("updated_at","id") WHERE "task"."archived_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "task_created" ON "task" USING btree ("created_at","id") WHERE "task"."archived_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "task_priority" ON "task" USING btree ((CASE WHEN "priority" = 0 THEN 5 ELSE "priority" END),"id") WHERE "task"."archived_at" IS NULL;
