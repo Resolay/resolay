@@ -237,7 +237,7 @@ test("a hand-off note closed with Escape or a click outside is there again for t
     await route.fallback();
   });
   const read = Promise.withResolvers<void>();
-  await page.route(/\/api\/v1\/tasks\/[^/]+(\/timeline)?\?/, async (route) => {
+  await page.context().route(/\/api\/v1\/tasks\/[^/]+\?/, async (route) => {
     await read.promise;
     await route.fallback();
   });
