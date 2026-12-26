@@ -392,6 +392,21 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   });
 }
 
+export function subTasksQuery(parent: TaskDetail["identifier"]) {
+  return queryOptions({
+    queryKey: ["tasks", parent, "sub-tasks"],
+    queryFn: keepingNewerShownTasks(async ({ signal }) => {
+      const lists = (["false", "true"] as const).map((archived) =>
+        api.requestAll(listTasksRoute, {
+          query: { parent, archived, limit: 200 },
+          signal,
+        }),
+      );
+      return uniqueById((await Promise.all(lists)).flat());
+    }),
+  });
+}
+
 type SpansBlock = { ids: Set<TaskId>; answer: Promise<TaskSpans> };
 type TaskSpans = ReadonlyMap<string, readonly TaskSpan[]>;
 const openBlocks = new Map<AxisDays, SpansBlock>();
