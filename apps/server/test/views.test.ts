@@ -26,6 +26,7 @@ import { heldTransaction, runInLockOrder } from "./held-locks.ts";
 import {
   act,
   addStatus,
+  newTask,
   person,
   refused,
   statusIdOf,
@@ -52,6 +53,8 @@ function views({ app }: Workspace, access: Access) {
         headers: match ? { "If-Match": match } : {},
       }),
     remove: (id: string) => send(app, "DELETE", at(id), access),
+    tasks: (id: string, more = "") =>
+      send(app, "GET", `/api/v1/tasks?view=${id}${more}`, access),
   };
 }
 
@@ -108,6 +111,8 @@ const levels = {
   none: {
     listed: false,
     get: 404,
+    sharedTasks: 404,
+    othersPersonalTasks: 404,
     createPersonal: 404,
     createShared: 404,
     editShared: 404,
@@ -117,6 +122,9 @@ const levels = {
   visitor: {
     listed: true,
     get: 200,
+    sharedTasks: ["Bug"],
+    othersPersonalTasks: 404,
+    ownTasks: ["Chore", "Bug"],
     createPersonal: 201,
     createShared: 403,
     editShared: 403,
@@ -129,6 +137,9 @@ const levels = {
   member: {
     listed: true,
     get: 200,
+    sharedTasks: ["Bug"],
+    othersPersonalTasks: 404,
+    ownTasks: ["Chore", "Bug"],
     createPersonal: 201,
     createShared: 201,
     editShared: 200,
@@ -143,6 +154,9 @@ const levels = {
   manager: {
     listed: true,
     get: 200,
+    sharedTasks: ["Bug"],
+    othersPersonalTasks: 404,
+    ownTasks: ["Chore", "Bug"],
     createPersonal: 201,
     createShared: 201,
     editShared: 200,
@@ -183,7 +197,7 @@ const callers: [name: string, inPrivate: Level, inPublic: Level][] = [
 test.each(["private", "public"] as const)(
   "in a %s team each caller sees and changes views as its level there allows",
   async (visibility) => {
-    const { workspace, lead, mia, vera, eng, open } = await world();
+    const { workspace, lead, mia, vera, eng, ops, open } = await world();
     const ada = await adminWhoIsNotAnOwner(workspace, "ada");
     const alma = await adminWhoIsNotAnOwner(workspace, "alma");
     await setMember(workspace, "ENG", alma.id, "member", lead.credentials);
@@ -228,16 +242,35 @@ test.each(["private", "public"] as const)(
     const others = views(workspace, { as: other.credentials });
     await open(visibility);
     const teamId = eng.id;
+    for (const [projectId, title, priority] of [
+      [eng.id, "Bug", 1],
+      [eng.id, "Chore", 4],
+      [ops.id, "Elsewhere", 1],
+    ])
+      await newTask(workspace, root, { projectId, title, priority });
+    const filter = [{ field: "priority", operator: "is", values: ["1"] }];
+    const personal = result(await others.create({ teamId }), 201).id;
     const observed: Record<string, unknown> = {};
     for (const [name] of callers) {
       const api = views(workspace, access[name] as Access);
-      const shared = result(await others.create({ teamId, shared: true }), 201);
+      const shared = result(
+        await others.create({ teamId, shared: true, filter }),
+        201,
+      );
       const made = await api.create({ teamId });
       const own = (made.body as { id: string }).id;
       const status = async (sent: Promise<Sent>) => (await sent).status;
+      const tasks = async (id: string) => {
+        const sent = await api.tasks(id);
+        if (sent.status !== 200) return sent.status;
+        const { data } = sent.body as { data: { title: string }[] };
+        return data.map(({ title }) => title);
+      };
       const seen: Record<string, unknown> = {
         listed: listed(await api.list()).ids.includes(shared.id),
         get: await status(api.get(shared.id)),
+        sharedTasks: await tasks(shared.id),
+        othersPersonalTasks: await tasks(personal),
         createPersonal: made.status,
         createShared: await status(api.create({ teamId, shared: true })),
         editShared: await status(api.edit(shared.id, { name: "Renamed" })),
@@ -247,6 +280,7 @@ test.each(["private", "public"] as const)(
         deleteOthersShared: await status(api.remove(shared.id)),
       };
       if (made.status === 201) {
+        seen.ownTasks = await tasks(own);
         seen.editOwn = await status(api.edit(own, { name: "Mine" }));
         seen.shareOwn = await status(api.edit(own, { shared: true }));
         if (seen.shareOwn === 200) {
@@ -289,6 +323,9 @@ test("a hidden, a deleted and an absent view get one 404 on every route, before 
       await api.edit(id, { name: "New" }, '"9"'),
       await api.edit(id, { filter }),
       await api.remove(id),
+      await api.tasks(id),
+      await api.tasks(id, "&cursor=x"),
+      await api.tasks(id, "&sort=myActivityAt"),
     ];
     return sent.map(({ status, body, headers }) => [
       status,
@@ -303,6 +340,10 @@ test("a hidden, a deleted and an absent view get one 404 on every route, before 
     "tasks:write",
   ]);
   const shared = await make(mia, { teamId: eng.id, shared: true });
+  await workspace.pool.query("UPDATE saved_view SET filter = $1", [
+    JSON.stringify([{ field: "estimate", operator: "is", values: ["1"] }]),
+  ]);
+  refused(await mia.tasks(personal, "&cursor=x"), "view-filter-unsupported");
   for (const [name, api, id] of [
     ["another person's personal view", vera, personal],
     ["the same, for the Manager", lead, personal],
@@ -417,6 +458,7 @@ test.each([
       return sent;
     };
     refused(await during(() => api.get(id)), "not-found");
+    refused(await during(() => api.tasks(id)), "not-found");
     refused(await during(() => api.create(own, "once")), "not-found");
     const list = await during(() => api.list());
     if (list.status === 200) expect(listed(list).ids).toEqual([]);

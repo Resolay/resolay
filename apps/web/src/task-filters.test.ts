@@ -5,8 +5,17 @@ import {
   ProjectId,
   Status,
   StatusId,
+  StatusType,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import {
+  cases,
+  caseTasks,
+  instant,
+  type Name,
+  named,
+} from "../../../packages/schema/test/view-filter-cases.ts";
+import { calendarDay } from "./due.ts";
 import type { KeyPress } from "./shell-keys.ts";
 import {
   clearFilter,
@@ -19,6 +28,7 @@ import {
   teamSearchOf,
   toggleFilter,
 } from "./task-filters.ts";
+import { inTeamView } from "./task-list.ts";
 
 const projectId = ProjectId.parse("0190f6a0-0000-7000-8000-0000000000e1");
 const at = "2026-12-25T10:00:00.000Z";
@@ -293,6 +303,57 @@ describe("filterTasks", () => {
       "Overdue bug",
     ]);
   });
+});
+
+test("filterTasks shows the tasks of each case of the table shared with the server", () => {
+  const id = (n: number) =>
+    `0190f6a0-0000-7000-8000-000000000a${String(n).padStart(2, "0")}`;
+  const caseStatuses = StatusType.options.map((type, position) =>
+    Status.parse({
+      id: id(position),
+      projectId,
+      name: type,
+      type,
+      color: "#666666",
+      position,
+    }),
+  );
+  const ids: Partial<Record<Name | "me", string>> = {
+    "gone status": id(20),
+    "gone label": id(21),
+    bug,
+    docs,
+    reader: ada,
+    me: ada,
+    other: grace,
+    leaver: id(22),
+  };
+  for (const status of caseStatuses) ids[status.type] = status.id;
+  const listedTasks = caseTasks.map((at) =>
+    makeTask({
+      title: at.title,
+      priority: at.priority,
+      statusId: StatusId.parse(ids[at.statusType]),
+      assigneeId: at.assignee ? ActorId.parse(ids[at.assignee]) : null,
+      delegateId: at.delegate ? ActorId.parse(ids[at.delegate]) : null,
+      labelIds: at.labels?.map((name) => LabelId.parse(ids[name])) ?? [],
+      dueOn: at.dueOn ?? null,
+    }),
+  );
+  const observed = cases.map((at) => {
+    const search = named(at.filter, ids).map(({ field, operator, values }) => [
+      field,
+      `${operator === "isNot" ? "!" : ""}${values.join(",")}`,
+    ]);
+    const shows = filterTasks(
+      inTeamView(at.viewType ?? "allTasks", listedTasks, caseStatuses).tasks,
+      filtersFromSearch(Object.fromEntries(search)),
+      caseStatuses,
+      calendarDay(new Date(instant), at.timeZone ?? "UTC"),
+    );
+    return { ...at, shows: shows.map(({ title }) => title) };
+  });
+  expect(observed).toEqual(cases);
 });
 
 describe("teamSearchOf and helpers", () => {

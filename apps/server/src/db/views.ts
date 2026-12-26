@@ -61,7 +61,7 @@ function readsView(reader: Reader): SQL {
   ) as SQL;
 }
 
-function readableView(db: Queryable, reader: Reader, id: ViewId) {
+export function readableView(db: Queryable, reader: Reader, id: ViewId) {
   return db
     .select()
     .from(savedView)

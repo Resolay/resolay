@@ -125,12 +125,12 @@ function canReadDependency(
 
 export function registerTaskRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db }: AppDependencies,
+  { db, now }: AppDependencies,
 ): void {
   app.openapi(withTeamQuery(listTasksRoute), async (c) => {
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
-    const page = await listTasks(db, auth.caller, c.req.valid("query"));
+    const page = await listTasks(db, auth.caller, c.req.valid("query"), now());
     if ("problem" in page) {
       return page.problem === "validation"
         ? problem(c, "validation", { errors: page.errors })
