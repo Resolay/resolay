@@ -42,7 +42,7 @@ import type {
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
-import { ActorName, useActorText } from "./actor-name.tsx";
+import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
@@ -434,9 +434,13 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-32"}`}
       >
-        {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
+        <ClippedName
+          label={
+            task.holderId === null ? "Unassigned" : actorName(task.holderId)
+          }
+        />
       </span>
     );
   }
