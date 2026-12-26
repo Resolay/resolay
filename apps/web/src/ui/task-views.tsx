@@ -1,6 +1,8 @@
 import {
+  type ActorId,
   type ListedTask,
   type Status,
+  type StatusId,
   type UpdateTask,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -31,8 +33,9 @@ import type {
   TaskRowData,
 } from "../task-list.ts";
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
+import { ActorName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
-import { DueIcon, PullRequestIcon } from "./icons.tsx";
+import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
@@ -302,7 +305,13 @@ export function TaskPropertySummary({
         </span>
       )}
       {task.isBlocked ? (
-        <span className="shrink-0 text-xs text-danger">Blocked</span>
+        <span
+          title="Blocked"
+          className="relative z-10 flex shrink-0 items-center text-danger"
+        >
+          <BlockedIcon />
+          <span className="sr-only">Blocked</span>
+        </span>
       ) : null}
       {task.dueOn === null ? null : (
         <DueDate dueOn={task.dueOn} status={status} />
@@ -480,8 +489,14 @@ function TaskCard(
   );
 }
 
-function headingLabel(heading: GroupHeading): string {
-  return heading.kind === "status" ? heading.status.name : heading.label;
+function useHeadingLabel(): (heading: GroupHeading) => string {
+  const actorText = useActorText();
+  return (heading) => {
+    if (heading.kind === "status") return heading.status.name;
+    return heading.kind === "assignee" && heading.actorId
+      ? actorText(heading.actorId)
+      : heading.label;
+  };
 }
 
 function GroupTitle({
@@ -492,30 +507,41 @@ function GroupTitle({
   count: number;
 }) {
   return (
-    <h2 className="flex items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
+    <h2 className="flex min-w-0 items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
       {heading.kind === "status" ? <StatusDot status={heading.status} /> : null}
       {heading.kind === "priority" ? (
         <PriorityIcon priority={heading.priority} decorative />
       ) : null}
-      <span className="text-ink">{headingLabel(heading)}</span>
-      <span className="text-ink-muted">{count}</span>
+      <span className="min-w-0 truncate text-ink">
+        {heading.kind === "status" ? (
+          heading.status.name
+        ) : heading.kind === "assignee" && heading.actorId ? (
+          <ActorName id={heading.actorId} />
+        ) : (
+          heading.label
+        )}
+      </span>
+      <span className="shrink-0 text-ink-muted">{count}</span>
     </h2>
   );
 }
 
-function NewTaskIn({
-  status,
-  onNewTaskIn,
-}: {
-  status: Status;
-  onNewTaskIn: (status: Status) => void;
-}) {
+type NewTaskStart = { statusId: StatusId } | { assigneeId: ActorId | null };
+
+function startOf(heading: GroupHeading): NewTaskStart | null {
+  if (heading.kind === "status") return { statusId: heading.status.id };
+  return heading.kind === "assignee" && heading.startable
+    ? { assigneeId: heading.actorId }
+    : null;
+}
+
+function NewTaskIn({ name, onClick }: { name: string; onClick: () => void }) {
   return (
     <button
       type="button"
-      aria-label={`New task in ${status.name}`}
-      title={`New task in ${status.name}`}
-      onClick={() => onNewTaskIn(status)}
+      aria-label={`New task in ${name}`}
+      title={`New task in ${name}`}
+      onClick={onClick}
       className="grid size-6 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
     >
       <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
@@ -546,6 +572,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
   useFocusOnTheMovedRow(listRef);
+  const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
     <ul className={rowsStyle}>
       {group.rows.map((row) => (
@@ -590,7 +617,10 @@ export function TaskBoard({
   presentation,
   empty,
   onNewTaskIn,
-}: ViewProps & { onNewTaskIn?: ((status: Status) => void) | undefined }) {
+}: ViewProps & {
+  onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
+}) {
+  const headingLabel = useHeadingLabel();
   const boardRef = useRowNavigation<HTMLElement>("column");
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
@@ -679,6 +709,7 @@ export function TaskBoard({
             {shown.map((group) => {
               const label =
                 group.heading === null ? "" : headingLabel(group.heading);
+              const start = group.heading && startOf(group.heading);
               const drop = dragging && cardDropWrite(dragging, group.heading);
               const over = drag?.over === group.key;
               const onTarget = (e: DragEvent) => {
@@ -717,10 +748,10 @@ export function TaskBoard({
                         heading={group.heading}
                         count={group.rows.length}
                       />
-                      {group.heading.kind === "status" && onNewTaskIn ? (
+                      {start && onNewTaskIn ? (
                         <NewTaskIn
-                          status={group.heading.status}
-                          onNewTaskIn={onNewTaskIn}
+                          name={label}
+                          onClick={() => onNewTaskIn(start)}
                         />
                       ) : null}
                     </div>
