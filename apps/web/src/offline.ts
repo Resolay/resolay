@@ -33,7 +33,10 @@ const savedRoutes: readonly SavedRoute[] = [
   },
   {
     path: /^\/api\/v1\/tasks$/,
-    ruleOf: (_, query) => (query.get("holder") === "me" ? personal : null),
+    ruleOf: (_, query) =>
+      [query.get("assignee"), query.get("delegate")].includes("me")
+        ? personal
+        : null,
   },
   {
     path: /^\/api\/v1\/view-preferences$/,
@@ -118,6 +121,7 @@ const withoutDetails = (link: object) => ({ ...link, details: null });
 
 function withoutGitHubValues(key: string, value: unknown) {
   if (key === "pullRequestState") return null;
+  if (key === "pullRequestDraft") return undefined;
   return key === "pullRequests" && Array.isArray(value)
     ? value.map(withoutDetails)
     : value;

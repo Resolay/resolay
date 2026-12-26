@@ -68,7 +68,9 @@ test("set up the workspace and turn on two-factor authentication for its first a
 
   await expect(page).toHaveURL("/my-tasks/assigned");
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
-  await expect(page.getByText("No open tasks you hold")).toBeVisible();
+  await expect(
+    page.getByText("No open tasks assigned or delegated to you"),
+  ).toBeVisible();
   await expect(page.getByText(banner)).toHaveCount(0);
 
   await page.goto("/settings/account/security");
@@ -122,7 +124,7 @@ test("set up the workspace and turn on two-factor authentication for its first a
   const link = page.getByRole("link", { name: task.identifier });
   const row = page.getByRole("listitem").filter({ has: link });
   await expect(link).toContainText("Review the relay handbook");
-  await expect(row).toContainText("Delegate");
+  await expect(row).toContainText("Delegated to you");
   await expect(
     row.getByRole("button", { name: "Priority: High" }),
   ).toBeVisible();

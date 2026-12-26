@@ -42,7 +42,9 @@ import {
   webhooksQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
+import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
+import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -83,6 +85,7 @@ export function ProjectSettingsScreen({
   const { data: me } = useSuspenseQuery(meQuery);
   const project =
     projectId === null ? undefined : projectById(projects, projectId);
+  useComposeProject(project?.id);
   if (!project) return <NotFound />;
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
@@ -305,9 +308,6 @@ function Members({ project }: { project: Project }) {
         body: { role },
       }),
   );
-  const remove = useSettingsWrite(project, (actorId: ActorId) =>
-    api.request(removeProjectMemberRoute, { params: { key, actorId } }),
-  );
   const memberIds = new Set(members.map(({ actor }) => actor.id));
   const candidates = actors.filter((actor) => !memberIds.has(actor.id));
   return (
@@ -343,13 +343,19 @@ function Members({ project }: { project: Project }) {
                 </option>
               ))}
             </select>
-            <Button
-              variant="ghost"
-              aria-label={`Remove ${actor.displayName}`}
-              onClick={() => remove.mutate(actor.id)}
-            >
-              Remove
-            </Button>
+            <ConfirmRemoval
+              project={project}
+              sectionId="members"
+              action="Remove"
+              actionLabel={`Remove ${actor.displayName}`}
+              title={`Remove ${actor.displayName} from ${project.name}?`}
+              description={`Tasks delegated to them in this team return to their assignees, and tasks assigned to them stay assigned.${project.visibility === "private" && workspaceRole !== "owner" ? " They can no longer see its tasks." : ""}`}
+              write={() =>
+                api.request(removeProjectMemberRoute, {
+                  params: { key, actorId: actor.id },
+                })
+              }
+            />
           </li>
         ))}
       </ul>
@@ -358,7 +364,7 @@ function Members({ project }: { project: Project }) {
           Workspace owners can view this team.
         </p>
       ) : null}
-      <ErrorAlert error={setRole.error ?? remove.error} />
+      <ErrorAlert error={setRole.error} />
       <AddMember project={project} candidates={candidates} />
     </Section>
   );
@@ -488,7 +494,7 @@ function Statuses({ project }: { project: Project }) {
       </ul>
       <ErrorAlert error={move.error} />
       <form
-        className="grid grid-cols-[minmax(0,1fr)_9rem_4rem_auto] items-end gap-2"
+        className="grid grid-cols-1 items-end md:grid-cols-[minmax(0,1fr)_9rem_4rem_auto] gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -532,7 +538,7 @@ function Statuses({ project }: { project: Project }) {
         <Button type="submit" variant="primary" disabled={create.isPending}>
           Add
         </Button>
-        <div className="col-span-4">
+        <div className="md:col-span-4">
           <ErrorAlert error={create.error} />
         </div>
       </form>
@@ -586,6 +592,44 @@ function PullRequestStatusFields({ project }: { project: Project }) {
       </div>
       <ErrorAlert error={save.error} />
     </Section>
+  );
+}
+
+function ConfirmRemoval({
+  project,
+  sectionId,
+  write,
+  ...dialog
+}: {
+  project: Project;
+  sectionId: string;
+  write: () => Promise<unknown>;
+  action: string;
+  actionLabel: string;
+  title: string;
+  description: string;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const remove = useSettingsWrite(project, write);
+  return (
+    <ConfirmRevoke
+      {...dialog}
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={remove}
+      onRevoke={() =>
+        void remove.mutateAsync(undefined).then(
+          () => {
+            setConfirming(false);
+            setTimeout(() => {
+              if (document.getElementById(sectionId)) focusHeading(sectionId);
+              else focusPageHeading();
+            });
+          },
+          () => {},
+        )
+      }
+    />
   );
 }
 
@@ -670,9 +714,6 @@ function Labels({ project }: { project: Project }) {
       },
     });
   });
-  const remove = useSettingsWrite(project, (label: (typeof labels)[number]) =>
-    api.request(deleteLabelRoute, { params: { id: label.id } }),
-  );
   return (
     <Section title="Labels">
       <p className="-mt-2 text-[13px] text-ink-muted">
@@ -696,21 +737,24 @@ function Labels({ project }: { project: Project }) {
               {label.projectId === null ? (
                 <span className="text-xs text-ink-muted">Workspace</span>
               ) : (
-                <Button
-                  variant="ghost"
-                  aria-label={`Delete label ${label.name}`}
-                  onClick={() => remove.mutate(label)}
-                >
-                  Delete
-                </Button>
+                <ConfirmRemoval
+                  project={project}
+                  sectionId="labels"
+                  action="Delete"
+                  actionLabel={`Delete label ${label.name}`}
+                  title={`Delete label ${label.name}?`}
+                  description="Every task that has this label loses it, archived tasks too."
+                  write={() =>
+                    api.request(deleteLabelRoute, { params: { id: label.id } })
+                  }
+                />
               )}
             </li>
           ))}
         </ul>
       )}
-      <ErrorAlert error={remove.error} />
       <form
-        className="grid grid-cols-[minmax(0,1fr)_9rem_4rem_auto] items-end gap-2"
+        className="grid grid-cols-1 items-end md:grid-cols-[minmax(0,1fr)_9rem_4rem_auto] gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -748,7 +792,7 @@ function Labels({ project }: { project: Project }) {
         >
           Add
         </Button>
-        <div className="col-span-4">
+        <div className="md:col-span-4">
           <ErrorAlert error={createLabel.error} />
         </div>
       </form>

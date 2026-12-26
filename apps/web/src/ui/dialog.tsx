@@ -11,6 +11,7 @@ type ContentEvents = Pick<
   | "onCloseAutoFocus"
   | "onEscapeKeyDown"
   | "onInteractOutside"
+  | "onKeyDownCapture"
 >;
 
 const placements = {
@@ -39,7 +40,9 @@ export function DialogContent({
 }) {
   const heading = (
     <RadixDialog.Title
-      className={titleHidden ? "sr-only" : "text-base font-semibold"}
+      className={
+        titleHidden ? "sr-only" : "wrap-anywhere text-base font-semibold"
+      }
     >
       {title}
     </RadixDialog.Title>

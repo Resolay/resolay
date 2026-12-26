@@ -3,10 +3,12 @@ import {
   createAgentRoute,
   createCommentRoute,
   createTaskRoute,
+  createTeamRoute,
   listAgentTokensRoute,
   listOAuthGrantsRoute,
   listStatusesRoute,
   meRoute,
+  problemType,
   setAgentWebhookRoute,
   setProjectMemberRoute,
   updateAgentRoute,
@@ -381,6 +383,88 @@ test("at 390 pixels wide an agent's access token table exposes its rows and cell
   ).toBe(true);
 });
 
+test("an admin who is not an owner opens an agent that is in a private team they have not joined, revokes its token, renames and deactivates it, and is told who can use the webhook and the secret, while any other refusal of the webhook stays an error", async ({
+  page,
+}) => {
+  const { api, agent } = await agentWithToken("Closed");
+  const { project } = await workspace();
+  const reader = await newReader(api, project);
+  await api.request(updateUserRoute, {
+    params: { id: reader.user.id },
+    body: { role: "admin" },
+  });
+  const team = await api.request(createTeamRoute, {
+    body: {
+      key: `C${randomBytes(4).toString("hex").toUpperCase()}`,
+      name: agent.displayName,
+      visibility: "private",
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  await api.request(setAgentWebhookRoute, {
+    params: { id: agent.id },
+    body: { url: "http://127.0.0.1:9/closed" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/settings/admin/agents/${agent.id}`);
+
+  const webhook = page.getByRole("region", { name: "Webhook" });
+  await expect(webhook).toContainText(
+    "Only a workspace owner, or an admin who has joined every private team of this agent, can see or change its webhook.",
+  );
+  await expect(webhook.getByRole("textbox")).toHaveCount(0);
+  await expect(webhook.getByRole("button")).toHaveCount(0);
+  const clientId = page.getByRole("region", { name: "Client ID" });
+  await expect(clientId).toContainText(agent.clientId);
+  await expect(clientId).toContainText(
+    "Only a workspace owner, or an admin who has joined every private team of this agent, can rotate its secret.",
+  );
+  await expect(
+    clientId.getByRole("button", { name: "Rotate secret" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "App connections" }),
+  ).toContainText("No app connections.");
+  const tokens = page.getByRole("region", { name: "Access tokens" });
+  await tokens.getByRole("button", revokeButtons).click();
+  await expect(tokens.getByText("No access tokens.")).toBeVisible();
+
+  const displayName = `Renamed ${agent.handle}`;
+  await reader.api.request(updateAgentRoute, {
+    params: { id: agent.id },
+    body: { displayName },
+  });
+  const deactivated = await reader.api.request(updateAgentRoute, {
+    params: { id: agent.id },
+    body: { deactivated: true },
+  });
+  expect(deactivated.deactivatedAt).not.toBeNull();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { level: 1, name: displayName }),
+  ).toBeVisible();
+  await expect(webhook).toContainText("Only a workspace owner,");
+
+  await page.route(/\/webhook$/, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: problemType("forbidden"),
+        title: "Refused for another reason",
+        status: 403,
+      },
+    }),
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Something went wrong" }),
+  ).toBeVisible();
+});
+
 test("setting an agent's webhook URL shows its signing secret once", async ({
   page,
 }) => {
@@ -670,6 +754,8 @@ test("an agent's page lists the app connections that act as the agent with their
   await expect(
     applications.filter({ hasText: "Own client" }),
   ).not.toContainText("Acts as");
+  const agentList = /\/oauth-grants\?/;
+  await page.route(agentList, (route) => route.fulfill({ status: 500 }));
   await applications
     .getByRole("button", {
       name: `Revoke access for Release helper on /mcp as @${agent.handle}, authorized`,
@@ -682,6 +768,12 @@ test("an agent's page lists the app connections that act as the agent with their
   await expect(applications).toHaveCount(2);
   expect((await call("Release helper")).status).toBe(401);
   expect((await call("Report writer")).status).toBe(200);
+  await page.goBack();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Report writer");
+  await page.unroute(agentList);
+  await page.goForward();
+  await expect(applications).toHaveCount(2);
   await withDatabase((database) =>
     database.query(
       "UPDATE oauth_client SET registration = 'admin', created_by = $1, disabled_at = now() WHERE id = (SELECT client_id FROM oauth_grant JOIN oauth_client ON oauth_client.id = client_id WHERE user_id = $1 AND name = 'Report writer')",
@@ -709,6 +801,8 @@ test("an agent's page lists the app connections that act as the agent with their
   ).toContainText(
     `Report writer can no longer act as ${agent.displayName} on /mcp`,
   );
+  const ownList = `**${listOAuthGrantsRoute.path}`;
+  await page.route(ownList, (route) => route.fulfill({ status: 500 }));
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(connections.getByText("No app connections.")).toBeVisible();
@@ -719,6 +813,7 @@ test("an agent's page lists the app connections that act as the agent with their
   await page.goForward();
   await expect(applications).toHaveCount(1);
   await expect(applications).toContainText("Own client");
+  await page.unroute(ownList);
 
   await api.request(updateAgentRoute, {
     params: { id: agent.id },
@@ -728,6 +823,15 @@ test("an agent's page lists the app connections that act as the agent with their
   const changes = page
     .getByRole("group")
     .filter({ hasText: "App connections" });
+  const agentsList = /\/api\/v1\/agents\?/;
+  await page.route(agentsList, (route) => route.fulfill({ status: 500 }));
+  await changes.getByText("App connections").click();
+  await expect(changes.getByRole("listitem")).toContainText(
+    `Release helper as ${agent.id}, approved by ${approver} (ended)`,
+  );
+  await expect(changes.getByRole("alert")).toBeVisible();
+  await page.unroute(agentsList);
+  await page.reload();
   await changes.getByText("App connections").click();
   await expect(changes.getByRole("listitem")).toContainText(
     `Release helper as ${agent.displayName}, approved by ${approver} (ended)`,
