@@ -82,7 +82,16 @@ async function seed() {
       dueOn: new Date(Date.now() + 14 * day).toISOString().slice(0, 10),
     },
   );
-  const root = await task("Sweep the floor");
+  const assigned = { assigneeId: reader.user.id };
+  const root = await task("Sweep the floor", assigned);
+  const short = await task("Check the plan", {
+    ...assigned,
+    parentId: parent.id,
+  });
+  await task("Read the draft", {
+    parentId: short.id,
+    statusId: status("completed"),
+  });
   const privateChild = await task("Sort the tools", {
     parentId: privateParent.id,
   });
@@ -101,6 +110,7 @@ async function seed() {
     outcome,
     shown,
     root,
+    short,
     privateChild,
     open,
     status,
@@ -121,7 +131,7 @@ for (const width of [390, 768, 1024, 1280])
   test(`relationship details fit list rows and cards at ${width} px`, async ({
     page,
   }, testInfo) => {
-    const { team, reader, parent, shown } = await seed();
+    const { team, reader, parent, root, short, shown } = await seed();
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: Date.now() + 2 * day });
     await signIn(page, reader.credentials);
@@ -144,7 +154,7 @@ for (const width of [390, 768, 1024, 1280])
         ),
       ).toHaveCount(1);
       await expect(row.getByTitle("Workshop maintenance")).toHaveCount(1);
-      if (width === 390 || width === 1280 || layout === "board") {
+      if (width === 390 || layout === "board") {
         await progress.scrollIntoViewIfNeeded();
         await expect(progress).toBeInViewport();
         await progress.hover();
@@ -154,8 +164,37 @@ for (const width of [390, 768, 1024, 1280])
         const progressBox = await progress.boundingBox();
         expect(progressBox?.y).toBeGreaterThan(titleBox?.y ?? Infinity);
       }
+      if (layout === "list" && (width === 1024 || width === 1280)) {
+        const parentText = item(page, short).getByText(
+          `Parent ${parent.identifier}`,
+          { exact: true },
+        );
+        await expect(parentText).toBeInViewport({ ratio: 1 });
+        await expect(
+          item(page, short).getByTitle("1 of 1 sub-tasks done"),
+        ).toBeInViewport({ ratio: 1 });
+        const [titleBox, parentBox] = await Promise.all([
+          link(page, short).boundingBox(),
+          parentText.boundingBox(),
+        ]);
+        expect(parentBox?.x).toBeGreaterThanOrEqual(
+          (titleBox?.x ?? Infinity) + (titleBox?.width ?? 0),
+        );
+        expect(
+          Math.abs((parentBox?.y ?? Infinity) - (titleBox?.y ?? 0)),
+        ).toBeLessThan(4);
+        const columns = (task: Task) =>
+          item(page, task)
+            .locator("[id$=holder], [id$=held], [id$=since]")
+            .evaluateAll((parts) =>
+              parts.map((part) => part.getBoundingClientRect().left),
+            );
+        const withoutParent = await columns(root);
+        expect(withoutParent).toHaveLength(3);
+        expect(await columns(short)).toEqual(withoutParent);
+      }
       await expectNoHorizontalScroll(page);
-      if (width === 390 || (layout === "list" && width !== 1280)) {
+      if (width === 390 || layout === "list") {
         await row.scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
         await page.screenshot({

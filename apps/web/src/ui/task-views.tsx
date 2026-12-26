@@ -524,7 +524,7 @@ function rowContext(
   return (
     <span
       id={id}
-      className={`flex min-w-0 gap-2 whitespace-nowrap text-xs text-ink-muted ${inRow ? "w-full md:w-auto md:order-1 md:@max-[44rem]/rows:sr-only md:shrink-[999] overflow-hidden md:h-4 md:flex-wrap md:before:h-4 md:before:w-px md:before:shrink-0 md:before:-mr-2 md:before:content-['']" : "flex-wrap"}`}
+      className={`flex min-w-0 gap-2 whitespace-nowrap text-xs text-ink-muted ${inRow ? "w-full max-md:order-1 md:@max-[44rem]/rows:sr-only md:@min-[44rem]/rows:contents" : "flex-wrap"}`}
     >
       {parent && <span className="shrink-0">Parent {parent}</span>}
       {fields.fieldSubTasks && total > 0 && (
@@ -588,7 +588,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
   const size = inRow
-    ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64"
+    ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64 lg:@min-[40rem]/rows:min-w-13"
     : "min-w-12";
   const names = inRow
     ? "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
@@ -630,6 +630,9 @@ function TaskRow(item: ItemProps) {
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
+  const context = rowContext(ids.context, item, true);
+  const titleWidth =
+    presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
   return (
     <li
       data-selected={selected || undefined}
@@ -664,24 +667,29 @@ function TaskRow(item: ItemProps) {
         {task.identifier}
       </span>
       <StatusPicker id={ids.status} row={row} write={write} />
-      <Link
-        to="/tasks/$identifier"
-        params={{ identifier: task.identifier }}
-        data-row={task.id}
-        data-moved-by-key={write.movedByKey(task) || undefined}
-        aria-labelledby={`${ids.identifier} ${ids.title}`}
-        aria-describedby={describedBy(ids, row, presentation)}
-        onClick={openOrSelect(item)}
-        onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
+      <div
+        className={`contents ${context ? `${titleWidth} md:@min-[44rem]/rows:flex md:@min-[44rem]/rows:grow md:@min-[44rem]/rows:basis-60 md:@min-[44rem]/rows:h-5 md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:content-start md:@min-[44rem]/rows:items-center md:@min-[44rem]/rows:gap-x-2 md:@min-[44rem]/rows:gap-y-5 md:@min-[44rem]/rows:overflow-hidden` : ""}`}
       >
-        <span
-          id={ids.title}
-          className={`min-w-0 flex-1 truncate ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+        <Link
+          to="/tasks/$identifier"
+          params={{ identifier: task.identifier }}
+          data-row={task.id}
+          data-moved-by-key={write.movedByKey(task) || undefined}
+          aria-labelledby={`${ids.identifier} ${ids.title}`}
+          aria-describedby={describedBy(ids, row, presentation)}
+          onClick={openOrSelect(item)}
+          onKeyDown={item.peek.onRowKey(task.id)}
+          className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${context ? "md:@min-[44rem]/rows:flex-none md:@min-[44rem]/rows:min-w-0 md:@min-[44rem]/rows:max-w-full" : ""} md:grow md:shrink md:basis-60 ${stretchedLink}`}
         >
-          {task.title}
-        </span>
-      </Link>
+          <span
+            id={ids.title}
+            className={`min-w-0 flex-1 truncate ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+          >
+            {task.title}
+          </span>
+        </Link>
+        {context}
+      </div>
       <PeekButton
         task={task}
         peek={item.peek}
@@ -700,7 +708,6 @@ function TaskRow(item: ItemProps) {
           <StatusTime id={ids.since} row={row} className={sinceInRow} />
         )}
       </div>
-      {rowContext(ids.context, item, true)}
     </li>
   );
 }
