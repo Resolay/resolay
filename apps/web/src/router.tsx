@@ -37,6 +37,7 @@ import {
   type MyTasksView,
 } from "./my-tasks.ts";
 import { ActivityScreen } from "./screens/activity.tsx";
+import { AgentWorkScreen } from "./screens/agent-work.tsx";
 import {
   AgentScreen,
   AgentsScreen,
@@ -286,6 +287,12 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
     },
   });
 }
+
+const agentWorkRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/agents",
+  component: AgentWorkScreen,
+});
 
 const inboxRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -724,6 +731,7 @@ const routeTree = rootRoute.addChildren([
       myTasksListRoute("/my-tasks/subscribed", "subscribed"),
       myTasksListRoute("/my-tasks/activity", "activity"),
     ]),
+    agentWorkRoute,
     inboxRoute,
     activityRoute,
     outcomesRoute,
