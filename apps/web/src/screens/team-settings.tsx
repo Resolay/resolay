@@ -15,6 +15,7 @@ import {
   type Status,
   StatusType,
   setProjectMemberRoute,
+  updateLabelRoute,
   updateProjectRoute,
   updateStatusRoute,
 } from "@resolay/schema";
@@ -26,7 +27,8 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   actorsQuery,
   api,
@@ -43,6 +45,7 @@ import {
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
+import { composing } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
 import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
@@ -53,7 +56,7 @@ import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
 import { NotFound } from "./not-found.tsx";
-import { TeamAccess } from "./team-access.tsx";
+import { AssignedOpenTasks, TeamAccess } from "./team-access.tsx";
 import { TeamWebhooks } from "./webhooks.tsx";
 
 export async function loadProjectSettings(
@@ -355,7 +358,11 @@ function Members({ project }: { project: Project }) {
                   params: { key, actorId: actor.id },
                 })
               }
-            />
+            >
+              {project.visibility === "private" ? (
+                <AssignedOpenTasks project={project} assignee={actor} />
+              ) : null}
+            </ConfirmRemoval>
           </li>
         ))}
       </ul>
@@ -429,6 +436,80 @@ function AddMember({
   );
 }
 
+const nameCell = "min-w-0 flex-1 max-md:basis-[calc(100%-2rem)] md:min-w-40";
+
+function NameInPlace({
+  project,
+  name,
+  write,
+}: {
+  project: Project;
+  name: string;
+  write: (name: string) => Promise<unknown>;
+}) {
+  const [started, setStarted] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const messageId = useId();
+  const rename = useSettingsWrite(project, write);
+  const close = () => {
+    const focused = document.activeElement === field.current;
+    rename.reset();
+    flushSync(() => setStarted(null));
+    if (focused) trigger.current?.focus();
+  };
+  const save = (again: boolean) => {
+    const text = field.current?.value.trim();
+    if (rename.isPending) return;
+    if (!text || text === name || text === started) close();
+    else if (again || text !== rename.variables)
+      rename.mutate(text, { onSuccess: close });
+  };
+  if (started === null)
+    return (
+      <span className={`flex ${nameCell}`}>
+        <button
+          ref={trigger}
+          type="button"
+          aria-label={`Rename ${name}`}
+          className="-mx-2 min-h-8 min-w-0 cursor-text truncate rounded-md px-2 text-left hover:bg-hover"
+          onClick={() => {
+            flushSync(() => setStarted(name));
+            field.current?.select();
+          }}
+        >
+          {name}
+        </button>
+      </span>
+    );
+  return (
+    <span className={`grid gap-1.5 ${nameCell}`}>
+      <input
+        ref={field}
+        aria-label={`Name of ${name}`}
+        aria-invalid={rename.isError}
+        aria-describedby={rename.isError ? messageId : undefined}
+        maxLength={50}
+        autoComplete="off"
+        defaultValue={started}
+        readOnly={rename.isPending}
+        className="-mx-2 h-8 min-w-0 rounded-md border border-field-boundary bg-surface px-2 aria-invalid:border-danger"
+        onBlur={() => save(false)}
+        onKeyDown={(event) => {
+          if (composing(event.nativeEvent)) return;
+          if (event.key !== "Enter" && event.key !== "Escape") return;
+          event.preventDefault();
+          if (event.key === "Enter") save(true);
+          else if (!rename.isPending) close();
+        }}
+      />
+      <span id={messageId}>
+        <ErrorAlert error={rename.error} />
+      </span>
+    </span>
+  );
+}
+
 const statusTypeLabels: Record<StatusType, string> = {
   triage: "Triage",
   backlog: "Backlog",
@@ -466,10 +547,19 @@ function Statuses({ project }: { project: Project }) {
     <Section title="Statuses">
       <ul className={rows}>
         {statuses.map((status, index) => (
-          <li key={status.id} className={row}>
+          <li key={status.id} className={`${row} max-md:flex-wrap`}>
             <StatusDot status={status} />
-            <span className="min-w-0 flex-1 truncate">{status.name}</span>
-            <span className="text-xs text-ink-muted">
+            <NameInPlace
+              project={project}
+              name={status.name}
+              write={(name) =>
+                api.request(updateStatusRoute, {
+                  params: { id: status.id },
+                  body: { name },
+                })
+              }
+            />
+            <span className="mr-auto text-xs text-ink-muted">
               {statusTypeLabels[status.type]}
             </span>
             <Button
@@ -608,6 +698,7 @@ function ConfirmRemoval({
   actionLabel: string;
   title: string;
   description: string;
+  children?: ReactNode;
 }) {
   const [confirming, setConfirming] = useState(false);
   const remove = useSettingsWrite(project, write);
@@ -695,6 +786,7 @@ function DeleteStatus({
 function Labels({ project }: { project: Project }) {
   const { data: groups } = useSuspenseQuery(labelGroupsQuery(project.key));
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const { data: me } = useSuspenseQuery(meQuery);
   const groupName = new Map(groups.map((group) => [group.id, group.name]));
   const createGroup = useSettingsWrite(project, (form: FormData) =>
     api.request(createLabelGroupRoute, {
@@ -722,14 +814,27 @@ function Labels({ project }: { project: Project }) {
       {labels.length === 0 ? null : (
         <ul className={rows}>
           {labels.map((label) => (
-            <li key={label.id} className={row}>
+            <li key={label.id} className={`${row} max-md:flex-wrap`}>
               <span
                 aria-hidden
                 className="size-2.5 rounded-full"
                 style={{ backgroundColor: label.color }}
               />
-              <span className="flex-1">{label.name}</span>
-              <span className="text-xs text-ink-muted">
+              {label.projectId !== null || me.role === "admin" ? (
+                <NameInPlace
+                  project={project}
+                  name={label.name}
+                  write={(name) =>
+                    api.request(updateLabelRoute, {
+                      params: { id: label.id },
+                      body: { name },
+                    })
+                  }
+                />
+              ) : (
+                <span className={nameCell}>{label.name}</span>
+              )}
+              <span className="mr-auto truncate text-xs text-ink-muted">
                 {label.groupId === null
                   ? "No group"
                   : groupName.get(label.groupId)}
