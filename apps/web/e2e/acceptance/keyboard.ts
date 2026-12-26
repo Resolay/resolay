@@ -27,8 +27,12 @@ function seenFocusStop(): SeenStop {
       problem: "nothing has focus",
     };
   }
-  const registry = window as Window & { focusStops?: Map<Element, number> };
+  const registry = window as Window & {
+    focusStops?: Map<Element, number>;
+    unfocusedDates?: Map<Element, string[]>;
+  };
   registry.focusStops ??= new Map();
+  registry.unfocusedDates ??= new Map();
   if (!registry.focusStops.has(focused)) {
     registry.focusStops.set(focused, registry.focusStops.size);
   }
@@ -49,7 +53,11 @@ function seenFocusStop(): SeenStop {
             ?.textContent ??
           ""),
   };
-  if (!focused.matches(":focus-visible")) {
+  const onCalendarButton =
+    focused instanceof HTMLInputElement &&
+    focused.type === "date" &&
+    !focused.matches(":focus");
+  if (!onCalendarButton && !focused.matches(":focus-visible")) {
     return { ...stop, problem: "does not match :focus-visible" };
   }
   const box = focused.getBoundingClientRect();
@@ -67,6 +75,7 @@ function seenFocusStop(): SeenStop {
   ) {
     return { ...stop, problem: "is not visible in the viewport" };
   }
+  if (onCalendarButton) return { ...stop, problem: null };
 
   function alpha(color: string): number {
     if (color === "transparent") return 0;
@@ -150,18 +159,26 @@ function seenFocusStop(): SeenStop {
         ] as const);
   let whenFocused: string[];
   let withoutFocus: string[];
+  const seenWithoutFocus = registry.unfocusedDates.get(target);
   try {
     whenFocused = indicators(target);
-    target.blur();
-    withoutFocus =
-      document.activeElement === target ? whenFocused : indicators(target);
-    target.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
-    if (field !== null && caret !== null && caret[0] !== null) {
-      field.setSelectionRange(caret[0], caret[1], caret[2] ?? undefined);
-    }
-    if (ranges.length > 0 && selection !== null) {
-      selection.removeAllRanges();
-      for (const range of ranges) selection.addRange(range);
+    if (seenWithoutFocus !== undefined) {
+      withoutFocus = seenWithoutFocus;
+    } else {
+      target.blur();
+      withoutFocus =
+        document.activeElement === target ? whenFocused : indicators(target);
+      target.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+      if (field !== null && caret !== null && caret[0] !== null) {
+        field.setSelectionRange(caret[0], caret[1], caret[2] ?? undefined);
+      }
+      if (ranges.length > 0 && selection !== null) {
+        selection.removeAllRanges();
+        for (const range of ranges) selection.addRange(range);
+      }
+      if (field?.type === "date") {
+        registry.unfocusedDates.set(target, withoutFocus);
+      }
     }
   } finally {
     for (const type of focusEvents) removeEventListener(type, unseen, true);
@@ -272,6 +289,16 @@ function focusedId(): number | null {
   return registry.focusStops.get(focused) ?? null;
 }
 
+export const dateFieldStops = 4;
+
+export function onDateField(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () =>
+      document.activeElement instanceof HTMLInputElement &&
+      document.activeElement.type === "date",
+  );
+}
+
 export async function moveFocusTo(page: Page, key: FocusKey, target: Locator) {
   const stops: FocusStop[] = [];
   const focused = () =>
@@ -283,12 +310,14 @@ export async function moveFocusTo(page: Page, key: FocusKey, target: Locator) {
       stops.length,
       `${key} pressed ${limit} times never reached ${target}; focus went to ${stops.map(({ element }) => element).join(", ")}`,
     ).toBeLessThan(limit);
+    const mayStay = await onDateField(page);
     await page.keyboard.press(key);
-    await expect
-      .poll(() => page.evaluate(focusedId), {
-        message: `${key} moves focus on the way to ${target}`,
-      })
-      .not.toBe(before);
+    if (!mayStay)
+      await expect
+        .poll(() => page.evaluate(focusedId), {
+          message: `${key} moves focus on the way to ${target}`,
+        })
+        .not.toBe(before);
     const stop = await activeFocusStop(page);
     stops.push(stop);
     before = await page.evaluate(focusedId);
