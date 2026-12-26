@@ -494,7 +494,9 @@ test("an absent view, a personal view of someone else, a view of another team an
     await expect(heading(page)).toHaveText(`Harbor ${key}`);
     await expect(main(page)).not.toContainText("Ben alone");
   }
-  await page.getByRole("link", { name: `Views of Harbor ${key}` }).focus();
+  await main(page)
+    .getByRole("link", { name: `Views of Harbor ${key}` })
+    .focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText("No views yet.")).toBeVisible();
   await expect(

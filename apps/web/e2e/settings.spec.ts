@@ -527,7 +527,7 @@ for (const destination of ["webhook", "filtered audit log"] as const) {
   });
 }
 
-test("/settings opens the first visible settings page, and choosing Settings in the workspace menu focuses the Notifications heading so the next Tab enters main", async ({
+test("/settings opens the first visible settings page, and Settings in the workspace menu stays a link that opens a new tab on Ctrl+click and middle-click", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -545,12 +545,21 @@ test("/settings opens the first visible settings page, and choosing Settings in 
   await page.goBack();
   await expect(page).toHaveURL("/inbox");
 
+  for (const clickOptions of [
+    { modifiers: ["Control" as const] },
+    { button: "middle" as const },
+  ]) {
+    const menu = await openWorkspaceMenu(page);
+    const opened = page.context().waitForEvent("page");
+    await menu.getByRole("menuitem", { name: "Settings" }).click(clickOptions);
+    const tab = await opened;
+    await expect(tab).toHaveURL("/settings/account/notifications");
+    await tab.close();
+    await expect(page).toHaveURL("/inbox");
+    if (await menu.isVisible()) await page.keyboard.press("Escape");
+  }
+
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL("/settings/account/notifications");
-  await expect(
-    page.getByRole("heading", { name: "Notifications", exact: true, level: 1 }),
-  ).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("switch", { name: "Desktop" })).toBeFocused();
 });

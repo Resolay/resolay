@@ -363,7 +363,8 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
     name: world.project.name,
     exact: true,
   });
-  const viewsLink = nav.getByTitle(`Views of ${world.project.name}`, {
+  const viewsLink = nav.getByRole("link", {
+    name: `Views of ${world.project.name}`,
     exact: true,
   });
   const pages = [
@@ -884,7 +885,7 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
   await keys.expectFocusOn(list.locator("a[data-row]").first());
 });
 
-test("the first Tab shows Skip to main content, the workspace menu opens Settings with its heading focused, Shift+Tab and Tab move through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
+test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
   openByKeyboard,
 }) => {
   const { admin, project, driller } = await drillProject();
@@ -896,11 +897,6 @@ test("the first Tab shows Skip to main content, the workspace menu opens Setting
     as: driller.credentials,
     at: "/my-tasks/assigned",
   });
-  await keys.expectOn("/my-tasks/assigned", "My tasks");
-  await keys.press("Tab");
-  await keys.expectFocusOn(
-    keys.screen.getByRole("link", { name: "Skip to main content" }),
-  );
   await keys.tabTo(
     keys.screen.getByRole("button", { name: workspaceName, exact: true }),
   );
@@ -910,16 +906,8 @@ test("the first Tab shows Skip to main content, the workspace menu opens Setting
     keys.screen.getByRole("menuitem", { name: "Settings" }),
   );
   await keys.press("Enter");
-  await keys.expectOn("/settings/account/notifications", "Notifications");
-  await keys.expectFocusOn(
-    keys.screen.getByRole("heading", {
-      name: "Notifications",
-      level: 1,
-      exact: true,
-    }),
-  );
+  await keys.expectAt("/settings/account/notifications");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
-  await keys.tabBackTo(nav.getByRole("link", { name: "Back to app" }));
   for (const { name, url, heading } of [
     {
       name: "Security & access",

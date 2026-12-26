@@ -16,7 +16,6 @@ import {
   Outlet,
   type ParsedLocation,
   useMatch,
-  useNavigate,
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
@@ -66,11 +65,7 @@ import {
   MenuTrigger,
 } from "../ui/menu.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
-import {
-  CommandHost,
-  useCommandHost,
-  whenNothingHasFocus,
-} from "./command-host.tsx";
+import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 const skipProps = {
   to: ".",
@@ -85,7 +80,6 @@ function focusMain(event: MouseEvent) {
   const main = document.getElementById("main");
   if (!main) return;
   main.tabIndex = -1;
-  main.onblur = () => main.removeAttribute("tabindex");
   main.focus();
 }
 
@@ -483,7 +477,7 @@ function TeamLinks({ teams }: { teams: Project[] }) {
             to="/teams/$key/views/{-$id}"
             params={{ key: project.key, id: undefined }}
             activeOptions={{ includeSearch: false }}
-            aria-label="Views"
+            aria-label={`Views of ${project.name}`}
             title={`Views of ${project.name}`}
             className={viewsItem}
           >
@@ -638,22 +632,14 @@ function SettingsSection({
 
 function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const navigate = useNavigate();
   const host = useCommandHost();
   const closeDrawer = useContext(DrawerClose);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const openingHelp = useRef(false);
-  const openingSettings = useRef(false);
   const signOut = useMutation({
     mutationFn: () => api.request(logoutRoute),
     onSuccess: () => startOverInEveryTab("/sign-in"),
   });
-  const openSettings = () => {
-    openingSettings.current = true;
-    closeDrawer?.();
-    const to = "/settings/account/notifications";
-    void navigate({ to }).then(() => whenNothingHasFocus());
-  };
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -671,11 +657,9 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
       <MenuContent
         align="start"
         onCloseAutoFocus={(event) => {
-          if (!openingHelp.current && !openingSettings.current) return;
-          const help = openingHelp.current;
-          openingHelp.current = openingSettings.current = false;
+          if (!openingHelp.current) return;
+          openingHelp.current = false;
           event.preventDefault();
-          if (!help) return;
           const opener = closeDrawer
             ? document.querySelector<HTMLElement>(
                 'button[aria-label="Open navigation"]',
@@ -691,7 +675,9 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         </MenuLabel>
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
-        <MenuItem onSelect={openSettings}>Settings</MenuItem>
+        <MenuItem asChild>
+          <Link to="/settings/account/notifications">Settings</Link>
+        </MenuItem>
         <MenuItem
           onSelect={() => {
             openingHelp.current = true;

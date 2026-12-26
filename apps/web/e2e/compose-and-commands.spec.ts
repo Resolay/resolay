@@ -1242,7 +1242,9 @@ test("the command menu puts a numbered task from the current or only joined team
 
   await join(api, kitchen, reader);
   await visit(page, "/my-tasks/assigned");
-  await expect(page.getByRole("link", { name: kitchen.name })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: kitchen.name, exact: true }),
+  ).toBeVisible();
   await search(number);
   await expect(match(text)).toBeVisible();
   await expect(match(rake)).toHaveCount(0);

@@ -15,7 +15,6 @@ import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
-import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -26,10 +25,10 @@ function suffix() {
 function viewsLinkOf(container: Page | Locator, teamName: string) {
   return container
     .getByRole("navigation", { name: "Main" })
-    .getByTitle(`Views of ${teamName}`, { exact: true });
+    .getByRole("link", { name: `Views of ${teamName}`, exact: true });
 }
 
-test("a person without any team sees no Views links in the sidebar or drawer, opens the first settings page at /settings, gets heading focus from Settings in the workspace menu, and skips to main on the first Tab", async ({
+test("a person without any team sees no Views links in the sidebar or drawer, opens the first settings page at /settings, and skips to main on the first Tab", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -48,7 +47,7 @@ test("a person without any team sees no Views links in the sidebar or drawer, op
 
   const nav = page.getByRole("navigation", { name: "Main" });
   await expect(nav.getByText("No teams yet")).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Views" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: /^Views of / })).toHaveCount(0);
 
   const skip = page.getByRole("link", { name: "Skip to main content" });
   await page.mouse.move(12, 12);
@@ -76,14 +75,7 @@ test("a person without any team sees no Views links in the sidebar or drawer, op
   await page.getByRole("button", { name: "Open navigation" }).click();
   const drawer = page.getByRole("dialog", { name: workspaceName });
   await expect(drawer.getByText("No teams yet")).toBeVisible();
-  await expect(drawer.getByRole("link", { name: "Views" })).toHaveCount(0);
-  const menu = await openWorkspaceMenu(page);
-  await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(drawer).toHaveCount(0);
-  await expect(page).toHaveURL("/settings/account/notifications");
-  await expect(
-    page.getByRole("heading", { name: "Notifications", level: 1, exact: true }),
-  ).toBeFocused();
+  await expect(drawer.getByRole("link", { name: /^Views of / })).toHaveCount(0);
 });
 
 test("ten teams keep the sidebar short and in order, open a team's saved views in at most two clicks or taps on desktop and at 390 px, and preserve the keyboard walk", async ({
@@ -121,7 +113,13 @@ test("ten teams keep the sidebar short and in order, open a team's saved views i
   await signIn(page, reader.credentials);
   await page.goto("/inbox");
   const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link", { name: "Views" })).toHaveCount(10);
+  const viewsLinks = nav.getByRole("link", { name: /^Views of / });
+  await expect(viewsLinks).toHaveCount(10);
+  for (const [index, team] of teams.entries()) {
+    await expect(viewsLinks.nth(index)).toHaveAccessibleName(
+      `Views of ${team.name}`,
+    );
+  }
 
   const listHeight = await nav
     .getByRole("list")
@@ -271,10 +269,17 @@ test("a private team that the person has left disappears with its Views link, an
     .getByRole("button", { name: "Leave team" })
     .click();
   await expect(page).toHaveURL("/teams");
-  await expect(nav.getByRole("link", { name: first.name })).toHaveCount(0);
-  await expect(nav.getByTitle(`Views of ${first.name}`)).toHaveCount(0);
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Teams", level: 1 }),
+  ).toBeFocused();
+  await expect(
+    nav.getByRole("link", { name: first.name, exact: true }),
+  ).toHaveCount(0);
+  await expect(viewsLinkOf(page, first.name)).toHaveCount(0);
 
-  await viewsLinkOf(page, second.name).focus();
+  const secondViews = viewsLinkOf(page, second.name);
+  await secondViews.focus();
+  await expect(secondViews).toBeFocused();
   await owner.api.request(removeProjectMemberRoute, {
     params: { key: second.key, actorId: user.id },
   });
@@ -283,11 +288,13 @@ test("a private team that the person has left disappears with its Views link, an
   await expect(
     page.getByRole("heading", { name: "Not found", level: 1 }),
   ).toBeVisible();
-  await expect(nav.getByRole("link", { name: second.name })).toHaveCount(0);
-  await expect(nav.getByTitle(`Views of ${second.name}`)).toHaveCount(0);
+  await expect(
+    nav.getByRole("link", { name: second.name, exact: true }),
+  ).toHaveCount(0);
+  await expect(secondViews).toHaveCount(0);
 });
 
-test("Skip to main content does not block single-key or chord shortcuts and does not show or intercept clicks for a pointer", async ({
+test("Skip to main content does not block single-key or chord shortcuts, keeps main focusable across a dialog, and does not show or intercept clicks for a pointer", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -328,7 +335,19 @@ test("Skip to main content does not block single-key or chord shortcuts and does
   await page.keyboard.press("Escape");
   await expect(skip).toBeFocused();
 
+  await page.keyboard.press("Control+k");
+  await expect(
+    page.getByRole("dialog", { name: "Command menu" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(skip).toBeFocused();
+
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+  await page.keyboard.press("c");
+  await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "New task" })).toHaveCount(0);
   await expect(page.getByRole("main")).toBeFocused();
   await page.keyboard.press("j");
   await expect(row).toBeFocused();
